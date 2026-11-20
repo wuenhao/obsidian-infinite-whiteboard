@@ -35,6 +35,8 @@ import { BoardHistory } from "./src/history/board-history";
 import { findStylusTouch, findTouch, IosInputMode, isStylusOnlyTouchList, isStylusPointer, shouldRecoverMissingStylus, shouldRecoverPenPointerMove, shouldStartStylusTouchFallback, usesCanvasPointerCapture, usesNativeStylusTouch } from "./src/platform/stylus";
 import { serializeBoard } from "./src/persistence/serialization";
 import { writeBoardIfUnchanged } from "./src/persistence/atomic-board-write";
+import { ensureMigrationBackup } from "./src/persistence/migration-backup";
+import { BundleStorage, createBoardBundle, restoreBoardBundle } from "./src/persistence/board-bundle";
 import { BoardSaveState } from "./src/persistence/save-state";
 import { ConflictRecoveryState } from "./src/persistence/conflict-recovery";
 import { externalBoardUpdateDecision } from "./src/persistence/external-update";
@@ -260,6 +262,40 @@ class ImageRecoveryModal extends Modal {
   }
 }
 
+class RestoreBundleModal extends Modal {
+  constructor(app: App, private readonly restore: (folder: string) => Promise<void>) { super(app); }
+  onOpen(): void {
+    this.setTitle("从完整备份恢复新画板");
+    this.contentEl.createDiv({ text: "输入备份文件夹在当前仓库中的相对路径。恢复会创建新目录，原画板和备份保持不变。" });
+    const form = this.contentEl.createEl("form");
+    const input = form.createEl("input", { attr: { type: "text", "aria-label": "备份文件夹路径", placeholder: "Infinite Board Backups/…", required: "" } });
+    const submit = form.createEl("button", { cls: "mod-cta", text: "验证并恢复", attr: { type: "submit" } });
+    form.addEventListener("submit", event => {
+      event.preventDefault(); submit.disabled = true;
+      void this.restore(input.value.trim()).then(() => this.close()).catch(error => {
+        submit.disabled = false;
+        new Notice(error instanceof Error ? error.message : "备份恢复失败，原文件保持不变。", 8000);
+      });
+    });
+  }
+  onClose(): void { this.contentEl.empty(); }
+}
+
+function bundleStorage(app: App): BundleStorage {
+  const file = (path: string): TFile => {
+    const entry = app.vault.getAbstractFileByPath(path);
+    if (!(entry instanceof TFile)) throw new Error(`备份文件不可用：${path}`);
+    return entry;
+  };
+  return {
+    readText: path => app.vault.read(file(path)),
+    readBinary: path => app.vault.readBinary(file(path)),
+    createFolder: async path => { await app.vault.createFolder(path); },
+    createText: async (path, text) => { await app.vault.create(path, text); },
+    createBinary: async (path, content) => { await app.vault.createBinary(path, content); }
+  };
+}
+
 export default class InfiniteBoardPlugin extends Plugin {
   settings: PluginSettings = structuredClone(DEFAULT_SETTINGS);
 
@@ -292,6 +328,26 @@ export default class InfiniteBoardPlugin extends Plugin {
         if (!checking) void view.inspectAndRecoverImages();
         return true;
       }
+    });
+    this.addCommand({
+      id: "backup-active-board", name: "完整备份当前画板（含图片附件）",
+      checkCallback: checking => {
+        const view = this.app.workspace.getActiveViewOfType(InfiniteBoardView);
+        if (!view) return false;
+        if (!checking) void view.createCompleteBackup();
+        return true;
+      }
+    });
+    this.addCommand({
+      id: "restore-board-backup", name: "从完整备份恢复新画板",
+      callback: () => new RestoreBundleModal(this.app, async folder => {
+        const root = "Infinite Board Restores";
+        const entry = this.app.vault.getAbstractFileByPath(root);
+        if (entry && !(entry instanceof TFolder)) throw new Error("恢复目录被同名文件占用。");
+        if (!entry) await this.app.vault.createFolder(root);
+        const path = await restoreBoardBundle(bundleStorage(this.app), folder, `${root}/${makeId("restored")}`);
+        new Notice(`已恢复到新画板：${path}`, 8000);
+      }).open()
     });
   }
 
@@ -326,6 +382,7 @@ class InfiniteBoardView extends FileView {
   private plugin: InfiniteBoardPlugin;
   private data: BoardData = emptyBoard();
   private canSave = true;
+  private sourceSchemaVersion = 5;
   private get editingAllowed(): boolean { return this.canSave && !this.conflictDetected && this.unloadingSession === null; }
   private readonly saveState = new BoardSaveState();
   private get dirty(): boolean { return this.saveState.dirty; }
@@ -682,6 +739,7 @@ class InfiniteBoardView extends FileView {
       const raw = await this.app.vault.read(file);
       if (!this.boardSession.isCurrent(session)) return;
       this.data = parseBoard(raw);
+      this.sourceSchemaVersion = (JSON.parse(raw) as { schemaVersion?: number }).schemaVersion ?? 1;
       this.spatialIndex.rebuild(this.data.elements);
       this.invalidateSceneCache();
       this.canSave = true;
@@ -3471,6 +3529,30 @@ class InfiniteBoardView extends FileView {
     new ImageRecoveryModal(this.app, health, () => void this.recoverImagePaths(health.unlinkedPaths, session)).open();
   }
 
+  async createCompleteBackup(): Promise<void> {
+    if (!this.file) return;
+    const file = this.file;
+    const sourcePath = file.path;
+    const session = this.boardSession.currentForFile(file);
+    if (!session) return;
+    this.cancelSelection();
+    this.finishActiveInput(false);
+    const raw = this.canSave || this.conflictDetected ? serializeBoard(this.data) : this.lastSavedContent;
+    if (!raw) { new Notice("源文件无法解析，请先保留原文件并使用恢复选项。", 6000); return; }
+    try {
+      const root = "Infinite Board Backups";
+      const entry = this.app.vault.getAbstractFileByPath(root);
+      if (entry && !(entry instanceof TFolder)) throw new Error("备份目录被同名文件占用。");
+      if (!entry) await this.app.vault.createFolder(root);
+      const folder = `${root}/${makeId("backup")}`;
+      const result = await createBoardBundle(bundleStorage(this.app), { folder, sourcePath, raw });
+      new Notice(result.complete ? `完整备份已验证：${folder}` : `备份不完整，${result.missingPaths.length} 个图片附件未能复制：${folder}。请保留原件并重试。`, 10000);
+    } catch (error) {
+      console.error("Infinite Board: complete backup failed", error);
+      new Notice("完整备份失败，原画板及附件保持不变。请检查空间与同步状态。", 8000);
+    }
+  }
+
   private currentBoardHealth(): BoardHealthSnapshot | null {
     if (!this.file) return null;
     const folderPath = normalizePath(`${this.file.parent?.path ?? ""}/${this.file.basename}.assets`);
@@ -3632,6 +3714,22 @@ class InfiniteBoardView extends FileView {
           return "deferred";
         }
 
+        if (this.sourceSchemaVersion < this.data.schemaVersion) {
+          await ensureMigrationBackup({
+            ensureFolder: async path => {
+              const existing = this.app.vault.getAbstractFileByPath(path);
+              if (existing && !(existing instanceof TFolder)) throw new Error("Migration backup folder is not a directory");
+              if (!existing) await this.app.vault.createFolder(path);
+            },
+            read: async path => {
+              const backup = this.app.vault.getAbstractFileByPath(path);
+              return backup instanceof TFile ? this.app.vault.read(backup) : null;
+            },
+            create: async (path, raw) => { await this.app.vault.create(path, raw); }
+          }, { filePath: file.path, raw: this.lastSavedContent, fromSchema: this.sourceSchemaVersion, createId: () => makeId("original") });
+          if (!this.boardSession.isCurrent(session)) return "stale";
+        }
+
         const savedAt = new Date().toISOString();
         const savedRevision = advanceBoardRevision(this.data.revision);
         const content = serializeBoard({ ...this.data, updatedAt: savedAt, revision: savedRevision });
@@ -3650,6 +3748,7 @@ class InfiniteBoardView extends FileView {
         }
         this.data.updatedAt = savedAt;
         this.data.revision = savedRevision;
+        this.sourceSchemaVersion = this.data.schemaVersion;
         this.saveState.completeWrite(content, revisionAtStart);
         this.setSaveState(this.dirty ? "unsaved" : "saved");
         return this.dirty ? "deferred" : "saved";
@@ -3707,6 +3806,7 @@ class InfiniteBoardView extends FileView {
       }
 
       this.data = external;
+      this.sourceSchemaVersion = (JSON.parse(raw) as { schemaVersion?: number }).schemaVersion ?? 1;
       this.rebuildSpatialIndex();
       this.saveState.acceptExternal(raw);
       this.history.clear();

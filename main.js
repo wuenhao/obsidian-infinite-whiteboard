@@ -158,6 +158,86 @@ function isVaultRelativePath(value) {
   return value.length > 0 && !/[\\:\u0000-\u001f]/.test(value) && value.split("/").every((part) => part !== "" && part !== "." && part !== "..");
 }
 
+// src/model/document-contract.ts
+var rootKeys = /* @__PURE__ */ new Set(["schemaVersion", "updatedAt", "camera", "elements", "revision", "strokes", "images"]);
+var strokeKeys = /* @__PURE__ */ new Set(["id", "type", "createdAt", "updatedAt", "locked", "tool", "color", "size", "opacity", "brush", "points"]);
+var imageKeys = /* @__PURE__ */ new Set(["id", "type", "createdAt", "updatedAt", "locked", "path", "x", "y", "width", "height", "rotation", "crop"]);
+var brushKeys = /* @__PURE__ */ new Set(["kind", "color", "size", "opacity", "pressure"]);
+var pointKeys = /* @__PURE__ */ new Set(["x", "y", "pressure", "time"]);
+var cameraKeys = /* @__PURE__ */ new Set(["x", "y", "zoom"]);
+var cropKeys = /* @__PURE__ */ new Set(["x", "y", "width", "height"]);
+var revisionKeys = /* @__PURE__ */ new Set(["documentId", "revisionId", "parentRevisionId", "ancestors", "generation"]);
+function record(value) {
+  return !!value && typeof value === "object" && !Array.isArray(value);
+}
+function keys(value, allowed, label) {
+  for (const key of Object.keys(value)) if (!allowed.has(key)) throw new Error(`Unknown persistent field ${label}.${key}`);
+}
+function numbers(value, names, label) {
+  for (const name of names) if (value[name] !== void 0 && (typeof value[name] !== "number" || !Number.isFinite(value[name]))) throw new Error(`Invalid numeric field ${label}.${name}`);
+}
+function strings(value, names, label) {
+  for (const name of names) if (value[name] !== void 0 && typeof value[name] !== "string") throw new Error(`Invalid text field ${label}.${name}`);
+}
+function validateDocumentContract(source) {
+  var _a;
+  keys(source, rootKeys, "board");
+  const version = (_a = source.schemaVersion) != null ? _a : 1;
+  if (typeof version === "number" && version >= 3 && (source.strokes !== void 0 || source.images !== void 0)) throw new Error("Legacy collections in current document");
+  if (typeof version === "number" && version < 3 && (source.elements !== void 0 || source.revision !== void 0)) throw new Error("Unsupported fields in legacy document");
+  strings(source, ["updatedAt"], "board");
+  if (source.camera !== void 0) {
+    if (!record(source.camera)) throw new Error("Invalid camera");
+    keys(source.camera, cameraKeys, "camera");
+    numbers(source.camera, ["x", "y", "zoom"], "camera");
+  }
+  if (record(source.revision)) {
+    keys(source.revision, revisionKeys, "revision");
+    strings(source.revision, ["documentId", "revisionId"], "revision");
+    const revision = source.revision;
+    if (revision.parentRevisionId !== null && typeof revision.parentRevisionId !== "string") throw new Error("Invalid revision parent");
+    if (!Array.isArray(revision.ancestors) || revision.ancestors.length > 32 || revision.ancestors.some((id) => typeof id !== "string" || !id)) throw new Error("Invalid revision ancestors");
+    if (new Set(revision.ancestors).size !== revision.ancestors.length) throw new Error("Duplicate revision ancestors");
+    if (typeof revision.generation !== "number" || !Number.isSafeInteger(revision.generation) || revision.generation < 0) throw new Error("Invalid revision generation");
+  }
+  for (const list of [source.elements, source.strokes, source.images]) {
+    if (!Array.isArray(list)) continue;
+    for (const element of list) {
+      if (!record(element)) throw new Error("Invalid persistent element");
+      if (element.type !== "stroke" && element.type !== "image") throw new Error("Unknown persistent element type");
+      keys(element, element.type === "stroke" ? strokeKeys : imageKeys, "element");
+      strings(element, ["id", "createdAt", "updatedAt"], "element");
+      if (typeof version === "number" && version >= 3 && (typeof element.id !== "string" || !element.id)) throw new Error("Missing stable element ID");
+      if (element.locked !== void 0 && typeof element.locked !== "boolean") throw new Error("Invalid element lock");
+      if (element.type === "image") {
+        numbers(element, ["x", "y", "width", "height", "rotation"], "image");
+        if (element.crop !== void 0) {
+          if (!record(element.crop)) throw new Error("Invalid crop");
+          keys(element.crop, cropKeys, "crop");
+          numbers(element.crop, ["x", "y", "width", "height"], "crop");
+        }
+      } else {
+        numbers(element, ["size", "opacity"], "stroke");
+        strings(element, ["color"], "stroke");
+        if (element.brush !== void 0) {
+          if (!record(element.brush)) throw new Error("Invalid brush");
+          keys(element.brush, brushKeys, "brush");
+          numbers(element.brush, ["size", "opacity"], "brush");
+          strings(element.brush, ["color"], "brush");
+          if (element.brush.kind !== void 0 && element.brush.kind !== element.tool) throw new Error("Inconsistent brush kind");
+          if (element.brush.pressure !== void 0 && !["off", "soft", "standard", "strong"].includes(String(element.brush.pressure))) throw new Error("Invalid pressure mode");
+        }
+        if (!Array.isArray(element.points)) throw new Error("Invalid points");
+        for (const point of element.points) {
+          if (!record(point)) throw new Error("Invalid point");
+          keys(point, pointKeys, "point");
+          numbers(point, ["x", "y", "pressure", "time"], "point");
+        }
+      }
+    }
+  }
+}
+
 // src/model/board.ts
 function isRecord2(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -257,6 +337,7 @@ function makeId(prefix) {
 function parseBoard(raw) {
   const source = JSON.parse(raw);
   if (!isRecord2(source)) throw new Error("Board root must be an object");
+  validateDocumentContract(source);
   const parsed = migrateBoard(source);
   const camera = isRecord2(parsed.camera) ? parsed.camera : {};
   if (!Array.isArray(parsed.elements)) throw new Error("Board elements must be an array");
@@ -899,8 +980,14 @@ function persistentElement(element) {
     color: element.color,
     size: element.size,
     opacity: element.opacity,
-    brush: element.brush ? { ...element.brush } : void 0,
-    points: element.points.map((point) => ({ ...point }))
+    brush: element.brush ? {
+      kind: element.brush.kind,
+      color: element.brush.color,
+      size: element.brush.size,
+      opacity: element.brush.opacity,
+      pressure: element.brush.pressure
+    } : void 0,
+    points: element.points.map((point) => ({ x: point.x, y: point.y, pressure: point.pressure, time: point.time }))
   };
 }
 function serializeBoard(board) {
@@ -914,7 +1001,7 @@ function serializeBoard(board) {
       ancestors: [...board.revision.ancestors],
       generation: board.revision.generation
     },
-    camera: board.camera,
+    camera: { x: board.camera.x, y: board.camera.y, zoom: board.camera.zoom },
     elements: board.elements.map(persistentElement)
   };
   return JSON.stringify(persistent);
@@ -945,6 +1032,138 @@ async function writeBoardIfUnchanged(storage, expectedContent, content, mayCommi
     if (error instanceof WriteCancelled) return { kind: "cancelled" };
     throw error;
   }
+}
+
+// src/persistence/migration-backup.ts
+function contentKey(content) {
+  let first = 2166136261, second = 5381;
+  for (let index = 0; index < content.length; index++) {
+    first = Math.imul(first ^ content.charCodeAt(index), 16777619);
+    second = Math.imul(second, 33) ^ content.charCodeAt(index);
+  }
+  return `${content.length}-${(first >>> 0).toString(36)}-${(second >>> 0).toString(36)}`;
+}
+async function ensureMigrationBackup(storage, request) {
+  if (!isVaultRelativePath(request.filePath)) throw new Error("Invalid migration source path");
+  const folder = `${request.filePath}.backups`;
+  await storage.ensureFolder(folder);
+  const preferred = `${folder}/schema-${request.fromSchema}-${contentKey(request.raw)}.board`;
+  let path = preferred;
+  const existing = await storage.read(path);
+  if (existing === request.raw) return path;
+  if (existing !== null) path = `${folder}/schema-${request.fromSchema}-${request.createId()}.board`;
+  try {
+    await storage.create(path, request.raw);
+  } catch (error) {
+    if (await storage.read(path) !== request.raw) throw error;
+  }
+  if (await storage.read(path) !== request.raw) throw new Error("Migration backup verification failed");
+  return path;
+}
+
+// src/persistence/board-bundle.ts
+var encode = (text) => new TextEncoder().encode(text);
+async function checksum(buffer) {
+  if (typeof crypto === "undefined" || !crypto.subtle) throw new Error("SHA-256 is unavailable; backup verification cannot proceed");
+  const bytes = buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer);
+  const result = await crypto.subtle.digest("SHA-256", new Uint8Array(bytes).buffer);
+  return Array.from(new Uint8Array(result), (value) => value.toString(16).padStart(2, "0")).join("");
+}
+function safePath(path) {
+  if (!isVaultRelativePath(path)) throw new Error("Unsafe bundle path");
+}
+function imagePaths(raw) {
+  return [...new Set(parseBoard(raw).elements.flatMap((element) => element.type === "image" ? [element.path] : []))];
+}
+async function verify(contents, entry) {
+  if (contents.byteLength !== entry.bytes || await checksum(contents) !== entry.sha256) throw new Error(`Bundle checksum mismatch: ${entry.file}`);
+}
+async function createBoardBundle(storage, request) {
+  var _a;
+  safePath(request.folder);
+  safePath(request.sourcePath);
+  const paths = imagePaths(request.raw);
+  const boardBytes = encode(request.raw);
+  const manifest = {
+    format: "infinite-whiteboard-backup",
+    version: 1,
+    sourcePath: request.sourcePath,
+    board: { file: "document.board", sha256: await checksum(boardBytes), bytes: boardBytes.byteLength },
+    resources: [],
+    missingPaths: [],
+    complete: false
+  };
+  await storage.createFolder(request.folder);
+  await storage.createFolder(`${request.folder}/assets`);
+  await storage.createText(`${request.folder}/document.board`, request.raw);
+  await verify(encode(await storage.readText(`${request.folder}/document.board`)), manifest.board);
+  for (const [index, path] of paths.entries()) {
+    try {
+      const contents = await storage.readBinary(path);
+      const extension = ((_a = path.split(".").pop()) == null ? void 0 : _a.replace(/[^a-zA-Z0-9]/g, "").slice(0, 10)) || "bin";
+      const file = `assets/${String(index).padStart(5, "0")}.${extension}`;
+      const resource = { sourcePath: path, file, sha256: await checksum(contents), bytes: contents.byteLength };
+      await storage.createBinary(`${request.folder}/${file}`, contents);
+      await verify(await storage.readBinary(`${request.folder}/${file}`), resource);
+      manifest.resources.push(resource);
+    } catch (e) {
+      manifest.missingPaths.push(path);
+    }
+  }
+  manifest.complete = manifest.missingPaths.length === 0;
+  await storage.createText(`${request.folder}/manifest.json`, JSON.stringify(manifest, null, 2));
+  if (await storage.readText(`${request.folder}/manifest.json`) !== JSON.stringify(manifest, null, 2)) throw new Error("Backup manifest verification failed");
+  return manifest;
+}
+function readManifest(raw) {
+  const value = JSON.parse(raw);
+  if (!value || typeof value !== "object") throw new Error("Invalid backup manifest");
+  const manifest = value;
+  if (manifest.format !== "infinite-whiteboard-backup" || manifest.version !== 1 || manifest.complete !== true || !Array.isArray(manifest.missingPaths) || manifest.missingPaths.length || !Array.isArray(manifest.resources) || typeof manifest.sourcePath !== "string" || !manifest.board || manifest.board.file !== "document.board") throw new Error("Unsupported or incomplete backup");
+  safePath(manifest.sourcePath);
+  const sources = /* @__PURE__ */ new Set(), files = /* @__PURE__ */ new Set();
+  for (const entry of [manifest.board, ...manifest.resources]) {
+    if (!entry || typeof entry.file !== "string" || typeof entry.sha256 !== "string" || !/^[a-f0-9]{64}$/.test(entry.sha256) || !Number.isSafeInteger(entry.bytes) || entry.bytes < 0 || files.has(entry.file)) throw new Error("Invalid bundle resource metadata");
+    safePath(entry.file);
+    files.add(entry.file);
+  }
+  for (const resource of manifest.resources) {
+    if (typeof resource.sourcePath !== "string" || sources.has(resource.sourcePath) || !resource.file.startsWith("assets/")) throw new Error("Invalid bundle resource mapping");
+    safePath(resource.sourcePath);
+    sources.add(resource.sourcePath);
+  }
+  return manifest;
+}
+async function restoreBoardBundle(storage, folder, destination) {
+  safePath(folder);
+  safePath(destination);
+  const manifest = readManifest(await storage.readText(`${folder}/manifest.json`));
+  const original = await storage.readText(`${folder}/document.board`);
+  await verify(encode(original), manifest.board);
+  const paths = imagePaths(original);
+  const bySource = new Map(manifest.resources.map((resource) => [resource.sourcePath, resource]));
+  if (paths.length !== bySource.size || paths.some((path2) => !bySource.has(path2))) throw new Error("Backup has missing or unrelated resources");
+  for (const resource of manifest.resources) await verify(await storage.readBinary(`${folder}/${resource.file}`), resource);
+  await storage.createFolder(destination);
+  await storage.createFolder(`${destination}/assets`);
+  for (const resource of manifest.resources) {
+    const contents = await storage.readBinary(`${folder}/${resource.file}`);
+    await verify(contents, resource);
+    await storage.createBinary(`${destination}/${resource.file}`, contents);
+    await verify(await storage.readBinary(`${destination}/${resource.file}`), resource);
+  }
+  const board = parseBoard(original);
+  for (const element of board.elements) if (element.type === "image") {
+    const resource = bySource.get(element.path);
+    if (!resource) throw new Error("Unmapped restored resource");
+    element.path = `${destination}/${resource.file}`;
+  }
+  board.revision = createBoardRevision();
+  const path = `${destination}/Restored.board`;
+  const content = serializeBoard(board);
+  await storage.createText(path, content);
+  if (await storage.readText(path) !== content) throw new Error("Restored board verification failed");
+  return path;
 }
 
 // src/persistence/save-state.ts
@@ -1911,15 +2130,15 @@ function eraseWholeStrokeAt(stroke, center, eraserRadius) {
 
 // src/rendering/spatial-index.ts
 function cellsFor(bounds, cellSize) {
-  const keys = [];
+  const keys2 = [];
   const minX = Math.floor(bounds.minX / cellSize);
   const minY = Math.floor(bounds.minY / cellSize);
   const maxX = Math.floor(bounds.maxX / cellSize);
   const maxY = Math.floor(bounds.maxY / cellSize);
   for (let y = minY; y <= maxY; y++) {
-    for (let x = minX; x <= maxX; x++) keys.push(`${x}:${y}`);
+    for (let x = minX; x <= maxX; x++) keys2.push(`${x}:${y}`);
   }
-  return keys;
+  return keys2;
 }
 var ElementSpatialIndex = class {
   constructor(cellSize = 512) {
@@ -1950,9 +2169,9 @@ var ElementSpatialIndex = class {
       this.elementCells.set(element.id, []);
       return;
     }
-    const keys = cellsFor(bounds, this.cellSize);
-    this.elementCells.set(element.id, keys);
-    for (const key of keys) {
+    const keys2 = cellsFor(bounds, this.cellSize);
+    this.elementCells.set(element.id, keys2);
+    for (const key of keys2) {
       let ids = this.cells.get(key);
       if (!ids) {
         ids = /* @__PURE__ */ new Set();
@@ -1981,9 +2200,9 @@ var ElementSpatialIndex = class {
   removeCells(id) {
     this.globalIds.delete(id);
     this.records.delete(id);
-    const keys = this.elementCells.get(id);
-    if (!keys) return;
-    for (const key of keys) {
+    const keys2 = this.elementCells.get(id);
+    if (!keys2) return;
+    for (const key of keys2) {
       const ids = this.cells.get(key);
       ids == null ? void 0 : ids.delete(id);
       if ((ids == null ? void 0 : ids.size) === 0) this.cells.delete(key);
@@ -2010,8 +2229,8 @@ var ElementSpatialIndex = class {
     for (const id of includeIds) ids.add(id);
     const matches = [];
     for (const id of ids) {
-      const record = this.records.get(id);
-      if (record && (includeIds.has(id) || boundsIntersect(record.bounds, bounds))) matches.push({ id, element: record.element });
+      const record2 = this.records.get(id);
+      if (record2 && (includeIds.has(id) || boundsIntersect(record2.bounds, bounds))) matches.push({ id, element: record2.element });
     }
     matches.sort((left, right) => {
       var _a2, _b;
@@ -3232,6 +3451,50 @@ var ImageRecoveryModal = class extends import_obsidian3.Modal {
     this.contentEl.empty();
   }
 };
+var RestoreBundleModal = class extends import_obsidian3.Modal {
+  constructor(app, restore) {
+    super(app);
+    this.restore = restore;
+  }
+  onOpen() {
+    this.setTitle("\u4ECE\u5B8C\u6574\u5907\u4EFD\u6062\u590D\u65B0\u753B\u677F");
+    this.contentEl.createDiv({ text: "\u8F93\u5165\u5907\u4EFD\u6587\u4EF6\u5939\u5728\u5F53\u524D\u4ED3\u5E93\u4E2D\u7684\u76F8\u5BF9\u8DEF\u5F84\u3002\u6062\u590D\u4F1A\u521B\u5EFA\u65B0\u76EE\u5F55\uFF0C\u539F\u753B\u677F\u548C\u5907\u4EFD\u4FDD\u6301\u4E0D\u53D8\u3002" });
+    const form = this.contentEl.createEl("form");
+    const input = form.createEl("input", { attr: { type: "text", "aria-label": "\u5907\u4EFD\u6587\u4EF6\u5939\u8DEF\u5F84", placeholder: "Infinite Board Backups/\u2026", required: "" } });
+    const submit = form.createEl("button", { cls: "mod-cta", text: "\u9A8C\u8BC1\u5E76\u6062\u590D", attr: { type: "submit" } });
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      submit.disabled = true;
+      void this.restore(input.value.trim()).then(() => this.close()).catch((error) => {
+        submit.disabled = false;
+        new import_obsidian3.Notice(error instanceof Error ? error.message : "\u5907\u4EFD\u6062\u590D\u5931\u8D25\uFF0C\u539F\u6587\u4EF6\u4FDD\u6301\u4E0D\u53D8\u3002", 8e3);
+      });
+    });
+  }
+  onClose() {
+    this.contentEl.empty();
+  }
+};
+function bundleStorage(app) {
+  const file = (path) => {
+    const entry = app.vault.getAbstractFileByPath(path);
+    if (!(entry instanceof import_obsidian3.TFile)) throw new Error(`\u5907\u4EFD\u6587\u4EF6\u4E0D\u53EF\u7528\uFF1A${path}`);
+    return entry;
+  };
+  return {
+    readText: (path) => app.vault.read(file(path)),
+    readBinary: (path) => app.vault.readBinary(file(path)),
+    createFolder: async (path) => {
+      await app.vault.createFolder(path);
+    },
+    createText: async (path, text) => {
+      await app.vault.create(path, text);
+    },
+    createBinary: async (path, content) => {
+      await app.vault.createBinary(path, content);
+    }
+  };
+}
 var InfiniteBoardPlugin = class extends import_obsidian3.Plugin {
   constructor() {
     super(...arguments);
@@ -3266,6 +3529,28 @@ var InfiniteBoardPlugin = class extends import_obsidian3.Plugin {
         return true;
       }
     });
+    this.addCommand({
+      id: "backup-active-board",
+      name: "\u5B8C\u6574\u5907\u4EFD\u5F53\u524D\u753B\u677F\uFF08\u542B\u56FE\u7247\u9644\u4EF6\uFF09",
+      checkCallback: (checking) => {
+        const view = this.app.workspace.getActiveViewOfType(InfiniteBoardView);
+        if (!view) return false;
+        if (!checking) void view.createCompleteBackup();
+        return true;
+      }
+    });
+    this.addCommand({
+      id: "restore-board-backup",
+      name: "\u4ECE\u5B8C\u6574\u5907\u4EFD\u6062\u590D\u65B0\u753B\u677F",
+      callback: () => new RestoreBundleModal(this.app, async (folder) => {
+        const root = "Infinite Board Restores";
+        const entry = this.app.vault.getAbstractFileByPath(root);
+        if (entry && !(entry instanceof import_obsidian3.TFolder)) throw new Error("\u6062\u590D\u76EE\u5F55\u88AB\u540C\u540D\u6587\u4EF6\u5360\u7528\u3002");
+        if (!entry) await this.app.vault.createFolder(root);
+        const path = await restoreBoardBundle(bundleStorage(this.app), folder, `${root}/${makeId("restored")}`);
+        new import_obsidian3.Notice(`\u5DF2\u6062\u590D\u5230\u65B0\u753B\u677F\uFF1A${path}`, 8e3);
+      }).open()
+    });
   }
   onunload() {
     document.body.classList.remove("infinite-board-mobile-focus");
@@ -3294,6 +3579,7 @@ var InfiniteBoardView = class extends import_obsidian3.FileView {
     super(leaf);
     this.data = emptyBoard();
     this.canSave = true;
+    this.sourceSchemaVersion = 5;
     this.saveState = new BoardSaveState();
     this.conflictRecovery = new ConflictRecoveryState();
     this.boardSession = new BoardSession();
@@ -3631,10 +3917,12 @@ var InfiniteBoardView = class extends import_obsidian3.FileView {
     }
   }
   async loadDataFromFile(file, session) {
+    var _a;
     try {
       const raw = await this.app.vault.read(file);
       if (!this.boardSession.isCurrent(session)) return;
       this.data = parseBoard(raw);
+      this.sourceSchemaVersion = (_a = JSON.parse(raw).schemaVersion) != null ? _a : 1;
       this.spatialIndex.rebuild(this.data.elements);
       this.invalidateSceneCache();
       this.canSave = true;
@@ -6267,6 +6555,32 @@ var InfiniteBoardView = class extends import_obsidian3.FileView {
     if (!health) return;
     new ImageRecoveryModal(this.app, health, () => void this.recoverImagePaths(health.unlinkedPaths, session)).open();
   }
+  async createCompleteBackup() {
+    if (!this.file) return;
+    const file = this.file;
+    const sourcePath = file.path;
+    const session = this.boardSession.currentForFile(file);
+    if (!session) return;
+    this.cancelSelection();
+    this.finishActiveInput(false);
+    const raw = this.canSave || this.conflictDetected ? serializeBoard(this.data) : this.lastSavedContent;
+    if (!raw) {
+      new import_obsidian3.Notice("\u6E90\u6587\u4EF6\u65E0\u6CD5\u89E3\u6790\uFF0C\u8BF7\u5148\u4FDD\u7559\u539F\u6587\u4EF6\u5E76\u4F7F\u7528\u6062\u590D\u9009\u9879\u3002", 6e3);
+      return;
+    }
+    try {
+      const root = "Infinite Board Backups";
+      const entry = this.app.vault.getAbstractFileByPath(root);
+      if (entry && !(entry instanceof import_obsidian3.TFolder)) throw new Error("\u5907\u4EFD\u76EE\u5F55\u88AB\u540C\u540D\u6587\u4EF6\u5360\u7528\u3002");
+      if (!entry) await this.app.vault.createFolder(root);
+      const folder = `${root}/${makeId("backup")}`;
+      const result = await createBoardBundle(bundleStorage(this.app), { folder, sourcePath, raw });
+      new import_obsidian3.Notice(result.complete ? `\u5B8C\u6574\u5907\u4EFD\u5DF2\u9A8C\u8BC1\uFF1A${folder}` : `\u5907\u4EFD\u4E0D\u5B8C\u6574\uFF0C${result.missingPaths.length} \u4E2A\u56FE\u7247\u9644\u4EF6\u672A\u80FD\u590D\u5236\uFF1A${folder}\u3002\u8BF7\u4FDD\u7559\u539F\u4EF6\u5E76\u91CD\u8BD5\u3002`, 1e4);
+    } catch (error) {
+      console.error("Infinite Board: complete backup failed", error);
+      new import_obsidian3.Notice("\u5B8C\u6574\u5907\u4EFD\u5931\u8D25\uFF0C\u539F\u753B\u677F\u53CA\u9644\u4EF6\u4FDD\u6301\u4E0D\u53D8\u3002\u8BF7\u68C0\u67E5\u7A7A\u95F4\u4E0E\u540C\u6B65\u72B6\u6001\u3002", 8e3);
+    }
+  }
   currentBoardHealth() {
     var _a, _b;
     if (!this.file) return null;
@@ -6424,6 +6738,23 @@ var InfiniteBoardView = class extends import_obsidian3.FileView {
           this.setSaveState("unsaved");
           return "deferred";
         }
+        if (this.sourceSchemaVersion < this.data.schemaVersion) {
+          await ensureMigrationBackup({
+            ensureFolder: async (path) => {
+              const existing = this.app.vault.getAbstractFileByPath(path);
+              if (existing && !(existing instanceof import_obsidian3.TFolder)) throw new Error("Migration backup folder is not a directory");
+              if (!existing) await this.app.vault.createFolder(path);
+            },
+            read: async (path) => {
+              const backup = this.app.vault.getAbstractFileByPath(path);
+              return backup instanceof import_obsidian3.TFile ? this.app.vault.read(backup) : null;
+            },
+            create: async (path, raw) => {
+              await this.app.vault.create(path, raw);
+            }
+          }, { filePath: file.path, raw: this.lastSavedContent, fromSchema: this.sourceSchemaVersion, createId: () => makeId("original") });
+          if (!this.boardSession.isCurrent(session)) return "stale";
+        }
         const savedAt = (/* @__PURE__ */ new Date()).toISOString();
         const savedRevision = advanceBoardRevision(this.data.revision);
         const content = serializeBoard({ ...this.data, updatedAt: savedAt, revision: savedRevision });
@@ -6442,6 +6773,7 @@ var InfiniteBoardView = class extends import_obsidian3.FileView {
         }
         this.data.updatedAt = savedAt;
         this.data.revision = savedRevision;
+        this.sourceSchemaVersion = this.data.schemaVersion;
         this.saveState.completeWrite(content, revisionAtStart);
         this.setSaveState(this.dirty ? "unsaved" : "saved");
         return this.dirty ? "deferred" : "saved";
@@ -6471,6 +6803,7 @@ var InfiniteBoardView = class extends import_obsidian3.FileView {
     this.externalCheckTimer = window.setTimeout(() => void this.checkExternalModify(file, session), 120);
   }
   async checkExternalModify(file, session) {
+    var _a;
     if (!this.boardSession.isCurrent(session) || !this.file || file.path !== this.file.path || this.conflictDetected) return;
     try {
       const raw = await this.app.vault.read(file);
@@ -6496,6 +6829,7 @@ var InfiniteBoardView = class extends import_obsidian3.FileView {
         return;
       }
       this.data = external;
+      this.sourceSchemaVersion = (_a = JSON.parse(raw).schemaVersion) != null ? _a : 1;
       this.rebuildSpatialIndex();
       this.saveState.acceptExternal(raw);
       this.history.clear();

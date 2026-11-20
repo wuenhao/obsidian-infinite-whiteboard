@@ -28,8 +28,11 @@ function persistentElement(element: BoardElement): BoardElement {
     color: element.color,
     size: element.size,
     opacity: element.opacity,
-    brush: element.brush ? { ...element.brush } : undefined,
-    points: element.points.map((point) => ({ ...point }))
+    brush: element.brush ? {
+      kind: element.brush.kind, color: element.brush.color, size: element.brush.size,
+      opacity: element.brush.opacity, pressure: element.brush.pressure
+    } : undefined,
+    points: element.points.map(point => ({ x: point.x, y: point.y, pressure: point.pressure, time: point.time }))
   };
 }
 
@@ -44,7 +47,7 @@ export function serializeBoard(board: BoardData): string {
       ancestors: [...board.revision.ancestors],
       generation: board.revision.generation
     },
-    camera: board.camera,
+    camera: { x: board.camera.x, y: board.camera.y, zoom: board.camera.zoom },
     elements: board.elements.map(persistentElement)
   };
   return JSON.stringify(persistent);

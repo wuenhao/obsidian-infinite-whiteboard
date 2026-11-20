@@ -11,6 +11,7 @@ import {
 import { migrateBoard } from "./migrations";
 import { createBoardRevision, normalizeBoardRevision } from "./revision";
 import { isVaultRelativePath } from "./vault-path";
+import { validateDocumentContract } from "./document-contract";
 
 type UnknownRecord = Record<string, unknown>;
 
@@ -122,6 +123,7 @@ export function makeId(prefix: string): string {
 export function parseBoard(raw: string): BoardData {
   const source: unknown = JSON.parse(raw);
   if (!isRecord(source)) throw new Error("Board root must be an object");
+  validateDocumentContract(source);
   const parsed = migrateBoard(source);
   const camera = isRecord(parsed.camera) ? parsed.camera : {};
   if (!Array.isArray(parsed.elements)) throw new Error("Board elements must be an array");

@@ -130,7 +130,7 @@ export function harness() {
       }
       binaryPaths.push(path);
     },
-    getAbstractFileByPath: () => null,
+    getAbstractFileByPath: path => contents.has(path) ? Object.assign(new TestFile(), { path }) : null,
     on: () => ({})
   };
   const workspace = { on: (name, callback) => {
