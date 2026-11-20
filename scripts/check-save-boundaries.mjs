@@ -33,6 +33,8 @@ import { harness, fixture, waitFor } from "../tests/helpers/view-harness.mjs";
   assert.equal(h.view.file, h.files.a);
   assert.ok(h.view.boardSession.currentForFile(h.files.a));
   assert.equal(h.view.data.camera.x, 42);
+  assert.equal(h.view.plugin.unsavedRecovery.size, 1);
+  assert.equal(JSON.parse(h.view.plugin.unsavedRecovery.list()[0].raw).camera.x, 42);
   console.log("✓ a failed original and recovery write refuse normal unload and retain the session");
 }
 
@@ -88,4 +90,43 @@ import { harness, fixture, waitFor } from "../tests/helpers/view-harness.mjs";
   assert.equal(h.view.data.revision.generation, 0);
   clearTimeout(h.view.saveTimer);
   console.log("✓ failed atomic writes retain dirty state without advancing the document revision");
+}
+
+{
+  const first = harness(), second = harness();
+  second.view.app.vault = first.view.app.vault;
+  await first.view.onLoadFile(first.files.a); await second.view.onLoadFile(first.files.a);
+  first.view.data.camera.x = 101; first.view.markDirty();
+  second.view.data.camera.x = 202; second.view.markDirty();
+  const { gate, started } = first.delayWrite();
+  const savingFirst = first.view.saveNow(), savingSecond = second.view.saveNow();
+  await waitFor(started.promise, "two views atomic write"); gate.resolve();
+  const results = await Promise.all([savingFirst, savingSecond]);
+  assert.deepEqual([...results].sort(), ["conflict", "saved"]);
+  const winner = JSON.parse(first.contents.get(first.files.a.path)).camera.x;
+  assert.ok(winner === 101 || winner === 202);
+  assert.ok(first.created.some(path => JSON.parse(first.contents.get(path)).camera.x === (winner === 101 ? 202 : 101)));
+  clearTimeout(first.view.saveTimer); clearTimeout(second.view.saveTimer);
+  console.log("✓ two real view adapters sharing one Vault preserve the losing branch as a conflict copy");
+}
+
+{
+  const h = harness(); await h.view.onLoadFile(h.files.a);
+  h.view.data.camera.x = 99; h.view.markDirty();
+  const delays = [];
+  h.view.scheduleSave = delay => { delays.push(delay); };
+  const workingProcess = h.view.app.vault.process;
+  h.view.app.vault.process = async () => { throw new Error("persistent storage outage"); };
+  for (let attempt = 0; attempt < 10; attempt++) await h.view.saveNow();
+  assert.ok(delays[9] > delays[0] && delays.every(delay => delay <= 60000), "repeated storage errors must back off instead of polling every 500ms");
+  assert.equal(h.notices.filter(message => message.includes("无限画布保存失败")).length, 1, "retries must not flood error Notices");
+  assert.equal(h.view.dirty, true);
+  h.view.app.vault.process = workingProcess;
+  assert.equal(await h.view.saveNow(), "saved");
+  h.view.data.camera.x = 100; h.view.markDirty();
+  h.view.app.vault.process = async () => { throw new Error("new outage"); };
+  await h.view.saveNow();
+  assert.equal(delays.at(-1), delays[0]);
+  assert.equal(h.notices.filter(message => message.includes("无限画布保存失败")).length, 2);
+  console.log("✓ persistent storage outage backs off with bounded retry delay and one actionable error notice");
 }

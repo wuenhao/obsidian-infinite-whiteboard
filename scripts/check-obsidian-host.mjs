@@ -122,6 +122,53 @@ try {
   assert.ok(closeFailure.retained && closeFailure.source === "Synthetic.board" && closeFailure.leafSource === "Synthetic.board", "host must not silently discard an unsafe unload");
   await page.evaluate(() => window.foundationView.saveNow());
   console.log("✓ actual failed close keeps the original view and unsaved content, then permits retry");
+  const diagnostics = await context.newCDPSession(page);
+  await diagnostics.send("HeapProfiler.collectGarbage");
+  const domBefore = await diagnostics.send("Memory.getDOMCounters");
+  await page.evaluate(async () => {
+    const leaf = window.foundationView.leaf;
+    for (let index = 0; index < 30; index++) {
+      await leaf.openFile(app.vault.getAbstractFileByPath(index % 2 ? "Synthetic.board" : "Legacy.board"));
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    }
+    window.foundationView = leaf.view;
+  });
+  await diagnostics.send("HeapProfiler.collectGarbage");
+  const domAfter = await diagnostics.send("Memory.getDOMCounters");
+  console.log(`Actual thirty-switch DOM counters: ${JSON.stringify({ before: domBefore, after: domAfter })}`);
+  assert.ok(domAfter.nodes < domBefore.nodes + 1000, "repeated file switches must not retain a full new UI tree per session");
+  assert.ok(domAfter.jsEventListeners < domBefore.jsEventListeners + 150, "repeated file switches must not accumulate session listeners");
+  await diagnostics.detach();
+  console.log("✓ actual repeated board switching releases old UI trees and event listeners after GC");
+  {
+    const detached = await page.evaluate(async () => {
+      const view = window.foundationView;
+      view.data.camera.x = 876; view.markDirty();
+      const originalProcess = app.vault.process, originalCreate = app.vault.create;
+      app.vault.process = async () => { throw new Error("forced close primary failure"); };
+      app.vault.create = async () => { throw new Error("forced close recovery failure"); };
+      let finished;
+      const closed = new Promise(resolve => { finished = resolve; });
+      const unload = view.onUnloadFile.bind(view);
+      view.onUnloadFile = async file => { try { return await unload(file); } finally { finished(); } };
+      try {
+        view.leaf.detach();
+        await closed;
+        return { attached: !!view.containerEl.isConnected, content: view.data.camera.x, file: view.file?.path, memoryRecoveryCount: view.plugin.unsavedRecovery?.size ?? 0 };
+      } finally { app.vault.process = originalProcess; app.vault.create = originalCreate; }
+    });
+    console.log(`Actual forced-tab-close behavior: ${JSON.stringify(detached)}`);
+    assert.ok(detached.attached || detached.memoryRecoveryCount > 0, "forced tab close must not discard the only unsaved snapshot");
+    await page.evaluate(() => app.commands.executeCommandById("infinite-board-dev:recover-unsaved-session"));
+    await page.getByRole("button", { name: "另存恢复副本", exact: true }).click();
+    await page.waitForFunction(() => app.plugins.plugins["infinite-board-dev"].unsavedRecovery.size === 0);
+    const recovered = await page.evaluate(async () => {
+      const file = app.vault.getFiles().find(file => file.path.includes("会话恢复"));
+      return file ? JSON.parse(await app.vault.read(file)).camera.x : null;
+    });
+    assert.equal(recovered, 876);
+    console.log("✓ forced tab closure retains an actionable plugin-session snapshot and the recovery command saves it");
+  }
   console.log(JSON.stringify({ isolatedProfile: profile, vault, url: page.url(), title: await page.title(), text: (await page.locator("body").innerText()).slice(0, 1000) }, null, 2));
 } finally {
   if (browser) await browser.close();

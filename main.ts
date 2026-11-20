@@ -42,6 +42,9 @@ import { BoardSaveCoordinator } from "./src/persistence/save-coordinator";
 import { BundleStorage, createBoardBundle, restoreBoardBundle } from "./src/persistence/board-bundle";
 import { ConflictRecoveryState } from "./src/persistence/conflict-recovery";
 import { preserveConflictCopies } from "./src/persistence/conflict-copies";
+import { UnsavedBoardRecovery, UnsavedBoardSnapshot } from "./src/persistence/unsaved-recovery";
+import { UnsavedRecoveryModal } from "./src/ui/unsaved-recovery-modal";
+import { SaveRetryPolicy } from "./src/persistence/save-retry";
 import { externalBoardUpdateDecision } from "./src/persistence/external-update";
 import { BoardSession, BoardSessionToken } from "./src/persistence/board-session";
 import { Bounds, handlePoints, imageCorners, imageCropHandlePoints, imageRotationHandlePoint, translateElement, pointBounds, unionBounds } from "./src/selection/geometry";
@@ -302,6 +305,7 @@ function bundleStorage(app: App): BundleStorage {
 
 export default class InfiniteBoardPlugin extends Plugin {
   settings: PluginSettings = structuredClone(DEFAULT_SETTINGS);
+  readonly unsavedRecovery = new UnsavedBoardRecovery();
 
   async onload(): Promise<void> {
     if (!runtimeMatchesManifest(this.manifest.version)) {
@@ -353,10 +357,32 @@ export default class InfiniteBoardPlugin extends Plugin {
         new Notice(`已恢复到新画板：${path}`, 8000);
       }).open()
     });
+    this.addCommand({
+      id: "recover-unsaved-session", name: "恢复本次会话未保存画板",
+      callback: () => new UnsavedRecoveryModal(this.app, this.unsavedRecovery, snapshot => this.saveUnsavedSnapshot(snapshot)).open()
+    });
   }
 
   onunload(): void {
+    if (this.unsavedRecovery.size) new Notice("插件内仍有未落盘的会话恢复内容。退出或重载可能丢失，请先保存恢复副本。", 15000);
     document.body.classList.remove("infinite-board-mobile-focus");
+  }
+
+  async saveUnsavedSnapshot(snapshot: UnsavedBoardSnapshot): Promise<void> {
+    const slash = snapshot.sourcePath.lastIndexOf("/");
+    const basename = snapshot.sourcePath.slice(slash + 1).replace(/\.board$/i, "");
+    const root = "Infinite Board Recoveries";
+    const existing = this.app.vault.getAbstractFileByPath(root);
+    if (existing && !(existing instanceof TFolder)) throw new Error("Recovery root is not a directory");
+    if (!existing) await this.app.vault.createFolder(root);
+    const path = normalizePath(`${root}/${basename} (会话恢复 ${makeId("copy")}).board`);
+    const board = parseBoard(snapshot.raw);
+    board.revision = createBoardRevision();
+    const raw = serializeBoard(board);
+    const file = await this.app.vault.create(path, raw);
+    if (await this.app.vault.read(file) !== raw) throw new Error("Emergency recovery verification failed");
+    this.unsavedRecovery.complete(snapshot);
+    new Notice(`会话内容已另存并验证：${path}`, 8000);
   }
 
   async saveSettings(): Promise<void> {
@@ -384,6 +410,7 @@ export default class InfiniteBoardPlugin extends Plugin {
 
 class InfiniteBoardView extends FileView {
   private plugin: InfiniteBoardPlugin;
+  private readonly recoveryOwnerId = makeId("view");
   private readonly uiEvents = new Component();
   private data: BoardData = emptyBoard();
   private canSave = true;
@@ -392,6 +419,7 @@ class InfiniteBoardView extends FileView {
   private get editingAllowed(): boolean { return this.canSave && !this.conflictDetected && this.unloadingSession === null; }
   private get saveState() { return this.saveCoordinator.state; }
   private readonly saveCoordinator: BoardSaveCoordinator<TFile>;
+  private readonly saveRetry = new SaveRetryPolicy();
   private get dirty(): boolean { return this.saveState.dirty; }
   private get revision(): number { return this.saveState.revision; }
   private get isSaving(): boolean { return this.saveState.saving; }
@@ -711,6 +739,7 @@ class InfiniteBoardView extends FileView {
     this.unloadingSession = null;
     this.canSave = false;
     this.saveState.initialize("");
+    this.saveRetry.reset();
   }
 
   async onUnloadFile(file: TFile): Promise<void> {
@@ -727,9 +756,10 @@ class InfiniteBoardView extends FileView {
           if (this.dirty) await this.createRecoveryCopy("关闭恢复");
         }
       } catch (error) {
+        this.plugin.unsavedRecovery.capture(`${this.recoveryOwnerId}:${session.id}`, file.path, serializeBoard(this.data));
         this.unloadingSession = null;
         this.setSaveState("error", "关闭前恢复副本创建失败");
-        new Notice("尚未安全保存，已停止正常关闭流程。请保持画板打开并另存恢复副本。", 10000);
+        new Notice("尚未安全保存，会话内容已保留在插件内存。若标签已关闭，请运行“恢复本次会话未保存画板”。请勿退出 Obsidian 或停用插件。", 15000);
         throw error;
       }
     }
@@ -3715,6 +3745,11 @@ class InfiniteBoardView extends FileView {
         this.data.revision = result.revision;
         this.sourceSchemaVersion = this.data.schemaVersion;
         this.saveState.completeWrite(result.content, revisionAtStart);
+        this.saveRetry.reset();
+        if (!this.dirty) {
+          const retained = this.plugin.unsavedRecovery.list().find(snapshot => snapshot.key === `${this.recoveryOwnerId}:${session.id}`);
+          if (retained) this.plugin.unsavedRecovery.complete(retained);
+        }
         this.setSaveState(this.dirty ? "unsaved" : "saved");
         return this.dirty ? "deferred" : "saved";
       } catch (error) {
@@ -3722,7 +3757,7 @@ class InfiniteBoardView extends FileView {
         console.error("Infinite Board: save failed", error);
         this.saveState.failWrite();
         this.setSaveState("error");
-        new Notice("无限画布保存失败，内容仍保留在当前视图中。", 5000);
+        if (this.saveRetry.fail()) new Notice("无限画布保存失败，内容仍保留在当前视图中。可点击保存状态重试或另存恢复副本。", 7000);
         return "error";
       } finally {
         if (this.boardSession.isCurrent(session)) {
@@ -3730,7 +3765,7 @@ class InfiniteBoardView extends FileView {
           this.maxSaveDuration = Math.max(this.maxSaveDuration, this.lastSaveDuration);
           this.traceInput("save-end", `duration=${Math.round(this.lastSaveDuration)}ms dirty=${this.dirty ? 1 : 0}`);
           this.scheduleDiagnostics();
-          if (this.saveState.finishSave()) this.scheduleSave(500);
+          if (this.saveState.finishSave()) this.scheduleSave(this.saveRetry.delayMs);
         }
       }
     })();
@@ -3828,8 +3863,13 @@ class InfiniteBoardView extends FileView {
       path = normalizePath(`${parent}/${this.file.basename} (${label} ${stamp} ${makeId("copy")}).${BOARD_EXTENSION}`);
     }
     const snapshot = cloneBoard(this.data);
+    const session = this.boardSession.currentForFile(this.file);
+    const retained = session ? this.plugin.unsavedRecovery.list().find(entry => entry.key === `${this.recoveryOwnerId}:${session.id}`) : undefined;
     snapshot.revision = createBoardRevision();
-    await this.app.vault.create(path, serializeBoard(snapshot));
+    const raw = serializeBoard(snapshot);
+    const file = await this.app.vault.create(path, raw);
+    if (await this.app.vault.read(file) !== raw) throw new Error("Recovery copy verification failed");
+    if (retained) this.plugin.unsavedRecovery.complete(retained);
     new Notice(`恢复副本已保存为：${path}`, 7000);
     return path;
   }

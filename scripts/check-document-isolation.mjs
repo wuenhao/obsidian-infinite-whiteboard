@@ -30,6 +30,18 @@ import { harness, imageFile, context, ImageStub, TestFile } from "../tests/helpe
 
 {
   const h = harness(); await h.view.onLoadFile(h.files.a);
+  await h.view.importImages([imageFile("a.png")], { x: 0, y: 0 });
+  const sameId = structuredClone(h.view.data.elements[0]); sameId.x = 777;
+  const other = JSON.parse(h.contents.get(h.files.b.path)); other.elements = [sameId];
+  h.contents.set(h.files.b.path, JSON.stringify(other));
+  await h.view.onUnloadFile(h.files.a); await h.view.onLoadFile(h.files.b);
+  h.view.undo();
+  assert.equal(h.view.data.elements.length, 1); assert.equal(h.view.data.elements[0].x, 777);
+  console.log("✓ identical element IDs in different documents cannot cross-apply old undo commands");
+}
+
+{
+  const h = harness(); await h.view.onLoadFile(h.files.a);
   h.view.frame = 31; h.view.presentationFrame = 32;
   h.view.strokePathCache.set("old", {}); h.view.touchPointers.set(10, { x: 0, y: 0 });
   h.view.selection.setSelected(["old"]); h.view.drawingPointer = 9;

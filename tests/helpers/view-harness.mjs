@@ -63,8 +63,8 @@ export const context = {
   },
   setTimeout, clearTimeout, queueMicrotask
 };
-vm.runInNewContext(`${result.outputFiles[0].text}\nmodule.exports.TestView = InfiniteBoardView; module.exports.settings = DEFAULT_SETTINGS;`, context);
-export const { TestView, settings } = context.module.exports;
+vm.runInNewContext(`${result.outputFiles[0].text}\nmodule.exports.TestView = InfiniteBoardView; module.exports.settings = DEFAULT_SETTINGS; module.exports.UnsavedRecovery = UnsavedBoardRecovery;`, context);
+export const { TestView, settings, UnsavedRecovery } = context.module.exports;
 
 export function fixture(documentId) {
   return JSON.stringify({
@@ -131,7 +131,7 @@ export function harness() {
       writes.push(file.path);
       return content;
     },
-    async create(path, content) { created.push(path); contents.set(path, content); },
+    async create(path, content) { created.push(path); contents.set(path, content); return Object.assign(new TestFile(), { path }); },
     async createFolder() {},
     async createBinary(path) {
       if (delayedBinary) {
@@ -147,7 +147,7 @@ export function harness() {
     if (name === "active-leaf-change") activeLeafChanged = callback;
     return {};
   } };
-  const view = new TestView({ app: { vault, workspace } }, { settings: structuredClone(settings) });
+  const view = new TestView({ app: { vault, workspace } }, { settings: structuredClone(settings), unsavedRecovery: new UnsavedRecovery() });
   for (const name of ["setSaveState", "traceInput", "scheduleDiagnostics", "scheduleRender", "buildUi", "registerBoardTitleRename"]) {
     view[name] = () => {};
   }

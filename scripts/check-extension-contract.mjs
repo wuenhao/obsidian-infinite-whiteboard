@@ -31,3 +31,13 @@ const copies = await preserveConflictCopies({ board: source, localPath: "local.b
 assert.equal(copies.localPath, null); assert.equal(copies.externalPath, "remote.board");
 assert.equal(writes.get("remote.board"), "observed external bytes"); assert.equal(copies.failures.length, 1);
 console.log("✓ conflict-copy coordinator preserves observed external bytes even when the local backup fails");
+
+const { UnsavedBoardRecovery } = await loadTypescript("src/persistence/unsaved-recovery.ts");
+const recovery = new UnsavedBoardRecovery();
+recovery.capture("view1:1", "source.board", "first");
+const earlier = recovery.list()[0];
+recovery.capture("view1:1", "source.board", "later");
+assert.equal(recovery.complete(earlier), false);
+assert.equal(recovery.size, 1); assert.equal(recovery.list()[0].raw, "later");
+assert.equal(recovery.complete(recovery.list()[0]), true); assert.equal(recovery.size, 0);
+console.log("✓ emergency snapshots remain plugin-owned and a late old save cannot discard newer recovery content");
