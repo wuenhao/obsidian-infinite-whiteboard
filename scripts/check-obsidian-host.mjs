@@ -1,0 +1,130 @@
+import assert from "node:assert/strict";
+import { execFileSync, spawn } from "node:child_process";
+import { mkdtemp, mkdir, readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { chromium } from "playwright";
+
+// Launch a separate test process/profile. Never connect to the daily instance.
+const root = await mkdtemp(join(tmpdir(), "infinite-board-host-test-"));
+const vault = join(root, "SyntheticVault");
+const profile = join(root, "profile");
+execFileSync(process.execPath, ["scripts/create-test-vault.mjs", vault], { stdio: "pipe" });
+execFileSync(process.execPath, ["scripts/install-dev.mjs", join(vault, ".obsidian/plugins/infinite-board-dev")], { stdio: "pipe" });
+await writeFile(join(vault, ".obsidian/community-plugins.json"), '["infinite-board-dev"]');
+console.log(`Isolated test root: ${root}`);
+await mkdir(profile);
+await writeFile(join(profile, "obsidian.json"), JSON.stringify({ vaults: { foundationtest: { path: vault, ts: Date.now(), open: true } }, updateDisabled: true }));
+const child = spawn(process.env.OBSIDIAN_EXECUTABLE ?? "/Applications/Obsidian.app/Contents/MacOS/Obsidian", [`--remote-debugging-port=0`, `--user-data-dir=${profile}`], { stdio: ["ignore", "pipe", "pipe"] });
+let browser;
+try {
+  const endpoint = await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error("Isolated host did not expose a browser endpoint")), 20000);
+    const onData = data => { const match = data.toString().match(/DevTools listening on (ws:\/\/[^\s]+)/); if (match) { clearTimeout(timer); resolve(match[1]); } };
+    child.stdout.on("data", onData); child.stderr.on("data", onData);
+    child.once("error", error => { clearTimeout(timer); reject(error); });
+    child.once("exit", () => { clearTimeout(timer); reject(new Error("Isolated host exited")); });
+  });
+  browser = await chromium.connectOverCDP(endpoint);
+  const context = browser.contexts()[0];
+  const page = context.pages()[0] ?? await context.waitForEvent("page", { timeout: 15000 });
+  await page.waitForLoadState("domcontentloaded");
+  await page.waitForFunction(() => typeof app !== "undefined" && app.vault, null, { timeout: 20000 });
+  const opened = await page.evaluate(() => app.vault.adapter.getBasePath());
+  assert.equal(opened, vault, "refusing to test another Vault");
+  await page.waitForFunction(() => app.workspace.layoutReady, null, { timeout: 20000 });
+  await page.getByText("信任仓库作者并启用插件", { exact: true }).click();
+  await page.waitForFunction(() => app.plugins.plugins["infinite-board-dev"], null, { timeout: 15000 });
+  await page.evaluate(async () => {
+    const leaf = app.workspace.getLeaf("tab");
+    await leaf.openFile(app.vault.getAbstractFileByPath("Synthetic.board"));
+    window.foundationView = leaf.view;
+  });
+  const canvas = page.locator(".infinite-board-canvas");
+  await canvas.waitFor({ state: "visible" });
+  assert.equal(await page.evaluate(() => window.foundationView.canSave), true);
+  const box = await canvas.boundingBox();
+  assert.ok(box.width > 100 && box.height > 100);
+  await page.mouse.move(box.x + 300, box.y + 220);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 420, box.y + 300, { steps: 12 });
+  await page.mouse.up();
+  const saved = await page.evaluate(async () => {
+    const view = window.foundationView; const result = await view.saveNow();
+    return { result, count: view.data.elements.length, raw: await app.vault.read(view.file) };
+  });
+  assert.equal(saved.result, "saved"); assert.equal(saved.count, 3); assert.equal(JSON.parse(saved.raw).elements.length, 3);
+  await page.evaluate(async () => { window.foundationView.undo(); await window.foundationView.saveNow(); });
+  assert.equal(await page.evaluate(() => window.foundationView.data.elements.length), 2);
+  await page.evaluate(async () => { window.foundationView.redo(); await window.foundationView.saveNow(); });
+  assert.equal(await page.evaluate(() => window.foundationView.data.elements.length), 3);
+  console.log("✓ actual Obsidian loads the development plugin, draws with pointer events, saves and undoes/redoes");
+
+  await page.evaluate(() => window.foundationView.createCompleteBackup());
+  const backup = await page.evaluate(() => app.vault.getFiles().find(file => file.path.startsWith("Infinite Board Backups/") && file.name === "manifest.json")?.parent.path);
+  assert.ok(backup);
+  await page.evaluate(() => app.commands.executeCommandById("infinite-board-dev:restore-board-backup"));
+  await page.getByRole("textbox", { name: "备份文件夹路径" }).fill(backup);
+  await page.getByRole("button", { name: "验证并恢复" }).click();
+  await page.waitForFunction(() => app.vault.getFiles().some(file => file.path.startsWith("Infinite Board Restores/") && file.extension === "board"));
+  const restored = await page.evaluate(async () => {
+    const file = app.vault.getFiles().find(file => file.path.startsWith("Infinite Board Restores/") && file.extension === "board");
+    const board = JSON.parse(await app.vault.read(file));
+    return { count: board.elements.length, imagePresent: !!app.vault.getAbstractFileByPath(board.elements.find(element => element.type === "image").path) };
+  });
+  assert.equal(restored.count, 3); assert.equal(restored.imagePresent, true);
+  console.log("✓ actual backup and restore commands verify and recreate a separate document with attachments");
+
+  const legacy = await readFile("tests/fixtures/formats/v4.board", "utf8");
+  await page.evaluate(async raw => {
+    const file = await app.vault.create("Legacy.board", raw);
+    await window.foundationView.leaf.openFile(file);
+    window.foundationView = app.workspace.activeLeaf.view;
+    window.foundationView.data.camera.x += 7; window.foundationView.markDirty();
+    await window.foundationView.saveNow();
+  }, legacy);
+  const migrated = await page.evaluate(async () => ({
+    schema: JSON.parse(await app.vault.read(app.vault.getAbstractFileByPath("Legacy.board"))).schemaVersion,
+    backups: await Promise.all(app.vault.getFiles().filter(file => file.path.startsWith("Legacy.board.backups/")).map(file => app.vault.read(file)))
+  }));
+  assert.equal(migrated.schema, 5); assert.ok(migrated.backups.includes(legacy));
+  console.log("✓ actual Vault migration creates a verified original-byte backup before schema-v5 writeback");
+
+  const conflict = await page.evaluate(async () => {
+    const view = window.foundationView;
+    view.data.camera.x = 123; view.markDirty();
+    const external = JSON.parse(await app.vault.read(view.file)); external.camera.x = 999;
+    external.revision.revisionId = "external-host-test"; external.revision.ancestors = [view.data.revision.revisionId];
+    const raw = JSON.stringify(external); await app.vault.modify(view.file, raw);
+    await view.checkExternalModify(view.file, view.boardSession.currentForFile(view.file));
+    const before = JSON.stringify(view.data); view.deleteSelection(); await view.saveNow();
+    return { protected: !view.canSave, source: await app.vault.read(view.file), external: raw, unchanged: before === JSON.stringify(view.data), copy: view.conflictRecovery.currentPath };
+  });
+  assert.equal(conflict.protected, true); assert.equal(conflict.source, conflict.external); assert.equal(conflict.unchanged, true); assert.ok(conflict.copy);
+  console.log("✓ actual file-change conflict preserves external bytes and exposes the local recovery copy");
+
+  const closeFailure = await page.evaluate(async () => {
+    const view = window.foundationView;
+    await view.leaf.openFile(app.vault.getAbstractFileByPath("Synthetic.board"));
+    window.foundationView = view.leaf.view;
+    const active = window.foundationView;
+    active.data.camera.x = 654; active.markDirty();
+    const process = app.vault.process, create = app.vault.create;
+    app.vault.process = async () => { throw new Error("injected primary storage failure"); };
+    app.vault.create = async () => { throw new Error("injected recovery storage failure"); };
+    let rejected = false;
+    try { await active.leaf.openFile(app.vault.getAbstractFileByPath("Legacy.board")); }
+    catch { rejected = true; }
+    finally { app.vault.process = process; app.vault.create = create; }
+    return { rejected, retained: active.data.camera.x === 654, source: active.file?.path, leafSource: active.leaf.view.file?.path };
+  });
+  console.log(`Actual close-failure behavior: ${JSON.stringify(closeFailure)}`);
+  assert.ok(closeFailure.retained && closeFailure.source === "Synthetic.board" && closeFailure.leafSource === "Synthetic.board", "host must not silently discard an unsafe unload");
+  await page.evaluate(() => window.foundationView.saveNow());
+  console.log("✓ actual failed close keeps the original view and unsaved content, then permits retry");
+  console.log(JSON.stringify({ isolatedProfile: profile, vault, url: page.url(), title: await page.title(), text: (await page.locator("body").innerText()).slice(0, 1000) }, null, 2));
+} finally {
+  if (browser) await browser.close();
+  if (child.exitCode === null) child.kill("SIGTERM");
+  console.log(`Isolated host evidence directory: ${root}`);
+}

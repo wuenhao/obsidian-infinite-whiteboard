@@ -22,3 +22,12 @@ assert.deepEqual(source.elements.map(referencedAssetPaths), [["Fixture.assets/sa
 assert.deepEqual(source.elements.map(element => visitElement(element, { image: image => image.path, stroke: stroke => stroke.tool })), ["Fixture.assets/sample.png", "pen"]);
 assert.throws(() => visitElement({ type: "future-text" }, { image: () => "image", stroke: () => "stroke" }), /Unsupported/);
 console.log("✓ typed element dispatch never silently treats an unknown type as a stroke");
+
+const { preserveConflictCopies } = await loadTypescript("src/persistence/conflict-copies.ts");
+const writes = new Map();
+const copies = await preserveConflictCopies({ board: source, localPath: "local.board", externalPath: "remote.board", externalContent: "observed external bytes",
+  async create(path, raw) { if (path === "local.board") throw new Error("local backup blocked"); writes.set(path, raw); }
+});
+assert.equal(copies.localPath, null); assert.equal(copies.externalPath, "remote.board");
+assert.equal(writes.get("remote.board"), "observed external bytes"); assert.equal(copies.failures.length, 1);
+console.log("✓ conflict-copy coordinator preserves observed external bytes even when the local backup fails");

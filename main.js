@@ -1387,6 +1387,29 @@ var ConflictRecoveryState = class {
   }
 };
 
+// src/persistence/conflict-copies.ts
+async function preserveConflictCopies(request) {
+  const result = { localPath: null, externalPath: null, failures: [] };
+  const snapshot = cloneBoard(request.board);
+  snapshot.updatedAt = (/* @__PURE__ */ new Date()).toISOString();
+  snapshot.revision = createBoardRevision();
+  try {
+    await request.create(request.localPath, serializeBoard(snapshot));
+    result.localPath = request.localPath;
+  } catch (error) {
+    result.failures.push(error);
+  }
+  if (request.externalContent !== void 0) {
+    try {
+      await request.create(request.externalPath, request.externalContent);
+      result.externalPath = request.externalPath;
+    } catch (error) {
+      result.failures.push(error);
+    }
+  }
+  return result;
+}
+
 // src/persistence/external-update.ts
 function externalBoardUpdateDecision(local, external) {
   const relation = compareBoardRevisions(local, external);
@@ -6959,24 +6982,25 @@ var InfiniteBoardView = class extends import_obsidian3.FileView {
     const stamp = window.moment().format("YYYY-MM-DD HH-mm-ss");
     const conflictPath = (0, import_obsidian3.normalizePath)(`${parent}/${this.file.basename} (\u672C\u5730\u51B2\u7A81 ${stamp} ${makeId("copy")}).${BOARD_EXTENSION}`);
     const externalPath = (0, import_obsidian3.normalizePath)(`${parent}/${this.file.basename} (\u540C\u6B65\u7248\u672C ${stamp} ${makeId("copy")}).${BOARD_EXTENSION}`);
-    const snapshot = cloneBoard(this.data);
-    snapshot.updatedAt = (/* @__PURE__ */ new Date()).toISOString();
-    snapshot.revision = createBoardRevision();
-    let localCopyCreated = false;
-    try {
-      await this.app.vault.create(conflictPath, serializeBoard(snapshot));
-      localCopyCreated = true;
-      if (this.boardSession.isCurrent(session)) this.conflictRecovery.record(conflictPath);
-      if (externalContent !== void 0) await this.app.vault.create(externalPath, externalContent);
-      if (!this.boardSession.isCurrent(session)) return;
+    const copies = await preserveConflictCopies({
+      board: this.data,
+      localPath: conflictPath,
+      externalPath,
+      externalContent,
+      create: async (path, raw) => {
+        await this.app.vault.create(path, raw);
+      }
+    });
+    if (!this.boardSession.isCurrent(session)) return;
+    if (copies.localPath) this.conflictRecovery.record(copies.localPath);
+    else this.conflictRecovery.clear();
+    if (copies.failures.length === 0) {
       this.setSaveState("conflict", "\u672C\u5730\u5185\u5BB9\u5DF2\u53E6\u5B58");
       new import_obsidian3.Notice(`${reason}\u3002\u672C\u5730\u5185\u5BB9\u5DF2\u4FDD\u5B58\u4E3A\uFF1A${conflictPath}`, 9e3);
-    } catch (error) {
-      if (!this.boardSession.isCurrent(session)) return;
-      if (!localCopyCreated) this.conflictRecovery.clear();
-      console.error("Infinite Board: conflict backup failed", error);
-      this.setSaveState("error", localCopyCreated ? "\u672C\u5730\u5DF2\u53E6\u5B58\uFF0C\u5916\u90E8\u526F\u672C\u521B\u5EFA\u5931\u8D25" : "\u51B2\u7A81\u526F\u672C\u521B\u5EFA\u5931\u8D25");
-      new import_obsidian3.Notice(localCopyCreated ? `\u672C\u5730\u5185\u5BB9\u5DF2\u4FDD\u5B58\u5728 ${conflictPath}\uFF0C\u4F46\u540C\u6B65\u7248\u672C\u526F\u672C\u521B\u5EFA\u5931\u8D25\u3002\u539F\u753B\u677F\u5DF2\u505C\u6B62\u4FDD\u5B58\uFF0C\u8BF7\u68C0\u67E5\u5B58\u50A8\u3002` : "\u68C0\u6D4B\u5230\u540C\u6B65\u51B2\u7A81\uFF0C\u4F46\u51B2\u7A81\u526F\u672C\u521B\u5EFA\u5931\u8D25\u3002\u8BF7\u52FF\u5173\u95ED\u5F53\u524D\u753B\u5E03\u3002", 9e3);
+    } else {
+      console.error("Infinite Board: conflict backup failed", copies.failures);
+      this.setSaveState("error", copies.localPath ? "\u672C\u5730\u5DF2\u53E6\u5B58\uFF0C\u5916\u90E8\u526F\u672C\u521B\u5EFA\u5931\u8D25" : "\u51B2\u7A81\u526F\u672C\u521B\u5EFA\u5931\u8D25");
+      new import_obsidian3.Notice(copies.localPath ? `\u672C\u5730\u5185\u5BB9\u5DF2\u4FDD\u5B58\u5728 ${conflictPath}\uFF0C\u4F46\u540C\u6B65\u7248\u672C\u526F\u672C\u521B\u5EFA\u5931\u8D25\u3002\u539F\u753B\u677F\u5DF2\u505C\u6B62\u4FDD\u5B58\uFF0C\u8BF7\u68C0\u67E5\u5B58\u50A8\u3002` : "\u68C0\u6D4B\u5230\u540C\u6B65\u51B2\u7A81\uFF0C\u4F46\u51B2\u7A81\u526F\u672C\u521B\u5EFA\u5931\u8D25\u3002\u8BF7\u52FF\u5173\u95ED\u5F53\u524D\u753B\u5E03\u3002", 9e3);
     }
   }
   async createRecoveryCopy(label) {

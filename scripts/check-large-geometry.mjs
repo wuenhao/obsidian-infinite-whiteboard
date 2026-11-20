@@ -20,3 +20,10 @@ const h = harness(); await h.view.onLoadFile(h.files.a); h.view.data.elements = 
 const fit = h.view.contentBounds(); assert.ok(Math.abs(fit.minX - 50) < 1e-8); assert.ok(Math.abs(fit.minY + 50) < 1e-8);
 assert.equal(unionBounds([]), null);
 console.log("✓ fit-content uses actual rotated image bounds and handles empty boards");
+{
+  const h = harness(); await h.view.onLoadFile(h.files.a);
+  h.view.selection.start([], [], 1, { x: 0, y: 0 }, 1, false, "lasso");
+  h.view.selection.drag.lasso = Array.from({ length: 201000 }, (_, index) => ({ x: index, y: index % 31 }));
+  assert.equal(h.view.selectionCandidates({ x: 210000, y: 20 }).length, 0);
+  console.log("✓ a 201000-point lasso candidate query avoids unbounded argument expansion");
+}

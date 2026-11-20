@@ -41,6 +41,7 @@ import { serializeBoard } from "./src/persistence/serialization";
 import { BoardSaveCoordinator } from "./src/persistence/save-coordinator";
 import { BundleStorage, createBoardBundle, restoreBoardBundle } from "./src/persistence/board-bundle";
 import { ConflictRecoveryState } from "./src/persistence/conflict-recovery";
+import { preserveConflictCopies } from "./src/persistence/conflict-copies";
 import { externalBoardUpdateDecision } from "./src/persistence/external-update";
 import { BoardSession, BoardSessionToken } from "./src/persistence/board-session";
 import { Bounds, handlePoints, imageCorners, imageCropHandlePoints, imageRotationHandlePoint, translateElement, pointBounds, unionBounds } from "./src/selection/geometry";
@@ -3799,24 +3800,20 @@ class InfiniteBoardView extends FileView {
     const stamp = window.moment().format("YYYY-MM-DD HH-mm-ss");
     const conflictPath = normalizePath(`${parent}/${this.file.basename} (本地冲突 ${stamp} ${makeId("copy")}).${BOARD_EXTENSION}`);
     const externalPath = normalizePath(`${parent}/${this.file.basename} (同步版本 ${stamp} ${makeId("copy")}).${BOARD_EXTENSION}`);
-    const snapshot = cloneBoard(this.data);
-    snapshot.updatedAt = new Date().toISOString();
-    snapshot.revision = createBoardRevision();
-    let localCopyCreated = false;
-    try {
-      await this.app.vault.create(conflictPath, serializeBoard(snapshot));
-      localCopyCreated = true;
-      if (this.boardSession.isCurrent(session)) this.conflictRecovery.record(conflictPath);
-      if (externalContent !== undefined) await this.app.vault.create(externalPath, externalContent);
-      if (!this.boardSession.isCurrent(session)) return;
+    const copies = await preserveConflictCopies({
+      board: this.data, localPath: conflictPath, externalPath, externalContent,
+      create: async (path, raw) => { await this.app.vault.create(path, raw); }
+    });
+    if (!this.boardSession.isCurrent(session)) return;
+    if (copies.localPath) this.conflictRecovery.record(copies.localPath);
+    else this.conflictRecovery.clear();
+    if (copies.failures.length === 0) {
       this.setSaveState("conflict", "本地内容已另存");
       new Notice(`${reason}。本地内容已保存为：${conflictPath}`, 9000);
-    } catch (error) {
-      if (!this.boardSession.isCurrent(session)) return;
-      if (!localCopyCreated) this.conflictRecovery.clear();
-      console.error("Infinite Board: conflict backup failed", error);
-      this.setSaveState("error", localCopyCreated ? "本地已另存，外部副本创建失败" : "冲突副本创建失败");
-      new Notice(localCopyCreated
+    } else {
+      console.error("Infinite Board: conflict backup failed", copies.failures);
+      this.setSaveState("error", copies.localPath ? "本地已另存，外部副本创建失败" : "冲突副本创建失败");
+      new Notice(copies.localPath
         ? `本地内容已保存在 ${conflictPath}，但同步版本副本创建失败。原画板已停止保存，请检查存储。`
         : "检测到同步冲突，但冲突副本创建失败。请勿关闭当前画布。", 9000);
     }

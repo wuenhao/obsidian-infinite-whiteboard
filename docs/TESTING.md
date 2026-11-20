@@ -31,3 +31,17 @@ npm run dev:install -- "/private/tmp/infinite-whiteboard-synthetic-vault/.obsidi
 - iPad/iPhone/Android/Windows 与真实 Sync：对应设备输入、后台和同步行为。
 
 每项结果注明实际覆盖层；缺少设备时保留待验收，不能合并为“多端通过”。
+
+## 浏览器与真实宿主
+
+`npm ci` 安装固定的 Playwright 开发依赖，运行时插件不引入 Playwright。macOS 已有 Chrome 时运行 `npm run test:ui`；自带 Chromium 则先 `npx playwright install chromium` 并用 `UI_BROWSER=chromium npm run test:ui`；WebKit 用 `npx playwright install webkit` 后执行 `UI_BROWSER=webkit npm run test:ui`。
+
+浏览器脚本读取安装宿主的 CSS，默认 `/Applications/Obsidian.app/Contents/Resources/obsidian.asar`，可用 `OBSIDIAN_ASAR` 指定实际归档。UI 验收要求此宿主资源；当前 Linux CI 只跑核心检查，未宣称CI已包含UI。模拟的宿主API集中在脚本里，画布、Pointer、iframe、布局和Component释放运行实际代码。截图只保存临时证据目录，不会全部加载到对话。
+
+`npm run test:host` 在新建的临时合成Vault与独立 `--user-data-dir` 配置下启动真正的 macOS Obsidian，连接该进程随机调试端口并核实 Vault 绝对路径，随后信任本脚本生成的仓库、启用开发插件并测试实际保存/备份/恢复/迁移/冲突。`OBSIDIAN_EXECUTABLE` 可指定受测应用。不会连接或修改已运行的日常实例，不需要启用日常Obsidian CLI；测试结束关闭自己启动的进程，保留合成证据目录供检查。
+
+部分签名版Electron关闭了主进程 `--inspect`，因此脚本使用自己创建的浏览器调试端口，不依赖Playwright的Electron主进程协议。Obsidian内部API仅用于独立测试驱动，插件运行代码仍使用公开Vault/Plugin接口。
+
+普通开发CI只读权限，在一次性checkout中把当前提交命名为dev以验证安装分支门禁；不会推送或发布。增加UI CI需要另行提供合法的宿主CSS资源，不能把缺资源时的跳过写成通过。
+
+`npm run test:render` 对照本地02253e1与当前源码的浏览器Canvas输出，固定压力笔迹及裁剪/旋转图片像素应一致；`UI_BROWSER=webkit npm run test:render` 执行WebKit对照。比较在同一引擎内进行，不要求Chrome/WebKit之间的抗锯齿像素相同。
