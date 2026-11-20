@@ -77,6 +77,7 @@
 - `test:render` 在Chrome与WebKit分别对照02253e1和当前源码，三种持久笔工具的四种样本及裁剪旋转图片像素相同；Node固定几何参考同样通过。浏览器之间的像素不强求一致。
 - 最后一次真实宿主回归使用`infinite-board-host-test-ncuxb0`独立证据目录，所有场景通过；日常正式插件main.js/styles.css/manifest.json/data.json的SHA-256仍与无人值守开始前一致，正式工作区干净。
 - 所有改动仅提交本地dev；没有推送、标签或Release，没有提升插件版本或schema，也没有向日常Vault安装当前改进构建。
+- F19补充：修复原测试包装器提前打印异步通过的问题，suite现在显式等待全部Promise；注入的迟到断言失败会拒绝整个suite。当前13组基础检查和最终构建/发布合同全部通过，不把未等待的异步结果计入成功。
 
 ## 尚未满足的门禁
 
