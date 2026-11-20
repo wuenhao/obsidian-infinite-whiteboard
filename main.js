@@ -1455,24 +1455,44 @@ function elementBounds(element) {
     };
   }
   const radius = ((_b = (_a = element.brush) == null ? void 0 : _a.size) != null ? _b : element.size) / 2;
-  const xs = element.points.map((point) => point.x);
-  const ys = element.points.map((point) => point.y);
+  const bounds = pointBounds(element.points);
+  if (!bounds) return { minX: 0, minY: 0, maxX: 0, maxY: 0 };
   return {
-    minX: Math.min(...xs) - radius,
-    minY: Math.min(...ys) - radius,
-    maxX: Math.max(...xs) + radius,
-    maxY: Math.max(...ys) + radius
+    minX: bounds.minX - radius,
+    minY: bounds.minY - radius,
+    maxX: bounds.maxX + radius,
+    maxY: bounds.maxY + radius
   };
 }
+function pointBounds(points, extra) {
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  for (const point of points) {
+    minX = Math.min(minX, point.x);
+    minY = Math.min(minY, point.y);
+    maxX = Math.max(maxX, point.x);
+    maxY = Math.max(maxY, point.y);
+  }
+  if (extra) {
+    minX = Math.min(minX, extra.x);
+    minY = Math.min(minY, extra.y);
+    maxX = Math.max(maxX, extra.x);
+    maxY = Math.max(maxY, extra.y);
+  }
+  return minX === Infinity ? null : { minX, minY, maxX, maxY };
+}
 function unionBounds(elements) {
-  if (!elements.length) return null;
-  const bounds = elements.map(elementBounds);
-  return {
-    minX: Math.min(...bounds.map((value) => value.minX)),
-    minY: Math.min(...bounds.map((value) => value.minY)),
-    maxX: Math.max(...bounds.map((value) => value.maxX)),
-    maxY: Math.max(...bounds.map((value) => value.maxY))
-  };
+  let result = null;
+  for (const element of elements) {
+    const bounds = elementBounds(element);
+    if (!result) result = { ...bounds };
+    else {
+      result.minX = Math.min(result.minX, bounds.minX);
+      result.minY = Math.min(result.minY, bounds.minY);
+      result.maxX = Math.max(result.maxX, bounds.maxX);
+      result.maxY = Math.max(result.maxY, bounds.maxY);
+    }
+  }
+  return result;
 }
 function boundsIntersect(a, b) {
   return a.minX <= b.maxX && a.maxX >= b.minX && a.minY <= b.maxY && a.maxY >= b.minY;
@@ -3691,6 +3711,7 @@ var InfiniteBoardPlugin = class extends import_obsidian3.Plugin {
 var InfiniteBoardView = class extends import_obsidian3.FileView {
   constructor(leaf, plugin) {
     super(leaf);
+    this.uiEvents = new import_obsidian3.Component();
     this.data = emptyBoard();
     this.canSave = true;
     this.conflictRecovery = new ConflictRecoveryState();
@@ -3925,12 +3946,12 @@ var InfiniteBoardView = class extends import_obsidian3.FileView {
     title.setAttribute("aria-label", "\u91CD\u547D\u540D\u753B\u677F");
     title.setAttribute("title", "\u70B9\u51FB\u91CD\u547D\u540D\u753B\u677F");
     const open = () => this.openRenameBoardModal();
-    this.registerDomEvent(title, "click", (event) => {
+    this.uiEvents.registerDomEvent(title, "click", (event) => {
       event.preventDefault();
       event.stopPropagation();
       open();
     });
-    this.registerDomEvent(title, "keydown", (event) => {
+    this.uiEvents.registerDomEvent(title, "keydown", (event) => {
       if (event.key !== "Enter" && event.key !== " ") return;
       event.preventDefault();
       open();
@@ -3975,6 +3996,8 @@ var InfiniteBoardView = class extends import_obsidian3.FileView {
   /** Reset only ephemeral state; pending saves keep their captured file and content. */
   resetBoardSessionState() {
     var _a;
+    this.uiEvents.unload();
+    this.boardTitleEl = null;
     this.cancelImageImports();
     window.clearTimeout(this.saveTimer);
     window.clearTimeout(this.externalCheckTimer);
@@ -4032,6 +4055,8 @@ var InfiniteBoardView = class extends import_obsidian3.FileView {
         throw error;
       }
     }
+    this.uiEvents.unload();
+    this.boardTitleEl = null;
     (_a = this.toolbarUi) == null ? void 0 : _a.dispose();
     this.toolbarUi = null;
     (_b = this.brushPanelView) == null ? void 0 : _b.dispose();
@@ -4044,6 +4069,9 @@ var InfiniteBoardView = class extends import_obsidian3.FileView {
     this.resizeCameraPersistenceReady = false;
     if (this.frame) window.cancelAnimationFrame(this.frame);
     if (this.presentationFrame) window.cancelAnimationFrame(this.presentationFrame);
+    this.frame = this.presentationFrame = 0;
+    this.strokePathCache.clear();
+    this.touchPointers.clear();
     this.sceneRenderer.release();
     this.boardAssets.release();
     window.clearTimeout(this.diagnosticTimer);
@@ -4083,6 +4111,8 @@ var InfiniteBoardView = class extends import_obsidian3.FileView {
   }
   buildUi() {
     var _a, _b;
+    this.uiEvents.unload();
+    this.uiEvents.load();
     this.clearHeaderActions();
     (_a = this.toolbarUi) == null ? void 0 : _a.dispose();
     (_b = this.brushPanelView) == null ? void 0 : _b.dispose();
@@ -4121,8 +4151,8 @@ var InfiniteBoardView = class extends import_obsidian3.FileView {
     this.statusEl.setAttribute("role", "button");
     this.statusEl.setAttribute("tabindex", "0");
     this.statusEl.setAttribute("aria-label", "\u4FDD\u5B58\u72B6\u6001\uFF1B\u8FDE\u7EED\u5FEB\u901F\u70B9\u51FB\u4E94\u6B21\u6253\u5F00\u8F93\u5165\u8BCA\u65AD");
-    this.registerDomEvent(this.statusEl, "click", () => this.handleSaveStatusClick());
-    this.registerDomEvent(this.statusEl, "keydown", (event) => {
+    this.uiEvents.registerDomEvent(this.statusEl, "click", () => this.handleSaveStatusClick());
+    this.uiEvents.registerDomEvent(this.statusEl, "keydown", (event) => {
       if (event.key === "Enter" || event.key === " ") {
         event.preventDefault();
         this.openSaveRecovery();
@@ -4156,7 +4186,7 @@ var InfiniteBoardView = class extends import_obsidian3.FileView {
       cls: "infinite-board-file-input",
       attr: { type: "file", accept: "image/*", multiple: "", "aria-label": "\u9009\u62E9\u56FE\u7247" }
     });
-    this.registerDomEvent(this.imageInput, "change", () => {
+    this.uiEvents.registerDomEvent(this.imageInput, "change", () => {
       var _a2;
       const files = Array.from((_a2 = this.imageInput.files) != null ? _a2 : []);
       this.imageInput.value = "";
@@ -4174,10 +4204,10 @@ var InfiniteBoardView = class extends import_obsidian3.FileView {
       (_a2 = this.brushPanelView) == null ? void 0 : _a2.dispose();
       this.updateToolButtons();
     };
-    this.registerDomEvent(this.canvas, "pointerdown", dismissSettings, { capture: true, passive: true });
-    this.registerDomEvent(this.canvas, "touchstart", dismissSettings, { passive: true });
+    this.uiEvents.registerDomEvent(this.canvas, "pointerdown", dismissSettings, { capture: true, passive: true });
+    this.uiEvents.registerDomEvent(this.canvas, "touchstart", dismissSettings, { passive: true });
     if (import_obsidian3.Platform.isPhone) {
-      this.register(bindPhoneGestures(this.canvas, (points, moving) => {
+      this.uiEvents.register(bindPhoneGestures(this.canvas, (points, moving) => {
         if (!this.editingAllowed) return;
         if (points.length >= 2) this.cancelCanvasLongPress();
         if (this.penPointer !== null) return;
@@ -4197,44 +4227,44 @@ var InfiniteBoardView = class extends import_obsidian3.FileView {
     const context = this.canvas.getContext("2d", { alpha: false });
     if (!context) throw new Error("Canvas 2D is unavailable");
     this.context = context;
-    this.registerDomEvent(this.canvas, "pointerleave", () => {
+    this.uiEvents.registerDomEvent(this.canvas, "pointerleave", () => {
       if (this.drawingPointer === null) {
         this.eraserPreview = null;
         this.scheduleRender();
       }
     });
-    this.registerDomEvent(this.canvas, "pointerdown", (event) => {
+    this.uiEvents.registerDomEvent(this.canvas, "pointerdown", (event) => {
       if (!this.editingAllowed) return;
       if (this.canvasPasteProxy) this.releaseCanvasPasteProxy();
       this.beginCanvasLongPress(event);
       if (this.usesCanvasPointerInput()) this.onCanvasPointerDown(event);
     }, { passive: false });
-    this.registerDomEvent(this.canvas, "pointermove", (event) => {
+    this.uiEvents.registerDomEvent(this.canvas, "pointermove", (event) => {
       if (!this.editingAllowed) return;
       this.updateCanvasLongPress(event);
       if (this.usesCanvasPointerInput()) this.onCanvasPointerMove(event);
     }, { passive: false });
-    this.registerDomEvent(this.canvas, "pointerup", (event) => {
+    this.uiEvents.registerDomEvent(this.canvas, "pointerup", (event) => {
       if (!this.editingAllowed) return;
       this.finishCanvasLongPress(event);
       if (this.usesCanvasPointerInput()) this.onCanvasPointerUp(event, "up");
     }, { passive: false });
-    this.registerDomEvent(this.canvas, "pointercancel", (event) => {
+    this.uiEvents.registerDomEvent(this.canvas, "pointercancel", (event) => {
       if (!this.editingAllowed) return;
       this.cancelCanvasLongPress(event.pointerId);
       if (this.usesCanvasPointerInput()) this.onCanvasPointerUp(event, "cancel");
     }, { passive: false });
-    this.registerDomEvent(this.canvas, "lostpointercapture", (event) => {
+    this.uiEvents.registerDomEvent(this.canvas, "lostpointercapture", (event) => {
       if (this.usesCanvasPointerInput()) this.onLostPointerCapture(event);
     });
-    this.registerDomEvent(this.canvas, "wheel", (event) => this.onWheel(event), { passive: false });
+    this.uiEvents.registerDomEvent(this.canvas, "wheel", (event) => this.onWheel(event), { passive: false });
     if (this.inputFrame) {
       this.registerInputDocumentDropTarget(this.canvas.ownerDocument);
       this.registerImageDropTarget(this.contentEl);
     } else {
       this.registerImageDropTarget(this.canvas);
     }
-    this.registerDomEvent(this.canvas, "contextmenu", (event) => {
+    this.uiEvents.registerDomEvent(this.canvas, "contextmenu", (event) => {
       event.preventDefault();
       if (event.pointerType === "pen") return;
       if (useSystemPasteTarget(import_obsidian3.Platform.isIosApp, import_obsidian3.Platform.isTablet)) {
@@ -4254,8 +4284,8 @@ var InfiniteBoardView = class extends import_obsidian3.FileView {
       if (import_obsidian3.Platform.isIosApp && !this.canvasPasteMenu.hidden) return;
       this.showCanvasPasteMenu(event.clientX, event.clientY);
     });
-    this.registerDomEvent(this.canvas, "keydown", (event) => this.onKeyDown(event));
-    this.registerDomEvent(this.canvas, "paste", (event) => void this.onPaste(event));
+    this.uiEvents.registerDomEvent(this.canvas, "keydown", (event) => this.onKeyDown(event));
+    this.uiEvents.registerDomEvent(this.canvas, "paste", (event) => void this.onPaste(event));
     this.registerInputWindowEvents();
     this.resizeObserver = new ResizeObserver(() => this.resizeCanvas());
     this.resizeObserver.observe(this.contentEl);
@@ -4465,58 +4495,58 @@ var InfiniteBoardView = class extends import_obsidian3.FileView {
     if (!inputWindow) throw new Error("Drawing input window is unavailable");
     const inputDocument = this.canvas.ownerDocument;
     this.registerScribbleGuard(inputDocument, "input");
-    this.registerDomEvent(inputDocument, "selectstart", (event) => {
+    this.uiEvents.registerDomEvent(inputDocument, "selectstart", (event) => {
       var _a;
       if ((_a = this.canvasPasteProxy) == null ? void 0 : _a.contains(event.target)) return;
       event.preventDefault();
       this.traceInput("selectstart-blocked", `target=${this.traceTarget(event.target)}`);
     }, { capture: true, passive: false });
-    this.registerDomEvent(inputDocument, "scroll", (event) => {
+    this.uiEvents.registerDomEvent(inputDocument, "scroll", (event) => {
       this.inputDocumentScrolls += 1;
       this.traceInput("input-scroll", `target=${this.traceTarget(event.target)}`);
     }, { capture: true, passive: true });
     if (inputDocument !== document) {
-      this.registerDomEvent(document, "pointerdown", (event) => {
+      this.uiEvents.registerDomEvent(document, "pointerdown", (event) => {
         if (event.pointerType !== "pen" || !this.pointInsideView(event.clientX, event.clientY)) return;
         this.hostDocumentPenStarts += 1;
         this.traceInput("host-pointerdown", this.pointerDetails(event));
       }, { capture: true, passive: true });
-      this.registerDomEvent(document, "scroll", (event) => {
+      this.uiEvents.registerDomEvent(document, "scroll", (event) => {
         this.hostDocumentScrolls += 1;
         this.traceInput("host-scroll", `target=${this.traceTarget(event.target)}`);
       }, { capture: true, passive: true });
     }
-    this.registerDomEvent(inputWindow, "pointerdown", (event) => {
+    this.uiEvents.registerDomEvent(inputWindow, "pointerdown", (event) => {
       if (!this.editingAllowed) return;
       if (this.usesCanvasPointerInput()) return;
       if (this.isCanvasInputEvent(event)) this.onPointerDown(event);
     }, { capture: true, passive: false });
-    this.registerDomEvent(inputWindow, "touchstart", (event) => {
+    this.uiEvents.registerDomEvent(inputWindow, "touchstart", (event) => {
       if (!this.editingAllowed) return;
       if (this.usesCanvasPointerInput()) return;
       if (this.isCanvasInputEvent(event)) this.onTouchStart(event);
     }, { capture: true, passive: false });
-    this.registerDomEvent(inputWindow, "pointermove", (event) => {
+    this.uiEvents.registerDomEvent(inputWindow, "pointermove", (event) => {
       if (!this.editingAllowed) return;
       if (!this.usesCanvasPointerInput()) this.onPointerMove(event);
     }, { capture: true, passive: false });
-    this.registerDomEvent(inputWindow, "pointerup", (event) => {
+    this.uiEvents.registerDomEvent(inputWindow, "pointerup", (event) => {
       if (!this.editingAllowed) return;
       if (!this.usesCanvasPointerInput()) this.onPointerUp(event);
     }, { capture: true, passive: false });
-    this.registerDomEvent(inputWindow, "pointercancel", (event) => {
+    this.uiEvents.registerDomEvent(inputWindow, "pointercancel", (event) => {
       if (!this.editingAllowed) return;
       if (!this.usesCanvasPointerInput()) this.onPointerUp(event, "cancel");
     }, { capture: true, passive: false });
-    this.registerDomEvent(inputWindow, "touchmove", (event) => {
+    this.uiEvents.registerDomEvent(inputWindow, "touchmove", (event) => {
       if (!this.editingAllowed) return;
       if (!this.usesCanvasPointerInput()) this.onTouchMove(event);
     }, { capture: true, passive: false });
-    this.registerDomEvent(inputWindow, "touchend", (event) => {
+    this.uiEvents.registerDomEvent(inputWindow, "touchend", (event) => {
       if (!this.editingAllowed) return;
       if (!this.usesCanvasPointerInput()) this.onTouchEnd(event, "end");
     }, { capture: true, passive: false });
-    this.registerDomEvent(inputWindow, "touchcancel", (event) => {
+    this.uiEvents.registerDomEvent(inputWindow, "touchcancel", (event) => {
       if (!this.editingAllowed) return;
       if (!this.usesCanvasPointerInput()) this.onTouchEnd(event, "cancel");
     }, { capture: true, passive: false });
@@ -4524,12 +4554,12 @@ var InfiniteBoardView = class extends import_obsidian3.FileView {
   registerHostScribbleGuard() {
     if (!this.useIosTouchEvents) return;
     this.registerScribbleGuard(this.contentEl, "host");
-    this.registerDomEvent(this.contentEl, "pointerdown", (event) => {
+    this.uiEvents.registerDomEvent(this.contentEl, "pointerdown", (event) => {
       if (event.pointerType !== "pen") return;
       const button = this.closestButton(event.target);
       this.penButtonPress = button ? { pointerId: event.pointerId, button } : null;
     }, { capture: true, passive: true });
-    this.registerDomEvent(this.contentEl, "pointerup", (event) => {
+    this.uiEvents.registerDomEvent(this.contentEl, "pointerup", (event) => {
       const press = this.penButtonPress;
       if (!press || event.pointerId !== press.pointerId) return;
       this.penButtonPress = null;
@@ -4542,11 +4572,11 @@ var InfiniteBoardView = class extends import_obsidian3.FileView {
       this.dispatchingPenButtonClick = false;
       this.traceInput("pen-button-activated", this.traceTarget(press.button));
     }, { capture: true, passive: true });
-    this.registerDomEvent(this.contentEl, "pointercancel", (event) => {
+    this.uiEvents.registerDomEvent(this.contentEl, "pointercancel", (event) => {
       var _a;
       if (((_a = this.penButtonPress) == null ? void 0 : _a.pointerId) === event.pointerId) this.penButtonPress = null;
     }, { capture: true, passive: true });
-    this.registerDomEvent(this.contentEl, "click", (event) => {
+    this.uiEvents.registerDomEvent(this.contentEl, "click", (event) => {
       if (this.dispatchingPenButtonClick || !event.isTrusted || performance.now() >= this.suppressPenClickUntil) return;
       const button = this.closestButton(event.target);
       if (!button || button !== this.lastPenActivatedButton) return;
@@ -4579,9 +4609,9 @@ var InfiniteBoardView = class extends import_obsidian3.FileView {
     };
     for (const type of ["touchstart", "touchmove", "touchend"]) {
       if (target.nodeType === Node.DOCUMENT_NODE) {
-        this.registerDomEvent(target, type, guard, { capture: true, passive: false });
+        this.uiEvents.registerDomEvent(target, type, guard, { capture: true, passive: false });
       } else {
-        this.registerDomEvent(target, type, guard, { capture: true, passive: false });
+        this.uiEvents.registerDomEvent(target, type, guard, { capture: true, passive: false });
       }
     }
   }
@@ -4653,7 +4683,7 @@ var InfiniteBoardView = class extends import_obsidian3.FileView {
         attr: { type: "button", "aria-label": label, title: label, "data-action": key }
       });
       (0, import_obsidian3.setIcon)(button, icon);
-      this.registerDomEvent(button, "click", action);
+      this.uiEvents.registerDomEvent(button, "click", action);
       this.selectionActionButtons.set(key, button);
     }
   }
@@ -4677,15 +4707,15 @@ var InfiniteBoardView = class extends import_obsidian3.FileView {
       attr: { type: "button", "aria-label": "\u5173\u95ED\u7C98\u8D34\u6D6E\u6761", title: "\u5173\u95ED" }
     });
     (0, import_obsidian3.setIcon)(cancel, "x");
-    this.registerDomEvent(this.canvasPasteTarget, "paste", (event) => void this.onPaste(event));
-    this.registerDomEvent(this.canvasPasteTarget, "input", () => {
+    this.uiEvents.registerDomEvent(this.canvasPasteTarget, "paste", (event) => void this.onPaste(event));
+    this.uiEvents.registerDomEvent(this.canvasPasteTarget, "input", () => {
       if (this.canvasPasteTarget.textContent) this.canvasPasteTarget.setText("");
     });
-    this.registerDomEvent(this.canvasPasteTarget, "click", () => {
+    this.uiEvents.registerDomEvent(this.canvasPasteTarget, "click", () => {
       if (useSystemPasteTarget(import_obsidian3.Platform.isIosApp, import_obsidian3.Platform.isTablet)) this.requestSystemPasteFromToolbarGesture();
     });
-    this.registerDomEvent(this.canvasPasteMenu, "touchstart", (event) => event.stopPropagation(), { passive: true });
-    this.registerDomEvent(paste, "click", () => {
+    this.uiEvents.registerDomEvent(this.canvasPasteMenu, "touchstart", (event) => event.stopPropagation(), { passive: true });
+    this.uiEvents.registerDomEvent(paste, "click", () => {
       if (useSystemPasteTarget(import_obsidian3.Platform.isIosApp, import_obsidian3.Platform.isTablet)) {
         this.requestSystemPasteFromToolbarGesture();
         return;
@@ -4693,8 +4723,8 @@ var InfiniteBoardView = class extends import_obsidian3.FileView {
       this.hideCanvasPasteMenu();
       void this.importFromClipboard();
     });
-    this.registerDomEvent(cancel, "click", () => this.hideCanvasPasteMenu());
-    this.registerDomEvent(this.contentEl, "pointerdown", (event) => {
+    this.uiEvents.registerDomEvent(cancel, "click", () => this.hideCanvasPasteMenu());
+    this.uiEvents.registerDomEvent(this.contentEl, "pointerdown", (event) => {
       if (!this.canvasPasteMenu.hidden && event.target instanceof Node && !this.canvasPasteMenu.contains(event.target)) this.hideCanvasPasteMenu();
     });
   }
@@ -4925,7 +4955,7 @@ var InfiniteBoardView = class extends import_obsidian3.FileView {
       attr: { type: "button", "aria-label": "\u9690\u85CF\u8F93\u5165\u8BCA\u65AD", title: "\u9690\u85CF\u8F93\u5165\u8BCA\u65AD" }
     });
     (0, import_obsidian3.setIcon)(close, "x");
-    this.registerDomEvent(close, "click", () => this.hideDiagnostics());
+    this.uiEvents.registerDomEvent(close, "click", () => this.hideDiagnostics());
     this.diagnosticsBodyEl = this.diagnosticsEl.createDiv({ cls: "infinite-board-diagnostics-body" });
     const labels = [
       "Apple Pencil",
@@ -5749,13 +5779,14 @@ var InfiniteBoardView = class extends import_obsidian3.FileView {
   selectionCandidates(point) {
     const drag = this.selection.dragView;
     if (!drag || drag.kind !== "lasso" && drag.kind !== "marquee") return this.data.elements;
-    const points = [...drag.lasso, point];
+    const bounds = pointBounds(drag.lasso, point);
+    if (!bounds) return [];
     const padding = 8 / this.data.camera.zoom;
     return this.spatialIndex.query(this.data.elements, {
-      minX: Math.min(...points.map((value) => value.x)) - padding,
-      minY: Math.min(...points.map((value) => value.y)) - padding,
-      maxX: Math.max(...points.map((value) => value.x)) + padding,
-      maxY: Math.max(...points.map((value) => value.y)) + padding
+      minX: bounds.minX - padding,
+      minY: bounds.minY - padding,
+      maxX: bounds.maxX + padding,
+      maxY: bounds.maxY + padding
     });
   }
   cancelSelection() {
@@ -6569,18 +6600,18 @@ var InfiniteBoardView = class extends import_obsidian3.FileView {
     this.hideCanvasPasteMenu();
   }
   registerImageDropTarget(target) {
-    this.registerDomEvent(target, "dragover", (event) => {
+    this.uiEvents.registerDomEvent(target, "dragover", (event) => {
       this.acceptImageDrop(event);
     });
-    this.registerDomEvent(target, "drop", (event) => {
+    this.uiEvents.registerDomEvent(target, "drop", (event) => {
       this.receiveImageDrop(event);
     });
   }
   registerInputDocumentDropTarget(target) {
-    this.registerDomEvent(target, "dragover", (event) => {
+    this.uiEvents.registerDomEvent(target, "dragover", (event) => {
       this.acceptImageDrop(event);
     }, { capture: true });
-    this.registerDomEvent(target, "drop", (event) => {
+    this.uiEvents.registerDomEvent(target, "drop", (event) => {
       this.receiveImageDrop(event);
       if (event.defaultPrevented) event.stopPropagation();
     }, { capture: true });
@@ -6790,21 +6821,7 @@ var InfiniteBoardView = class extends import_obsidian3.FileView {
     this.scheduleRender();
   }
   contentBounds() {
-    const xs = [];
-    const ys = [];
-    for (const element of this.data.elements) {
-      if (element.type === "stroke") {
-        for (const point of element.points) {
-          xs.push(point.x);
-          ys.push(point.y);
-        }
-      } else {
-        xs.push(element.x, element.x + element.width);
-        ys.push(element.y, element.y + element.height);
-      }
-    }
-    if (!xs.length) return null;
-    return { minX: Math.min(...xs), minY: Math.min(...ys), maxX: Math.max(...xs), maxY: Math.max(...ys) };
+    return unionBounds(this.data.elements);
   }
   queueSave() {
     if (!this.editingAllowed) return;

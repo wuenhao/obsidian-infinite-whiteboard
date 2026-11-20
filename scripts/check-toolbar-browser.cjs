@@ -18,7 +18,7 @@ const output = fs.mkdtempSync(path.join(os.tmpdir(), 'infinite-board-ui-'));
 
 (async () => {
   const engine = process.env.UI_BROWSER === 'webkit' ? webkit : chromium;
-  const browser = await engine.launch(engine === chromium ? { channel: 'chrome', headless: true } : { headless: true });
+  const browser = await engine.launch(engine === chromium && process.env.UI_BROWSER !== 'chromium' ? { channel: 'chrome', headless: true } : { headless: true });
   try {
     for (const mode of ['tablet', 'desktop', 'phone']) {
       const context = await browser.newContext({ hasTouch: mode !== 'desktop', isMobile: mode !== 'desktop', deviceScaleFactor: 1 });
@@ -30,7 +30,8 @@ const output = fs.mkdtempSync(path.join(os.tmpdir(), 'infinite-board-ui-'));
       await page.addStyleTag({ content: hostCSS });
       await page.addStyleTag({ content: read('styles.css') });
       await page.addStyleTag({ content: 'html,body{margin:0;width:100%;height:100%}.infinite-board-view{height:100%;background-image:linear-gradient(#e9e9e7 1px,transparent 1px),linear-gradient(90deg,#e9e9e7 1px,transparent 1px);background-size:20px 20px}' });
-      await page.evaluate(mode => {
+      await page.evaluate(({ mode, css }) => {
+        window.testStylesUrl = URL.createObjectURL(new Blob([css], { type: 'text/css' }));
         document.body.className = `theme-light ${mode === 'desktop' ? '' : 'is-mobile'} is-${mode}`;
         const proto = HTMLElement.prototype;
         proto.empty = function () { this.replaceChildren(); };
@@ -47,9 +48,11 @@ const output = fs.mkdtempSync(path.join(os.tmpdir(), 'infinite-board-ui-'));
         proto.createDiv = function (options) { return this.createEl('div', options); };
         proto.createSpan = function (options) { return this.createEl('span', options); };
         class Host {
-          constructor() { this.contentEl = document.querySelector('.infinite-board-view'); this.app = {}; }
-          registerDomEvent(el, type, fn, options) { el.addEventListener(type, fn, options); }
-          register() {}
+          constructor() { this.contentEl = document.querySelector('.infinite-board-view'); this.app = { vault: { configDir: '.obsidian', adapter: { getResourcePath: () => window.testStylesUrl } } }; this.cleanups = []; }
+          registerDomEvent(el, type, fn, options) { el.addEventListener(type, fn, options); this.register(() => el.removeEventListener(type, fn, options)); }
+          register(fn) { this.cleanups.push(fn); }
+          load() {}
+          unload() { for (const cleanup of this.cleanups.splice(0)) cleanup(); }
           addAction(icon, label) {
             window.headerActionLabels ??= [];
             window.headerActionLabels.push(label);
@@ -58,7 +61,7 @@ const output = fs.mkdtempSync(path.join(os.tmpdir(), 'infinite-board-ui-'));
         }
         window.module = { exports: {} };
         window.require = () => ({
-          FileView: Host, Modal: Host, Plugin: Host, Notice: Host, TFile: Host, TFolder: Host,
+          Component: Host, FileView: Host, Modal: Host, Plugin: Host, Notice: Host, TFile: Host, TFolder: Host,
           Platform: { isDesktop: mode === 'desktop', isTablet: mode === 'tablet', isPhone: mode === 'phone', isIosApp: mode !== 'desktop' },
           normalizePath: p => p,
           setIcon(el, name) {
@@ -66,10 +69,10 @@ const output = fs.mkdtempSync(path.join(os.tmpdir(), 'infinite-board-ui-'));
             el.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${paths[name] || ''}"/></svg>`;
           }
         });
-      }, mode);
+      }, { mode, css: read('styles.css') });
       await page.addScriptTag({ content: read('main.js') + '\nwindow.ViewUnderTest=InfiniteBoardView;window.SettingsUnderTest=DEFAULT_SETTINGS;' });
       await page.evaluate(baseline => {
-        const view = new window.ViewUnderTest({}, { settings: structuredClone(window.SettingsUnderTest), saveSettings: async () => {} });
+        const view = new window.ViewUnderTest({}, { manifest: { id: 'infinite-board-dev' }, settings: structuredClone(window.SettingsUnderTest), saveSettings: async () => {} });
         const stubMethods = ['buildDiagnosticsPanel','buildSelectionToolbar','buildPastePanel','scheduleRender','scheduleDiagnostics','cancelSelection','resizeCanvas','updateDiagnostics','setSaveState','markDirty','traceInput'];
         if (baseline) stubMethods.push('buildCanvasPasteMenu');
         for (const name of stubMethods) view[name] = () => {};

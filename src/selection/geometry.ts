@@ -67,25 +67,38 @@ export function elementBounds(element: BoardElement): Bounds {
     };
   }
   const radius = (element.brush?.size ?? element.size) / 2;
-  const xs = element.points.map((point) => point.x);
-  const ys = element.points.map((point) => point.y);
+  const bounds = pointBounds(element.points);
+  if (!bounds) return { minX: 0, minY: 0, maxX: 0, maxY: 0 };
   return {
-    minX: Math.min(...xs) - radius,
-    minY: Math.min(...ys) - radius,
-    maxX: Math.max(...xs) + radius,
-    maxY: Math.max(...ys) + radius
+    minX: bounds.minX - radius, minY: bounds.minY - radius,
+    maxX: bounds.maxX + radius, maxY: bounds.maxY + radius
   };
 }
 
-export function unionBounds(elements: BoardElement[]): Bounds | null {
-  if (!elements.length) return null;
-  const bounds = elements.map(elementBounds);
-  return {
-    minX: Math.min(...bounds.map((value) => value.minX)),
-    minY: Math.min(...bounds.map((value) => value.minY)),
-    maxX: Math.max(...bounds.map((value) => value.maxX)),
-    maxY: Math.max(...bounds.map((value) => value.maxY))
-  };
+export function pointBounds(points: readonly ScreenPoint[], extra?: ScreenPoint): Bounds | null {
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  for (const point of points) {
+    minX = Math.min(minX, point.x); minY = Math.min(minY, point.y);
+    maxX = Math.max(maxX, point.x); maxY = Math.max(maxY, point.y);
+  }
+  if (extra) {
+    minX = Math.min(minX, extra.x); minY = Math.min(minY, extra.y);
+    maxX = Math.max(maxX, extra.x); maxY = Math.max(maxY, extra.y);
+  }
+  return minX === Infinity ? null : { minX, minY, maxX, maxY };
+}
+
+export function unionBounds(elements: readonly BoardElement[]): Bounds | null {
+  let result: Bounds | null = null;
+  for (const element of elements) {
+    const bounds = elementBounds(element);
+    if (!result) result = { ...bounds };
+    else {
+      result.minX = Math.min(result.minX, bounds.minX); result.minY = Math.min(result.minY, bounds.minY);
+      result.maxX = Math.max(result.maxX, bounds.maxX); result.maxY = Math.max(result.maxY, bounds.maxY);
+    }
+  }
+  return result;
 }
 
 export function boundsIntersect(a: Bounds, b: Bounds): boolean {

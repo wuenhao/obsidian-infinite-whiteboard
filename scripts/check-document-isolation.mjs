@@ -3,6 +3,22 @@ import { harness, imageFile, context, ImageStub, TestFile } from "../tests/helpe
 
 {
   const h = harness(); await h.view.onLoadFile(h.files.a);
+  const target = new EventTarget(); let calls = 0;
+  for (let index = 0; index < 60; index++) {
+    h.view.uiEvents.load();
+    h.view.uiEvents.registerDomEvent(target, "probe", () => calls++);
+    target.dispatchEvent(new Event("probe"));
+    assert.equal(calls, index + 1, "only the current session may observe an input event");
+    await h.view.onLoadFile(index % 2 ? h.files.a : h.files.b);
+    target.dispatchEvent(new Event("probe"));
+    assert.equal(calls, index + 1);
+    assert.equal(h.view.uiEvents.cleanups.length, 0);
+  }
+  console.log("✓ sixty session switches release scoped DOM listeners without accumulating callbacks");
+}
+
+{
+  const h = harness(); await h.view.onLoadFile(h.files.a);
   await h.view.importImages([imageFile("a.png")], { x: 0, y: 0 });
   h.view.undo();
   await h.view.onUnloadFile(h.files.a); await h.view.onLoadFile(h.files.b);

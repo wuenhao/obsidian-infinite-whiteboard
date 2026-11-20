@@ -1,0 +1,24 @@
+name: Check development foundations
+
+on:
+  push:
+    branches: [dev]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  foundation:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22.x"
+          cache: npm
+      - name: Name isolated test checkout dev
+        run: git switch -C dev
+      - run: npm ci
+      - run: npm run check

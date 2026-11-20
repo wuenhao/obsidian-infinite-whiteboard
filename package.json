@@ -7,8 +7,11 @@
   "scripts": {
     "dev": "node esbuild.config.mjs",
     "build": "tsc --noEmit && node esbuild.config.mjs production",
-    "test": "node scripts/run-tests.mjs && node scripts/check-session-race.mjs && node scripts/check-save-boundaries.mjs && node scripts/check-document-isolation.mjs && node scripts/check-readonly-boundaries.mjs && node scripts/check-format-migrations.mjs && node scripts/check-migration-backup.mjs && node scripts/check-board-bundle.mjs && node scripts/check-extension-contract.mjs && node scripts/check-install-safety.mjs",
+    "test": "node scripts/check-foundation.mjs",
     "test:vault": "node scripts/create-test-vault.mjs",
+    "test:scale": "node scripts/check-large-geometry.mjs",
+    "test:ui": "node scripts/check-toolbar-browser.cjs",
+    "perf:compare": "node scripts/compare-foundation-performance.mjs",
     "dev:install": "npm run build && node scripts/install-dev.mjs",
     "perf:baseline": "node scripts/run-tests.mjs performance",
     "isolation:check": "node scripts/check-dev-isolation.mjs",
@@ -28,6 +31,7 @@
     "@types/node": "^24.0.0",
     "esbuild": "^0.25.0",
     "obsidian": "latest",
+    "playwright": "1.65.1",
     "typescript": "^5.8.0"
   }
 }

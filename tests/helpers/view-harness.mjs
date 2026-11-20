@@ -18,6 +18,16 @@ export class ImageStub {
 }
 export class TestFile {}
 export class TestFolder {}
+export class ComponentStub {
+  cleanups = [];
+  load() {}
+  unload() { for (const cleanup of this.cleanups.splice(0)) cleanup(); }
+  register(cleanup) { this.cleanups.push(cleanup); }
+  registerDomEvent(target, type, listener, options) {
+    target.addEventListener(type, listener, options);
+    this.register(() => target.removeEventListener(type, listener, options));
+  }
+}
 
 class FileViewStub {
   constructor(leaf) { this.leaf = leaf; this.app = leaf.app; this.file = null; }
@@ -34,7 +44,7 @@ export const context = {
   require(id) {
     assert.equal(id, "obsidian");
     return {
-      FileView: FileViewStub, Modal: class {}, Plugin: class {}, Notice: class {
+      Component: ComponentStub, FileView: FileViewStub, Modal: class {}, Plugin: class {}, Notice: class {
         constructor(message) { notices.push(message); }
       },
       TFile: TestFile, TFolder: TestFolder, Platform: { isIosApp: false },
