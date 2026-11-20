@@ -42,6 +42,9 @@ const migrations: Record<number, Migration> = {
 
 export function migrateBoard(source: BoardRecord): BoardRecord {
   const rawVersion = source.schemaVersion;
+  if (rawVersion !== undefined && (typeof rawVersion !== "number" || !Number.isFinite(rawVersion))) {
+    throw new Error(`Invalid board schema ${String(rawVersion)}`);
+  }
   let version = typeof rawVersion === "number" && Number.isFinite(rawVersion) ? rawVersion : 1;
   if (!Number.isInteger(version) || version < 1) throw new Error(`Invalid board schema ${String(rawVersion)}`);
   if (version > SCHEMA_VERSION) throw new Error(`Unsupported board schema ${version}`);

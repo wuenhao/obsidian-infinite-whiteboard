@@ -137,6 +137,9 @@ var migrations = {
 };
 function migrateBoard(source) {
   const rawVersion = source.schemaVersion;
+  if (rawVersion !== void 0 && (typeof rawVersion !== "number" || !Number.isFinite(rawVersion))) {
+    throw new Error(`Invalid board schema ${String(rawVersion)}`);
+  }
   let version = typeof rawVersion === "number" && Number.isFinite(rawVersion) ? rawVersion : 1;
   if (!Number.isInteger(version) || version < 1) throw new Error(`Invalid board schema ${String(rawVersion)}`);
   if (version > SCHEMA_VERSION) throw new Error(`Unsupported board schema ${version}`);
@@ -148,6 +151,11 @@ function migrateBoard(source) {
     version += 1;
   }
   return board;
+}
+
+// src/model/vault-path.ts
+function isVaultRelativePath(value) {
+  return value.length > 0 && !/[\\:\u0000-\u001f]/.test(value) && value.split("/").every((part) => part !== "" && part !== "." && part !== "..");
 }
 
 // src/model/board.ts
@@ -181,6 +189,7 @@ function normalizeStroke(value) {
   const rawBrush = isRecord2(value.brush) ? value.brush : {};
   const pressure = rawBrush.pressure === "off" || rawBrush.pressure === "soft" || rawBrush.pressure === "standard" || rawBrush.pressure === "strong" ? rawBrush.pressure : defaults.pressure;
   const points = value.points.map(normalizePoint).filter((point) => point !== null);
+  if (points.length !== value.points.length) return null;
   if (!points.length) return null;
   const now = (/* @__PURE__ */ new Date()).toISOString();
   return {
@@ -205,6 +214,7 @@ function normalizeStroke(value) {
 }
 function normalizeImage(value) {
   if (!isRecord2(value) || typeof value.path !== "string" || !value.path) return null;
+  if (!isVaultRelativePath(value.path)) return null;
   const width = finite(value.width, Number.NaN);
   const height = finite(value.height, Number.NaN);
   if (!(width > 0) || !(height > 0)) return null;
@@ -911,6 +921,30 @@ function serializeBoard(board) {
 }
 function isExternalContent(current, lastSaved, pendingWrite) {
   return current !== lastSaved && current !== pendingWrite;
+}
+
+// src/persistence/atomic-board-write.ts
+var WriteConflict = class extends Error {
+  constructor(content) {
+    super("Board changed before commit");
+    this.content = content;
+  }
+};
+var WriteCancelled = class extends Error {
+};
+async function writeBoardIfUnchanged(storage, expectedContent, content, mayCommit) {
+  try {
+    await storage.process((current) => {
+      if (current !== expectedContent) throw new WriteConflict(current);
+      if (!mayCommit()) throw new WriteCancelled();
+      return content;
+    });
+    return { kind: "saved" };
+  } catch (error) {
+    if (error instanceof WriteConflict) return { kind: "conflict", externalContent: error.content };
+    if (error instanceof WriteCancelled) return { kind: "cancelled" };
+    throw error;
+  }
 }
 
 // src/persistence/save-state.ts
@@ -3265,6 +3299,8 @@ var InfiniteBoardView = class extends import_obsidian3.FileView {
     this.boardSession = new BoardSession();
     this.saveFlights = new BoardSaveFlights();
     this.imageImportTasks = /* @__PURE__ */ new Set();
+    this.unloadingSession = null;
+    this.imageRecoverySessions = /* @__PURE__ */ new Set();
     this.externalCheckTimer = 0;
     this.inputFrame = null;
     this.toolbarUi = null;
@@ -3378,6 +3414,9 @@ var InfiniteBoardView = class extends import_obsidian3.FileView {
     );
     this.toolControllers.register("laser", this.laserController);
   }
+  get editingAllowed() {
+    return this.canSave && !this.conflictDetected && this.unloadingSession === null;
+  }
   get dirty() {
     return this.saveState.dirty;
   }
@@ -3489,6 +3528,7 @@ var InfiniteBoardView = class extends import_obsidian3.FileView {
     return "pen-tool";
   }
   async onLoadFile(file) {
+    this.resetBoardSessionState();
     const session = this.boardSession.begin(file);
     try {
       await super.onLoadFile(file);
@@ -3504,10 +3544,66 @@ var InfiniteBoardView = class extends import_obsidian3.FileView {
       throw error;
     }
   }
+  /** Reset only ephemeral state; pending saves keep their captured file and content. */
+  resetBoardSessionState() {
+    var _a;
+    this.cancelImageImports();
+    window.clearTimeout(this.saveTimer);
+    window.clearTimeout(this.externalCheckTimer);
+    window.clearTimeout(this.diagnosticTimer);
+    for (const frame of [this.frame, this.presentationFrame, this.resizePersistenceFrame]) {
+      if (frame) window.cancelAnimationFrame(frame);
+    }
+    this.frame = this.presentationFrame = this.resizePersistenceFrame = 0;
+    this.presentationUntil = 0;
+    (_a = this.resizeObserver) == null ? void 0 : _a.disconnect();
+    this.resizeCameraPersistenceReady = false;
+    this.lastCanvasCssWidth = this.lastCanvasCssHeight = 0;
+    this.history.clear();
+    this.selection.clear();
+    this.strokePathCache.clear();
+    this.boardAssets.release();
+    this.sceneRenderer.release();
+    this.clearLaserStrokes();
+    this.currentStroke = null;
+    this.drawingPointer = this.penPointer = this.stylusTouchId = null;
+    this.activeInputSource = null;
+    this.activeDiagnosticTool = null;
+    this.activePointerStartedAt = 0;
+    this.activeInputPersistent = true;
+    this.stylusPointerIds.clear();
+    this.touchPointers.clear();
+    this.lastTouchCenter = this.lastEraserPoint = this.eraserPreview = null;
+    this.lastPinchDistance = 0;
+    this.phoneFingerInput = null;
+    this.phoneFingerDrawingPointer = null;
+    this.cancelCanvasLongPress();
+    this.releaseCanvasPasteProxy();
+    this.unloadingSession = null;
+    this.canSave = false;
+    this.saveState.initialize("");
+  }
   async onUnloadFile(file) {
     var _a, _b, _c;
     const session = this.boardSession.currentForFile(file);
     if (session) this.cancelImageImports(session);
+    if (session && this.boardSession.isCurrent(session)) {
+      this.unloadingSession = session;
+      this.cancelSelection();
+      this.finishActiveInput(false);
+      try {
+        await this.saveFlights.wait(session);
+        if (this.boardSession.isCurrent(session)) {
+          await this.saveNow();
+          if (this.dirty) await this.createRecoveryCopy("\u5173\u95ED\u6062\u590D");
+        }
+      } catch (error) {
+        this.unloadingSession = null;
+        this.setSaveState("error", "\u5173\u95ED\u524D\u6062\u590D\u526F\u672C\u521B\u5EFA\u5931\u8D25");
+        new import_obsidian3.Notice("\u5C1A\u672A\u5B89\u5168\u4FDD\u5B58\uFF0C\u5DF2\u505C\u6B62\u6B63\u5E38\u5173\u95ED\u6D41\u7A0B\u3002\u8BF7\u4FDD\u6301\u753B\u677F\u6253\u5F00\u5E76\u53E6\u5B58\u6062\u590D\u526F\u672C\u3002", 1e4);
+        throw error;
+      }
+    }
     (_a = this.toolbarUi) == null ? void 0 : _a.dispose();
     this.toolbarUi = null;
     (_b = this.brushPanelView) == null ? void 0 : _b.dispose();
@@ -3528,11 +3624,10 @@ var InfiniteBoardView = class extends import_obsidian3.FileView {
     this.clearHeaderActions();
     this.toolControllers.deactivate();
     try {
-      if (session) await this.saveFlights.wait(session);
-      if (session && this.boardSession.isCurrent(session)) await this.saveNow();
       await super.onUnloadFile(file);
     } finally {
       this.boardSession.end(session);
+      if (this.unloadingSession === session) this.unloadingSession = null;
     }
   }
   async loadDataFromFile(file, session) {
@@ -3653,6 +3748,7 @@ var InfiniteBoardView = class extends import_obsidian3.FileView {
     this.registerDomEvent(this.canvas, "touchstart", dismissSettings, { passive: true });
     if (import_obsidian3.Platform.isPhone) {
       this.register(bindPhoneGestures(this.canvas, (points, moving) => {
+        if (!this.editingAllowed) return;
         if (points.length >= 2) this.cancelCanvasLongPress();
         if (this.penPointer !== null) return;
         if (this.phoneFingerDrawingPointer !== null) {
@@ -3678,19 +3774,23 @@ var InfiniteBoardView = class extends import_obsidian3.FileView {
       }
     });
     this.registerDomEvent(this.canvas, "pointerdown", (event) => {
+      if (!this.editingAllowed) return;
       if (this.canvasPasteProxy) this.releaseCanvasPasteProxy();
       this.beginCanvasLongPress(event);
       if (this.usesCanvasPointerInput()) this.onCanvasPointerDown(event);
     }, { passive: false });
     this.registerDomEvent(this.canvas, "pointermove", (event) => {
+      if (!this.editingAllowed) return;
       this.updateCanvasLongPress(event);
       if (this.usesCanvasPointerInput()) this.onCanvasPointerMove(event);
     }, { passive: false });
     this.registerDomEvent(this.canvas, "pointerup", (event) => {
+      if (!this.editingAllowed) return;
       this.finishCanvasLongPress(event);
       if (this.usesCanvasPointerInput()) this.onCanvasPointerUp(event, "up");
     }, { passive: false });
     this.registerDomEvent(this.canvas, "pointercancel", (event) => {
+      if (!this.editingAllowed) return;
       this.cancelCanvasLongPress(event.pointerId);
       if (this.usesCanvasPointerInput()) this.onCanvasPointerUp(event, "cancel");
     }, { passive: false });
@@ -3744,6 +3844,7 @@ var InfiniteBoardView = class extends import_obsidian3.FileView {
     return supportsPhoneFingerDrawing(this.tool);
   }
   onPhoneFingerPointer(event) {
+    if (!this.editingAllowed) return;
     if (!this.phoneFingerUsesActiveTool()) {
       if (event.type === "pointerdown") this.beginCanvasLongPress(event);
       else if (event.type === "pointermove") this.updateCanvasLongPress(event);
@@ -3956,29 +4057,37 @@ var InfiniteBoardView = class extends import_obsidian3.FileView {
       }, { capture: true, passive: true });
     }
     this.registerDomEvent(inputWindow, "pointerdown", (event) => {
+      if (!this.editingAllowed) return;
       if (this.usesCanvasPointerInput()) return;
       if (this.isCanvasInputEvent(event)) this.onPointerDown(event);
     }, { capture: true, passive: false });
     this.registerDomEvent(inputWindow, "touchstart", (event) => {
+      if (!this.editingAllowed) return;
       if (this.usesCanvasPointerInput()) return;
       if (this.isCanvasInputEvent(event)) this.onTouchStart(event);
     }, { capture: true, passive: false });
     this.registerDomEvent(inputWindow, "pointermove", (event) => {
+      if (!this.editingAllowed) return;
       if (!this.usesCanvasPointerInput()) this.onPointerMove(event);
     }, { capture: true, passive: false });
     this.registerDomEvent(inputWindow, "pointerup", (event) => {
+      if (!this.editingAllowed) return;
       if (!this.usesCanvasPointerInput()) this.onPointerUp(event);
     }, { capture: true, passive: false });
     this.registerDomEvent(inputWindow, "pointercancel", (event) => {
+      if (!this.editingAllowed) return;
       if (!this.usesCanvasPointerInput()) this.onPointerUp(event, "cancel");
     }, { capture: true, passive: false });
     this.registerDomEvent(inputWindow, "touchmove", (event) => {
+      if (!this.editingAllowed) return;
       if (!this.usesCanvasPointerInput()) this.onTouchMove(event);
     }, { capture: true, passive: false });
     this.registerDomEvent(inputWindow, "touchend", (event) => {
+      if (!this.editingAllowed) return;
       if (!this.usesCanvasPointerInput()) this.onTouchEnd(event, "end");
     }, { capture: true, passive: false });
     this.registerDomEvent(inputWindow, "touchcancel", (event) => {
+      if (!this.editingAllowed) return;
       if (!this.usesCanvasPointerInput()) this.onTouchEnd(event, "cancel");
     }, { capture: true, passive: false });
   }
@@ -4022,7 +4131,7 @@ var InfiniteBoardView = class extends import_obsidian3.FileView {
       if (!isStylusOnlyTouchList(event.changedTouches)) return;
       event.preventDefault();
       this.scribbleTouchCancels += 1;
-      if (scope === "input" && this.usesCanvasPointerInput()) {
+      if (scope === "input" && this.editingAllowed && this.usesCanvasPointerInput()) {
         if (event.type === "touchstart" && shouldStartStylusTouchFallback(true, this.drawingPointer !== null, true)) {
           this.stylusTouchFallbackStarts += 1;
           this.inputToolMetrics.recordRecovery(this.tool, "stylus-touch-fallback");
@@ -4757,7 +4866,7 @@ var InfiniteBoardView = class extends import_obsidian3.FileView {
         { width: rect.width, height: rect.height },
         this.resizeCameraPersistenceReady
       );
-      if (delta) {
+      if (delta && this.editingAllowed) {
         this.data.camera.x += delta.x;
         this.data.camera.y += delta.y;
         this.queueSave();
@@ -5174,6 +5283,7 @@ var InfiniteBoardView = class extends import_obsidian3.FileView {
     this.selectionToolbar.style.top = `${Math.max(12, Math.min(this.canvas.clientHeight - bottomReserve, screenY - selectionToolbarOffset))}px`;
   }
   startSelection(pointerId, screen2, additive) {
+    if (!this.editingAllowed) return;
     const world = this.screenToWorld(screen2);
     const tolerance = 18 / this.data.camera.zoom;
     const candidates = this.spatialIndex.query(this.data.elements, {
@@ -5187,6 +5297,7 @@ var InfiniteBoardView = class extends import_obsidian3.FileView {
     this.scheduleRender();
   }
   updateSelection(point) {
+    if (!this.editingAllowed) return;
     const candidates = this.selectionCandidates(point);
     if (this.selection.update(this.data.elements, point, this.data.camera.zoom, candidates)) {
       for (const element of this.selection.selected(this.data.elements)) this.spatialIndex.upsert(element);
@@ -5226,6 +5337,7 @@ var InfiniteBoardView = class extends import_obsidian3.FileView {
     this.scheduleRender();
   }
   deleteSelection() {
+    if (!this.editingAllowed) return;
     if (!this.selection.selectedIds.size) return;
     const entries = this.data.elements.map((element, index) => ({ element, index })).filter((entry) => this.selection.selectedIds.has(entry.element.id) && !entry.element.locked);
     if (!entries.length) return;
@@ -5240,6 +5352,7 @@ var InfiniteBoardView = class extends import_obsidian3.FileView {
     this.scheduleRender();
   }
   duplicateSelection() {
+    if (!this.editingAllowed) return;
     const selected = this.selectedElements();
     if (!selected.length) return;
     const now = (/* @__PURE__ */ new Date()).toISOString();
@@ -5271,6 +5384,7 @@ var InfiniteBoardView = class extends import_obsidian3.FileView {
     new import_obsidian3.Notice(`\u5DF2\u590D\u5236 ${selected.length} \u4E2A\u5143\u7D20\u3002`, 1800);
   }
   pasteCopiedElements() {
+    if (!this.editingAllowed) return;
     if (!this.elementClipboard.length) {
       new import_obsidian3.Notice("\u5F53\u524D\u6CA1\u6709\u5DF2\u590D\u5236\u7684\u753B\u5E03\u5143\u7D20\u3002", 2200);
       return;
@@ -5299,6 +5413,7 @@ var InfiniteBoardView = class extends import_obsidian3.FileView {
     this.scheduleRender();
   }
   recordSelectionUpdate(before, after, label) {
+    if (!this.editingAllowed) return;
     if (!before.length || JSON.stringify(before) === JSON.stringify(after)) return;
     const command = new UpdateElementsCommand(before, after, label);
     this.data = command.execute(this.data);
@@ -5839,6 +5954,7 @@ var InfiniteBoardView = class extends import_obsidian3.FileView {
     this.scheduleRender();
   }
   onWheel(event) {
+    if (!this.editingAllowed) return;
     event.preventDefault();
     const point = this.eventPoint(event);
     if (event.ctrlKey || event.metaKey) {
@@ -5861,6 +5977,7 @@ var InfiniteBoardView = class extends import_obsidian3.FileView {
     camera.y = screen2.y - worldY * newZoom;
   }
   eraseAt(point) {
+    if (!this.editingAllowed) return;
     const radius = this.plugin.settings.eraser.size / 2 / this.data.camera.zoom;
     const candidates = this.spatialIndex.query(this.data.elements, {
       minX: point.x - radius,
@@ -5904,6 +6021,7 @@ var InfiniteBoardView = class extends import_obsidian3.FileView {
     this.history.beginElements(this.data);
   }
   undo() {
+    if (!this.editingAllowed) return;
     const previous = this.history.undo(this.data);
     if (previous === this.data) return;
     this.data = previous;
@@ -5914,6 +6032,7 @@ var InfiniteBoardView = class extends import_obsidian3.FileView {
     this.scheduleRender();
   }
   redo() {
+    if (!this.editingAllowed) return;
     const next = this.history.redo(this.data);
     if (next === this.data) return;
     this.data = next;
@@ -5965,6 +6084,7 @@ var InfiniteBoardView = class extends import_obsidian3.FileView {
     }
   }
   async importFromClipboard() {
+    if (!this.editingAllowed) return;
     const clipboard = navigator.clipboard;
     if (!(clipboard == null ? void 0 : clipboard.read)) {
       this.showNativePasteTarget();
@@ -5991,6 +6111,10 @@ var InfiniteBoardView = class extends import_obsidian3.FileView {
   }
   async onPaste(event) {
     var _a, _b;
+    if (!this.editingAllowed) {
+      event.preventDefault();
+      return;
+    }
     const pastedIntoToolbar = event.target === this.canvasPasteTarget;
     if (pastedIntoToolbar) {
       event.preventDefault();
@@ -6055,6 +6179,7 @@ var InfiniteBoardView = class extends import_obsidian3.FileView {
   }
   async importImages(files, placement) {
     var _a, _b;
+    if (!this.editingAllowed) return;
     if (!this.file || files.length === 0) return;
     const file = this.file;
     const session = this.boardSession.currentForFile(file);
@@ -6080,7 +6205,7 @@ var InfiniteBoardView = class extends import_obsidian3.FileView {
         placement: task.placement,
         createId: makeId,
         now: () => (/* @__PURE__ */ new Date()).toISOString(),
-        shouldContinue: () => task.active
+        shouldContinue: () => task.active && this.editingAllowed
       });
     } catch (error) {
       if (!task.active) {
@@ -6093,7 +6218,7 @@ var InfiniteBoardView = class extends import_obsidian3.FileView {
     } finally {
       this.imageImportTasks.delete(task);
     }
-    if (!task.active || result.cancelled) {
+    if (!task.active || result.cancelled || !this.editingAllowed) {
       this.notifyInterruptedImageImport(task, result.writtenPaths.length);
       return;
     }
@@ -6136,9 +6261,11 @@ var InfiniteBoardView = class extends import_obsidian3.FileView {
     new import_obsidian3.Notice(`\u753B\u677F ${task.file.path} \u7684\u5BFC\u5165\u5DF2\u505C\u6B62\uFF1B${writtenCount} \u4E2A\u9644\u4EF6\u4FDD\u7559\u5728 ${task.folderPath}\u3002${recovery}`, 1e4);
   }
   async inspectAndRecoverImages() {
+    const session = this.file ? this.boardSession.currentForFile(this.file) : null;
+    if (!session) return;
     const health = this.currentBoardHealth();
     if (!health) return;
-    new ImageRecoveryModal(this.app, health, () => void this.recoverImagePaths(health.unlinkedPaths)).open();
+    new ImageRecoveryModal(this.app, health, () => void this.recoverImagePaths(health.unlinkedPaths, session)).open();
   }
   currentBoardHealth() {
     var _a, _b;
@@ -6149,17 +6276,34 @@ var InfiniteBoardView = class extends import_obsidian3.FileView {
     const health = this.boardAssets.inspect(this.data.elements, candidates, (path) => this.app.vault.getAbstractFileByPath(path) instanceof import_obsidian3.TFile);
     return boardHealthSnapshot(this.file.stat.size, health);
   }
-  async recoverImagePaths(paths) {
-    if (!paths.length) return;
+  async recoverImagePaths(paths, expectedSession) {
+    const session = expectedSession != null ? expectedSession : this.file ? this.boardSession.currentForFile(this.file) : null;
+    if (!paths.length || !session || !this.boardSession.isCurrent(session) || this.imageRecoverySessions.has(session)) return;
+    this.imageRecoverySessions.add(session);
+    try {
+      await this.recoverImagesInSession(paths, session);
+    } catch (error) {
+      console.error("Infinite Board: image recovery failed", error);
+      if (this.boardSession.isCurrent(session)) new import_obsidian3.Notice("\u56FE\u7247\u6062\u590D\u5931\u8D25\uFF0C\u539F\u9644\u4EF6\u4FDD\u6301\u4E0D\u53D8\u3002", 5e3);
+    } finally {
+      this.imageRecoverySessions.delete(session);
+    }
+  }
+  async recoverImagesInSession(paths, session) {
+    const active = () => this.boardSession.isCurrent(session) && this.unloadingSession !== session && this.canSave && !this.conflictDetected;
+    if (!active()) return;
     const center = this.screenToWorld({ x: this.canvas.clientWidth / 2, y: this.canvas.clientHeight / 2 });
     const columns = Math.max(1, Math.ceil(Math.sqrt(paths.length)));
     const cellWidth = 520;
     const cellHeight = 380;
     const recovered = [];
     for (let index = 0; index < paths.length; index += 1) {
+      if (!active()) return;
+      if (this.data.elements.some((element) => element.type === "image" && element.path === paths[index])) continue;
       const file = this.app.vault.getAbstractFileByPath(paths[index]);
       if (!(file instanceof import_obsidian3.TFile)) continue;
       const dimensions = await readImageUrlDimensions(this.app.vault.getResourcePath(file));
+      if (!active()) return;
       const scale = Math.min(1, 480 / Math.max(1, dimensions.width), 340 / Math.max(1, dimensions.height));
       const width = dimensions.width * scale;
       const height = dimensions.height * scale;
@@ -6186,18 +6330,23 @@ var InfiniteBoardView = class extends import_obsidian3.FileView {
       new import_obsidian3.Notice("\u672A\u627E\u5230\u53EF\u6062\u590D\u7684\u56FE\u7247\u9644\u4EF6\u3002", 3500);
       return;
     }
-    this.pushHistory();
-    this.data.elements.push(...recovered);
+    if (!active()) return;
+    const startIndex = this.data.elements.length;
+    const command = new InsertElementsCommand(recovered.map((element, index) => ({ index: startIndex + index, element })), "\u6062\u590D\u56FE\u7247");
+    this.data = command.execute(this.data);
+    this.history.recordApplied(command);
     this.selection.setSelected(recovered.map((image) => image.id));
     for (const image of recovered) this.loadImage(image.path);
     this.rebuildSpatialIndex();
     this.setTool("select");
     this.queueSave();
-    await this.saveNow();
+    const saved = await this.saveNow();
+    if (!this.boardSession.isCurrent(session)) return;
     this.scheduleRender();
-    new import_obsidian3.Notice(`\u5DF2\u6062\u590D ${recovered.length} \u5F20\u56FE\u7247\uFF0C\u5E76\u4FDD\u5B58\u5230\u5F53\u524D\u753B\u677F\u3002`, 5e3);
+    new import_obsidian3.Notice(saved === "saved" || saved === "clean" ? `\u5DF2\u6062\u590D ${recovered.length} \u5F20\u56FE\u7247\uFF0C\u5E76\u4FDD\u5B58\u5230\u5F53\u524D\u753B\u677F\u3002` : `\u5DF2\u63D2\u5165 ${recovered.length} \u5F20\u6062\u590D\u56FE\u7247\uFF1B\u5C1A\u672A\u5B8C\u6210\u4FDD\u5B58\uFF0C\u8BF7\u67E5\u770B\u4FDD\u5B58\u72B6\u6001\u3002`, 5e3);
   }
   fitContent() {
+    if (!this.editingAllowed) return;
     const bounds = this.contentBounds();
     if (!bounds) {
       this.data.camera = { x: this.canvas.clientWidth / 2, y: this.canvas.clientHeight / 2, zoom: 1 };
@@ -6231,6 +6380,7 @@ var InfiniteBoardView = class extends import_obsidian3.FileView {
     return { minX: Math.min(...xs), minY: Math.min(...ys), maxX: Math.max(...xs), maxY: Math.max(...ys) };
   }
   queueSave() {
+    if (!this.editingAllowed) return;
     this.history.commit(this.data);
     this.markDirty();
     this.scheduleSave();
@@ -6246,17 +6396,17 @@ var InfiniteBoardView = class extends import_obsidian3.FileView {
   }
   async saveNow() {
     window.clearTimeout(this.saveTimer);
-    if (!this.file) return;
+    if (!this.file) return "stale";
     const file = this.file;
     const session = this.boardSession.currentForFile(file);
-    if (!session) return;
+    if (!session) return "stale";
     const decision = this.saveState.decideSave(this.canSave, this.drawingPointer !== null || this.penPointer !== null);
-    if (decision === "skip") return;
+    if (decision === "skip") return this.conflictDetected ? "conflict" : !this.canSave ? "error" : "clean";
     if (decision === "defer-input") {
       this.scheduleSave(600);
-      return;
+      return "deferred";
     }
-    if (decision === "defer-saving") return;
+    if (decision === "defer-saving") return "deferred";
     const saveStartedAt = performance.now();
     this.traceInput("save-start", `revision=${this.revision} elements=${this.data.elements.length}`);
     this.setSaveState("saving");
@@ -6264,32 +6414,44 @@ var InfiniteBoardView = class extends import_obsidian3.FileView {
     const operation = (async () => {
       try {
         const currentContent = await this.app.vault.read(file);
-        if (!this.boardSession.isCurrent(session)) return;
+        if (!this.boardSession.isCurrent(session)) return "stale";
         if (this.lastSavedContent && currentContent !== this.lastSavedContent) {
-          await this.protectConflict("\u4FDD\u5B58\u524D\u68C0\u6D4B\u5230\u5176\u4ED6\u8BBE\u5907\u7684\u4FEE\u6539", session);
-          return;
+          await this.protectConflict("\u4FDD\u5B58\u524D\u68C0\u6D4B\u5230\u5176\u4ED6\u8BBE\u5907\u7684\u4FEE\u6539", session, currentContent);
+          return "conflict";
         }
         if (this.drawingPointer !== null || this.penPointer !== null) {
           this.saveState.requestResave();
           this.setSaveState("unsaved");
-          return;
+          return "deferred";
         }
         const savedAt = (/* @__PURE__ */ new Date()).toISOString();
         const savedRevision = advanceBoardRevision(this.data.revision);
         const content = serializeBoard({ ...this.data, updatedAt: savedAt, revision: savedRevision });
         this.saveState.beginWrite(content);
-        await this.app.vault.modify(file, content);
-        if (!this.boardSession.isCurrent(session)) return;
+        const result = await writeBoardIfUnchanged(
+          { process: (update) => this.app.vault.process(file, update) },
+          this.lastSavedContent,
+          content,
+          () => !this.boardSession.isCurrent(session) || this.canSave && !this.conflictDetected && this.drawingPointer === null && this.penPointer === null
+        );
+        if (!this.boardSession.isCurrent(session)) return "stale";
+        if (result.kind !== "saved") {
+          this.saveState.failWrite();
+          if (result.kind === "conflict") await this.protectConflict("\u63D0\u4EA4\u4FDD\u5B58\u65F6\u68C0\u6D4B\u5230\u5176\u4ED6\u4FEE\u6539", session, result.externalContent);
+          return result.kind === "conflict" ? "conflict" : "deferred";
+        }
         this.data.updatedAt = savedAt;
         this.data.revision = savedRevision;
         this.saveState.completeWrite(content, revisionAtStart);
         this.setSaveState(this.dirty ? "unsaved" : "saved");
+        return this.dirty ? "deferred" : "saved";
       } catch (error) {
-        if (!this.boardSession.isCurrent(session)) return;
+        if (!this.boardSession.isCurrent(session)) return "stale";
         console.error("Infinite Board: save failed", error);
         this.saveState.failWrite();
         this.setSaveState("error");
         new import_obsidian3.Notice("\u65E0\u9650\u753B\u5E03\u4FDD\u5B58\u5931\u8D25\uFF0C\u5185\u5BB9\u4ECD\u4FDD\u7559\u5728\u5F53\u524D\u89C6\u56FE\u4E2D\u3002", 5e3);
+        return "error";
       } finally {
         if (this.boardSession.isCurrent(session)) {
           this.lastSaveDuration = performance.now() - saveStartedAt;
@@ -6300,7 +6462,7 @@ var InfiniteBoardView = class extends import_obsidian3.FileView {
         }
       }
     })();
-    await this.saveFlights.track(session, operation);
+    return this.saveFlights.track(session, operation);
   }
   async onExternalModify(file) {
     const session = this.boardSession.currentForPath(file.path);
@@ -6316,21 +6478,21 @@ var InfiniteBoardView = class extends import_obsidian3.FileView {
       const decision = this.saveState.classifyExternal(raw);
       if (decision === "ignore") return;
       if (decision === "conflict") {
-        await this.protectConflict("Obsidian Sync \u66F4\u65B0\u4E0E\u672C\u5730\u672A\u4FDD\u5B58\u5185\u5BB9\u91CD\u53E0", session);
+        await this.protectConflict("Obsidian Sync \u66F4\u65B0\u4E0E\u672C\u5730\u672A\u4FDD\u5B58\u5185\u5BB9\u91CD\u53E0", session, raw);
         return;
       }
       const external = parseBoard(raw);
       const updateDecision = externalBoardUpdateDecision(this.data.revision, external.revision);
       if (updateDecision === "protect-older") {
-        await this.protectConflict("\u68C0\u6D4B\u5230\u8F83\u65E7\u7684\u540C\u6B65\u7248\u672C\uFF0C\u5F53\u524D\u753B\u677F\u672A\u88AB\u8986\u76D6", session);
+        await this.protectConflict("\u68C0\u6D4B\u5230\u8F83\u65E7\u7684\u540C\u6B65\u7248\u672C\uFF0C\u5F53\u524D\u753B\u677F\u672A\u88AB\u8986\u76D6", session, raw);
         return;
       }
       if (updateDecision === "protect-diverged") {
-        await this.protectConflict("\u68C0\u6D4B\u5230\u5E76\u884C\u4FEE\u6539\u7684\u540C\u6B65\u7248\u672C\uFF0C\u5F53\u524D\u753B\u677F\u672A\u88AB\u8986\u76D6", session);
+        await this.protectConflict("\u68C0\u6D4B\u5230\u5E76\u884C\u4FEE\u6539\u7684\u540C\u6B65\u7248\u672C\uFF0C\u5F53\u524D\u753B\u677F\u672A\u88AB\u8986\u76D6", session, raw);
         return;
       }
       if (updateDecision === "protect-inconsistent") {
-        await this.protectConflict("\u540C\u6B65\u7248\u672C\u5185\u5BB9\u4E0E\u7248\u672C\u6807\u8BC6\u4E0D\u4E00\u81F4\uFF0C\u5F53\u524D\u753B\u677F\u672A\u88AB\u8986\u76D6", session);
+        await this.protectConflict("\u540C\u6B65\u7248\u672C\u5185\u5BB9\u4E0E\u7248\u672C\u6807\u8BC6\u4E0D\u4E00\u81F4\uFF0C\u5F53\u524D\u753B\u677F\u672A\u88AB\u8986\u76D6", session, raw);
         return;
       }
       this.data = external;
@@ -6349,30 +6511,37 @@ var InfiniteBoardView = class extends import_obsidian3.FileView {
       this.setSaveState("error", "\u65E0\u6CD5\u8BFB\u53D6\u540C\u6B65\u66F4\u65B0");
     }
   }
-  async protectConflict(reason, session) {
+  async protectConflict(reason, session, externalContent) {
     var _a, _b;
     if (!this.boardSession.isCurrent(session) || !this.file || this.conflictDetected) return;
+    this.cancelSelection();
+    this.finishActiveInput(false);
+    this.cancelImageImports(session);
     this.saveState.detectConflict();
     this.canSave = false;
     window.clearTimeout(this.saveTimer);
     const parent = (_b = (_a = this.file.parent) == null ? void 0 : _a.path) != null ? _b : "";
     const stamp = window.moment().format("YYYY-MM-DD HH-mm-ss");
-    const conflictPath = (0, import_obsidian3.normalizePath)(`${parent}/${this.file.basename} (\u672C\u5730\u51B2\u7A81 ${stamp}).${BOARD_EXTENSION}`);
+    const conflictPath = (0, import_obsidian3.normalizePath)(`${parent}/${this.file.basename} (\u672C\u5730\u51B2\u7A81 ${stamp} ${makeId("copy")}).${BOARD_EXTENSION}`);
+    const externalPath = (0, import_obsidian3.normalizePath)(`${parent}/${this.file.basename} (\u540C\u6B65\u7248\u672C ${stamp} ${makeId("copy")}).${BOARD_EXTENSION}`);
     const snapshot = cloneBoard(this.data);
     snapshot.updatedAt = (/* @__PURE__ */ new Date()).toISOString();
     snapshot.revision = createBoardRevision();
+    let localCopyCreated = false;
     try {
       await this.app.vault.create(conflictPath, serializeBoard(snapshot));
+      localCopyCreated = true;
+      if (this.boardSession.isCurrent(session)) this.conflictRecovery.record(conflictPath);
+      if (externalContent !== void 0) await this.app.vault.create(externalPath, externalContent);
       if (!this.boardSession.isCurrent(session)) return;
-      this.conflictRecovery.record(conflictPath);
       this.setSaveState("conflict", "\u672C\u5730\u5185\u5BB9\u5DF2\u53E6\u5B58");
       new import_obsidian3.Notice(`${reason}\u3002\u672C\u5730\u5185\u5BB9\u5DF2\u4FDD\u5B58\u4E3A\uFF1A${conflictPath}`, 9e3);
     } catch (error) {
       if (!this.boardSession.isCurrent(session)) return;
-      this.conflictRecovery.clear();
+      if (!localCopyCreated) this.conflictRecovery.clear();
       console.error("Infinite Board: conflict backup failed", error);
-      this.setSaveState("error", "\u51B2\u7A81\u526F\u672C\u521B\u5EFA\u5931\u8D25");
-      new import_obsidian3.Notice("\u68C0\u6D4B\u5230\u540C\u6B65\u51B2\u7A81\uFF0C\u4F46\u51B2\u7A81\u526F\u672C\u521B\u5EFA\u5931\u8D25\u3002\u8BF7\u52FF\u5173\u95ED\u5F53\u524D\u753B\u5E03\u3002", 9e3);
+      this.setSaveState("error", localCopyCreated ? "\u672C\u5730\u5DF2\u53E6\u5B58\uFF0C\u5916\u90E8\u526F\u672C\u521B\u5EFA\u5931\u8D25" : "\u51B2\u7A81\u526F\u672C\u521B\u5EFA\u5931\u8D25");
+      new import_obsidian3.Notice(localCopyCreated ? `\u672C\u5730\u5185\u5BB9\u5DF2\u4FDD\u5B58\u5728 ${conflictPath}\uFF0C\u4F46\u540C\u6B65\u7248\u672C\u526F\u672C\u521B\u5EFA\u5931\u8D25\u3002\u539F\u753B\u677F\u5DF2\u505C\u6B62\u4FDD\u5B58\uFF0C\u8BF7\u68C0\u67E5\u5B58\u50A8\u3002` : "\u68C0\u6D4B\u5230\u540C\u6B65\u51B2\u7A81\uFF0C\u4F46\u51B2\u7A81\u526F\u672C\u521B\u5EFA\u5931\u8D25\u3002\u8BF7\u52FF\u5173\u95ED\u5F53\u524D\u753B\u5E03\u3002", 9e3);
     }
   }
   async createRecoveryCopy(label) {

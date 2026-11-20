@@ -326,6 +326,7 @@ class InfiniteBoardView extends FileView {
   private plugin: InfiniteBoardPlugin;
   private data: BoardData = emptyBoard();
   private canSave = true;
+  private get editingAllowed(): boolean { return this.canSave && !this.conflictDetected && this.unloadingSession === null; }
   private readonly saveState = new BoardSaveState();
   private get dirty(): boolean { return this.saveState.dirty; }
   private get revision(): number { return this.saveState.revision; }
@@ -798,6 +799,7 @@ class InfiniteBoardView extends FileView {
     this.registerDomEvent(this.canvas, "touchstart", dismissSettings, { passive: true });
     if (Platform.isPhone) {
       this.register(bindPhoneGestures(this.canvas, (points, moving) => {
+        if (!this.editingAllowed) return;
         if (points.length >= 2) this.cancelCanvasLongPress();
         if (this.penPointer !== null) return;
         if (this.phoneFingerDrawingPointer !== null) {
@@ -824,19 +826,23 @@ class InfiniteBoardView extends FileView {
       }
     });
     this.registerDomEvent(this.canvas, "pointerdown", (event) => {
+      if (!this.editingAllowed) return;
       if (this.canvasPasteProxy) this.releaseCanvasPasteProxy();
       this.beginCanvasLongPress(event);
       if (this.usesCanvasPointerInput()) this.onCanvasPointerDown(event);
     }, { passive: false });
     this.registerDomEvent(this.canvas, "pointermove", (event) => {
+      if (!this.editingAllowed) return;
       this.updateCanvasLongPress(event);
       if (this.usesCanvasPointerInput()) this.onCanvasPointerMove(event);
     }, { passive: false });
     this.registerDomEvent(this.canvas, "pointerup", (event) => {
+      if (!this.editingAllowed) return;
       this.finishCanvasLongPress(event);
       if (this.usesCanvasPointerInput()) this.onCanvasPointerUp(event, "up");
     }, { passive: false });
     this.registerDomEvent(this.canvas, "pointercancel", (event) => {
+      if (!this.editingAllowed) return;
       this.cancelCanvasLongPress(event.pointerId);
       if (this.usesCanvasPointerInput()) this.onCanvasPointerUp(event, "cancel");
     }, { passive: false });
@@ -896,6 +902,7 @@ class InfiniteBoardView extends FileView {
   }
 
   private onPhoneFingerPointer(event: PointerEvent): void {
+    if (!this.editingAllowed) return;
     if (!this.phoneFingerUsesActiveTool()) {
       if (event.type === "pointerdown") this.beginCanvasLongPress(event);
       else if (event.type === "pointermove") this.updateCanvasLongPress(event);
@@ -1134,29 +1141,37 @@ class InfiniteBoardView extends FileView {
     // Legacy Stylus Touch keeps a capture route in the isolated input window.
     // The default Pointer Capture route remains attached to the canvas itself.
     this.registerDomEvent(inputWindow, "pointerdown", (event) => {
+      if (!this.editingAllowed) return;
       if (this.usesCanvasPointerInput()) return;
       if (this.isCanvasInputEvent(event)) this.onPointerDown(event);
     }, { capture: true, passive: false });
     this.registerDomEvent(inputWindow, "touchstart", (event) => {
+      if (!this.editingAllowed) return;
       if (this.usesCanvasPointerInput()) return;
       if (this.isCanvasInputEvent(event)) this.onTouchStart(event);
     }, { capture: true, passive: false });
     this.registerDomEvent(inputWindow, "pointermove", (event) => {
+      if (!this.editingAllowed) return;
       if (!this.usesCanvasPointerInput()) this.onPointerMove(event);
     }, { capture: true, passive: false });
     this.registerDomEvent(inputWindow, "pointerup", (event) => {
+      if (!this.editingAllowed) return;
       if (!this.usesCanvasPointerInput()) this.onPointerUp(event);
     }, { capture: true, passive: false });
     this.registerDomEvent(inputWindow, "pointercancel", (event) => {
+      if (!this.editingAllowed) return;
       if (!this.usesCanvasPointerInput()) this.onPointerUp(event, "cancel");
     }, { capture: true, passive: false });
     this.registerDomEvent(inputWindow, "touchmove", (event) => {
+      if (!this.editingAllowed) return;
       if (!this.usesCanvasPointerInput()) this.onTouchMove(event);
     }, { capture: true, passive: false });
     this.registerDomEvent(inputWindow, "touchend", (event) => {
+      if (!this.editingAllowed) return;
       if (!this.usesCanvasPointerInput()) this.onTouchEnd(event, "end");
     }, { capture: true, passive: false });
     this.registerDomEvent(inputWindow, "touchcancel", (event) => {
+      if (!this.editingAllowed) return;
       if (!this.usesCanvasPointerInput()) this.onTouchEnd(event, "cancel");
     }, { capture: true, passive: false });
   }
@@ -1205,7 +1220,7 @@ class InfiniteBoardView extends FileView {
       if (!isStylusOnlyTouchList(event.changedTouches)) return;
       event.preventDefault();
       this.scribbleTouchCancels += 1;
-      if (scope === "input" && this.usesCanvasPointerInput()) {
+      if (scope === "input" && this.editingAllowed && this.usesCanvasPointerInput()) {
         if (event.type === "touchstart" && shouldStartStylusTouchFallback(true, this.drawingPointer !== null, true)) {
           this.stylusTouchFallbackStarts += 1;
           this.inputToolMetrics.recordRecovery(this.tool, "stylus-touch-fallback");
@@ -1954,7 +1969,7 @@ class InfiniteBoardView extends FileView {
         { width: rect.width, height: rect.height },
         this.resizeCameraPersistenceReady
       );
-      if (delta) {
+      if (delta && this.editingAllowed) {
         this.data.camera.x += delta.x;
         this.data.camera.y += delta.y;
         this.queueSave();
@@ -2401,6 +2416,7 @@ class InfiniteBoardView extends FileView {
   }
 
   private startSelection(pointerId: number, screen: ScreenPoint, additive: boolean): void {
+    if (!this.editingAllowed) return;
     const world = this.screenToWorld(screen);
     const tolerance = 18 / this.data.camera.zoom;
     const candidates = this.spatialIndex.query(this.data.elements, {
@@ -2415,6 +2431,7 @@ class InfiniteBoardView extends FileView {
   }
 
   private updateSelection(point: ScreenPoint): void {
+    if (!this.editingAllowed) return;
     const candidates = this.selectionCandidates(point);
     if (this.selection.update(this.data.elements, point, this.data.camera.zoom, candidates)) {
       for (const element of this.selection.selected(this.data.elements)) this.spatialIndex.upsert(element);
@@ -2458,6 +2475,7 @@ class InfiniteBoardView extends FileView {
   }
 
   private deleteSelection(): void {
+    if (!this.editingAllowed) return;
     if (!this.selection.selectedIds.size) return;
     const entries = this.data.elements
       .map((element, index) => ({ element, index }))
@@ -2475,6 +2493,7 @@ class InfiniteBoardView extends FileView {
   }
 
   private duplicateSelection(): void {
+    if (!this.editingAllowed) return;
     const selected = this.selectedElements();
     if (!selected.length) return;
     const now = new Date().toISOString();
@@ -2508,6 +2527,7 @@ class InfiniteBoardView extends FileView {
   }
 
   private pasteCopiedElements(): void {
+    if (!this.editingAllowed) return;
     if (!this.elementClipboard.length) {
       new Notice("当前没有已复制的画布元素。", 2200);
       return;
@@ -2537,6 +2557,7 @@ class InfiniteBoardView extends FileView {
   }
 
   private recordSelectionUpdate(before: readonly BoardElement[], after: readonly BoardElement[], label: string): void {
+    if (!this.editingAllowed) return;
     if (!before.length || JSON.stringify(before) === JSON.stringify(after)) return;
     const command = new UpdateElementsCommand(before, after, label);
     this.data = command.execute(this.data);
@@ -3124,6 +3145,7 @@ class InfiniteBoardView extends FileView {
   }
 
   private onWheel(event: WheelEvent): void {
+    if (!this.editingAllowed) return;
     event.preventDefault();
     const point = this.eventPoint(event);
     if (event.ctrlKey || event.metaKey) {
@@ -3148,6 +3170,7 @@ class InfiniteBoardView extends FileView {
   }
 
   private eraseAt(point: ScreenPoint): void {
+    if (!this.editingAllowed) return;
     const radius = this.plugin.settings.eraser.size / 2 / this.data.camera.zoom;
     const candidates = this.spatialIndex.query(this.data.elements, {
       minX: point.x - radius,
@@ -3196,6 +3219,7 @@ class InfiniteBoardView extends FileView {
   }
 
   private undo(): void {
+    if (!this.editingAllowed) return;
     const previous = this.history.undo(this.data);
     if (previous === this.data) return;
     this.data = previous;
@@ -3207,6 +3231,7 @@ class InfiniteBoardView extends FileView {
   }
 
   private redo(): void {
+    if (!this.editingAllowed) return;
     const next = this.history.redo(this.data);
     if (next === this.data) return;
     this.data = next;
@@ -3261,6 +3286,7 @@ class InfiniteBoardView extends FileView {
   }
 
   private async importFromClipboard(): Promise<void> {
+    if (!this.editingAllowed) return;
     const clipboard = navigator.clipboard as Clipboard & { read?: () => Promise<ClipboardItem[]> };
     if (!clipboard?.read) {
       this.showNativePasteTarget();
@@ -3287,6 +3313,7 @@ class InfiniteBoardView extends FileView {
   }
 
   private async onPaste(event: ClipboardEvent): Promise<void> {
+    if (!this.editingAllowed) { event.preventDefault(); return; }
     const pastedIntoToolbar = event.target === this.canvasPasteTarget;
     if (pastedIntoToolbar) {
       // Close the floating control as soon as WebKit delivers the confirmed
@@ -3357,6 +3384,7 @@ class InfiniteBoardView extends FileView {
   }
 
   private async importImages(files: File[], placement?: ScreenPoint): Promise<void> {
+    if (!this.editingAllowed) return;
     if (!this.file || files.length === 0) return;
     const file = this.file;
     const session = this.boardSession.currentForFile(file);
@@ -3376,7 +3404,7 @@ class InfiniteBoardView extends FileView {
     try {
       result = await importer.import({
         files, folderPath: task.folderPath, placement: task.placement,
-        createId: makeId, now: () => new Date().toISOString(), shouldContinue: () => task.active
+        createId: makeId, now: () => new Date().toISOString(), shouldContinue: () => task.active && this.editingAllowed
       });
     } catch (error) {
       if (!task.active) {
@@ -3389,7 +3417,7 @@ class InfiniteBoardView extends FileView {
     } finally {
       this.imageImportTasks.delete(task);
     }
-    if (!task.active || result.cancelled) {
+    if (!task.active || result.cancelled || !this.editingAllowed) {
       this.notifyInterruptedImageImport(task, result.writtenPaths.length);
       return;
     }
@@ -3519,6 +3547,7 @@ class InfiniteBoardView extends FileView {
   }
 
   private fitContent(): void {
+    if (!this.editingAllowed) return;
     const bounds = this.contentBounds();
     if (!bounds) {
       this.data.camera = { x: this.canvas.clientWidth / 2, y: this.canvas.clientHeight / 2, zoom: 1 };
@@ -3554,6 +3583,7 @@ class InfiniteBoardView extends FileView {
   }
 
   private queueSave(): void {
+    if (!this.editingAllowed) return;
     this.history.commit(this.data);
     this.markDirty();
     this.scheduleSave();
@@ -3695,6 +3725,9 @@ class InfiniteBoardView extends FileView {
 
   private async protectConflict(reason: string, session: BoardSessionToken, externalContent?: string): Promise<void> {
     if (!this.boardSession.isCurrent(session) || !this.file || this.conflictDetected) return;
+    this.cancelSelection();
+    this.finishActiveInput(false);
+    this.cancelImageImports(session);
     this.saveState.detectConflict();
     this.canSave = false;
     window.clearTimeout(this.saveTimer);

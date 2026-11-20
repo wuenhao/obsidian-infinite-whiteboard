@@ -10,6 +10,7 @@ import {
 } from "./types";
 import { migrateBoard } from "./migrations";
 import { createBoardRevision, normalizeBoardRevision } from "./revision";
+import { isVaultRelativePath } from "./vault-path";
 
 type UnknownRecord = Record<string, unknown>;
 
@@ -48,6 +49,7 @@ function normalizeStroke(value: unknown): Stroke | null {
     ? rawBrush.pressure
     : defaults.pressure;
   const points = value.points.map(normalizePoint).filter((point): point is Point => point !== null);
+  if (points.length !== value.points.length) return null;
   if (!points.length) return null;
   const now = new Date().toISOString();
   return {
@@ -73,6 +75,7 @@ function normalizeStroke(value: unknown): Stroke | null {
 
 function normalizeImage(value: unknown): BoardImage | null {
   if (!isRecord(value) || typeof value.path !== "string" || !value.path) return null;
+  if (!isVaultRelativePath(value.path)) return null;
   const width = finite(value.width, Number.NaN);
   const height = finite(value.height, Number.NaN);
   if (!(width > 0) || !(height > 0)) return null;
