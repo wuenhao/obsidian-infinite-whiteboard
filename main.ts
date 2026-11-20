@@ -13,7 +13,8 @@ import {
 } from "obsidian";
 import { cloneBoard, emptyBoard, makeId, parseBoard } from "./src/model/board";
 import { normalizedBoardName } from "./src/model/board-file-name";
-import { advanceBoardRevision, createBoardRevision } from "./src/model/revision";
+import { visitElement } from "./src/model/element-visitor";
+import { createBoardRevision } from "./src/model/revision";
 import {
   BoardData,
   BoardElement,
@@ -32,15 +33,15 @@ import { pressureOutline, pressureScale, smoothCenterline } from "./src/renderin
 import { strokeCompositeOperation } from "./src/rendering/stroke-paint";
 import { SceneRenderer } from "./src/rendering/scene-renderer";
 import { BoardHistory } from "./src/history/board-history";
+import { BoardEditCoordinator } from "./src/history/edit-coordinator";
+import { Command } from "./src/history/command-history";
 import { findStylusTouch, findTouch, IosInputMode, isStylusOnlyTouchList, isStylusPointer, shouldRecoverMissingStylus, shouldRecoverPenPointerMove, shouldStartStylusTouchFallback, usesCanvasPointerCapture, usesNativeStylusTouch } from "./src/platform/stylus";
 import { serializeBoard } from "./src/persistence/serialization";
-import { writeBoardIfUnchanged } from "./src/persistence/atomic-board-write";
-import { ensureMigrationBackup } from "./src/persistence/migration-backup";
+import { BoardSaveCoordinator } from "./src/persistence/save-coordinator";
 import { BundleStorage, createBoardBundle, restoreBoardBundle } from "./src/persistence/board-bundle";
-import { BoardSaveState } from "./src/persistence/save-state";
 import { ConflictRecoveryState } from "./src/persistence/conflict-recovery";
 import { externalBoardUpdateDecision } from "./src/persistence/external-update";
-import { BoardSaveFlights, BoardSession, BoardSessionToken } from "./src/persistence/board-session";
+import { BoardSession, BoardSessionToken } from "./src/persistence/board-session";
 import { Bounds, handlePoints, imageCorners, imageCropHandlePoints, imageRotationHandlePoint, translateElement } from "./src/selection/geometry";
 import { Alignment, Distribution, alignElements, distributeElements } from "./src/selection/operations";
 import { ImageEditMode, SelectionController } from "./src/selection/controller";
@@ -59,6 +60,7 @@ import { BoardAssetCoordinator } from "./src/assets/board-asset-coordinator";
 import { boardHealthSnapshot, BoardHealthSnapshot } from "./src/assets/board-health";
 import { ImageImportService } from "./src/assets/image-import-service";
 import { ImageImportTask } from "./src/assets/image-import-task";
+import { prepareImageRecovery } from "./src/assets/image-recovery-service";
 import { ColorSource, inferredColorSource, isColorTool } from "./src/ui/creative-toolbar";
 import { createCreativeToolbar, CreativeToolbarView } from "./src/ui/creative-toolbar-view";
 import { BrushSettingsPanel, isConfigurableTool } from "./src/ui/brush-settings-panel";
@@ -382,9 +384,11 @@ class InfiniteBoardView extends FileView {
   private plugin: InfiniteBoardPlugin;
   private data: BoardData = emptyBoard();
   private canSave = true;
-  private sourceSchemaVersion = 5;
+  private get sourceSchemaVersion(): number { return this.saveCoordinator.sourceSchemaVersion; }
+  private set sourceSchemaVersion(value: number) { this.saveCoordinator.sourceSchemaVersion = value; }
   private get editingAllowed(): boolean { return this.canSave && !this.conflictDetected && this.unloadingSession === null; }
-  private readonly saveState = new BoardSaveState();
+  private get saveState() { return this.saveCoordinator.state; }
+  private readonly saveCoordinator: BoardSaveCoordinator<TFile>;
   private get dirty(): boolean { return this.saveState.dirty; }
   private get revision(): number { return this.saveState.revision; }
   private get isSaving(): boolean { return this.saveState.saving; }
@@ -392,7 +396,7 @@ class InfiniteBoardView extends FileView {
   private get conflictDetected(): boolean { return this.saveState.conflictDetected; }
   private readonly conflictRecovery = new ConflictRecoveryState();
   private readonly boardSession = new BoardSession();
-  private readonly saveFlights = new BoardSaveFlights();
+  private get saveFlights() { return this.saveCoordinator.flights; }
   private readonly imageImportTasks = new Set<ImageImportTask>();
   private unloadingSession: BoardSessionToken | null = null;
   private readonly imageRecoverySessions = new Set<BoardSessionToken>();
@@ -486,6 +490,7 @@ class InfiniteBoardView extends FileView {
   private lastTouchCenter: ScreenPoint | null = null;
   private lastPinchDistance = 0;
   private history = new BoardHistory();
+  private readonly edits = new BoardEditCoordinator(() => this.editingAllowed, this.history);
   private saveTimer = 0;
   private readonly boardAssets: BoardAssetCoordinator;
   private strokePathCache = new Map<string, { pointCount: number; path: Path2D }>();
@@ -511,6 +516,22 @@ class InfiniteBoardView extends FileView {
     super(leaf);
     this.plugin = plugin;
     this.tool = plugin.settings.activeTool;
+    this.saveCoordinator = new BoardSaveCoordinator({
+      read: file => this.app.vault.read(file),
+      process: (file, update) => this.app.vault.process(file, update),
+      backup: {
+        ensureFolder: async path => {
+          const existing = this.app.vault.getAbstractFileByPath(path);
+          if (existing && !(existing instanceof TFolder)) throw new Error("Migration backup folder is not a directory");
+          if (!existing) await this.app.vault.createFolder(path);
+        },
+        read: async path => {
+          const backup = this.app.vault.getAbstractFileByPath(path);
+          return backup instanceof TFile ? this.app.vault.read(backup) : null;
+        },
+        create: async (path, raw) => { await this.app.vault.create(path, raw); }
+      }
+    });
     this.boardAssets = new BoardAssetCoordinator({
       resourceUrl: (path) => {
         const file = this.app.vault.getAbstractFileByPath(path);
@@ -2064,8 +2085,10 @@ class InfiniteBoardView extends FileView {
       drawStaticWorld: (context) => {
         for (const element of this.visibleElements()) {
           if (element.id === this.currentStroke?.id) continue;
-          if (element.type === "image") this.drawImage(context, element);
-          else this.drawStroke(context, element);
+          visitElement(element, {
+            image: image => this.drawImage(context, image),
+            stroke: stroke => this.drawStroke(context, stroke)
+          });
         }
       },
       drawDynamicWorld: (context) => {
@@ -2502,10 +2525,7 @@ class InfiniteBoardView extends FileView {
   private finishSelection(point: ScreenPoint): boolean {
     const edit = this.selection.finish(this.data.elements, point, this.data.camera.zoom, this.selectionCandidates(point));
     if (edit) {
-      this.history.recordApplied(new UpdateElementsCommand(edit.before, edit.after));
-      this.markDirty();
-      this.strokePathCache.clear();
-      this.rebuildSpatialIndex();
+      this.submitEdit(new UpdateElementsCommand(edit.before, edit.after), true);
     }
     this.scheduleRender();
     return edit !== null;
@@ -2540,12 +2560,8 @@ class InfiniteBoardView extends FileView {
       .filter((entry) => this.selection.selectedIds.has(entry.element.id) && !entry.element.locked);
     if (!entries.length) return;
     const command = new DeleteElementsCommand(entries);
-    this.data = command.execute(this.data);
-    this.history.recordApplied(command);
+    this.submitEdit(command);
     this.selection.clear();
-    this.strokePathCache.clear();
-    this.rebuildSpatialIndex();
-    this.markDirty();
     this.scheduleSave();
     this.scheduleRender();
   }
@@ -2567,11 +2583,8 @@ class InfiniteBoardView extends FileView {
     });
     const startIndex = this.data.elements.length;
     const command = new InsertElementsCommand(duplicates.map((element, index) => ({ index: startIndex + index, element })));
-    this.data = command.execute(this.data);
-    this.history.recordApplied(command);
+    this.submitEdit(command);
     this.selection.setSelected(duplicates.map((element) => element.id));
-    this.rebuildSpatialIndex();
-    this.markDirty();
     this.scheduleSave();
     this.scheduleRender();
   }
@@ -2604,12 +2617,8 @@ class InfiniteBoardView extends FileView {
     });
     const startIndex = this.data.elements.length;
     const command = new InsertElementsCommand(duplicates.map((element, index) => ({ index: startIndex + index, element })));
-    this.data = command.execute(this.data);
-    this.history.recordApplied(command);
+    this.submitEdit(command);
     this.selection.setSelected(duplicates.map((element) => element.id));
-    this.strokePathCache.clear();
-    this.rebuildSpatialIndex();
-    this.markDirty();
     this.scheduleSave();
     this.scheduleRender();
   }
@@ -2618,11 +2627,7 @@ class InfiniteBoardView extends FileView {
     if (!this.editingAllowed) return;
     if (!before.length || JSON.stringify(before) === JSON.stringify(after)) return;
     const command = new UpdateElementsCommand(before, after, label);
-    this.data = command.execute(this.data);
-    this.history.recordApplied(command);
-    this.strokePathCache.clear();
-    this.rebuildSpatialIndex();
-    this.markDirty();
+    this.submitEdit(command);
     this.scheduleSave();
     this.scheduleRender();
   }
@@ -3276,6 +3281,16 @@ class InfiniteBoardView extends FileView {
     this.history.beginElements(this.data);
   }
 
+  private submitEdit(command: Command<BoardData>, alreadyApplied = false): boolean {
+    const next = this.edits.submit(this.data, command, alreadyApplied);
+    if (!next) return false;
+    this.data = next;
+    this.strokePathCache.clear();
+    this.rebuildSpatialIndex();
+    this.markDirty();
+    return true;
+  }
+
   private undo(): void {
     if (!this.editingAllowed) return;
     const previous = this.history.undo(this.data);
@@ -3487,15 +3502,13 @@ class InfiniteBoardView extends FileView {
         result.images.map((element, index) => ({ index: startIndex + index, element })),
         "导入图片"
       );
-      this.data = command.execute(this.data);
-      this.history.recordApplied(command);
+      this.submitEdit(command);
       this.selection.setSelected(result.images.map((image) => image.id));
       for (const image of result.images) {
         this.boardAssets.refresh(image.path);
       }
-      this.rebuildSpatialIndex();
       this.setTool("select");
-      this.queueSave();
+      this.scheduleSave();
       this.scheduleRender();
       new Notice(`已插入 ${result.images.length} 张图片${result.failures.length ? `，${result.failures.length} 张失败` : ""}。`, 4000);
     } else {
@@ -3582,30 +3595,18 @@ class InfiniteBoardView extends FileView {
     const active = (): boolean => this.boardSession.isCurrent(session) && this.unloadingSession !== session && this.canSave && !this.conflictDetected;
     if (!active()) return;
     const center = this.screenToWorld({ x: this.canvas.clientWidth / 2, y: this.canvas.clientHeight / 2 });
-    const columns = Math.max(1, Math.ceil(Math.sqrt(paths.length)));
-    const cellWidth = 520;
-    const cellHeight = 380;
-    const recovered: BoardImage[] = [];
-    for (let index = 0; index < paths.length; index += 1) {
-      if (!active()) return;
-      if (this.data.elements.some(element => element.type === "image" && element.path === paths[index])) continue;
-      const file = this.app.vault.getAbstractFileByPath(paths[index]);
-      if (!(file instanceof TFile)) continue;
-      const dimensions = await readImageUrlDimensions(this.app.vault.getResourcePath(file));
-      if (!active()) return;
-      const scale = Math.min(1, 480 / Math.max(1, dimensions.width), 340 / Math.max(1, dimensions.height));
-      const width = dimensions.width * scale;
-      const height = dimensions.height * scale;
-      const column = index % columns;
-      const row = Math.floor(index / columns);
-      const x = center.x + (column - (columns - 1) / 2) * cellWidth - width / 2;
-      const y = center.y + row * cellHeight - height / 2;
-      const now = new Date().toISOString();
-      recovered.push({
-        id: makeId("image"), type: "image", createdAt: now, updatedAt: now, path: file.path,
-        x, y, width, height, rotation: 0, crop: { x: 0, y: 0, width: 1, height: 1 }
-      });
-    }
+    const prepared = await prepareImageRecovery({
+      paths, center, active,
+      referenced: path => this.data.elements.some(element => element.type === "image" && element.path === path),
+      dimensions: async path => {
+        const file = this.app.vault.getAbstractFileByPath(path);
+        return file instanceof TFile ? readImageUrlDimensions(this.app.vault.getResourcePath(file)) : null;
+      },
+      createId: () => makeId("image"), now: () => new Date().toISOString()
+    });
+    if (prepared.cancelled || !active()) return;
+    const recovered = prepared.images;
+    if (prepared.failedPaths.length) new Notice(`有 ${prepared.failedPaths.length} 张图片未能恢复，原附件保持不变。`, 5000);
     if (!recovered.length) {
       new Notice("未找到可恢复的图片附件。", 3500);
       return;
@@ -3613,13 +3614,11 @@ class InfiniteBoardView extends FileView {
     if (!active()) return;
     const startIndex = this.data.elements.length;
     const command = new InsertElementsCommand(recovered.map((element, index) => ({ index: startIndex + index, element })), "恢复图片");
-    this.data = command.execute(this.data);
-    this.history.recordApplied(command);
+    this.submitEdit(command);
     this.selection.setSelected(recovered.map((image) => image.id));
     for (const image of recovered) this.loadImage(image.path);
-    this.rebuildSpatialIndex();
     this.setTool("select");
-    this.queueSave();
+    this.scheduleSave();
     const saved = await this.saveNow();
     if (!this.boardSession.isCurrent(session)) return;
     this.scheduleRender();
@@ -3702,54 +3701,23 @@ class InfiniteBoardView extends FileView {
     const revisionAtStart = this.revision;
     const operation = (async (): Promise<SaveResult> => {
       try {
-        const currentContent = await this.app.vault.read(file);
-        if (!this.boardSession.isCurrent(session)) return "stale";
-        if (this.lastSavedContent && currentContent !== this.lastSavedContent) {
-          await this.protectConflict("保存前检测到其他设备的修改", session, currentContent);
-          return "conflict";
-        }
-        if (this.drawingPointer !== null || this.penPointer !== null) {
-          this.saveState.requestResave();
-          this.setSaveState("unsaved");
-          return "deferred";
-        }
-
-        if (this.sourceSchemaVersion < this.data.schemaVersion) {
-          await ensureMigrationBackup({
-            ensureFolder: async path => {
-              const existing = this.app.vault.getAbstractFileByPath(path);
-              if (existing && !(existing instanceof TFolder)) throw new Error("Migration backup folder is not a directory");
-              if (!existing) await this.app.vault.createFolder(path);
-            },
-            read: async path => {
-              const backup = this.app.vault.getAbstractFileByPath(path);
-              return backup instanceof TFile ? this.app.vault.read(backup) : null;
-            },
-            create: async (path, raw) => { await this.app.vault.create(path, raw); }
-          }, { filePath: file.path, raw: this.lastSavedContent, fromSchema: this.sourceSchemaVersion, createId: () => makeId("original") });
-          if (!this.boardSession.isCurrent(session)) return "stale";
-        }
-
-        const savedAt = new Date().toISOString();
-        const savedRevision = advanceBoardRevision(this.data.revision);
-        const content = serializeBoard({ ...this.data, updatedAt: savedAt, revision: savedRevision });
-        this.saveState.beginWrite(content);
-        const result = await writeBoardIfUnchanged(
-          { process: update => this.app.vault.process(file, update) },
-          this.lastSavedContent,
-          content,
-          () => !this.boardSession.isCurrent(session) || (this.canSave && !this.conflictDetected && this.drawingPointer === null && this.penPointer === null)
-        );
-        if (!this.boardSession.isCurrent(session)) return "stale";
+        const result = await this.saveCoordinator.write({
+          file, board: () => this.data, isCurrent: () => this.boardSession.isCurrent(session),
+          inputActive: () => this.drawingPointer !== null || this.penPointer !== null,
+          mayCommit: () => !this.boardSession.isCurrent(session) || (this.canSave && !this.conflictDetected && this.drawingPointer === null && this.penPointer === null),
+          createId: () => makeId("original")
+        });
+        if (result.kind === "stale") return "stale";
         if (result.kind !== "saved") {
           this.saveState.failWrite();
           if (result.kind === "conflict") await this.protectConflict("提交保存时检测到其他修改", session, result.externalContent);
+          else this.setSaveState("unsaved");
           return result.kind === "conflict" ? "conflict" : "deferred";
         }
-        this.data.updatedAt = savedAt;
-        this.data.revision = savedRevision;
+        this.data.updatedAt = result.savedAt;
+        this.data.revision = result.revision;
         this.sourceSchemaVersion = this.data.schemaVersion;
-        this.saveState.completeWrite(content, revisionAtStart);
+        this.saveState.completeWrite(result.content, revisionAtStart);
         this.setSaveState(this.dirty ? "unsaved" : "saved");
         return this.dirty ? "deferred" : "saved";
       } catch (error) {

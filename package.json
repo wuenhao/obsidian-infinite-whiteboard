@@ -7,7 +7,7 @@
   "scripts": {
     "dev": "node esbuild.config.mjs",
     "build": "tsc --noEmit && node esbuild.config.mjs production",
-    "test": "node scripts/run-tests.mjs && node scripts/check-session-race.mjs && node scripts/check-save-boundaries.mjs && node scripts/check-document-isolation.mjs && node scripts/check-readonly-boundaries.mjs && node scripts/check-format-migrations.mjs && node scripts/check-migration-backup.mjs && node scripts/check-board-bundle.mjs && node scripts/check-install-safety.mjs",
+    "test": "node scripts/run-tests.mjs && node scripts/check-session-race.mjs && node scripts/check-save-boundaries.mjs && node scripts/check-document-isolation.mjs && node scripts/check-readonly-boundaries.mjs && node scripts/check-format-migrations.mjs && node scripts/check-migration-backup.mjs && node scripts/check-board-bundle.mjs && node scripts/check-extension-contract.mjs && node scripts/check-install-safety.mjs",
     "test:vault": "node scripts/create-test-vault.mjs",
     "dev:install": "npm run build && node scripts/install-dev.mjs",
     "perf:baseline": "node scripts/run-tests.mjs performance",

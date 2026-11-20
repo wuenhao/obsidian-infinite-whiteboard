@@ -374,6 +374,24 @@ function normalizedBoardName(value) {
   return name;
 }
 
+// src/model/element-visitor.ts
+function visitElement(element, handlers) {
+  switch (element.type) {
+    case "stroke":
+      return handlers.stroke(element);
+    case "image":
+      return handlers.image(element);
+    default:
+      return unsupported(element);
+  }
+}
+function unsupported(element) {
+  throw new Error(`Unsupported persistent element: ${String(element.type)}`);
+}
+function referencedAssetPaths(element) {
+  return visitElement(element, { stroke: () => [], image: (image) => [image.path] });
+}
+
 // src/plugin/settings.ts
 var TOOLS = ["ballpoint", "pen", "highlighter", "laser", "eraser", "select", "hand"];
 var PRESSURE_MODES = ["off", "soft", "standard", "strong"];
@@ -912,6 +930,20 @@ var BoardHistory = class {
   }
 };
 
+// src/history/edit-coordinator.ts
+var BoardEditCoordinator = class {
+  constructor(allowed, history) {
+    this.allowed = allowed;
+    this.history = history;
+  }
+  submit(board, command, alreadyApplied = false) {
+    if (!this.allowed()) return null;
+    const next = alreadyApplied ? board : command.execute(board);
+    this.history.recordApplied(command);
+    return next;
+  }
+};
+
 // src/platform/stylus.ts
 function usesNativeStylusTouch(isIosApp, mode) {
   return isIosApp && mode === "native-touch";
@@ -960,35 +992,35 @@ function persistentElement(element) {
     updatedAt: element.updatedAt,
     locked: element.locked
   };
-  if (element.type === "image") {
-    return {
+  return visitElement(element, {
+    image: (element2) => ({
       ...base,
       type: "image",
-      path: element.path,
-      x: element.x,
-      y: element.y,
-      width: element.width,
-      height: element.height,
-      rotation: element.rotation,
-      crop: { ...element.crop }
-    };
-  }
-  return {
-    ...base,
-    type: "stroke",
-    tool: element.tool,
-    color: element.color,
-    size: element.size,
-    opacity: element.opacity,
-    brush: element.brush ? {
-      kind: element.brush.kind,
-      color: element.brush.color,
-      size: element.brush.size,
-      opacity: element.brush.opacity,
-      pressure: element.brush.pressure
-    } : void 0,
-    points: element.points.map((point) => ({ x: point.x, y: point.y, pressure: point.pressure, time: point.time }))
-  };
+      path: element2.path,
+      x: element2.x,
+      y: element2.y,
+      width: element2.width,
+      height: element2.height,
+      rotation: element2.rotation,
+      crop: { ...element2.crop }
+    }),
+    stroke: (element2) => ({
+      ...base,
+      type: "stroke",
+      tool: element2.tool,
+      color: element2.color,
+      size: element2.size,
+      opacity: element2.opacity,
+      brush: element2.brush ? {
+        kind: element2.brush.kind,
+        color: element2.brush.color,
+        size: element2.brush.size,
+        opacity: element2.brush.opacity,
+        pressure: element2.brush.pressure
+      } : void 0,
+      points: element2.points.map((point) => ({ x: point.x, y: point.y, pressure: point.pressure, time: point.time }))
+    })
+  });
 }
 function serializeBoard(board) {
   const persistent = {
@@ -1010,29 +1042,135 @@ function isExternalContent(current, lastSaved, pendingWrite) {
   return current !== lastSaved && current !== pendingWrite;
 }
 
-// src/persistence/atomic-board-write.ts
-var WriteConflict = class extends Error {
-  constructor(content) {
-    super("Board changed before commit");
-    this.content = content;
+// src/persistence/save-state.ts
+var BoardSaveState = class {
+  constructor() {
+    this.state = {
+      dirty: false,
+      revision: 0,
+      saving: false,
+      resaveRequested: false,
+      lastSavedContent: "",
+      pendingWriteContent: "",
+      conflictDetected: false
+    };
+  }
+  snapshot() {
+    return { ...this.state };
+  }
+  get dirty() {
+    return this.state.dirty;
+  }
+  get revision() {
+    return this.state.revision;
+  }
+  get saving() {
+    return this.state.saving;
+  }
+  get lastSavedContent() {
+    return this.state.lastSavedContent;
+  }
+  get conflictDetected() {
+    return this.state.conflictDetected;
+  }
+  initialize(content) {
+    this.state = { ...this.state, dirty: false, saving: false, resaveRequested: false, lastSavedContent: content, pendingWriteContent: "", conflictDetected: false };
+  }
+  markDirty(enabled) {
+    if (!enabled || this.state.conflictDetected) return false;
+    this.state.dirty = true;
+    this.state.revision += 1;
+    return true;
+  }
+  decideSave(enabled, inputActive) {
+    if (!enabled || this.state.conflictDetected || !this.state.dirty) return "skip";
+    if (inputActive) {
+      this.state.resaveRequested = true;
+      return "defer-input";
+    }
+    if (this.state.saving) {
+      this.state.resaveRequested = true;
+      return "defer-saving";
+    }
+    this.state.saving = true;
+    this.state.resaveRequested = false;
+    return "start";
+  }
+  requestResave() {
+    this.state.resaveRequested = true;
+  }
+  beginWrite(content) {
+    this.state.pendingWriteContent = content;
+  }
+  completeWrite(content, revisionAtStart) {
+    this.state.lastSavedContent = content;
+    this.state.pendingWriteContent = "";
+    this.state.dirty = this.state.revision !== revisionAtStart;
+  }
+  failWrite() {
+    this.state.pendingWriteContent = "";
+    this.state.dirty = true;
+  }
+  finishSave() {
+    this.state.saving = false;
+    const shouldResave = !this.state.conflictDetected && (this.state.resaveRequested || this.state.dirty);
+    if (shouldResave) this.state.resaveRequested = false;
+    return shouldResave;
+  }
+  classifyExternal(content) {
+    if (!isExternalContent(content, this.state.lastSavedContent, this.state.pendingWriteContent)) return "ignore";
+    return this.state.dirty || this.state.saving ? "conflict" : "reload";
+  }
+  acceptExternal(content) {
+    this.state.lastSavedContent = content;
+  }
+  detectConflict() {
+    this.state.conflictDetected = true;
   }
 };
-var WriteCancelled = class extends Error {
+
+// src/persistence/board-session.ts
+var BoardSession = class {
+  constructor() {
+    this.nextId = 0;
+    this.active = null;
+  }
+  begin(file) {
+    const token = { id: ++this.nextId, file };
+    this.active = token;
+    return token;
+  }
+  currentForFile(file) {
+    var _a;
+    return ((_a = this.active) == null ? void 0 : _a.file) === file ? this.active : null;
+  }
+  currentForPath(path) {
+    var _a;
+    return ((_a = this.active) == null ? void 0 : _a.file.path) === path ? this.active : null;
+  }
+  isCurrent(token) {
+    return this.active === token;
+  }
+  end(token) {
+    if (token && this.isCurrent(token)) this.active = null;
+  }
 };
-async function writeBoardIfUnchanged(storage, expectedContent, content, mayCommit) {
-  try {
-    await storage.process((current) => {
-      if (current !== expectedContent) throw new WriteConflict(current);
-      if (!mayCommit()) throw new WriteCancelled();
-      return content;
+var BoardSaveFlights = class {
+  constructor() {
+    this.active = /* @__PURE__ */ new Map();
+  }
+  track(token, operation) {
+    const tracked = operation.finally(() => {
+      if (this.active.get(token) === tracked) this.active.delete(token);
     });
-    return { kind: "saved" };
-  } catch (error) {
-    if (error instanceof WriteConflict) return { kind: "conflict", externalContent: error.content };
-    if (error instanceof WriteCancelled) return { kind: "cancelled" };
-    throw error;
+    this.active.set(token, tracked);
+    return tracked;
   }
-}
+  wait(token) {
+    var _a;
+    return (_a = this.active.get(token)) != null ? _a : Promise.resolve();
+  }
+};
 
 // src/persistence/migration-backup.ts
 function contentKey(content) {
@@ -1061,6 +1199,73 @@ async function ensureMigrationBackup(storage, request) {
   return path;
 }
 
+// src/persistence/atomic-board-write.ts
+var WriteConflict = class extends Error {
+  constructor(content) {
+    super("Board changed before commit");
+    this.content = content;
+  }
+};
+var WriteCancelled = class extends Error {
+};
+async function writeBoardIfUnchanged(storage, expectedContent, content, mayCommit) {
+  try {
+    await storage.process((current) => {
+      if (current !== expectedContent) throw new WriteConflict(current);
+      if (!mayCommit()) throw new WriteCancelled();
+      return content;
+    });
+    return { kind: "saved" };
+  } catch (error) {
+    if (error instanceof WriteConflict) return { kind: "conflict", externalContent: error.content };
+    if (error instanceof WriteCancelled) return { kind: "cancelled" };
+    throw error;
+  }
+}
+
+// src/persistence/save-coordinator.ts
+var BoardSaveCoordinator = class {
+  constructor(storage) {
+    this.storage = storage;
+    this.state = new BoardSaveState();
+    this.flights = new BoardSaveFlights();
+    this.sourceSchemaVersion = 5;
+  }
+  async write(request) {
+    const expected = this.state.lastSavedContent;
+    const sourceSchemaVersion = this.sourceSchemaVersion;
+    const current = await this.storage.read(request.file);
+    if (!request.isCurrent()) return { kind: "stale" };
+    if (current !== expected) return { kind: "conflict", externalContent: current };
+    if (request.inputActive()) return { kind: "deferred" };
+    if (sourceSchemaVersion < request.board().schemaVersion) {
+      await ensureMigrationBackup(this.storage.backup, {
+        filePath: request.file.path,
+        raw: expected,
+        fromSchema: sourceSchemaVersion,
+        createId: request.createId
+      });
+      if (!request.isCurrent()) return { kind: "stale" };
+      if (request.inputActive()) return { kind: "deferred" };
+    }
+    const board = request.board();
+    const savedAt = (/* @__PURE__ */ new Date()).toISOString();
+    const revision = advanceBoardRevision(board.revision);
+    const content = serializeBoard({ ...board, updatedAt: savedAt, revision });
+    this.state.beginWrite(content);
+    const result = await writeBoardIfUnchanged(
+      { process: (update) => this.storage.process(request.file, update) },
+      expected,
+      content,
+      request.mayCommit
+    );
+    if (!request.isCurrent()) return { kind: "stale" };
+    if (result.kind === "conflict") return result;
+    if (result.kind === "cancelled") return { kind: "deferred" };
+    return { kind: "saved", content, savedAt, revision };
+  }
+};
+
 // src/persistence/board-bundle.ts
 var encode = (text) => new TextEncoder().encode(text);
 async function checksum(buffer) {
@@ -1073,7 +1278,7 @@ function safePath(path) {
   if (!isVaultRelativePath(path)) throw new Error("Unsafe bundle path");
 }
 function imagePaths(raw) {
-  return [...new Set(parseBoard(raw).elements.flatMap((element) => element.type === "image" ? [element.path] : []))];
+  return [...new Set(parseBoard(raw).elements.flatMap(referencedAssetPaths))];
 }
 async function verify(contents, entry) {
   if (contents.byteLength !== entry.bytes || await checksum(contents) !== entry.sha256) throw new Error(`Bundle checksum mismatch: ${entry.file}`);
@@ -1166,93 +1371,6 @@ async function restoreBoardBundle(storage, folder, destination) {
   return path;
 }
 
-// src/persistence/save-state.ts
-var BoardSaveState = class {
-  constructor() {
-    this.state = {
-      dirty: false,
-      revision: 0,
-      saving: false,
-      resaveRequested: false,
-      lastSavedContent: "",
-      pendingWriteContent: "",
-      conflictDetected: false
-    };
-  }
-  snapshot() {
-    return { ...this.state };
-  }
-  get dirty() {
-    return this.state.dirty;
-  }
-  get revision() {
-    return this.state.revision;
-  }
-  get saving() {
-    return this.state.saving;
-  }
-  get lastSavedContent() {
-    return this.state.lastSavedContent;
-  }
-  get conflictDetected() {
-    return this.state.conflictDetected;
-  }
-  initialize(content) {
-    this.state = { ...this.state, dirty: false, saving: false, resaveRequested: false, lastSavedContent: content, pendingWriteContent: "", conflictDetected: false };
-  }
-  markDirty(enabled) {
-    if (!enabled || this.state.conflictDetected) return false;
-    this.state.dirty = true;
-    this.state.revision += 1;
-    return true;
-  }
-  decideSave(enabled, inputActive) {
-    if (!enabled || this.state.conflictDetected || !this.state.dirty) return "skip";
-    if (inputActive) {
-      this.state.resaveRequested = true;
-      return "defer-input";
-    }
-    if (this.state.saving) {
-      this.state.resaveRequested = true;
-      return "defer-saving";
-    }
-    this.state.saving = true;
-    this.state.resaveRequested = false;
-    return "start";
-  }
-  requestResave() {
-    this.state.resaveRequested = true;
-  }
-  beginWrite(content) {
-    this.state.pendingWriteContent = content;
-  }
-  completeWrite(content, revisionAtStart) {
-    this.state.lastSavedContent = content;
-    this.state.pendingWriteContent = "";
-    this.state.dirty = this.state.revision !== revisionAtStart;
-  }
-  failWrite() {
-    this.state.pendingWriteContent = "";
-    this.state.dirty = true;
-  }
-  finishSave() {
-    this.state.saving = false;
-    const shouldResave = !this.state.conflictDetected && (this.state.resaveRequested || this.state.dirty);
-    if (shouldResave) this.state.resaveRequested = false;
-    return shouldResave;
-  }
-  classifyExternal(content) {
-    if (!isExternalContent(content, this.state.lastSavedContent, this.state.pendingWriteContent)) return "ignore";
-    return this.state.dirty || this.state.saving ? "conflict" : "reload";
-  }
-  acceptExternal(content) {
-    this.state.lastSavedContent = content;
-  }
-  detectConflict() {
-    this.state.conflictDetected = true;
-  }
-};
-
 // src/persistence/conflict-recovery.ts
 var ConflictRecoveryState = class {
   constructor() {
@@ -1277,49 +1395,6 @@ function externalBoardUpdateDecision(local, external) {
   if (relation === "same") return "protect-inconsistent";
   return "protect-diverged";
 }
-
-// src/persistence/board-session.ts
-var BoardSession = class {
-  constructor() {
-    this.nextId = 0;
-    this.active = null;
-  }
-  begin(file) {
-    const token = { id: ++this.nextId, file };
-    this.active = token;
-    return token;
-  }
-  currentForFile(file) {
-    var _a;
-    return ((_a = this.active) == null ? void 0 : _a.file) === file ? this.active : null;
-  }
-  currentForPath(path) {
-    var _a;
-    return ((_a = this.active) == null ? void 0 : _a.file.path) === path ? this.active : null;
-  }
-  isCurrent(token) {
-    return this.active === token;
-  }
-  end(token) {
-    if (token && this.isCurrent(token)) this.active = null;
-  }
-};
-var BoardSaveFlights = class {
-  constructor() {
-    this.active = /* @__PURE__ */ new Map();
-  }
-  track(token, operation) {
-    const tracked = operation.finally(() => {
-      if (this.active.get(token) === tracked) this.active.delete(token);
-    });
-    this.active.set(token, tracked);
-    return tracked;
-  }
-  wait(token) {
-    var _a;
-    return (_a = this.active.get(token)) != null ? _a : Promise.resolve();
-  }
-};
 
 // src/selection/geometry.ts
 function imageLocalToWorld(image, point) {
@@ -2693,6 +2768,45 @@ var ImageImportTask = class {
   }
 };
 
+// src/assets/image-recovery-service.ts
+async function prepareImageRecovery(request) {
+  const images = [], failedPaths = [];
+  const columns = Math.max(1, Math.ceil(Math.sqrt(request.paths.length)));
+  const seen = /* @__PURE__ */ new Set();
+  for (const [index, path] of request.paths.entries()) {
+    if (!request.active()) return { images: [], cancelled: true, failedPaths };
+    if (seen.has(path) || request.referenced(path)) continue;
+    seen.add(path);
+    try {
+      const dimensions = await request.dimensions(path);
+      if (!request.active()) return { images: [], cancelled: true, failedPaths };
+      if (!dimensions || !(dimensions.width > 0) || !(dimensions.height > 0)) {
+        failedPaths.push(path);
+        continue;
+      }
+      const scale = Math.min(1, 480 / dimensions.width, 340 / dimensions.height);
+      const width = dimensions.width * scale, height = dimensions.height * scale;
+      const now = request.now();
+      images.push({
+        id: request.createId(),
+        type: "image",
+        createdAt: now,
+        updatedAt: now,
+        path,
+        x: request.center.x + (index % columns - (columns - 1) / 2) * 520 - width / 2,
+        y: request.center.y + Math.floor(index / columns) * 380 - height / 2,
+        width,
+        height,
+        rotation: 0,
+        crop: { x: 0, y: 0, width: 1, height: 1 }
+      });
+    } catch (e) {
+      failedPaths.push(path);
+    }
+  }
+  return { images, cancelled: !request.active(), failedPaths };
+}
+
 // src/ui/creative-toolbar.ts
 var TOOLBAR_PRESET_COLORS = ["#1c1c1e", "#007aff", "#34c759", "#ffd60a", "#ff3b30"];
 var MORE_COLORS = [
@@ -3579,11 +3693,8 @@ var InfiniteBoardView = class extends import_obsidian3.FileView {
     super(leaf);
     this.data = emptyBoard();
     this.canSave = true;
-    this.sourceSchemaVersion = 5;
-    this.saveState = new BoardSaveState();
     this.conflictRecovery = new ConflictRecoveryState();
     this.boardSession = new BoardSession();
-    this.saveFlights = new BoardSaveFlights();
     this.imageImportTasks = /* @__PURE__ */ new Set();
     this.unloadingSession = null;
     this.imageRecoverySessions = /* @__PURE__ */ new Set();
@@ -3660,6 +3771,7 @@ var InfiniteBoardView = class extends import_obsidian3.FileView {
     this.lastTouchCenter = null;
     this.lastPinchDistance = 0;
     this.history = new BoardHistory();
+    this.edits = new BoardEditCoordinator(() => this.editingAllowed, this.history);
     this.saveTimer = 0;
     this.strokePathCache = /* @__PURE__ */ new Map();
     this.sceneRenderer = new SceneRenderer();
@@ -3680,6 +3792,24 @@ var InfiniteBoardView = class extends import_obsidian3.FileView {
     this.spatialIndex = new ElementSpatialIndex();
     this.plugin = plugin;
     this.tool = plugin.settings.activeTool;
+    this.saveCoordinator = new BoardSaveCoordinator({
+      read: (file) => this.app.vault.read(file),
+      process: (file, update) => this.app.vault.process(file, update),
+      backup: {
+        ensureFolder: async (path) => {
+          const existing = this.app.vault.getAbstractFileByPath(path);
+          if (existing && !(existing instanceof import_obsidian3.TFolder)) throw new Error("Migration backup folder is not a directory");
+          if (!existing) await this.app.vault.createFolder(path);
+        },
+        read: async (path) => {
+          const backup = this.app.vault.getAbstractFileByPath(path);
+          return backup instanceof import_obsidian3.TFile ? this.app.vault.read(backup) : null;
+        },
+        create: async (path, raw) => {
+          await this.app.vault.create(path, raw);
+        }
+      }
+    });
     this.boardAssets = new BoardAssetCoordinator({
       resourceUrl: (path) => {
         const file = this.app.vault.getAbstractFileByPath(path);
@@ -3700,8 +3830,17 @@ var InfiniteBoardView = class extends import_obsidian3.FileView {
     );
     this.toolControllers.register("laser", this.laserController);
   }
+  get sourceSchemaVersion() {
+    return this.saveCoordinator.sourceSchemaVersion;
+  }
+  set sourceSchemaVersion(value) {
+    this.saveCoordinator.sourceSchemaVersion = value;
+  }
   get editingAllowed() {
     return this.canSave && !this.conflictDetected && this.unloadingSession === null;
+  }
+  get saveState() {
+    return this.saveCoordinator.state;
   }
   get dirty() {
     return this.saveState.dirty;
@@ -3717,6 +3856,9 @@ var InfiniteBoardView = class extends import_obsidian3.FileView {
   }
   get conflictDetected() {
     return this.saveState.conflictDetected;
+  }
+  get saveFlights() {
+    return this.saveCoordinator.flights;
   }
   async onOpen() {
     await super.onOpen();
@@ -5188,8 +5330,10 @@ var InfiniteBoardView = class extends import_obsidian3.FileView {
         var _a;
         for (const element of this.visibleElements()) {
           if (element.id === ((_a = this.currentStroke) == null ? void 0 : _a.id)) continue;
-          if (element.type === "image") this.drawImage(context, element);
-          else this.drawStroke(context, element);
+          visitElement(element, {
+            image: (image) => this.drawImage(context, image),
+            stroke: (stroke) => this.drawStroke(context, stroke)
+          });
         }
       },
       drawDynamicWorld: (context) => {
@@ -5597,10 +5741,7 @@ var InfiniteBoardView = class extends import_obsidian3.FileView {
   finishSelection(point) {
     const edit = this.selection.finish(this.data.elements, point, this.data.camera.zoom, this.selectionCandidates(point));
     if (edit) {
-      this.history.recordApplied(new UpdateElementsCommand(edit.before, edit.after));
-      this.markDirty();
-      this.strokePathCache.clear();
-      this.rebuildSpatialIndex();
+      this.submitEdit(new UpdateElementsCommand(edit.before, edit.after), true);
     }
     this.scheduleRender();
     return edit !== null;
@@ -5630,12 +5771,8 @@ var InfiniteBoardView = class extends import_obsidian3.FileView {
     const entries = this.data.elements.map((element, index) => ({ element, index })).filter((entry) => this.selection.selectedIds.has(entry.element.id) && !entry.element.locked);
     if (!entries.length) return;
     const command = new DeleteElementsCommand(entries);
-    this.data = command.execute(this.data);
-    this.history.recordApplied(command);
+    this.submitEdit(command);
     this.selection.clear();
-    this.strokePathCache.clear();
-    this.rebuildSpatialIndex();
-    this.markDirty();
     this.scheduleSave();
     this.scheduleRender();
   }
@@ -5656,11 +5793,8 @@ var InfiniteBoardView = class extends import_obsidian3.FileView {
     });
     const startIndex = this.data.elements.length;
     const command = new InsertElementsCommand(duplicates.map((element, index) => ({ index: startIndex + index, element })));
-    this.data = command.execute(this.data);
-    this.history.recordApplied(command);
+    this.submitEdit(command);
     this.selection.setSelected(duplicates.map((element) => element.id));
-    this.rebuildSpatialIndex();
-    this.markDirty();
     this.scheduleSave();
     this.scheduleRender();
   }
@@ -5691,12 +5825,8 @@ var InfiniteBoardView = class extends import_obsidian3.FileView {
     });
     const startIndex = this.data.elements.length;
     const command = new InsertElementsCommand(duplicates.map((element, index) => ({ index: startIndex + index, element })));
-    this.data = command.execute(this.data);
-    this.history.recordApplied(command);
+    this.submitEdit(command);
     this.selection.setSelected(duplicates.map((element) => element.id));
-    this.strokePathCache.clear();
-    this.rebuildSpatialIndex();
-    this.markDirty();
     this.scheduleSave();
     this.scheduleRender();
   }
@@ -5704,11 +5834,7 @@ var InfiniteBoardView = class extends import_obsidian3.FileView {
     if (!this.editingAllowed) return;
     if (!before.length || JSON.stringify(before) === JSON.stringify(after)) return;
     const command = new UpdateElementsCommand(before, after, label);
-    this.data = command.execute(this.data);
-    this.history.recordApplied(command);
-    this.strokePathCache.clear();
-    this.rebuildSpatialIndex();
-    this.markDirty();
+    this.submitEdit(command);
     this.scheduleSave();
     this.scheduleRender();
   }
@@ -6308,6 +6434,15 @@ var InfiniteBoardView = class extends import_obsidian3.FileView {
   pushHistory() {
     this.history.beginElements(this.data);
   }
+  submitEdit(command, alreadyApplied = false) {
+    const next = this.edits.submit(this.data, command, alreadyApplied);
+    if (!next) return false;
+    this.data = next;
+    this.strokePathCache.clear();
+    this.rebuildSpatialIndex();
+    this.markDirty();
+    return true;
+  }
   undo() {
     if (!this.editingAllowed) return;
     const previous = this.history.undo(this.data);
@@ -6518,15 +6653,13 @@ var InfiniteBoardView = class extends import_obsidian3.FileView {
         result.images.map((element, index) => ({ index: startIndex + index, element })),
         "\u5BFC\u5165\u56FE\u7247"
       );
-      this.data = command.execute(this.data);
-      this.history.recordApplied(command);
+      this.submitEdit(command);
       this.selection.setSelected(result.images.map((image) => image.id));
       for (const image of result.images) {
         this.boardAssets.refresh(image.path);
       }
-      this.rebuildSpatialIndex();
       this.setTool("select");
-      this.queueSave();
+      this.scheduleSave();
       this.scheduleRender();
       new import_obsidian3.Notice(`\u5DF2\u63D2\u5165 ${result.images.length} \u5F20\u56FE\u7247${result.failures.length ? `\uFF0C${result.failures.length} \u5F20\u5931\u8D25` : ""}\u3002`, 4e3);
     } else {
@@ -6607,39 +6740,21 @@ var InfiniteBoardView = class extends import_obsidian3.FileView {
     const active = () => this.boardSession.isCurrent(session) && this.unloadingSession !== session && this.canSave && !this.conflictDetected;
     if (!active()) return;
     const center = this.screenToWorld({ x: this.canvas.clientWidth / 2, y: this.canvas.clientHeight / 2 });
-    const columns = Math.max(1, Math.ceil(Math.sqrt(paths.length)));
-    const cellWidth = 520;
-    const cellHeight = 380;
-    const recovered = [];
-    for (let index = 0; index < paths.length; index += 1) {
-      if (!active()) return;
-      if (this.data.elements.some((element) => element.type === "image" && element.path === paths[index])) continue;
-      const file = this.app.vault.getAbstractFileByPath(paths[index]);
-      if (!(file instanceof import_obsidian3.TFile)) continue;
-      const dimensions = await readImageUrlDimensions(this.app.vault.getResourcePath(file));
-      if (!active()) return;
-      const scale = Math.min(1, 480 / Math.max(1, dimensions.width), 340 / Math.max(1, dimensions.height));
-      const width = dimensions.width * scale;
-      const height = dimensions.height * scale;
-      const column = index % columns;
-      const row = Math.floor(index / columns);
-      const x = center.x + (column - (columns - 1) / 2) * cellWidth - width / 2;
-      const y = center.y + row * cellHeight - height / 2;
-      const now = (/* @__PURE__ */ new Date()).toISOString();
-      recovered.push({
-        id: makeId("image"),
-        type: "image",
-        createdAt: now,
-        updatedAt: now,
-        path: file.path,
-        x,
-        y,
-        width,
-        height,
-        rotation: 0,
-        crop: { x: 0, y: 0, width: 1, height: 1 }
-      });
-    }
+    const prepared = await prepareImageRecovery({
+      paths,
+      center,
+      active,
+      referenced: (path) => this.data.elements.some((element) => element.type === "image" && element.path === path),
+      dimensions: async (path) => {
+        const file = this.app.vault.getAbstractFileByPath(path);
+        return file instanceof import_obsidian3.TFile ? readImageUrlDimensions(this.app.vault.getResourcePath(file)) : null;
+      },
+      createId: () => makeId("image"),
+      now: () => (/* @__PURE__ */ new Date()).toISOString()
+    });
+    if (prepared.cancelled || !active()) return;
+    const recovered = prepared.images;
+    if (prepared.failedPaths.length) new import_obsidian3.Notice(`\u6709 ${prepared.failedPaths.length} \u5F20\u56FE\u7247\u672A\u80FD\u6062\u590D\uFF0C\u539F\u9644\u4EF6\u4FDD\u6301\u4E0D\u53D8\u3002`, 5e3);
     if (!recovered.length) {
       new import_obsidian3.Notice("\u672A\u627E\u5230\u53EF\u6062\u590D\u7684\u56FE\u7247\u9644\u4EF6\u3002", 3500);
       return;
@@ -6647,13 +6762,11 @@ var InfiniteBoardView = class extends import_obsidian3.FileView {
     if (!active()) return;
     const startIndex = this.data.elements.length;
     const command = new InsertElementsCommand(recovered.map((element, index) => ({ index: startIndex + index, element })), "\u6062\u590D\u56FE\u7247");
-    this.data = command.execute(this.data);
-    this.history.recordApplied(command);
+    this.submitEdit(command);
     this.selection.setSelected(recovered.map((image) => image.id));
     for (const image of recovered) this.loadImage(image.path);
-    this.rebuildSpatialIndex();
     this.setTool("select");
-    this.queueSave();
+    this.scheduleSave();
     const saved = await this.saveNow();
     if (!this.boardSession.isCurrent(session)) return;
     this.scheduleRender();
@@ -6727,54 +6840,25 @@ var InfiniteBoardView = class extends import_obsidian3.FileView {
     const revisionAtStart = this.revision;
     const operation = (async () => {
       try {
-        const currentContent = await this.app.vault.read(file);
-        if (!this.boardSession.isCurrent(session)) return "stale";
-        if (this.lastSavedContent && currentContent !== this.lastSavedContent) {
-          await this.protectConflict("\u4FDD\u5B58\u524D\u68C0\u6D4B\u5230\u5176\u4ED6\u8BBE\u5907\u7684\u4FEE\u6539", session, currentContent);
-          return "conflict";
-        }
-        if (this.drawingPointer !== null || this.penPointer !== null) {
-          this.saveState.requestResave();
-          this.setSaveState("unsaved");
-          return "deferred";
-        }
-        if (this.sourceSchemaVersion < this.data.schemaVersion) {
-          await ensureMigrationBackup({
-            ensureFolder: async (path) => {
-              const existing = this.app.vault.getAbstractFileByPath(path);
-              if (existing && !(existing instanceof import_obsidian3.TFolder)) throw new Error("Migration backup folder is not a directory");
-              if (!existing) await this.app.vault.createFolder(path);
-            },
-            read: async (path) => {
-              const backup = this.app.vault.getAbstractFileByPath(path);
-              return backup instanceof import_obsidian3.TFile ? this.app.vault.read(backup) : null;
-            },
-            create: async (path, raw) => {
-              await this.app.vault.create(path, raw);
-            }
-          }, { filePath: file.path, raw: this.lastSavedContent, fromSchema: this.sourceSchemaVersion, createId: () => makeId("original") });
-          if (!this.boardSession.isCurrent(session)) return "stale";
-        }
-        const savedAt = (/* @__PURE__ */ new Date()).toISOString();
-        const savedRevision = advanceBoardRevision(this.data.revision);
-        const content = serializeBoard({ ...this.data, updatedAt: savedAt, revision: savedRevision });
-        this.saveState.beginWrite(content);
-        const result = await writeBoardIfUnchanged(
-          { process: (update) => this.app.vault.process(file, update) },
-          this.lastSavedContent,
-          content,
-          () => !this.boardSession.isCurrent(session) || this.canSave && !this.conflictDetected && this.drawingPointer === null && this.penPointer === null
-        );
-        if (!this.boardSession.isCurrent(session)) return "stale";
+        const result = await this.saveCoordinator.write({
+          file,
+          board: () => this.data,
+          isCurrent: () => this.boardSession.isCurrent(session),
+          inputActive: () => this.drawingPointer !== null || this.penPointer !== null,
+          mayCommit: () => !this.boardSession.isCurrent(session) || this.canSave && !this.conflictDetected && this.drawingPointer === null && this.penPointer === null,
+          createId: () => makeId("original")
+        });
+        if (result.kind === "stale") return "stale";
         if (result.kind !== "saved") {
           this.saveState.failWrite();
           if (result.kind === "conflict") await this.protectConflict("\u63D0\u4EA4\u4FDD\u5B58\u65F6\u68C0\u6D4B\u5230\u5176\u4ED6\u4FEE\u6539", session, result.externalContent);
+          else this.setSaveState("unsaved");
           return result.kind === "conflict" ? "conflict" : "deferred";
         }
-        this.data.updatedAt = savedAt;
-        this.data.revision = savedRevision;
+        this.data.updatedAt = result.savedAt;
+        this.data.revision = result.revision;
         this.sourceSchemaVersion = this.data.schemaVersion;
-        this.saveState.completeWrite(content, revisionAtStart);
+        this.saveState.completeWrite(result.content, revisionAtStart);
         this.setSaveState(this.dirty ? "unsaved" : "saved");
         return this.dirty ? "deferred" : "saved";
       } catch (error) {

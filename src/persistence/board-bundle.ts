@@ -1,5 +1,6 @@
 import { parseBoard } from "../model/board";
 import { createBoardRevision } from "../model/revision";
+import { referencedAssetPaths } from "../model/element-visitor";
 import { isVaultRelativePath } from "../model/vault-path";
 import { serializeBoard } from "./serialization";
 
@@ -32,7 +33,7 @@ async function checksum(buffer: ArrayBuffer | Uint8Array): Promise<string> {
 }
 function safePath(path: string): void { if (!isVaultRelativePath(path)) throw new Error("Unsafe bundle path"); }
 function imagePaths(raw: string): string[] {
-  return [...new Set(parseBoard(raw).elements.flatMap(element => element.type === "image" ? [element.path] : []))];
+  return [...new Set(parseBoard(raw).elements.flatMap(referencedAssetPaths))];
 }
 async function verify(contents: ArrayBuffer | Uint8Array, entry: BundleFile): Promise<void> {
   if (contents.byteLength !== entry.bytes || await checksum(contents) !== entry.sha256) throw new Error(`Bundle checksum mismatch: ${entry.file}`);

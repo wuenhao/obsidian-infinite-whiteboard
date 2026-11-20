@@ -1,4 +1,5 @@
 import { BoardData, BoardElement } from "../model/types";
+import { visitElement } from "../model/element-visitor";
 
 function persistentElement(element: BoardElement): BoardElement {
   const base = {
@@ -8,8 +9,8 @@ function persistentElement(element: BoardElement): BoardElement {
     updatedAt: element.updatedAt,
     locked: element.locked
   };
-  if (element.type === "image") {
-    return {
+  return visitElement<BoardElement>(element, {
+    image: element => ({
       ...base,
       type: "image",
       path: element.path,
@@ -19,9 +20,8 @@ function persistentElement(element: BoardElement): BoardElement {
       height: element.height,
       rotation: element.rotation,
       crop: { ...element.crop }
-    };
-  }
-  return {
+    }),
+    stroke: element => ({
     ...base,
     type: "stroke",
     tool: element.tool,
@@ -33,7 +33,8 @@ function persistentElement(element: BoardElement): BoardElement {
       opacity: element.brush.opacity, pressure: element.brush.pressure
     } : undefined,
     points: element.points.map(point => ({ x: point.x, y: point.y, pressure: point.pressure, time: point.time }))
-  };
+    })
+  });
 }
 
 export function serializeBoard(board: BoardData): string {
