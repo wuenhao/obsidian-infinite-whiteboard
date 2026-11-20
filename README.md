@@ -63,7 +63,7 @@ npm run dev
 
 生产构建会生成 `manifest.json`、`main.js` 和 `styles.css`。官方发布使用与 Manifest `version` 完全一致的 Git 标签，并将这三个文件附加到 GitHub Release。
 
-架构说明见 [ARCHITECTURE.md](./ARCHITECTURE.md)，完整版本记录见 [CHANGELOG.md](./CHANGELOG.md)。
+架构说明见 [ARCHITECTURE.md](./ARCHITECTURE.md)，完整版本记录见 [CHANGELOG.md](./CHANGELOG.md)，社区发布流程见 [docs/COMMUNITY_SUBMISSION.md](./docs/COMMUNITY_SUBMISSION.md)。
 
 ## 作者
 
