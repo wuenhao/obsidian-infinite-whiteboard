@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { copyFile, mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { basename, join, normalize, resolve } from "node:path";
+import { promisify } from "node:util";
+
+const execFileAsync = promisify(execFile);
 
 const target = process.argv[2] ? resolve(process.argv[2]) : "";
 assert.ok(target, "usage: npm run dev:install -- <absolute infinite-board-dev directory>");
@@ -10,6 +14,13 @@ assert.match(
   normalize(target).toLowerCase(),
   /[\\/]\.obsidian[\\/]plugins[\\/]infinite-board-dev$/,
   "target must be inside .obsidian/plugins"
+);
+
+const { stdout: branchOutput } = await execFileAsync("git", ["branch", "--show-current"]);
+assert.equal(
+  branchOutput.trim(),
+  "dev",
+  "development installation is only allowed from the dev branch"
 );
 
 await mkdir(target, { recursive: true });

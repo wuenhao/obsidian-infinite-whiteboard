@@ -1,12 +1,24 @@
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import { copyFile, readFile, stat } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { basename, join, normalize, resolve } from "node:path";
+import { promisify } from "node:util";
+
+const execFileAsync = promisify(execFile);
 
 const target = process.argv[2] ? resolve(process.argv[2]) : "";
 assert.ok(target, "usage: npm run release:install -- <absolute plugin directory>");
 assert.equal(basename(target).toLowerCase(), "infinite-board", "target must be the infinite-board plugin directory");
 assert.match(normalize(target).toLowerCase(), /[\\/]\.obsidian[\\/]plugins[\\/]infinite-board$/, "target must be inside .obsidian/plugins");
+
+const { stdout: branchOutput } = await execFileAsync("git", ["branch", "--show-current"]);
+assert.equal(
+  branchOutput.trim(),
+  "public-release",
+  "release installation is only allowed from the public-release branch"
+);
+
 assert.equal((await stat(target)).isDirectory(), true, "target plugin directory does not exist");
 
 async function hash(path) {
