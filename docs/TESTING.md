@@ -45,3 +45,13 @@ npm run dev:install -- "/private/tmp/infinite-whiteboard-synthetic-vault/.obsidi
 普通开发CI只读权限，在一次性checkout中把当前提交命名为dev以验证安装分支门禁；不会推送或发布。增加UI CI需要另行提供合法的宿主CSS资源，不能把缺资源时的跳过写成通过。
 
 `npm run test:render` 对照本地02253e1与当前源码的浏览器Canvas输出，固定压力笔迹及裁剪/旋转图片像素应一致；`UI_BROWSER=webkit npm run test:render` 执行WebKit对照。比较在同一引擎内进行，不要求Chrome/WebKit之间的抗锯齿像素相同。
+
+## 可直接用于设备的完整样本仓库
+
+`npm run test:prepare-device -- <绝对路径的新目录>`创建小板、大板、历史/保护样本、20张3000×2000合成PNG及开发插件。目标必须不存在、父目录已存在；初始第三方插件关闭，不复制用户内容或Sync配置。依赖Playwright及Chrome；自带Chromium可用`UI_BROWSER=chromium`。
+
+当前已生成并校验：`test-vaults/foundation-20261121`（约114MiB）。该目录已加入gitignore，开发源码仍按正常Git提交。入口为其中的`START HERE.md`；`device-fixture.json`标记完成状态、源码提交、生成时dirty状态及36个文件的SHA-256。
+
+`npm run test:verify-device -- <仓库绝对路径>`验证全部文件、画板规模、图片PNG尺寸及历史/保护样本。重复准备同一目录会在写入前拒绝，已实际验证原清单与文件不变。开始编辑后的哈希自然变化，不能将交付时清单当成持续备份。
+
+`OBSIDIAN_PREPARED_TEST_VAULT=<该仓库绝对路径> npm run test:host`先校验并复制它到新的临时合成Vault，再在独立真实宿主中加载大板、等待20张原尺寸图片完成解码、观察60个稳定缓存帧并切换验证缓存释放。原准备仓库仍保持初始禁用状态，不被宿主测试编辑。稳定缓存帧耗时不包括冷加载、场景首次构建或书写，也不代表移动端指标。

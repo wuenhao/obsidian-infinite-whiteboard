@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { mkdtemp, mkdir, readFile, writeFile } from "node:fs/promises";
+import { cp, mkdtemp, mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { chromium } from "playwright";
@@ -9,7 +9,13 @@ import { chromium } from "playwright";
 const root = await mkdtemp(join(tmpdir(), "infinite-board-host-test-"));
 const vault = join(root, "SyntheticVault");
 const profile = join(root, "profile");
-execFileSync(process.execPath, ["scripts/create-test-vault.mjs", vault], { stdio: "pipe" });
+const prepared = process.env.OBSIDIAN_PREPARED_TEST_VAULT;
+if (prepared) {
+  execFileSync(process.execPath, ["scripts/verify-device-vault.mjs", prepared], { stdio: "pipe" });
+  await cp(prepared, vault, { recursive: true, errorOnExist: true, force: false });
+} else {
+  execFileSync(process.execPath, ["scripts/create-test-vault.mjs", vault], { stdio: "pipe" });
+}
 execFileSync(process.execPath, ["scripts/install-dev.mjs", join(vault, ".obsidian/plugins/infinite-board-dev")], { stdio: "pipe" });
 await writeFile(join(vault, ".obsidian/community-plugins.json"), '["infinite-board-dev"]');
 console.log(`Isolated test root: ${root}`);
@@ -140,6 +146,37 @@ try {
   assert.ok(domAfter.jsEventListeners < domBefore.jsEventListeners + 150, "repeated file switches must not accumulate session listeners");
   await diagnostics.detach();
   console.log("✓ actual repeated board switching releases old UI trees and event listeners after GC");
+  if (prepared) {
+    await page.evaluate(async () => {
+      const leaf = window.foundationView.leaf;
+      await leaf.openFile(app.vault.getAbstractFileByPath("Large - 1500 strokes 100000 points 20 images.board"));
+      window.foundationView = leaf.view;
+      window.foundationView.fitContent();
+    });
+    await page.waitForFunction(() => {
+      const view = window.foundationView;
+      return view.data.elements.filter(element => element.type === "image").every(element => {
+        const image = view.boardAssets.get(element.path);
+        return image?.naturalWidth === 3000 && image.naturalHeight === 2000;
+      });
+    }, null, { timeout: 30000 });
+    const large = await page.evaluate(async () => {
+      const view = window.foundationView;
+      await view.saveNow(); view.sceneRenderer.resetMetrics();
+      for (let frame = 0; frame < 60; frame++) await new Promise(resolve => requestAnimationFrame(() => { view.render(); resolve(); }));
+      const result = { elements: view.data.elements.length, points: view.data.elements.reduce((sum, element) => sum + (element.type === "stroke" ? element.points.length : 0), 0), images: view.boardAssets.cacheStats, render: view.sceneRenderer.metricsSnapshot() };
+      await view.leaf.openFile(app.vault.getAbstractFileByPath("Synthetic.board"));
+      window.foundationView = view.leaf.view;
+      result.afterRelease = view.boardAssets.cacheStats;
+      return result;
+    });
+    assert.equal(large.elements, 1520); assert.equal(large.points, 100000);
+    assert.equal(large.images.visibleEntries, 20); assert.equal(large.images.estimatedBytes, 480000000);
+    assert.ok(large.render.sceneCacheHits >= 59);
+    assert.ok(large.afterRelease.estimatedBytes < large.images.estimatedBytes);
+    console.log(`Actual synthetic large-board desktop result: ${JSON.stringify(large)}`);
+    console.log("✓ actual desktop Vault loads all full-resolution resources, reuses static frames and releases large-board decoded cache on switch");
+  }
   {
     const detached = await page.evaluate(async () => {
       const view = window.foundationView;

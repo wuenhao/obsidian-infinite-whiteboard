@@ -9,6 +9,8 @@
     "build": "tsc --noEmit && node esbuild.config.mjs production",
     "test": "node scripts/check-foundation.mjs",
     "test:vault": "node scripts/create-test-vault.mjs",
+    "test:prepare-device": "node scripts/prepare-device-vault.mjs",
+    "test:verify-device": "node scripts/verify-device-vault.mjs",
     "test:scale": "node scripts/check-large-geometry.mjs",
     "test:ui": "node scripts/check-toolbar-browser.cjs",
     "test:host": "node scripts/check-obsidian-host.mjs",
