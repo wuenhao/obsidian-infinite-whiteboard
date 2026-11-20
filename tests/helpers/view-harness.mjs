@@ -16,6 +16,8 @@ export class ImageStub {
   naturalHeight = 600;
   set src(_value) { queueMicrotask(() => this.onload?.()); }
 }
+export class TestFile {}
+export class TestFolder {}
 
 class FileViewStub {
   constructor(leaf) { this.leaf = leaf; this.app = leaf.app; this.file = null; }
@@ -35,7 +37,7 @@ export const context = {
       FileView: FileViewStub, Modal: class {}, Plugin: class {}, Notice: class {
         constructor(message) { notices.push(message); }
       },
-      TFile: class {}, TFolder: class {}, Platform: { isIosApp: false },
+      TFile: TestFile, TFolder: TestFolder, Platform: { isIosApp: false },
       normalizePath: (path) => path, setIcon: () => {}
     };
   },

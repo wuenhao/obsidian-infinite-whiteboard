@@ -337,6 +337,7 @@ class InfiniteBoardView extends FileView {
   private readonly saveFlights = new BoardSaveFlights();
   private readonly imageImportTasks = new Set<ImageImportTask>();
   private unloadingSession: BoardSessionToken | null = null;
+  private readonly imageRecoverySessions = new Set<BoardSessionToken>();
   private externalCheckTimer = 0;
   private inputFrame: HTMLIFrameElement | null = null;
   private canvas!: HTMLCanvasElement;
@@ -572,6 +573,7 @@ class InfiniteBoardView extends FileView {
   }
 
   async onLoadFile(file: TFile): Promise<void> {
+    this.resetBoardSessionState();
     const session = this.boardSession.begin(file);
     try {
       await super.onLoadFile(file);
@@ -586,6 +588,45 @@ class InfiniteBoardView extends FileView {
       this.boardSession.end(session);
       throw error;
     }
+  }
+
+  /** Reset only ephemeral state; pending saves keep their captured file and content. */
+  private resetBoardSessionState(): void {
+    this.cancelImageImports();
+    window.clearTimeout(this.saveTimer);
+    window.clearTimeout(this.externalCheckTimer);
+    window.clearTimeout(this.diagnosticTimer);
+    for (const frame of [this.frame, this.presentationFrame, this.resizePersistenceFrame]) {
+      if (frame) window.cancelAnimationFrame(frame);
+    }
+    this.frame = this.presentationFrame = this.resizePersistenceFrame = 0;
+    this.presentationUntil = 0;
+    this.resizeObserver?.disconnect();
+    this.resizeCameraPersistenceReady = false;
+    this.lastCanvasCssWidth = this.lastCanvasCssHeight = 0;
+    this.history.clear();
+    this.selection.clear();
+    this.strokePathCache.clear();
+    this.boardAssets.release();
+    this.sceneRenderer.release();
+    this.clearLaserStrokes();
+    this.currentStroke = null;
+    this.drawingPointer = this.penPointer = this.stylusTouchId = null;
+    this.activeInputSource = null;
+    this.activeDiagnosticTool = null;
+    this.activePointerStartedAt = 0;
+    this.activeInputPersistent = true;
+    this.stylusPointerIds.clear();
+    this.touchPointers.clear();
+    this.lastTouchCenter = this.lastEraserPoint = this.eraserPreview = null;
+    this.lastPinchDistance = 0;
+    this.phoneFingerInput = null;
+    this.phoneFingerDrawingPointer = null;
+    this.cancelCanvasLongPress();
+    this.releaseCanvasPasteProxy();
+    this.unloadingSession = null;
+    this.canSave = false;
+    this.saveState.initialize("");
   }
 
   async onUnloadFile(file: TFile): Promise<void> {
@@ -3395,9 +3436,11 @@ class InfiniteBoardView extends FileView {
   }
 
   async inspectAndRecoverImages(): Promise<void> {
+    const session = this.file ? this.boardSession.currentForFile(this.file) : null;
+    if (!session) return;
     const health = this.currentBoardHealth();
     if (!health) return;
-    new ImageRecoveryModal(this.app, health, () => void this.recoverImagePaths(health.unlinkedPaths)).open();
+    new ImageRecoveryModal(this.app, health, () => void this.recoverImagePaths(health.unlinkedPaths, session)).open();
   }
 
   private currentBoardHealth(): BoardHealthSnapshot | null {
@@ -3411,17 +3454,35 @@ class InfiniteBoardView extends FileView {
     return boardHealthSnapshot(this.file.stat.size, health);
   }
 
-  private async recoverImagePaths(paths: readonly string[]): Promise<void> {
-    if (!paths.length) return;
+  private async recoverImagePaths(paths: readonly string[], expectedSession?: BoardSessionToken): Promise<void> {
+    const session = expectedSession ?? (this.file ? this.boardSession.currentForFile(this.file) : null);
+    if (!paths.length || !session || !this.boardSession.isCurrent(session) || this.imageRecoverySessions.has(session)) return;
+    this.imageRecoverySessions.add(session);
+    try {
+      await this.recoverImagesInSession(paths, session);
+    } catch (error) {
+      console.error("Infinite Board: image recovery failed", error);
+      if (this.boardSession.isCurrent(session)) new Notice("图片恢复失败，原附件保持不变。", 5000);
+    } finally {
+      this.imageRecoverySessions.delete(session);
+    }
+  }
+
+  private async recoverImagesInSession(paths: readonly string[], session: BoardSessionToken): Promise<void> {
+    const active = (): boolean => this.boardSession.isCurrent(session) && this.unloadingSession !== session && this.canSave && !this.conflictDetected;
+    if (!active()) return;
     const center = this.screenToWorld({ x: this.canvas.clientWidth / 2, y: this.canvas.clientHeight / 2 });
     const columns = Math.max(1, Math.ceil(Math.sqrt(paths.length)));
     const cellWidth = 520;
     const cellHeight = 380;
     const recovered: BoardImage[] = [];
     for (let index = 0; index < paths.length; index += 1) {
+      if (!active()) return;
+      if (this.data.elements.some(element => element.type === "image" && element.path === paths[index])) continue;
       const file = this.app.vault.getAbstractFileByPath(paths[index]);
       if (!(file instanceof TFile)) continue;
       const dimensions = await readImageUrlDimensions(this.app.vault.getResourcePath(file));
+      if (!active()) return;
       const scale = Math.min(1, 480 / Math.max(1, dimensions.width), 340 / Math.max(1, dimensions.height));
       const width = dimensions.width * scale;
       const height = dimensions.height * scale;
@@ -3439,16 +3500,22 @@ class InfiniteBoardView extends FileView {
       new Notice("未找到可恢复的图片附件。", 3500);
       return;
     }
-    this.pushHistory();
-    this.data.elements.push(...recovered);
+    if (!active()) return;
+    const startIndex = this.data.elements.length;
+    const command = new InsertElementsCommand(recovered.map((element, index) => ({ index: startIndex + index, element })), "恢复图片");
+    this.data = command.execute(this.data);
+    this.history.recordApplied(command);
     this.selection.setSelected(recovered.map((image) => image.id));
     for (const image of recovered) this.loadImage(image.path);
     this.rebuildSpatialIndex();
     this.setTool("select");
     this.queueSave();
-    await this.saveNow();
+    const saved = await this.saveNow();
+    if (!this.boardSession.isCurrent(session)) return;
     this.scheduleRender();
-    new Notice(`已恢复 ${recovered.length} 张图片，并保存到当前画板。`, 5000);
+    new Notice(saved === "saved" || saved === "clean"
+      ? `已恢复 ${recovered.length} 张图片，并保存到当前画板。`
+      : `已插入 ${recovered.length} 张恢复图片；尚未完成保存，请查看保存状态。`, 5000);
   }
 
   private fitContent(): void {
