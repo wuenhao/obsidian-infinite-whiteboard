@@ -108,6 +108,17 @@ export function harness() {
       contents.set(file.path, content);
       writes.push(file.path);
     },
+    async process(file, update) {
+      if (file === files.a && delayedWrite) {
+        delayedWrite.started.resolve();
+        await delayedWrite.gate.promise;
+      }
+      // The callback sees the latest bytes inside one synchronous transaction.
+      const content = update(contents.get(file.path));
+      contents.set(file.path, content);
+      writes.push(file.path);
+      return content;
+    },
     async create(path, content) { created.push(path); contents.set(path, content); },
     async createFolder() {},
     async createBinary(path) {

@@ -34,6 +34,7 @@ import { SceneRenderer } from "./src/rendering/scene-renderer";
 import { BoardHistory } from "./src/history/board-history";
 import { findStylusTouch, findTouch, IosInputMode, isStylusOnlyTouchList, isStylusPointer, shouldRecoverMissingStylus, shouldRecoverPenPointerMove, shouldStartStylusTouchFallback, usesCanvasPointerCapture, usesNativeStylusTouch } from "./src/platform/stylus";
 import { serializeBoard } from "./src/persistence/serialization";
+import { writeBoardIfUnchanged } from "./src/persistence/atomic-board-write";
 import { BoardSaveState } from "./src/persistence/save-state";
 import { ConflictRecoveryState } from "./src/persistence/conflict-recovery";
 import { externalBoardUpdateDecision } from "./src/persistence/external-update";
@@ -66,6 +67,7 @@ import { RapidTapSequence } from "./src/ui/rapid-tap-sequence";
 const VIEW_TYPE = "infinite-board-view";
 const BOARD_EXTENSION = "board";
 type SaveState = "saved" | "unsaved" | "saving" | "error" | "conflict";
+type SaveResult = "saved" | "clean" | "deferred" | "conflict" | "error" | "stale";
 
 class DiagnosticReportModal extends Modal {
   constructor(app: App, private readonly report: string) {
@@ -334,6 +336,7 @@ class InfiniteBoardView extends FileView {
   private readonly boardSession = new BoardSession();
   private readonly saveFlights = new BoardSaveFlights();
   private readonly imageImportTasks = new Set<ImageImportTask>();
+  private unloadingSession: BoardSessionToken | null = null;
   private externalCheckTimer = 0;
   private inputFrame: HTMLIFrameElement | null = null;
   private canvas!: HTMLCanvasElement;
@@ -588,6 +591,23 @@ class InfiniteBoardView extends FileView {
   async onUnloadFile(file: TFile): Promise<void> {
     const session = this.boardSession.currentForFile(file);
     if (session) this.cancelImageImports(session);
+    if (session && this.boardSession.isCurrent(session)) {
+      this.unloadingSession = session;
+      this.cancelSelection();
+      this.finishActiveInput(false);
+      try {
+        await this.saveFlights.wait(session);
+        if (this.boardSession.isCurrent(session)) {
+          await this.saveNow();
+          if (this.dirty) await this.createRecoveryCopy("关闭恢复");
+        }
+      } catch (error) {
+        this.unloadingSession = null;
+        this.setSaveState("error", "关闭前恢复副本创建失败");
+        new Notice("尚未安全保存，已停止正常关闭流程。请保持画板打开并另存恢复副本。", 10000);
+        throw error;
+      }
+    }
     this.toolbarUi?.dispose();
     this.toolbarUi = null;
     this.brushPanelView?.dispose();
@@ -608,11 +628,10 @@ class InfiniteBoardView extends FileView {
     this.clearHeaderActions();
     this.toolControllers.deactivate();
     try {
-      if (session) await this.saveFlights.wait(session);
-      if (session && this.boardSession.isCurrent(session)) await this.saveNow();
       await super.onUnloadFile(file);
     } finally {
       this.boardSession.end(session);
+      if (this.unloadingSession === session) this.unloadingSession = null;
     }
   }
 
@@ -3484,54 +3503,66 @@ class InfiniteBoardView extends FileView {
     this.setSaveState("unsaved");
   }
 
-  private async saveNow(): Promise<void> {
+  private async saveNow(): Promise<SaveResult> {
     window.clearTimeout(this.saveTimer);
-    if (!this.file) return;
+    if (!this.file) return "stale";
     const file = this.file;
     const session = this.boardSession.currentForFile(file);
-    if (!session) return;
+    if (!session) return "stale";
     const decision = this.saveState.decideSave(this.canSave, this.drawingPointer !== null || this.penPointer !== null);
-    if (decision === "skip") return;
+    if (decision === "skip") return this.conflictDetected ? "conflict" : !this.canSave ? "error" : "clean";
     if (decision === "defer-input") {
       this.scheduleSave(600);
-      return;
+      return "deferred";
     }
-    if (decision === "defer-saving") return;
+    if (decision === "defer-saving") return "deferred";
 
     const saveStartedAt = performance.now();
     this.traceInput("save-start", `revision=${this.revision} elements=${this.data.elements.length}`);
     this.setSaveState("saving");
     const revisionAtStart = this.revision;
-    const operation = (async (): Promise<void> => {
+    const operation = (async (): Promise<SaveResult> => {
       try {
         const currentContent = await this.app.vault.read(file);
-        if (!this.boardSession.isCurrent(session)) return;
+        if (!this.boardSession.isCurrent(session)) return "stale";
         if (this.lastSavedContent && currentContent !== this.lastSavedContent) {
-          await this.protectConflict("保存前检测到其他设备的修改", session);
-          return;
+          await this.protectConflict("保存前检测到其他设备的修改", session, currentContent);
+          return "conflict";
         }
         if (this.drawingPointer !== null || this.penPointer !== null) {
           this.saveState.requestResave();
           this.setSaveState("unsaved");
-          return;
+          return "deferred";
         }
 
         const savedAt = new Date().toISOString();
         const savedRevision = advanceBoardRevision(this.data.revision);
         const content = serializeBoard({ ...this.data, updatedAt: savedAt, revision: savedRevision });
         this.saveState.beginWrite(content);
-        await this.app.vault.modify(file, content);
-        if (!this.boardSession.isCurrent(session)) return;
+        const result = await writeBoardIfUnchanged(
+          { process: update => this.app.vault.process(file, update) },
+          this.lastSavedContent,
+          content,
+          () => !this.boardSession.isCurrent(session) || (this.canSave && !this.conflictDetected && this.drawingPointer === null && this.penPointer === null)
+        );
+        if (!this.boardSession.isCurrent(session)) return "stale";
+        if (result.kind !== "saved") {
+          this.saveState.failWrite();
+          if (result.kind === "conflict") await this.protectConflict("提交保存时检测到其他修改", session, result.externalContent);
+          return result.kind === "conflict" ? "conflict" : "deferred";
+        }
         this.data.updatedAt = savedAt;
         this.data.revision = savedRevision;
         this.saveState.completeWrite(content, revisionAtStart);
         this.setSaveState(this.dirty ? "unsaved" : "saved");
+        return this.dirty ? "deferred" : "saved";
       } catch (error) {
-        if (!this.boardSession.isCurrent(session)) return;
+        if (!this.boardSession.isCurrent(session)) return "stale";
         console.error("Infinite Board: save failed", error);
         this.saveState.failWrite();
         this.setSaveState("error");
         new Notice("无限画布保存失败，内容仍保留在当前视图中。", 5000);
+        return "error";
       } finally {
         if (this.boardSession.isCurrent(session)) {
           this.lastSaveDuration = performance.now() - saveStartedAt;
@@ -3542,7 +3573,7 @@ class InfiniteBoardView extends FileView {
         }
       }
     })();
-    await this.saveFlights.track(session, operation);
+    return this.saveFlights.track(session, operation);
   }
 
   private async onExternalModify(file: TFile): Promise<void> {
@@ -3560,21 +3591,21 @@ class InfiniteBoardView extends FileView {
       const decision = this.saveState.classifyExternal(raw);
       if (decision === "ignore") return;
       if (decision === "conflict") {
-        await this.protectConflict("Obsidian Sync 更新与本地未保存内容重叠", session);
+        await this.protectConflict("Obsidian Sync 更新与本地未保存内容重叠", session, raw);
         return;
       }
       const external = parseBoard(raw);
       const updateDecision = externalBoardUpdateDecision(this.data.revision, external.revision);
       if (updateDecision === "protect-older") {
-        await this.protectConflict("检测到较旧的同步版本，当前画板未被覆盖", session);
+        await this.protectConflict("检测到较旧的同步版本，当前画板未被覆盖", session, raw);
         return;
       }
       if (updateDecision === "protect-diverged") {
-        await this.protectConflict("检测到并行修改的同步版本，当前画板未被覆盖", session);
+        await this.protectConflict("检测到并行修改的同步版本，当前画板未被覆盖", session, raw);
         return;
       }
       if (updateDecision === "protect-inconsistent") {
-        await this.protectConflict("同步版本内容与版本标识不一致，当前画板未被覆盖", session);
+        await this.protectConflict("同步版本内容与版本标识不一致，当前画板未被覆盖", session, raw);
         return;
       }
 
@@ -3595,29 +3626,35 @@ class InfiniteBoardView extends FileView {
     }
   }
 
-  private async protectConflict(reason: string, session: BoardSessionToken): Promise<void> {
+  private async protectConflict(reason: string, session: BoardSessionToken, externalContent?: string): Promise<void> {
     if (!this.boardSession.isCurrent(session) || !this.file || this.conflictDetected) return;
     this.saveState.detectConflict();
     this.canSave = false;
     window.clearTimeout(this.saveTimer);
     const parent = this.file.parent?.path ?? "";
     const stamp = window.moment().format("YYYY-MM-DD HH-mm-ss");
-    const conflictPath = normalizePath(`${parent}/${this.file.basename} (本地冲突 ${stamp}).${BOARD_EXTENSION}`);
+    const conflictPath = normalizePath(`${parent}/${this.file.basename} (本地冲突 ${stamp} ${makeId("copy")}).${BOARD_EXTENSION}`);
+    const externalPath = normalizePath(`${parent}/${this.file.basename} (同步版本 ${stamp} ${makeId("copy")}).${BOARD_EXTENSION}`);
     const snapshot = cloneBoard(this.data);
     snapshot.updatedAt = new Date().toISOString();
     snapshot.revision = createBoardRevision();
+    let localCopyCreated = false;
     try {
       await this.app.vault.create(conflictPath, serializeBoard(snapshot));
+      localCopyCreated = true;
+      if (this.boardSession.isCurrent(session)) this.conflictRecovery.record(conflictPath);
+      if (externalContent !== undefined) await this.app.vault.create(externalPath, externalContent);
       if (!this.boardSession.isCurrent(session)) return;
-      this.conflictRecovery.record(conflictPath);
       this.setSaveState("conflict", "本地内容已另存");
       new Notice(`${reason}。本地内容已保存为：${conflictPath}`, 9000);
     } catch (error) {
       if (!this.boardSession.isCurrent(session)) return;
-      this.conflictRecovery.clear();
+      if (!localCopyCreated) this.conflictRecovery.clear();
       console.error("Infinite Board: conflict backup failed", error);
-      this.setSaveState("error", "冲突副本创建失败");
-      new Notice("检测到同步冲突，但冲突副本创建失败。请勿关闭当前画布。", 9000);
+      this.setSaveState("error", localCopyCreated ? "本地已另存，外部副本创建失败" : "冲突副本创建失败");
+      new Notice(localCopyCreated
+        ? `本地内容已保存在 ${conflictPath}，但同步版本副本创建失败。原画板已停止保存，请检查存储。`
+        : "检测到同步冲突，但冲突副本创建失败。请勿关闭当前画布。", 9000);
     }
   }
 

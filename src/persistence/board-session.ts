@@ -33,9 +33,9 @@ export class BoardSession {
 
 /** Lets unload wait for a write already started by this board before flushing edits. */
 export class BoardSaveFlights {
-  private readonly active = new Map<BoardSessionToken, Promise<void>>();
+  private readonly active = new Map<BoardSessionToken, Promise<unknown>>();
 
-  track(token: BoardSessionToken, operation: Promise<void>): Promise<void> {
+  track<T>(token: BoardSessionToken, operation: Promise<T>): Promise<T> {
     const tracked = operation.finally(() => {
       if (this.active.get(token) === tracked) this.active.delete(token);
     });
@@ -43,7 +43,7 @@ export class BoardSaveFlights {
     return tracked;
   }
 
-  wait(token: BoardSessionToken): Promise<void> {
+  wait(token: BoardSessionToken): Promise<unknown> {
     return this.active.get(token) ?? Promise.resolve();
   }
 }
