@@ -26,7 +26,7 @@
 
 ## 真机前准备（开发完成）
 
-现成独立仓库：`/Users/wuenhao/Documents/ChatGPT/Infinite-Whiteboard-dev/test-vaults/foundation-20261121`，入口`START HERE.md`。包含小板、大板、20张原尺寸合成PNG、v1–v5和两个保护样本及禁用的开发插件；约114MiB，所有36个交付文件已验证。只复制这个独立仓库用于设备验收，不和日常Vault混合。
+11月22日 iPad 集中验收使用独立仓库 `test-vaults/ipad-20261122-r1` 或同名 `.zip`，入口 `START HERE.md`，集中操作与回传模板在 [IPAD_TEST_RUN.md](IPAD_TEST_RUN.md)。构建标识为 `0.4.84-dev-ipad-20261122`，源码 `e5dd8f9`。37个文件均已核对，并在真实macOS Obsidian运行同一构建。之前的 `test-vaults/foundation-20261121` 保留为历史测试包。
 
 准备命令与校验见`TESTING.md`；校验清单记录生成时源码提交、dirty状态和实际main.js哈希。源码检查工具可能处于未提交状态，版本号仍不能单独标识构建。
 
