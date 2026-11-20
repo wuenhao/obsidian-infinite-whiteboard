@@ -942,6 +942,16 @@ var BoardEditCoordinator = class {
     this.history.recordApplied(command);
     return next;
   }
+  undo(board) {
+    if (!this.allowed()) return null;
+    const previous = this.history.undo(board);
+    return previous === board ? null : previous;
+  }
+  redo(board) {
+    if (!this.allowed()) return null;
+    const next = this.history.redo(board);
+    return next === board ? null : next;
+  }
 };
 
 // src/platform/stylus.ts
@@ -2480,7 +2490,7 @@ var InputFlightRecorder = class {
 
 // src/platform/runtime-integrity.ts
 var RUNTIME_VERSION = "0.4.84";
-var BUILD_FINGERPRINT = "0.4.84-community-release-r2";
+var BUILD_FINGERPRINT = "0.4.84-dev-ipad-20261122";
 function runtimeMatchesManifest(manifestVersion) {
   return manifestVersion === RUNTIME_VERSION;
 }
@@ -5160,6 +5170,7 @@ var InfiniteBoardView = class extends import_obsidian4.FileView {
       ["\u98DE\u884C\u8BB0\u5F55", `${this.inputTrace.size} \u6761`],
       ["\u8F93\u5165\u9694\u79BB", this.inputFrame ? "iPad \u5B50\u6587\u6863" : "\u4E3B\u6587\u6863"],
       ["\u8FD0\u884C/\u6E05\u5355\u7248\u672C", `${RUNTIME_VERSION} / ${this.plugin.manifest.version}`],
+      ["\u6784\u5EFA\u6807\u8BC6", BUILD_FINGERPRINT],
       ["\u6EDA\u52A8\uFF08\u8F93\u5165/\u5BBF\u4E3B\uFF09", `${this.inputDocumentScrolls} / ${this.hostDocumentScrolls}`],
       ["\u5BBF\u4E3B\u8D77\u7B14", `${this.hostDocumentPenStarts} \u6B21`],
       ["Scribble \u9632\u62A4", `${this.scribbleTouchCancels} \u4E2A Touch \u9636\u6BB5`],
@@ -6600,20 +6611,16 @@ var InfiniteBoardView = class extends import_obsidian4.FileView {
     return true;
   }
   undo() {
-    if (!this.editingAllowed) return;
-    const previous = this.history.undo(this.data);
-    if (previous === this.data) return;
-    this.data = previous;
-    this.selection.clear();
-    this.strokePathCache.clear();
-    this.rebuildSpatialIndex();
-    this.queueSave();
-    this.scheduleRender();
+    this.replayEdit("undo");
   }
   redo() {
+    this.replayEdit("redo");
+  }
+  replayEdit(direction) {
     if (!this.editingAllowed) return;
-    const next = this.history.redo(this.data);
-    if (next === this.data) return;
+    if (this.selection.activePointerId !== null) this.cancelSelection();
+    const next = this.edits[direction](this.data);
+    if (!next) return;
     this.data = next;
     this.selection.clear();
     this.strokePathCache.clear();

@@ -52,17 +52,20 @@ const { createLargeBoardFixture } = await loadTypescript("tests/fixtures/large-b
 const { serializeBoard } = await loadTypescript("src/persistence/serialization.ts");
 await writeFile(remember("Large - 1500 strokes 100000 points 20 images.board"), serializeBoard(createLargeBoardFixture()), { flag: "wx" });
 await copyFile("docs/DEVICE_VAULT_README.md", remember("START HERE.md"));
+await copyFile("docs/IPAD_TEST_RUN.md", remember("iPad 验收步骤.md"));
 execFileSync("npm", ["run", "dev:install", "--", join(target, ".obsidian/plugins/infinite-board-dev")], { stdio: "pipe" });
 paths.push(".obsidian/plugins/infinite-board-dev/main.js", ".obsidian/plugins/infinite-board-dev/styles.css", ".obsidian/plugins/infinite-board-dev/manifest.json", ".obsidian/community-plugins.json");
 const files = await Promise.all(paths.map(async path => {
   const raw = await readFile(join(target, path));
   return { path, bytes: raw.length, sha256: createHash("sha256").update(raw).digest("hex") };
 }));
+const { RUNTIME_VERSION, BUILD_FINGERPRINT } = await loadTypescript("src/platform/runtime-integrity.ts");
 await writeFile(marker, JSON.stringify({
   format: "infinite-whiteboard-device-fixture", version: 1, complete: true,
   generatedAt: new Date().toISOString(),
   sourceCommit: execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim(),
   workingTreeDirty: !!execFileSync("git", ["status", "--porcelain"], { encoding: "utf8" }).trim(),
+  runtimeVersion: RUNTIME_VERSION, buildFingerprint: BUILD_FINGERPRINT,
   scale: { strokes: 1500, points: 100000, images: 20, imageWidth: 3000, imageHeight: 2000 }, files
 }, null, 2));
 console.log(`✓ prepared independent device test Vault: ${target}; 1500 strokes, 100000 points, 20 original-size synthetic images; plugin initially disabled`);

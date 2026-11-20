@@ -1787,6 +1787,7 @@ class InfiniteBoardView extends FileView {
       ["飞行记录", `${this.inputTrace.size} 条`],
       ["输入隔离", this.inputFrame ? "iPad 子文档" : "主文档"],
       ["运行/清单版本", `${RUNTIME_VERSION} / ${this.plugin.manifest.version}`],
+      ["构建标识", BUILD_FINGERPRINT],
       ["滚动（输入/宿主）", `${this.inputDocumentScrolls} / ${this.hostDocumentScrolls}`],
       ["宿主起笔", `${this.hostDocumentPenStarts} 次`],
       ["Scribble 防护", `${this.scribbleTouchCancels} 个 Touch 阶段`],
@@ -3333,21 +3334,20 @@ class InfiniteBoardView extends FileView {
   }
 
   private undo(): void {
-    if (!this.editingAllowed) return;
-    const previous = this.history.undo(this.data);
-    if (previous === this.data) return;
-    this.data = previous;
-    this.selection.clear();
-    this.strokePathCache.clear();
-    this.rebuildSpatialIndex();
-    this.queueSave();
-    this.scheduleRender();
+    this.replayEdit("undo");
   }
 
   private redo(): void {
+    this.replayEdit("redo");
+  }
+
+  private replayEdit(direction: "undo" | "redo"): void {
     if (!this.editingAllowed) return;
-    const next = this.history.redo(this.data);
-    if (next === this.data) return;
+    // Selection transforms preview in place. Restore their original geometry
+    // before history replays an unrelated command or clears the selection.
+    if (this.selection.activePointerId !== null) this.cancelSelection();
+    const next = this.edits[direction](this.data);
+    if (!next) return;
     this.data = next;
     this.selection.clear();
     this.strokePathCache.clear();

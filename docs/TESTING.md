@@ -6,6 +6,7 @@
 
 - `npm run check`：核心逻辑、合成性能、实际视图适配器的异步会话、临时目录安装检查、构建和发布合同。
 - `node scripts/check-session-race.mjs`：读、写、附件导入的延迟边界，使用 `tests/helpers/view-harness.mjs`。
+- `node scripts/check-edit-history.mjs`：运行真实视图方法，验证未完成选择预览与撤销/重做、一次移动/删除对应一次历史、保存后的图层顺序和空历史无 dirty。
 - `node scripts/check-install-safety.mjs`：临时创建两个模拟插件目录，检查链接、错误路径、分支限制、正常安装及部分写入回滚；测试结束仅清理本次新建的临时根目录。
 
 视图 harness 的 `deferred()` 和 `waitFor()` 控制具体完成边界，避免依赖固定 sleep；它运行真实 `main.ts` 的视图方法，宿主 I/O 被内存适配器替代。它不能证明真实 Obsidian 的原子写入或跨设备 Sync 行为。
@@ -52,6 +53,8 @@ npm run dev:install -- "/private/tmp/infinite-whiteboard-synthetic-vault/.obsidi
 
 当前已生成并校验：`test-vaults/foundation-20261121`（约114MiB）。该目录已加入gitignore，开发源码仍按正常Git提交。入口为其中的`START HERE.md`；`device-fixture.json`标记完成状态、源码提交、生成时dirty状态及36个文件的SHA-256。
 
+2026-11-22 iPad 集中测试的新增交付目录为 `test-vaults/ipad-20261122-r1`，打包文件同名加 `.zip`。新生成器额外放入 `iPad 验收步骤.md`，总计37个清单文件，并记录 `runtimeVersion` 与 `buildFingerprint`。详细操作与结果模板在 `docs/IPAD_TEST_RUN.md`。生成后的实测结果见 `FOUNDATION_PROGRESS.md`，原 `foundation-20261121` 样本保留供对照。
+
 `npm run test:verify-device -- <仓库绝对路径>`验证全部文件、画板规模、图片PNG尺寸及历史/保护样本。重复准备同一目录会在写入前拒绝，已实际验证原清单与文件不变。开始编辑后的哈希自然变化，不能将交付时清单当成持续备份。
 
-`OBSIDIAN_PREPARED_TEST_VAULT=<该仓库绝对路径> npm run test:host`先校验并复制它到新的临时合成Vault，再在独立真实宿主中加载大板、等待20张原尺寸图片完成解码、观察60个稳定缓存帧并切换验证缓存释放。原准备仓库仍保持初始禁用状态，不被宿主测试编辑。稳定缓存帧耗时不包括冷加载、场景首次构建或书写，也不代表移动端指标。
+`OBSIDIAN_PREPARED_TEST_VAULT=<该仓库绝对路径> npm run test:host`先校验并复制它到新的临时合成Vault，用准备仓库内的同一份插件构建启动独立真实宿主，再加载大板、等待20张原尺寸图片完成解码、观察60个稳定缓存帧并切换验证缓存释放。原准备仓库保持初始禁用状态。稳定缓存帧耗时仅覆盖静态合成，冷加载、场景首次构建、书写和移动端性能各需实测。

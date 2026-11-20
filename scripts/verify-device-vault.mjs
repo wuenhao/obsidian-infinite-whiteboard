@@ -30,5 +30,10 @@ for (const path of ["Protected - future schema.board", "Protected - invalid poin
   const raw = await readFile(join(target, path), "utf8"); assert.throws(() => parseBoard(raw));
 }
 assert.equal(JSON.parse(await readFile(join(target, ".obsidian/plugins/infinite-board-dev/manifest.json"), "utf8")).id, "infinite-board-dev");
+if (manifest.buildFingerprint) {
+  const installed = await readFile(join(target, ".obsidian/plugins/infinite-board-dev/main.js"), "utf8");
+  assert.ok(installed.includes(JSON.stringify(manifest.buildFingerprint)), "installed bundle does not match the recorded build identity");
+  assert.equal(JSON.parse(await readFile(join(target, ".obsidian/plugins/infinite-board-dev/manifest.json"), "utf8")).version, manifest.runtimeVersion);
+}
 assert.deepEqual(JSON.parse(await readFile(join(target, ".obsidian/community-plugins.json"), "utf8")), []);
 console.log(`✓ verified ${manifest.files.length} file hashes, exact board scale, all 20 full-resolution PNGs, historical/readonly samples and disabled development installation`);

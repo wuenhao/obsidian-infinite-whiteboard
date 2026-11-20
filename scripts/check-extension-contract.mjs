@@ -18,6 +18,39 @@ const next = edits.submit(empty, command); assert.equal(next.elements.length, 1)
 assert.equal(history.usage.undoCount, 1); assert.equal(history.undo(next).elements.length, 0);
 assert.equal(history.redo(empty).elements.length, 1);
 console.log("✓ completed edit contract enforces permissions and produces exactly one reversible command");
+
+{
+  const history = new BoardHistory();
+  let allowed = true;
+  const edits = new BoardEditCoordinator(() => allowed, history);
+  assert.equal(edits.undo(empty), null, "empty undo must not create an edit");
+  assert.equal(edits.redo(empty), null, "empty redo must not create an edit");
+  const inserted = edits.submit(empty, command);
+  allowed = false;
+  const before = history.usage;
+  assert.equal(edits.undo(inserted), null, "read-only undo must be rejected inside the coordinator");
+  assert.deepEqual(history.usage, before, "rejected undo must retain history");
+  allowed = true;
+  const undone = edits.undo(inserted);
+  assert.equal(undone.elements.length, 0);
+  allowed = false;
+  const redoBefore = history.usage;
+  assert.equal(edits.redo(undone), null, "read-only redo must be rejected inside the coordinator");
+  assert.deepEqual(history.usage, redoBefore, "rejected redo must retain history");
+  allowed = true;
+  assert.equal(edits.redo(undone).elements.length, 1);
+
+  history.clear();
+  history.beginElements(empty);
+  const pending = { ...empty, elements: [source.elements[0]] };
+  allowed = false;
+  assert.equal(edits.undo(pending), null);
+  assert.equal(history.usage.undoCount, 0, "protected undo must not commit an unfinished edit");
+  allowed = true;
+  assert.equal(edits.undo(pending).elements.length, 0, "the pending edit remains undoable after permission returns");
+  assert.equal(history.usage.redoCount, 1);
+  console.log("✓ edit coordinator guards undo/redo, preserves rejected history and ignores empty operations");
+}
 assert.deepEqual(source.elements.map(referencedAssetPaths), [["Fixture.assets/sample.png"], []]);
 assert.deepEqual(source.elements.map(element => visitElement(element, { image: image => image.path, stroke: stroke => stroke.tool })), ["Fixture.assets/sample.png", "pen"]);
 assert.throws(() => visitElement({ type: "future-text" }, { image: () => "image", stroke: () => "stroke" }), /Unsupported/);

@@ -15,8 +15,8 @@ if (prepared) {
   await cp(prepared, vault, { recursive: true, errorOnExist: true, force: false });
 } else {
   execFileSync(process.execPath, ["scripts/create-test-vault.mjs", vault], { stdio: "pipe" });
+  execFileSync(process.execPath, ["scripts/install-dev.mjs", join(vault, ".obsidian/plugins/infinite-board-dev")], { stdio: "pipe" });
 }
-execFileSync(process.execPath, ["scripts/install-dev.mjs", join(vault, ".obsidian/plugins/infinite-board-dev")], { stdio: "pipe" });
 await writeFile(join(vault, ".obsidian/community-plugins.json"), '["infinite-board-dev"]');
 console.log(`Isolated test root: ${root}`);
 await mkdir(profile);
@@ -65,6 +65,37 @@ try {
   await page.evaluate(async () => { window.foundationView.redo(); await window.foundationView.saveNow(); });
   assert.equal(await page.evaluate(() => window.foundationView.data.elements.length), 3);
   console.log("✓ actual Obsidian loads the development plugin, draws with pointer events, saves and undoes/redoes");
+
+  const selectionPreview = await page.evaluate(() => {
+    const view = window.foundationView;
+    const original = structuredClone(view.data.elements.find(element => element.type === "image"));
+    view.selection.setSelected([original.id]);
+    view.duplicateSelection();
+    const duplicate = view.data.elements.at(-1);
+    // Begin a transient selection transform through the view adapter. Keep the
+    // gesture unfinished while the real header action replays history below.
+    const start = { x: original.x + original.width / 2, y: original.y + original.height / 2 };
+    view.selection.setSelected([original.id]);
+    view.selection.start(view.data.elements, [view.data.elements[0]], 77, start, view.data.camera.zoom, false);
+    view.updateSelection({ x: start.x + 40, y: start.y + 25 });
+    return { original: JSON.parse(JSON.stringify(original)), duplicateId: duplicate.id, previewX: view.data.elements[0].x };
+  });
+  assert.equal(selectionPreview.previewX, selectionPreview.original.x + 40);
+  await page.locator('.view-header [aria-label="撤销"]').click();
+  const cancelledUndo = await page.evaluate(async () => {
+    const view = window.foundationView;
+    await view.saveNow();
+    return { board: JSON.parse(await app.vault.read(view.file)), active: view.selection.activePointerId };
+  });
+  assert.deepEqual(cancelledUndo.board.elements.find(element => element.id === selectionPreview.original.id), selectionPreview.original);
+  assert.equal(cancelledUndo.board.elements.some(element => element.id === selectionPreview.duplicateId), false);
+  assert.equal(cancelledUndo.active, null);
+  await page.locator('.view-header [aria-label="重做"]').click();
+  assert.equal(await page.evaluate(id => window.foundationView.data.elements.some(element => element.id === id), selectionPreview.duplicateId), true);
+  await page.locator('.view-header [aria-label="撤销"]').click();
+  await page.evaluate(() => window.foundationView.saveNow());
+  assert.equal(await page.evaluate(() => window.foundationView.data.elements.length), 3);
+  console.log("✓ actual Obsidian header undo restores unfinished image preview before saving; redo replays the intended command");
 
   await page.evaluate(() => window.foundationView.createCompleteBackup());
   const backup = await page.evaluate(() => app.vault.getFiles().find(file => file.path.startsWith("Infinite Board Backups/") && file.name === "manifest.json")?.parent.path);
