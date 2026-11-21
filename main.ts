@@ -72,6 +72,8 @@ import { BrushSettingsPanel, isConfigurableTool } from "./src/ui/brush-settings-
 import { bindPhoneGestures, supportsPhoneFingerDrawing } from "./src/ui/touch-controls";
 import { pasteMenuPointFromClient, pasteMenuPosition, useSystemPasteTarget } from "./src/ui/canvas-paste-position";
 import { RapidTapSequence } from "./src/ui/rapid-tap-sequence";
+import { openOrCreateWelcomeBoard, sameWelcomeAsset, welcomeCoverCamera, WELCOME_BOARD_PATH } from "./src/onboarding/guide-board";
+import { WelcomeBoardModal } from "./src/ui/welcome-modal";
 
 const VIEW_TYPE = "infinite-board-view";
 const BOARD_EXTENSION = "board";
@@ -306,6 +308,11 @@ function bundleStorage(app: App): BundleStorage {
 export default class InfiniteBoardPlugin extends Plugin {
   settings: PluginSettings = structuredClone(DEFAULT_SETTINGS);
   readonly unsavedRecovery = new UnsavedBoardRecovery();
+  private welcomeModal: WelcomeBoardModal | null = null;
+  private openingWelcome: Promise<void> | null = null;
+  private offerWelcome = false;
+  private unloading = false;
+  private welcomeOfferTimer = 0;
 
   async onload(): Promise<void> {
     if (!runtimeMatchesManifest(this.manifest.version)) {
@@ -326,6 +333,11 @@ export default class InfiniteBoardPlugin extends Plugin {
       id: "create-board",
       name: "新建无限画布",
       callback: () => void this.createBoard()
+    });
+    this.addCommand({
+      id: "open-welcome-guide",
+      name: "打开无限白板入门",
+      callback: () => this.openWelcomeGuide()
     });
     this.addCommand({
       id: "recover-unlinked-board-images",
@@ -361,9 +373,13 @@ export default class InfiniteBoardPlugin extends Plugin {
       id: "recover-unsaved-session", name: "恢复本次会话未保存画板",
       callback: () => new UnsavedRecoveryModal(this.app, this.unsavedRecovery, snapshot => this.saveUnsavedSnapshot(snapshot)).open()
     });
+    this.app.workspace.onLayoutReady(() => this.scheduleWelcomeOffer());
   }
 
   onunload(): void {
+    this.unloading = true;
+    window.clearTimeout(this.welcomeOfferTimer);
+    this.welcomeModal?.close();
     if (this.unsavedRecovery.size) new Notice("插件内仍有未落盘的会话恢复内容。退出或重载可能丢失，请先保存恢复副本。", 15000);
     document.body.classList.remove("infinite-board-mobile-focus");
   }
@@ -392,6 +408,7 @@ export default class InfiniteBoardPlugin extends Plugin {
   private async loadSettings(): Promise<void> {
     const loaded = (await this.loadData()) as Partial<PluginSettings> | null;
     this.settings = mergeSettings(loaded);
+    this.offerWelcome = loaded == null;
   }
 
   private async createBoard(): Promise<void> {
@@ -405,6 +422,86 @@ export default class InfiniteBoardPlugin extends Plugin {
     const file = await this.app.vault.create(path, serializeBoard(emptyBoard()));
     const leaf = this.app.workspace.getLeaf("tab");
     await leaf.openFile(file);
+  }
+
+  private rememberWelcomeChoice(): void {
+    if (!this.offerWelcome) return;
+    this.offerWelcome = false;
+    void this.saveSettings().catch(error => console.error("Infinite Board: welcome preference could not be saved", error));
+  }
+
+  private scheduleWelcomeOffer(): void {
+    window.clearTimeout(this.welcomeOfferTimer);
+    let retries = 0;
+    const attempt = (): void => {
+      if (this.unloading || !this.offerWelcome || this.app.vault.getAbstractFileByPath(WELCOME_BOARD_PATH)) return;
+      const modalOpen = Array.from(document.querySelectorAll<HTMLElement>(".modal-container")).some(element => {
+        const style = window.getComputedStyle(element);
+        return element.isConnected && style.display !== "none" && style.visibility !== "hidden" && style.opacity !== "0";
+      });
+      if (modalOpen) {
+        if (retries++ < 60) this.welcomeOfferTimer = window.setTimeout(attempt, 600);
+        return;
+      }
+      this.welcomeModal = new WelcomeBoardModal(this.app, open => {
+        this.welcomeModal = null;
+        if (this.unloading) return;
+        if (open) this.openWelcomeGuide();
+        else this.rememberWelcomeChoice();
+      });
+      this.welcomeModal.open();
+    };
+    this.welcomeOfferTimer = window.setTimeout(attempt, 600);
+  }
+
+  private openWelcomeGuide(): void {
+    if (this.openingWelcome) return;
+    this.openingWelcome = this.showWelcomeBoard().catch(error => {
+      console.error("Infinite Board: welcome guide failed", error);
+      new Notice("无法打开无限白板入门，请检查仓库空间或同名文件后重试。", 7000);
+    }).finally(() => { this.openingWelcome = null; });
+  }
+
+  private async showWelcomeBoard(): Promise<void> {
+    const vault = this.app.vault;
+    const { file } = await openOrCreateWelcomeBoard<TFile>({
+      findBoard: path => {
+        const entry = vault.getAbstractFileByPath(path);
+        if (entry && !(entry instanceof TFile)) throw new Error(`Guide path is occupied: ${path}`);
+        return entry instanceof TFile ? entry : null;
+      },
+      ensureFolder: async path => {
+        const entry = vault.getAbstractFileByPath(path);
+        if (entry instanceof TFolder) return;
+        if (entry) throw new Error(`Guide folder path is occupied: ${path}`);
+        try {
+          await vault.createFolder(path);
+        } catch (error) {
+          if (!(vault.getAbstractFileByPath(path) instanceof TFolder)) throw error;
+        }
+      },
+      ensureAsset: async (path, bytes) => {
+        if (!vault.getAbstractFileByPath(path)) {
+          try {
+            await vault.createBinary(path, bytes);
+            return;
+          } catch (error) {
+            if (!vault.getAbstractFileByPath(path)) throw error;
+          }
+        }
+        const entry = vault.getAbstractFileByPath(path);
+        if (!(entry instanceof TFile) || entry.stat.size !== bytes.byteLength || !sameWelcomeAsset(await vault.readBinary(entry), bytes)) {
+          throw new Error(`Guide asset path is occupied: ${path}`);
+        }
+      },
+      createBoard: (path, raw) => vault.create(path, raw)
+    });
+    if (this.unloading) return;
+    const workspace = this.app.workspace;
+    const existing = workspace.getLeavesOfType(VIEW_TYPE).find(leaf => leaf.view instanceof FileView && leaf.view.file === file);
+    if (existing) await workspace.revealLeaf(existing);
+    else await workspace.getLeaf("tab").openFile(file);
+    if (!this.unloading) this.rememberWelcomeChoice();
   }
 }
 
@@ -693,6 +790,10 @@ class InfiniteBoardView extends FileView {
       await this.loadDataFromFile(file, session);
       if (!this.boardSession.isCurrent(session)) return;
       this.buildUi();
+      if (file.path === WELCOME_BOARD_PATH && this.data.revision.generation === 0 && this.data.elements[0]?.id === "guide-cover" && this.canvas?.clientWidth) {
+        this.data.camera = welcomeCoverCamera(this.canvas.clientWidth);
+        this.scheduleRender();
+      }
       this.registerBoardTitleRename();
     } catch (error) {
       this.boardSession.end(session);

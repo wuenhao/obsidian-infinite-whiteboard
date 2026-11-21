@@ -41,6 +41,61 @@ try {
   await page.waitForFunction(() => app.workspace.layoutReady, null, { timeout: 20000 });
   await page.getByText("信任仓库作者并启用插件", { exact: true }).click();
   await page.waitForFunction(() => app.plugins.plugins["infinite-board-dev"], null, { timeout: 15000 });
+  const guideSupported = await page.evaluate(() => !!app.commands.commands["infinite-board-dev:open-welcome-guide"]);
+  if (guideSupported) await page.keyboard.press("Escape");
+  if (process.env.OBSIDIAN_CHECK_WELCOME === "1") {
+    const path = "Infinite Boards/无限白板入门.board";
+    assert.equal(await page.evaluate(path => !!app.vault.getAbstractFileByPath(path), path), false);
+    await page.getByRole("button", { name: "打开入门画布", exact: true }).click({ timeout: 10000 });
+    await page.waitForFunction(path => app.workspace.getActiveFile()?.path === path && document.querySelector(".infinite-board-canvas"), path);
+    const guide = await page.evaluate(async path => {
+      const file = app.vault.getAbstractFileByPath(path);
+      const raw = await app.vault.read(file);
+      const data = JSON.parse(raw);
+      return { schema: data.schemaVersion, ids: data.elements.map(item => item.id), imageCount: data.elements.filter(item => item.type === "image" && app.vault.getAbstractFileByPath(item.path)).length };
+    }, path);
+    assert.equal(guide.schema, 5);
+    assert.equal(guide.imageCount, 7);
+    assert.ok(guide.ids.includes("guide-practice-check"));
+    await page.waitForFunction(() => {
+      const leaf = app.workspace.getLeavesOfType("infinite-board-view")[0];
+      return leaf?.view.boardAssets.get(leaf.view.data.elements[0]?.path)?.naturalWidth > 0;
+    });
+    const guideCanvas = page.locator(".infinite-board-canvas:visible");
+    await guideCanvas.screenshot({ path: join(root, "welcome-cover.jpg"), type: "jpeg" });
+    await page.evaluate(() => {
+      const view = app.workspace.getLeavesOfType("infinite-board-view")[0].view;
+      const practice = view.data.elements.find(element => element.id === "guide-doodle");
+      view.data.camera = { x: 20, y: 70 - practice.y, zoom: 1 };
+      view.scheduleRender();
+    });
+    const guideBounds = await guideCanvas.boundingBox();
+    await page.mouse.move(guideBounds.x + 370, guideBounds.y + 110);
+    await page.mouse.down();
+    await page.mouse.move(guideBounds.x + 420, guideBounds.y + 140, { steps: 8 });
+    await page.mouse.up();
+    const editedRaw = await page.evaluate(async () => {
+      const view = app.workspace.getLeavesOfType("infinite-board-view")[0].view;
+      await view.saveNow();
+      return app.vault.read(view.file);
+    });
+    assert.equal(JSON.parse(editedRaw).elements.length, guide.ids.length + 1);
+    await guideCanvas.screenshot({ path: join(root, "welcome-practice.jpg"), type: "jpeg" });
+    const retained = await page.evaluate(async path => {
+      const file = app.vault.getAbstractFileByPath(path);
+      await app.commands.executeCommandById("infinite-board-dev:open-welcome-guide");
+      const plugin = app.plugins.plugins["infinite-board-dev"];
+      await plugin.openingWelcome;
+      return { raw: await app.vault.read(file), leaves: app.workspace.getLeavesOfType("infinite-board-view").filter(leaf => leaf.view.file === file).length };
+    }, path);
+    assert.equal(retained.raw, editedRaw);
+    assert.equal(retained.leaves, 1);
+    console.log("✓ actual fresh install opens the offline guide, saves a practice stroke and reuses the edited board through the command");
+    await page.evaluate(() => app.workspace.getLeavesOfType("infinite-board-view").forEach(leaf => leaf.detach()));
+  } else if (guideSupported) {
+    await page.getByRole("button", { name: "稍后", exact: true }).click({ timeout: 10000 });
+    assert.equal(await page.evaluate(() => !!app.vault.getAbstractFileByPath("Infinite Boards/无限白板入门.board")), false);
+  }
   await page.evaluate(async () => {
     const leaf = app.workspace.getLeaf("tab");
     await leaf.openFile(app.vault.getAbstractFileByPath("Synthetic.board"));
