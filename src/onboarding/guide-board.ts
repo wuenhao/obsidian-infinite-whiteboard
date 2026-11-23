@@ -6,6 +6,7 @@ import { GUIDE_ART } from "./guide-art.generated";
 export const WELCOME_FOLDER = "Infinite Boards";
 export const WELCOME_BOARD_PATH = `${WELCOME_FOLDER}/无限白板入门.board`;
 export const WELCOME_ASSET_FOLDER = `${WELCOME_FOLDER}/无限白板入门.assets`;
+export const WELCOME_GUIDE_VERSION = 1;
 
 interface WelcomeStorage<File> {
   findBoard(path: string): File | null;

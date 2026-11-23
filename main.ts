@@ -72,8 +72,7 @@ import { BrushSettingsPanel, isConfigurableTool } from "./src/ui/brush-settings-
 import { bindPhoneGestures, supportsPhoneFingerDrawing } from "./src/ui/touch-controls";
 import { pasteMenuPointFromClient, pasteMenuPosition, useSystemPasteTarget } from "./src/ui/canvas-paste-position";
 import { RapidTapSequence } from "./src/ui/rapid-tap-sequence";
-import { openOrCreateWelcomeBoard, sameWelcomeAsset, welcomeCoverCamera, WELCOME_BOARD_PATH } from "./src/onboarding/guide-board";
-import { WelcomeBoardModal } from "./src/ui/welcome-modal";
+import { openOrCreateWelcomeBoard, sameWelcomeAsset, welcomeCoverCamera, WELCOME_BOARD_PATH, WELCOME_GUIDE_VERSION } from "./src/onboarding/guide-board";
 
 const VIEW_TYPE = "infinite-board-view";
 const BOARD_EXTENSION = "board";
@@ -308,11 +307,9 @@ function bundleStorage(app: App): BundleStorage {
 export default class InfiniteBoardPlugin extends Plugin {
   settings: PluginSettings = structuredClone(DEFAULT_SETTINGS);
   readonly unsavedRecovery = new UnsavedBoardRecovery();
-  private welcomeModal: WelcomeBoardModal | null = null;
   private openingWelcome: Promise<void> | null = null;
-  private offerWelcome = false;
+  private creatingWelcome: Promise<{ file: TFile; created: boolean }> | null = null;
   private unloading = false;
-  private welcomeOfferTimer = 0;
 
   async onload(): Promise<void> {
     if (!runtimeMatchesManifest(this.manifest.version)) {
@@ -373,13 +370,11 @@ export default class InfiniteBoardPlugin extends Plugin {
       id: "recover-unsaved-session", name: "恢复本次会话未保存画板",
       callback: () => new UnsavedRecoveryModal(this.app, this.unsavedRecovery, snapshot => this.saveUnsavedSnapshot(snapshot)).open()
     });
-    this.app.workspace.onLayoutReady(() => this.scheduleWelcomeOffer());
+    this.app.workspace.onLayoutReady(() => void this.provisionWelcomeGuide());
   }
 
   onunload(): void {
     this.unloading = true;
-    window.clearTimeout(this.welcomeOfferTimer);
-    this.welcomeModal?.close();
     if (this.unsavedRecovery.size) new Notice("插件内仍有未落盘的会话恢复内容。退出或重载可能丢失，请先保存恢复副本。", 15000);
     document.body.classList.remove("infinite-board-mobile-focus");
   }
@@ -408,7 +403,6 @@ export default class InfiniteBoardPlugin extends Plugin {
   private async loadSettings(): Promise<void> {
     const loaded = (await this.loadData()) as Partial<PluginSettings> | null;
     this.settings = mergeSettings(loaded);
-    this.offerWelcome = loaded == null;
   }
 
   private async createBoard(): Promise<void> {
@@ -424,53 +418,60 @@ export default class InfiniteBoardPlugin extends Plugin {
     await leaf.openFile(file);
   }
 
-  private rememberWelcomeChoice(): void {
-    if (!this.offerWelcome) return;
-    this.offerWelcome = false;
-    void this.saveSettings().catch(error => console.error("Infinite Board: welcome preference could not be saved", error));
+  private async rememberWelcomeGuide(): Promise<void> {
+    if (this.unloading || this.settings.onboarding.welcomeGuideVersion >= WELCOME_GUIDE_VERSION) return;
+    this.settings.onboarding.welcomeGuideVersion = WELCOME_GUIDE_VERSION;
+    try {
+      await this.saveSettings();
+    } catch (error) {
+      console.error("Infinite Board: welcome version could not be saved", error);
+    }
   }
 
-  private scheduleWelcomeOffer(): void {
-    window.clearTimeout(this.welcomeOfferTimer);
-    let retries = 0;
-    const attempt = (): void => {
-      if (this.unloading || !this.offerWelcome || this.app.vault.getAbstractFileByPath(WELCOME_BOARD_PATH)) return;
-      const modalOpen = Array.from(document.querySelectorAll<HTMLElement>(".modal-container")).some(element => {
-        const style = window.getComputedStyle(element);
-        return element.isConnected && style.display !== "none" && style.visibility !== "hidden" && style.opacity !== "0";
-      });
-      if (modalOpen) {
-        if (retries++ < 60) this.welcomeOfferTimer = window.setTimeout(attempt, 600);
-        return;
+  private async provisionWelcomeGuide(): Promise<void> {
+    if (this.unloading || this.settings.onboarding.welcomeGuideVersion >= WELCOME_GUIDE_VERSION) return;
+    try {
+      const { created } = await this.ensureWelcomeGuide();
+      if (created && !this.unloading) {
+        new Notice("已自动创建“无限白板入门”，可在 Infinite Boards 文件夹中打开。", 6000);
       }
-      this.welcomeModal = new WelcomeBoardModal(this.app, open => {
-        this.welcomeModal = null;
-        if (this.unloading) return;
-        if (open) this.openWelcomeGuide();
-        else this.rememberWelcomeChoice();
-      });
-      this.welcomeModal.open();
-    };
-    this.welcomeOfferTimer = window.setTimeout(attempt, 600);
+    } catch (error) {
+      console.error("Infinite Board: automatic welcome guide creation failed", error);
+      if (!this.unloading) new Notice("无法自动创建无限白板入门，请检查仓库空间或同名路径后重试。", 7000);
+    }
   }
 
   private openWelcomeGuide(): void {
     if (this.openingWelcome) return;
     this.openingWelcome = this.showWelcomeBoard().catch(error => {
       console.error("Infinite Board: welcome guide failed", error);
-      new Notice("无法打开无限白板入门，请检查仓库空间或同名文件后重试。", 7000);
+      if (!this.unloading) new Notice("无法打开无限白板入门，请检查仓库空间或同名文件后重试。", 7000);
     }).finally(() => { this.openingWelcome = null; });
   }
 
-  private async showWelcomeBoard(): Promise<void> {
+  private ensureWelcomeGuide(): Promise<{ file: TFile; created: boolean }> {
+    if (!this.creatingWelcome) {
+      this.creatingWelcome = this.createWelcomeGuide().then(async result => {
+        await this.rememberWelcomeGuide();
+        return result;
+      }).finally(() => { this.creatingWelcome = null; });
+    }
+    return this.creatingWelcome;
+  }
+
+  private async createWelcomeGuide(): Promise<{ file: TFile; created: boolean }> {
     const vault = this.app.vault;
-    const { file } = await openOrCreateWelcomeBoard<TFile>({
+    const checkActive = (): void => {
+      if (this.unloading) throw new Error("Plugin unloaded during guide creation");
+    };
+    return openOrCreateWelcomeBoard<TFile>({
       findBoard: path => {
         const entry = vault.getAbstractFileByPath(path);
         if (entry && !(entry instanceof TFile)) throw new Error(`Guide path is occupied: ${path}`);
         return entry instanceof TFile ? entry : null;
       },
       ensureFolder: async path => {
+        checkActive();
         const entry = vault.getAbstractFileByPath(path);
         if (entry instanceof TFolder) return;
         if (entry) throw new Error(`Guide folder path is occupied: ${path}`);
@@ -481,6 +482,7 @@ export default class InfiniteBoardPlugin extends Plugin {
         }
       },
       ensureAsset: async (path, bytes) => {
+        checkActive();
         if (!vault.getAbstractFileByPath(path)) {
           try {
             await vault.createBinary(path, bytes);
@@ -494,14 +496,20 @@ export default class InfiniteBoardPlugin extends Plugin {
           throw new Error(`Guide asset path is occupied: ${path}`);
         }
       },
-      createBoard: (path, raw) => vault.create(path, raw)
+      createBoard: (path, raw) => {
+        checkActive();
+        return vault.create(path, raw);
+      }
     });
+  }
+
+  private async showWelcomeBoard(): Promise<void> {
+    const { file } = await this.ensureWelcomeGuide();
     if (this.unloading) return;
     const workspace = this.app.workspace;
     const existing = workspace.getLeavesOfType(VIEW_TYPE).find(leaf => leaf.view instanceof FileView && leaf.view.file === file);
     if (existing) await workspace.revealLeaf(existing);
     else await workspace.getLeaf("tab").openFile(file);
-    if (!this.unloading) this.rememberWelcomeChoice();
   }
 }
 
@@ -697,17 +705,13 @@ class InfiniteBoardView extends FileView {
     this.registerDomEvent(document, "visibilitychange", () => {
       this.traceInput("visibility", document.visibilityState);
       if (document.visibilityState === "hidden") {
-        this.cancelSelection();
-        this.finishActiveInput(false);
-        this.clearLaserStrokes();
+        this.finishInputForBackground();
         void this.saveNow();
       }
     });
     this.registerDomEvent(window, "pagehide", () => {
       this.traceInput("pagehide", "window");
-      this.cancelSelection();
-      this.finishActiveInput(false);
-      this.clearLaserStrokes();
+      this.finishInputForBackground();
       void this.saveNow();
     });
     this.registerDomEvent(window, "resize", () => this.resizeCanvas());
@@ -805,6 +809,7 @@ class InfiniteBoardView extends FileView {
   private resetBoardSessionState(): void {
     this.uiEvents.unload();
     this.boardTitleEl = null;
+    this.toolControllers.reset();
     this.cancelImageImports();
     window.clearTimeout(this.saveTimer);
     window.clearTimeout(this.externalCheckTimer);
@@ -848,8 +853,7 @@ class InfiniteBoardView extends FileView {
     if (session) this.cancelImageImports(session);
     if (session && this.boardSession.isCurrent(session)) {
       this.unloadingSession = session;
-      this.cancelSelection();
-      this.finishActiveInput(false);
+      this.finishInputForBackground();
       try {
         await this.saveFlights.wait(session);
         if (this.boardSession.isCurrent(session)) {
@@ -887,7 +891,7 @@ class InfiniteBoardView extends FileView {
     this.cancelCanvasLongPress();
     this.releaseCanvasPasteProxy();
     this.clearHeaderActions();
-    this.toolControllers.deactivate();
+    this.toolControllers.reset();
     try {
       await super.onUnloadFile(file);
     } finally {
@@ -2668,11 +2672,9 @@ class InfiniteBoardView extends FileView {
 
   private finishSelection(point: ScreenPoint): boolean {
     const edit = this.selection.finish(this.data.elements, point, this.data.camera.zoom, this.selectionCandidates(point));
-    if (edit) {
-      this.submitEdit(new UpdateElementsCommand(edit.before, edit.after), true);
-    }
+    const committed = edit !== null && this.submitEdit(new UpdateElementsCommand(edit.before, edit.after), true);
     this.scheduleRender();
-    return edit !== null;
+    return committed;
   }
 
   private selectionCandidates(point: ScreenPoint): readonly BoardElement[] {
@@ -2691,19 +2693,37 @@ class InfiniteBoardView extends FileView {
     if (this.selection.cancel(this.data.elements)) {
       this.strokePathCache.clear();
       this.rebuildSpatialIndex();
+      this.invalidateSceneCache();
     }
     this.scheduleRender();
+  }
+
+  /** Capture commands against committed geometry and keep completed input in history order. */
+  private settleInputForCommand(): void {
+    if (this.selection.activePointerId !== null) this.cancelSelection();
+    if (this.drawingPointer !== null || this.penPointer !== null || this.stylusTouchId !== null) {
+      this.finishActiveInput(this.activeInputPersistent);
+    }
+    this.eraserPreview = null;
+  }
+
+  private finishInputForBackground(): void {
+    this.cancelSelection();
+    this.finishActiveInput(false);
+    this.eraserPreview = null;
+    this.clearLaserStrokes();
   }
 
   private deleteSelection(): void {
     if (!this.editingAllowed) return;
     if (!this.selection.selectedIds.size) return;
+    this.settleInputForCommand();
     const entries = this.data.elements
       .map((element, index) => ({ element, index }))
       .filter((entry) => this.selection.selectedIds.has(entry.element.id) && !entry.element.locked);
     if (!entries.length) return;
     const command = new DeleteElementsCommand(entries);
-    this.submitEdit(command);
+    if (!this.submitEdit(command)) return;
     this.selection.clear();
     this.scheduleSave();
     this.scheduleRender();
@@ -2711,6 +2731,7 @@ class InfiniteBoardView extends FileView {
 
   private duplicateSelection(): void {
     if (!this.editingAllowed) return;
+    this.settleInputForCommand();
     const selected = this.selectedElements();
     if (!selected.length) return;
     const now = new Date().toISOString();
@@ -2726,7 +2747,7 @@ class InfiniteBoardView extends FileView {
     });
     const startIndex = this.data.elements.length;
     const command = new InsertElementsCommand(duplicates.map((element, index) => ({ index: startIndex + index, element })));
-    this.submitEdit(command);
+    if (!this.submitEdit(command)) return;
     this.selection.setSelected(duplicates.map((element) => element.id));
     this.scheduleSave();
     this.scheduleRender();
@@ -2746,6 +2767,7 @@ class InfiniteBoardView extends FileView {
       new Notice("当前没有已复制的画布元素。", 2200);
       return;
     }
+    this.settleInputForCommand();
     this.pasteSequence += 1;
     const offset = 20 * this.pasteSequence / this.data.camera.zoom;
     const now = new Date().toISOString();
@@ -2760,7 +2782,7 @@ class InfiniteBoardView extends FileView {
     });
     const startIndex = this.data.elements.length;
     const command = new InsertElementsCommand(duplicates.map((element, index) => ({ index: startIndex + index, element })));
-    this.submitEdit(command);
+    if (!this.submitEdit(command)) return;
     this.selection.setSelected(duplicates.map((element) => element.id));
     this.scheduleSave();
     this.scheduleRender();
@@ -2770,12 +2792,14 @@ class InfiniteBoardView extends FileView {
     if (!this.editingAllowed) return;
     if (!before.length || JSON.stringify(before) === JSON.stringify(after)) return;
     const command = new UpdateElementsCommand(before, after, label);
-    this.submitEdit(command);
+    if (!this.submitEdit(command)) return;
     this.scheduleSave();
     this.scheduleRender();
   }
 
   private toggleSelectedImageEditMode(mode: Exclude<ImageEditMode, null>): void {
+    if (!this.editingAllowed) return;
+    this.settleInputForCommand();
     const selected = this.selectedElements();
     if (selected.length !== 1 || selected[0].type !== "image" || selected[0].locked) return;
     this.selection.toggleImageEditMode(mode);
@@ -2794,6 +2818,8 @@ class InfiniteBoardView extends FileView {
   }
 
   private toggleSelectionLock(): void {
+    if (!this.editingAllowed) return;
+    this.settleInputForCommand();
     const before = this.selectedElements();
     if (!before.length) return;
     const lock = before.some((element) => !element.locked);
@@ -2802,6 +2828,8 @@ class InfiniteBoardView extends FileView {
   }
 
   private alignSelection(alignment: Alignment): void {
+    if (!this.editingAllowed) return;
+    this.settleInputForCommand();
     const before = this.selectedElements();
     const next = alignElements(this.data.elements, this.selection.selectedIds, alignment);
     const after = next.filter((element) => this.selection.selectedIds.has(element.id));
@@ -2809,6 +2837,8 @@ class InfiniteBoardView extends FileView {
   }
 
   private distributeSelection(direction: Distribution): void {
+    if (!this.editingAllowed) return;
+    this.settleInputForCommand();
     const before = this.selectedElements();
     const next = distributeElements(this.data.elements, this.selection.selectedIds, direction);
     const after = next.filter((element) => this.selection.selectedIds.has(element.id));
@@ -3427,11 +3457,15 @@ class InfiniteBoardView extends FileView {
   private submitEdit(command: Command<BoardData>, alreadyApplied = false): boolean {
     const next = this.edits.submit(this.data, command, alreadyApplied);
     if (!next) return false;
+    this.acceptCommittedEdit(next);
+    return true;
+  }
+
+  private acceptCommittedEdit(next: BoardData): void {
     this.data = next;
     this.strokePathCache.clear();
     this.rebuildSpatialIndex();
     this.markDirty();
-    return true;
   }
 
   private undo(): void {
@@ -3444,16 +3478,12 @@ class InfiniteBoardView extends FileView {
 
   private replayEdit(direction: "undo" | "redo"): void {
     if (!this.editingAllowed) return;
-    // Selection transforms preview in place. Restore their original geometry
-    // before history replays an unrelated command or clears the selection.
-    if (this.selection.activePointerId !== null) this.cancelSelection();
+    this.settleInputForCommand();
     const next = this.edits[direction](this.data);
     if (!next) return;
-    this.data = next;
+    this.acceptCommittedEdit(next);
     this.selection.clear();
-    this.strokePathCache.clear();
-    this.rebuildSpatialIndex();
-    this.queueSave();
+    this.scheduleSave();
     this.scheduleRender();
   }
 
@@ -3639,12 +3669,13 @@ class InfiniteBoardView extends FileView {
     if (files.length > 1) new Notice(`正在导入 ${files.length} 张图片…`, 2500);
     for (const failure of result.failures) console.error("Infinite Board: image import failed", failure.file.name, failure.error);
     if (result.images.length > 0) {
+      this.settleInputForCommand();
       const startIndex = this.data.elements.length;
       const command = new InsertElementsCommand(
         result.images.map((element, index) => ({ index: startIndex + index, element })),
         "导入图片"
       );
-      this.submitEdit(command);
+      if (!this.submitEdit(command)) return;
       this.selection.setSelected(result.images.map((image) => image.id));
       for (const image of result.images) {
         this.boardAssets.refresh(image.path);
@@ -3754,9 +3785,10 @@ class InfiniteBoardView extends FileView {
       return;
     }
     if (!active()) return;
+    this.settleInputForCommand();
     const startIndex = this.data.elements.length;
     const command = new InsertElementsCommand(recovered.map((element, index) => ({ index: startIndex + index, element })), "恢复图片");
-    this.submitEdit(command);
+    if (!this.submitEdit(command)) return;
     this.selection.setSelected(recovered.map((image) => image.id));
     for (const image of recovered) this.loadImage(image.path);
     this.setTool("select");

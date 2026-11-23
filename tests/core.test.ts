@@ -939,8 +939,11 @@ test("settings merge preserves defaults and validates active tool", () => {
   assert.equal(settings.brushes.pen.pressure, "strong");
   assert.equal(settings.eraser.mode, "partial");
   assert.equal(settings.eraser.size, 28);
+  assert.equal(settings.onboarding.welcomeGuideVersion, 0);
   assert.equal(mergeSettings({ eraser: { mode: "stroke", size: 44 }, selectionMode: "rectangle" }).eraser.mode, "stroke");
   assert.equal(mergeSettings({ eraser: { mode: "stroke", size: 44 }, selectionMode: "rectangle" }).selectionMode, "rectangle");
+  assert.equal(mergeSettings({ onboarding: { welcomeGuideVersion: 1 } }).onboarding.welcomeGuideVersion, 1);
+  assert.equal(mergeSettings({ onboarding: { welcomeGuideVersion: 999 } }).onboarding.welcomeGuideVersion, 100);
 });
 
 test("strong pressure remains smooth and more expressive than soft pressure", () => {
@@ -1059,6 +1062,25 @@ test("tool controller registry deactivates before activating the next tool", () 
   registry.deactivate();
   registry.activate("pen");
   assert.deepEqual(events, ["laser:activate", "laser:deactivate", "pen:activate", "pen:deactivate", "pen:activate"]);
+});
+
+test("tool controller registry reset clears the active controller for a new board session", () => {
+  const events: string[] = [];
+  const controller: ToolController = {
+    onActivate: () => events.push("activate"),
+    onDeactivate: () => events.push("deactivate"),
+    onInputStart: () => {},
+    onInputMove: () => {},
+    onInputEnd: () => {},
+    renderOverlay: () => {}
+  };
+  const registry = new ToolControllerRegistry();
+  registry.register("laser", controller);
+  registry.activate("laser");
+  registry.reset();
+  registry.reset();
+  registry.activate("laser");
+  assert.deepEqual(events, ["activate", "deactivate", "activate"]);
 });
 
 test("tool transitions keep selection and eraser cleanup out of the input router", () => {

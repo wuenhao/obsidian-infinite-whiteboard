@@ -51,6 +51,23 @@ console.log("✓ undo/redo discard unfinished selection previews; completed move
 {
   const { view, files } = harness();
   view.scheduleSave = () => {};
+  await view.onLoadFile(files.a);
+  await view.importImages([imageFile("preview-delete.png")], start);
+  const original = structuredClone(view.data.elements[0]);
+  view.startSelection(9, start, false);
+  view.updateSelection(end);
+  assert.equal(view.data.elements[0].x, original.x + 40);
+  view.deleteSelection();
+  assert.equal(view.selection.activePointerId, null, "delete ends the temporary drag");
+  assert.equal(view.data.elements.length, 0);
+  view.undo();
+  assert.deepEqual(structuredClone(view.data.elements[0]), original, "undo restores committed geometry, not the drag preview");
+  console.log("✓ deleting during a drag cancels the preview and undo restores the committed geometry");
+}
+
+{
+  const { view, files } = harness();
+  view.scheduleSave = () => {};
   view.queueSave = TestView.prototype.queueSave.bind(view);
   await view.onLoadFile(files.a);
   await view.importImages([imageFile("empty-history.png")], start);

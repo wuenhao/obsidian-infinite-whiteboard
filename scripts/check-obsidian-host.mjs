@@ -10,12 +10,18 @@ const root = await mkdtemp(join(tmpdir(), "infinite-board-host-test-"));
 const vault = join(root, "SyntheticVault");
 const profile = join(root, "profile");
 const prepared = process.env.OBSIDIAN_PREPARED_TEST_VAULT;
+const checkWelcome = process.env.OBSIDIAN_CHECK_WELCOME;
+const oldSettings = { activeTool: "pen", eraser: { mode: "stroke", size: 47 }, selectionMode: "rectangle" };
 if (prepared) {
   execFileSync(process.execPath, ["scripts/verify-device-vault.mjs", prepared], { stdio: "pipe" });
   await cp(prepared, vault, { recursive: true, errorOnExist: true, force: false });
 } else {
   execFileSync(process.execPath, ["scripts/create-test-vault.mjs", vault], { stdio: "pipe" });
   execFileSync(process.execPath, ["scripts/install-dev.mjs", join(vault, ".obsidian/plugins/infinite-board-dev")], { stdio: "pipe" });
+}
+if (checkWelcome === "upgrade") {
+  assert.ok(!prepared, "the upgrade check requires a fresh isolated Vault");
+  await writeFile(join(vault, ".obsidian/plugins/infinite-board-dev/data.json"), JSON.stringify(oldSettings), { flag: "wx" });
 }
 await writeFile(join(vault, ".obsidian/community-plugins.json"), '["infinite-board-dev"]');
 console.log(`Isolated test root: ${root}`);
@@ -43,10 +49,20 @@ try {
   await page.waitForFunction(() => app.plugins.plugins["infinite-board-dev"], null, { timeout: 15000 });
   const guideSupported = await page.evaluate(() => !!app.commands.commands["infinite-board-dev:open-welcome-guide"]);
   if (guideSupported) await page.keyboard.press("Escape");
-  if (process.env.OBSIDIAN_CHECK_WELCOME === "1") {
+  if (checkWelcome === "1" || checkWelcome === "upgrade") {
     const path = "Infinite Boards/无限白板入门.board";
-    assert.equal(await page.evaluate(path => !!app.vault.getAbstractFileByPath(path), path), false);
-    await page.getByRole("button", { name: "打开入门画布", exact: true }).click({ timeout: 10000 });
+    await page.waitForFunction(path => !!app.vault.getAbstractFileByPath(path), path, { timeout: 15000 });
+    assert.notEqual(await page.evaluate(() => app.workspace.getActiveFile()?.path), path, "automatic creation must leave the active document alone");
+    const settings = await page.evaluate(async () => {
+      const plugin = app.plugins.plugins["infinite-board-dev"];
+      await plugin.creatingWelcome;
+      return plugin.loadData();
+    });
+    assert.equal(settings.onboarding.welcomeGuideVersion, 1);
+    if (checkWelcome === "upgrade") {
+      for (const [key, value] of Object.entries(oldSettings)) assert.deepEqual(settings[key], value);
+    }
+    await page.evaluate(() => app.commands.executeCommandById("infinite-board-dev:open-welcome-guide"));
     await page.waitForFunction(path => app.workspace.getActiveFile()?.path === path && document.querySelector(".infinite-board-canvas"), path);
     const guide = await page.evaluate(async path => {
       const file = app.vault.getAbstractFileByPath(path);
@@ -90,11 +106,10 @@ try {
     }, path);
     assert.equal(retained.raw, editedRaw);
     assert.equal(retained.leaves, 1);
-    console.log("✓ actual fresh install opens the offline guide, saves a practice stroke and reuses the edited board through the command");
+    console.log(`✓ actual ${checkWelcome === "upgrade" ? "upgrade with existing settings" : "fresh install"} creates the guide without switching tabs, saves a practice stroke and reuses the edited board`);
     await page.evaluate(() => app.workspace.getLeavesOfType("infinite-board-view").forEach(leaf => leaf.detach()));
   } else if (guideSupported) {
-    await page.getByRole("button", { name: "稍后", exact: true }).click({ timeout: 10000 });
-    assert.equal(await page.evaluate(() => !!app.vault.getAbstractFileByPath("Infinite Boards/无限白板入门.board")), false);
+    await page.waitForFunction(path => !!app.vault.getAbstractFileByPath(path), "Infinite Boards/无限白板入门.board", { timeout: 15000 });
   }
   await page.evaluate(async () => {
     const leaf = app.workspace.getLeaf("tab");

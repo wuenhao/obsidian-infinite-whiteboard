@@ -52,6 +52,14 @@ export function mergeSettings(loaded: Partial<PluginSettings> | null): PluginSet
       mode: loaded?.eraser?.mode && ERASER_MODES.includes(loaded.eraser.mode) ? loaded.eraser.mode : DEFAULT_SETTINGS.eraser.mode,
       size: numberInRange(loaded?.eraser?.size, DEFAULT_SETTINGS.eraser.size, 12, 96)
     },
-    selectionMode: loaded?.selectionMode && SELECTION_MODES.includes(loaded.selectionMode) ? loaded.selectionMode : DEFAULT_SETTINGS.selectionMode
+    selectionMode: loaded?.selectionMode && SELECTION_MODES.includes(loaded.selectionMode) ? loaded.selectionMode : DEFAULT_SETTINGS.selectionMode,
+    onboarding: {
+      welcomeGuideVersion: numberInRange(
+        loaded?.onboarding?.welcomeGuideVersion,
+        DEFAULT_SETTINGS.onboarding.welcomeGuideVersion,
+        0,
+        100
+      )
+    }
   };
 }

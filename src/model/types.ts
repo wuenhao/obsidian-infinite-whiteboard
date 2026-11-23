@@ -29,6 +29,9 @@ export interface PluginSettings {
   laser: LaserConfig;
   eraser: { mode: EraserMode; size: number };
   selectionMode: SelectionMode;
+  onboarding: {
+    welcomeGuideVersion: number;
+  };
 }
 
 export const DEFAULT_SETTINGS: PluginSettings = {
@@ -40,7 +43,8 @@ export const DEFAULT_SETTINGS: PluginSettings = {
   },
   laser: { color: "#ff3b30", opacity: 1, size: 5, holdMs: 2000, fadeMs: 500, glow: 12 },
   eraser: { mode: "partial", size: 28 },
-  selectionMode: "lasso"
+  selectionMode: "lasso",
+  onboarding: { welcomeGuideVersion: 0 }
 };
 
 export interface Point {

@@ -66,6 +66,11 @@ export class ToolControllerRegistry {
     this.activeTool = null;
   }
 
+  /** Reset the active controller when a board session is replaced or closed. */
+  reset(): void {
+    this.deactivate();
+  }
+
   renderOverlays(context: CanvasRenderingContext2D): void {
     for (const controller of this.controllers.values()) controller.renderOverlay(context);
   }
