@@ -14,6 +14,7 @@ export interface BoardUiRefs {
   palette: HTMLElement;
   zoomPillEl: HTMLElement;
   zoomLabelEl: HTMLButtonElement;
+  minimapToggleBtn: HTMLButtonElement;
   minimapEl: HTMLElement;
   statusEl: HTMLElement;
   diagnosticsEl: HTMLElement;
@@ -188,7 +189,7 @@ export function buildBoardUi(host: BoardUiHost): BoardUiRefs {
   host.uiEvents.registerDomEvent(zoomInBtn, "click", () => host.zoomByStep(1.25));
   const minimapBtn = host.contentEl.createEl("button", {
     cls: "infinite-board-minimap-toggle",
-    attr: { type: "button", "aria-label": "迷你地图与书签", title: "导航地图与书签" }
+    attr: { type: "button", "aria-label": "迷你地图与书签", "aria-pressed": "false", title: "导航地图与书签" }
   });
   setIcon(minimapBtn, "map");
   host.uiEvents.registerDomEvent(minimapBtn, "pointerdown", (event) => event.stopPropagation());
@@ -416,6 +417,7 @@ export function buildBoardUi(host: BoardUiHost): BoardUiRefs {
     palette: toolbarUi.palette,
     zoomPillEl,
     zoomLabelEl,
+    minimapToggleBtn: minimapBtn,
     minimapEl,
     statusEl,
     diagnosticsEl,

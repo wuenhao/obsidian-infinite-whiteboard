@@ -423,13 +423,27 @@ try {
 
     const sticky = view.selectionActions.insertTextBox("sticky", true);
     const editorOpenOnInsert = view.textEditorOverlay?.isActive() === true;
+    const toolbarHiddenWhileEditing = Boolean(view.selectionToolbarView?.el?.hidden);
     const editorInput = document.querySelector(".infinite-board-text-editor-input");
+    const doneBtn = document.querySelector(".infinite-board-text-editor-done");
     if (editorInput) {
       editorInput.value = "Phase 2B 便利贴验证";
-      view.textEditorOverlay.commitAndClose();
+      if (doneBtn) doneBtn.click();
+      else view.textEditorOverlay.commitAndClose();
     }
     const stickyAfterCommit = view.data.elements.find((e) => e.id === sticky?.id);
     const stickyTextOk = stickyAfterCommit?.text === "Phase 2B 便利贴验证";
+
+    // Unclipped sibling style popover + fill swatch update check
+    view.selection.setSelected([sticky.id]);
+    view.render();
+    document.querySelector('[data-action="stroke-style"]')?.click();
+    const popEl = document.querySelector(".infinite-board-style-popover");
+    const popRect = popEl?.getBoundingClientRect();
+    const stylePopoverVisible = Boolean(popEl && !popEl.hidden && popRect && popRect.width >= 160 && popRect.height >= 40 && popRect.left >= 0 && popRect.top >= 0 && popRect.right <= window.innerWidth && popRect.bottom <= window.innerHeight);
+    document.querySelector('[data-refill="#d6ecff"]')?.click();
+    const stickyBgOk = view.data.elements.find((e) => e.id === sticky?.id)?.backgroundColor === "#d6ecff";
+    document.querySelector('[data-action="stroke-style"]')?.click();
 
     // Smart arrow connector follows moved endpoint and undoes in 1 step
     const shapeA = view.selectionActions.insertShape("ellipse");
@@ -491,7 +505,10 @@ try {
       insertMenuOpen,
       rectOk,
       editorOpenOnInsert,
+      toolbarHiddenWhileEditing,
       stickyTextOk,
+      stylePopoverVisible,
+      stickyBgOk,
       connectorFollowed,
       connectorUndoOk
     };
@@ -535,7 +552,10 @@ try {
   assert.equal(featureResult.insertMenuOpen, true, "Insert menu popover must open");
   assert.equal(featureResult.rectOk, true, "Insert menu must insert rectangle shape");
   assert.equal(featureResult.editorOpenOnInsert, true, "Inserting sticky note must open inline text editor");
-  assert.equal(featureResult.stickyTextOk, true, "Inline text editor commit must persist sticky note text");
+  assert.equal(featureResult.toolbarHiddenWhileEditing, true, "Selection toolbar must hide while inline text editor is active");
+  assert.equal(featureResult.stickyTextOk, true, "Inline text editor Done button must persist sticky note text");
+  assert.equal(featureResult.stylePopoverVisible, true, "Style format popover must render unclipped inside viewport bounds");
+  assert.equal(featureResult.stickyBgOk, true, "Fill swatch click must update sticky note backgroundColor");
   assert.equal(featureResult.connectorFollowed, true, "Smart arrow connector must follow moved endpoint");
   assert.equal(featureResult.connectorUndoOk, true, "Single undo must restore both moved card and connector");
   assert.deepEqual(pageErrors, [], `Feature E2E page errors: ${pageErrors.join("; ")}`);

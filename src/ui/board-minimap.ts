@@ -23,6 +23,7 @@ const PADDING = 120;
 export class BoardMinimapView {
   private canvas: HTMLCanvasElement | null = null;
   private bookmarksRow: HTMLElement | null = null;
+  private toggleButton: HTMLButtonElement | null = null;
   private timer = 0;
   private lastDrawAt = 0;
   private dragging = false;
@@ -89,12 +90,25 @@ export class BoardMinimapView {
     this.renderBookmarks();
   }
 
+  attachToggleButton(button: HTMLButtonElement): void {
+    this.toggleButton = button;
+    this.syncToggleState();
+  }
+
+  private syncToggleState(): void {
+    if (!this.toggleButton) return;
+    const open = this.isOpen;
+    this.toggleButton.classList.toggle("is-active", open);
+    this.toggleButton.setAttribute("aria-pressed", open ? "true" : "false");
+  }
+
   get isOpen(): boolean {
     return !this.container.hidden;
   }
 
   toggle(): void {
     this.container.hidden = !this.container.hidden;
+    this.syncToggleState();
     if (!this.container.hidden) {
       this.renderBookmarks();
       this.drawNow();
@@ -103,6 +117,7 @@ export class BoardMinimapView {
 
   hide(): void {
     this.container.hidden = true;
+    this.syncToggleState();
     this.clearTimer();
   }
 
@@ -150,12 +165,17 @@ export class BoardMinimapView {
     if (!row) return;
     row.empty();
     const bookmarks = this.host.getBookmarks();
-    row.hidden = bookmarks.length === 0;
+    row.hidden = false;
+    if (bookmarks.length === 0) {
+      row.createSpan({ cls: "infinite-board-bookmark-empty", text: "点「+ 书签」保存当前视角" });
+      return;
+    }
     for (const bm of bookmarks) {
       const chip = row.createEl("button", {
         cls: "infinite-board-bookmark-chip",
         attr: { type: "button", "aria-label": `跳转到${bm.name}`, "data-bookmark-id": bm.id }
       });
+      chip.createSpan({ cls: "infinite-board-bookmark-dot", attr: { "aria-hidden": "true" } });
       chip.createSpan({ text: bm.name });
       const remove = chip.createSpan({ cls: "infinite-board-bookmark-remove", attr: { role: "button", "aria-label": "删除书签" } });
       setIcon(remove, "x");

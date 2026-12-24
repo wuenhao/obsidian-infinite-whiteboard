@@ -374,6 +374,7 @@ export class InfiniteBoardView extends FileView {
       ungroupSelection: () => this.selectionActions.ungroupSelection(),
       isSelectionGrouped: () => this.selectionActions.isSelectionGrouped(),
       copySelectionAsImage: () => void this.selectionActions.copySelectionAsImage(),
+      isTextEditing: () => Boolean(this.textEditorOverlay?.isActive()),
       getTool: () => this.tool,
       getSelected: () => this.selectionActions.selectedElements(),
       getBounds: () => this.selection.bounds(this.data.elements),
@@ -775,6 +776,7 @@ export class InfiniteBoardView extends FileView {
       }
     });
     this.minimapView.build(this.uiEvents, () => this.minimapView?.hide());
+    this.minimapView.attachToggleButton(refs.minimapToggleBtn);
     this.syncController.statusEl = refs.statusEl;
     this.diagnosticsEl = refs.diagnosticsEl;
     this.buildDiagnosticsPanel();
@@ -1238,7 +1240,8 @@ export class InfiniteBoardView extends FileView {
       this.selection.bounds(this.data.elements),
       this.selection.editMode,
       this.selection.dragView,
-      this.data.camera.zoom
+      this.data.camera.zoom,
+      this.textEditorOverlay?.activeElementId() ?? null
     );
   }
 

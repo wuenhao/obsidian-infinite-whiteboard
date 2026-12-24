@@ -151,14 +151,16 @@ export function drawSelectionOverlay(
   bounds: { minX: number; minY: number; maxX: number; maxY: number } | null,
   editMode: ImageEditMode | null,
   dragView: { kind: string; lasso: readonly ScreenPoint[] } | null,
-  zoom: number
+  zoom: number,
+  editingElementId: string | null = null
 ): void {
   ctx.save();
-  ctx.strokeStyle = "#0a84ff";
+  ctx.strokeStyle = "#007aff";
   ctx.fillStyle = "#ffffff";
   ctx.lineWidth = 1.5 / zoom;
-  ctx.setLineDash([6 / zoom, 4 / zoom]);
-  if (bounds) {
+  ctx.setLineDash([]);
+  const hideForEditor = editingElementId !== null && selected.length === 1 && selected[0].id === editingElementId;
+  if (bounds && !hideForEditor) {
     const editableImage = selected.length === 1 && selected[0].type === "image" && !selected[0].locked ? selected[0] : null;
     const rotatableBox = selected.length === 1 && isBoxElement(selected[0]) && !selected[0].locked ? selected[0] : null;
     const activeEditMode = editMode === "crop" && editableImage ? "crop" : editMode === "rotate" && rotatableBox ? "rotate" : null;
@@ -169,20 +171,32 @@ export function drawSelectionOverlay(
       for (const point of corners.slice(1)) ctx.lineTo(point.x, point.y);
       ctx.closePath();
       ctx.stroke();
+    } else if (selected.length === 1 && isBoxElement(selected[0]) && !selected[0].locked) {
+      const corners = boxCorners(selected[0]);
+      ctx.beginPath();
+      ctx.moveTo(corners[0].x, corners[0].y);
+      for (const point of corners.slice(1)) ctx.lineTo(point.x, point.y);
+      ctx.closePath();
+      ctx.stroke();
     } else {
       ctx.strokeRect(bounds.minX, bounds.minY, bounds.maxX - bounds.minX, bounds.maxY - bounds.minY);
     }
     if (selected.length > 0 && selected.every((element) => !element.locked)) {
-      ctx.setLineDash([]);
       const points = editableImage && activeEditMode === "crop"
         ? Object.values(imageCropHandlePoints(editableImage))
         : activeEditMode === "rotate" ? [] : Object.values(handlePoints(bounds));
+      ctx.save();
+      ctx.shadowColor = "rgba(0, 0, 0, 0.18)";
+      ctx.shadowBlur = 4;
+      ctx.shadowOffsetY = 1;
+      ctx.lineWidth = 1.75 / zoom;
       for (const point of points) {
         ctx.beginPath();
-        ctx.arc(point.x, point.y, 7 / zoom, 0, Math.PI * 2);
+        ctx.arc(point.x, point.y, 6 / zoom, 0, Math.PI * 2);
         ctx.fill();
         ctx.stroke();
       }
+      ctx.restore();
       if (rotatableBox && activeEditMode === "rotate") {
         const top = boxTopCenterPoint(rotatableBox);
         const handle = boxRotationHandlePoint(rotatableBox, 34 / zoom);
@@ -190,16 +204,23 @@ export function drawSelectionOverlay(
         ctx.moveTo(top.x, top.y);
         ctx.lineTo(handle.x, handle.y);
         ctx.stroke();
+        ctx.save();
+        ctx.shadowColor = "rgba(0, 0, 0, 0.18)";
+        ctx.shadowBlur = 4;
+        ctx.shadowOffsetY = 1;
+        ctx.lineWidth = 1.75 / zoom;
         ctx.beginPath();
-        ctx.arc(handle.x, handle.y, 8 / zoom, 0, Math.PI * 2);
+        ctx.arc(handle.x, handle.y, 7.5 / zoom, 0, Math.PI * 2);
         ctx.fill();
         ctx.stroke();
+        ctx.restore();
       }
     }
   }
+  ctx.setLineDash([6 / zoom, 4 / zoom]);
   if (dragView?.kind === "lasso" && dragView.lasso.length > 1) {
-    ctx.fillStyle = "rgba(10, 132, 255, 0.10)";
-    ctx.strokeStyle = "rgba(10, 132, 255, 0.9)";
+    ctx.fillStyle = "rgba(0, 122, 255, 0.10)";
+    ctx.strokeStyle = "rgba(0, 122, 255, 0.9)";
     ctx.beginPath();
     ctx.moveTo(dragView.lasso[0].x, dragView.lasso[0].y);
     for (const point of dragView.lasso.slice(1)) ctx.lineTo(point.x, point.y);
@@ -209,8 +230,8 @@ export function drawSelectionOverlay(
   } else if (dragView?.kind === "marquee" && dragView.lasso.length === 2) {
     const start = dragView.lasso[0];
     const end = dragView.lasso[1];
-    ctx.fillStyle = "rgba(10, 132, 255, 0.08)";
-    ctx.strokeStyle = "rgba(10, 132, 255, 0.9)";
+    ctx.fillStyle = "rgba(0, 122, 255, 0.08)";
+    ctx.strokeStyle = "rgba(0, 122, 255, 0.9)";
     ctx.fillRect(Math.min(start.x, end.x), Math.min(start.y, end.y), Math.abs(end.x - start.x), Math.abs(end.y - start.y));
     ctx.strokeRect(Math.min(start.x, end.x), Math.min(start.y, end.y), Math.abs(end.x - start.x), Math.abs(end.y - start.y));
   }

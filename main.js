@@ -1557,13 +1557,14 @@ function drawEraserPreviewOverlay(ctx, eraserPreview, eraserSize, zoom) {
   ctx.stroke();
   ctx.restore();
 }
-function drawSelectionOverlay(ctx, selected, bounds, editMode, dragView, zoom) {
+function drawSelectionOverlay(ctx, selected, bounds, editMode, dragView, zoom, editingElementId = null) {
   ctx.save();
-  ctx.strokeStyle = "#0a84ff";
+  ctx.strokeStyle = "#007aff";
   ctx.fillStyle = "#ffffff";
   ctx.lineWidth = 1.5 / zoom;
-  ctx.setLineDash([6 / zoom, 4 / zoom]);
-  if (bounds) {
+  ctx.setLineDash([]);
+  const hideForEditor = editingElementId !== null && selected.length === 1 && selected[0].id === editingElementId;
+  if (bounds && !hideForEditor) {
     const editableImage = selected.length === 1 && selected[0].type === "image" && !selected[0].locked ? selected[0] : null;
     const rotatableBox = selected.length === 1 && isBoxElement(selected[0]) && !selected[0].locked ? selected[0] : null;
     const activeEditMode = editMode === "crop" && editableImage ? "crop" : editMode === "rotate" && rotatableBox ? "rotate" : null;
@@ -1574,18 +1575,30 @@ function drawSelectionOverlay(ctx, selected, bounds, editMode, dragView, zoom) {
       for (const point of corners.slice(1)) ctx.lineTo(point.x, point.y);
       ctx.closePath();
       ctx.stroke();
+    } else if (selected.length === 1 && isBoxElement(selected[0]) && !selected[0].locked) {
+      const corners = boxCorners(selected[0]);
+      ctx.beginPath();
+      ctx.moveTo(corners[0].x, corners[0].y);
+      for (const point of corners.slice(1)) ctx.lineTo(point.x, point.y);
+      ctx.closePath();
+      ctx.stroke();
     } else {
       ctx.strokeRect(bounds.minX, bounds.minY, bounds.maxX - bounds.minX, bounds.maxY - bounds.minY);
     }
     if (selected.length > 0 && selected.every((element) => !element.locked)) {
-      ctx.setLineDash([]);
       const points = editableImage && activeEditMode === "crop" ? Object.values(imageCropHandlePoints(editableImage)) : activeEditMode === "rotate" ? [] : Object.values(handlePoints(bounds));
+      ctx.save();
+      ctx.shadowColor = "rgba(0, 0, 0, 0.18)";
+      ctx.shadowBlur = 4;
+      ctx.shadowOffsetY = 1;
+      ctx.lineWidth = 1.75 / zoom;
       for (const point of points) {
         ctx.beginPath();
-        ctx.arc(point.x, point.y, 7 / zoom, 0, Math.PI * 2);
+        ctx.arc(point.x, point.y, 6 / zoom, 0, Math.PI * 2);
         ctx.fill();
         ctx.stroke();
       }
+      ctx.restore();
       if (rotatableBox && activeEditMode === "rotate") {
         const top = boxTopCenterPoint(rotatableBox);
         const handle = boxRotationHandlePoint(rotatableBox, 34 / zoom);
@@ -1593,16 +1606,23 @@ function drawSelectionOverlay(ctx, selected, bounds, editMode, dragView, zoom) {
         ctx.moveTo(top.x, top.y);
         ctx.lineTo(handle.x, handle.y);
         ctx.stroke();
+        ctx.save();
+        ctx.shadowColor = "rgba(0, 0, 0, 0.18)";
+        ctx.shadowBlur = 4;
+        ctx.shadowOffsetY = 1;
+        ctx.lineWidth = 1.75 / zoom;
         ctx.beginPath();
-        ctx.arc(handle.x, handle.y, 8 / zoom, 0, Math.PI * 2);
+        ctx.arc(handle.x, handle.y, 7.5 / zoom, 0, Math.PI * 2);
         ctx.fill();
         ctx.stroke();
+        ctx.restore();
       }
     }
   }
+  ctx.setLineDash([6 / zoom, 4 / zoom]);
   if ((dragView == null ? void 0 : dragView.kind) === "lasso" && dragView.lasso.length > 1) {
-    ctx.fillStyle = "rgba(10, 132, 255, 0.10)";
-    ctx.strokeStyle = "rgba(10, 132, 255, 0.9)";
+    ctx.fillStyle = "rgba(0, 122, 255, 0.10)";
+    ctx.strokeStyle = "rgba(0, 122, 255, 0.9)";
     ctx.beginPath();
     ctx.moveTo(dragView.lasso[0].x, dragView.lasso[0].y);
     for (const point of dragView.lasso.slice(1)) ctx.lineTo(point.x, point.y);
@@ -1612,8 +1632,8 @@ function drawSelectionOverlay(ctx, selected, bounds, editMode, dragView, zoom) {
   } else if ((dragView == null ? void 0 : dragView.kind) === "marquee" && dragView.lasso.length === 2) {
     const start = dragView.lasso[0];
     const end = dragView.lasso[1];
-    ctx.fillStyle = "rgba(10, 132, 255, 0.08)";
-    ctx.strokeStyle = "rgba(10, 132, 255, 0.9)";
+    ctx.fillStyle = "rgba(0, 122, 255, 0.08)";
+    ctx.strokeStyle = "rgba(0, 122, 255, 0.9)";
     ctx.fillRect(Math.min(start.x, end.x), Math.min(start.y, end.y), Math.abs(end.x - start.x), Math.abs(end.y - start.y));
     ctx.strokeRect(Math.min(start.x, end.x), Math.min(start.y, end.y), Math.abs(end.x - start.x), Math.abs(end.y - start.y));
   }
@@ -1683,48 +1703,73 @@ function drawTextElement(ctx, item, hideTextForEditor = false) {
   const hw = item.width / 2;
   const hh = item.height / 2;
   const isSticky = item.variant === "sticky";
-  const pad = isSticky ? 16 : 8;
+  const pad = isSticky ? 18 : 8;
   ctx.save();
   ctx.translate(centerX, centerY);
   ctx.rotate(item.rotation * Math.PI / 180);
   if (isSticky) {
     ctx.save();
-    ctx.shadowColor = "rgba(0, 0, 0, 0.14)";
-    ctx.shadowBlur = 14;
+    ctx.shadowColor = "rgba(0, 0, 0, 0.13)";
+    ctx.shadowBlur = 22;
     ctx.shadowOffsetX = 0;
-    ctx.shadowOffsetY = 5;
-    roundedRectPath(ctx, -hw, -hh, item.width, item.height, 10);
+    ctx.shadowOffsetY = 8;
+    roundedRectPath(ctx, -hw, -hh, item.width, item.height, 6);
     ctx.fillStyle = (_a = item.backgroundColor) != null ? _a : "#fff3a3";
     ctx.fill();
     ctx.restore();
-    roundedRectPath(ctx, -hw, -hh, item.width, item.height, 10);
-    ctx.strokeStyle = "rgba(0, 0, 0, 0.08)";
+    ctx.save();
+    roundedRectPath(ctx, -hw, -hh, item.width, item.height, 6);
+    ctx.clip();
+    const sheen = ctx.createLinearGradient(0, -hh, 0, hh);
+    sheen.addColorStop(0, "rgba(255, 255, 255, 0.24)");
+    sheen.addColorStop(0.55, "rgba(255, 255, 255, 0)");
+    sheen.addColorStop(1, "rgba(0, 0, 0, 0.045)");
+    ctx.fillStyle = sheen;
+    ctx.fillRect(-hw, -hh, item.width, item.height);
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.48)";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(-hw + 2, -hh + 0.5);
+    ctx.lineTo(hw - 2, -hh + 0.5);
+    ctx.stroke();
+    ctx.restore();
+    roundedRectPath(ctx, -hw, -hh, item.width, item.height, 6);
+    ctx.strokeStyle = "rgba(0, 0, 0, 0.07)";
     ctx.lineWidth = 1;
     ctx.stroke();
   } else if (item.backgroundColor) {
-    roundedRectPath(ctx, -hw, -hh, item.width, item.height, 8);
+    ctx.save();
+    ctx.shadowColor = "rgba(0, 0, 0, 0.06)";
+    ctx.shadowBlur = 10;
+    ctx.shadowOffsetY = 2;
+    roundedRectPath(ctx, -hw, -hh, item.width, item.height, 10);
     ctx.fillStyle = item.backgroundColor;
     ctx.fill();
+    ctx.restore();
+    roundedRectPath(ctx, -hw, -hh, item.width, item.height, 10);
+    ctx.strokeStyle = "rgba(60, 60, 67, 0.10)";
+    ctx.lineWidth = 1;
+    ctx.stroke();
   } else if (!item.text.trim() && !hideTextForEditor) {
-    roundedRectPath(ctx, -hw, -hh, item.width, item.height, 8);
+    roundedRectPath(ctx, -hw, -hh, item.width, item.height, 10);
     ctx.setLineDash([5, 4]);
-    ctx.strokeStyle = "rgba(60, 60, 67, 0.35)";
+    ctx.strokeStyle = "rgba(60, 60, 67, 0.30)";
     ctx.lineWidth = 1;
     ctx.stroke();
     ctx.setLineDash([]);
   }
   if (!hideTextForEditor) {
-    const content = item.text.trim().length > 0 ? item.text : "\u53CC\u51FB\u8F93\u5165\u6587\u5B57";
     const isPlaceholder = item.text.trim().length === 0;
+    const content = isPlaceholder ? isSticky ? "\u53CC\u51FB\u8F93\u5165\u4FBF\u7B7E\u2026" : "\u53CC\u51FB\u8F93\u5165\u6587\u5B57\u2026" : item.text;
     const fontSize = Math.max(10, Math.min(96, item.fontSize));
-    const lineHeight = fontSize * 1.42;
+    const lineHeight = fontSize * (isSticky ? 1.48 : 1.42);
     ctx.save();
-    roundedRectPath(ctx, -hw + 2, -hh + 2, Math.max(1, item.width - 4), Math.max(1, item.height - 4), isSticky ? 8 : 6);
+    roundedRectPath(ctx, -hw + 2, -hh + 2, Math.max(1, item.width - 4), Math.max(1, item.height - 4), isSticky ? 5 : 8);
     ctx.clip();
     ctx.font = `${isSticky ? "500" : "400"} ${fontSize}px ${CANVAS_FONT_FAMILY}`;
     ctx.textBaseline = "top";
     ctx.textAlign = "left";
-    ctx.fillStyle = isPlaceholder ? "rgba(60, 60, 67, 0.45)" : item.color;
+    ctx.fillStyle = isPlaceholder ? "rgba(60, 60, 67, 0.42)" : item.color;
     const innerW = Math.max(12, item.width - pad * 2);
     const maxLines = Math.max(1, Math.floor((item.height - pad * 2) / lineHeight) + 1);
     const lines = wrapCanvasText(ctx, content, innerW, maxLines);
@@ -1745,73 +1790,94 @@ function drawNoteCardElement(ctx, item, preview) {
   const hw = item.width / 2;
   const hh = item.height / 2;
   const pad = 16;
+  const radius = 16;
+  const isMissing = Boolean(preview == null ? void 0 : preview.missing);
+  const accent = isMissing ? "#ff9500" : "#007aff";
   ctx.save();
   ctx.translate(centerX, centerY);
   ctx.rotate(item.rotation * Math.PI / 180);
   ctx.save();
-  ctx.shadowColor = "rgba(0, 0, 0, 0.12)";
-  ctx.shadowBlur = 16;
+  ctx.shadowColor = "rgba(0, 0, 0, 0.11)";
+  ctx.shadowBlur = 22;
   ctx.shadowOffsetX = 0;
-  ctx.shadowOffsetY = 6;
-  roundedRectPath(ctx, -hw, -hh, item.width, item.height, 14);
+  ctx.shadowOffsetY = 7;
+  roundedRectPath(ctx, -hw, -hh, item.width, item.height, radius);
   ctx.fillStyle = "#ffffff";
   ctx.fill();
   ctx.restore();
-  roundedRectPath(ctx, -hw, -hh, item.width, item.height, 14);
-  ctx.strokeStyle = (preview == null ? void 0 : preview.missing) ? "rgba(255, 149, 0, 0.55)" : "rgba(60, 60, 67, 0.16)";
-  ctx.lineWidth = 1.25;
-  ctx.stroke();
   ctx.save();
-  roundedRectPath(ctx, -hw, -hh, item.width, item.height, 14);
+  roundedRectPath(ctx, -hw, -hh, item.width, item.height, radius);
   ctx.clip();
-  ctx.fillStyle = (preview == null ? void 0 : preview.missing) ? "#ff9500" : "#007aff";
-  ctx.fillRect(-hw, -hh, item.width, 4);
-  const iconX = -hw + pad;
-  const iconY = -hh + 18;
-  ctx.strokeStyle = (preview == null ? void 0 : preview.missing) ? "#ff9500" : "#007aff";
-  ctx.lineWidth = 1.5;
-  roundedRectPath(ctx, iconX, iconY, 13, 16, 2);
-  ctx.stroke();
-  ctx.beginPath();
-  ctx.moveTo(iconX + 3, iconY + 6);
-  ctx.lineTo(iconX + 10, iconY + 6);
-  ctx.moveTo(iconX + 3, iconY + 10);
-  ctx.lineTo(iconX + 9, iconY + 10);
-  ctx.stroke();
-  const title = item.title || (preview == null ? void 0 : preview.title) || noteBaseTitle(item.path);
-  ctx.font = `600 15px ${CANVAS_FONT_FAMILY}`;
-  ctx.fillStyle = "#1c1c1e";
-  ctx.textBaseline = "top";
-  ctx.textAlign = "left";
-  const titleLines = wrapCanvasText(ctx, title, Math.max(20, item.width - pad * 2 - 22), 1);
-  ctx.fillText((_a = titleLines[0]) != null ? _a : title, iconX + 20, -hh + 18);
-  ctx.strokeStyle = "rgba(60, 60, 67, 0.10)";
+  const headerH = 46;
+  ctx.fillStyle = isMissing ? "rgba(255, 149, 0, 0.09)" : "rgba(0, 122, 255, 0.065)";
+  ctx.fillRect(-hw, -hh, item.width, headerH);
+  ctx.strokeStyle = isMissing ? "rgba(255, 149, 0, 0.16)" : "rgba(0, 122, 255, 0.12)";
   ctx.lineWidth = 1;
   ctx.beginPath();
-  ctx.moveTo(-hw + pad, -hh + 44);
-  ctx.lineTo(hw - pad, -hh + 44);
+  ctx.moveTo(-hw, -hh + headerH - 0.5);
+  ctx.lineTo(hw, -hh + headerH - 0.5);
   ctx.stroke();
+  const badgeSize = 26;
+  const badgeX = -hw + 12;
+  const badgeY = -hh + (headerH - badgeSize) / 2;
+  roundedRectPath(ctx, badgeX, badgeY, badgeSize, badgeSize, 7);
+  ctx.fillStyle = accent;
+  ctx.fill();
+  ctx.strokeStyle = "#ffffff";
+  ctx.lineWidth = 1.45;
+  roundedRectPath(ctx, badgeX + 7, badgeY + 5.5, 12, 15, 2);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(badgeX + 9.5, badgeY + 10.5);
+  ctx.lineTo(badgeX + 16.5, badgeY + 10.5);
+  ctx.moveTo(badgeX + 9.5, badgeY + 14.5);
+  ctx.lineTo(badgeX + 15, badgeY + 14.5);
+  ctx.stroke();
+  const title = item.title || (preview == null ? void 0 : preview.title) || noteBaseTitle(item.path);
+  ctx.font = `600 14.5px ${CANVAS_FONT_FAMILY}`;
+  ctx.fillStyle = "#1c1c1e";
+  ctx.textBaseline = "middle";
+  ctx.textAlign = "left";
+  const maxTitleW = Math.max(24, item.width - 78);
+  const rawTitle = (_a = wrapCanvasText(ctx, title, maxTitleW, 1)[0]) != null ? _a : title;
+  const displayTitle = rawTitle.length < title.length ? `${rawTitle.slice(0, Math.max(1, rawTitle.length - 1))}\u2026` : rawTitle;
+  ctx.fillText(displayTitle, badgeX + badgeSize + 9, -hh + headerH / 2 + 0.5);
+  ctx.font = `600 13px ${CANVAS_FONT_FAMILY}`;
+  ctx.fillStyle = isMissing ? "rgba(178, 94, 0, 0.78)" : "rgba(0, 122, 255, 0.72)";
+  ctx.textAlign = "right";
+  ctx.fillText("\u2197", hw - 13, -hh + headerH / 2 + 0.5);
   ctx.font = `400 12.5px ${CANVAS_FONT_FAMILY}`;
-  if (preview == null ? void 0 : preview.missing) {
+  ctx.textAlign = "left";
+  ctx.textBaseline = "top";
+  if (isMissing) {
     ctx.fillStyle = "#b25e00";
-    ctx.fillText("\u627E\u4E0D\u5230\u7B14\u8BB0\u6587\u4EF6\uFF08\u53EF\u80FD\u5DF2\u79FB\u52A8\u6216\u5220\u9664\uFF09", -hw + pad, -hh + 54);
+    ctx.fillText("\u627E\u4E0D\u5230\u7B14\u8BB0\u6587\u4EF6\uFF08\u53EF\u80FD\u5DF2\u79FB\u52A8\u6216\u5220\u9664\uFF09", -hw + pad, -hh + headerH + 12);
   } else {
     const excerpt = (_b = preview == null ? void 0 : preview.excerpt) != null ? _b : "\u6B63\u5728\u8F7D\u5165\u7B14\u8BB0\u9884\u89C8\u2026";
     ctx.fillStyle = "#3c3c43";
-    const bodyMaxH = Math.max(18, item.height - 84);
-    const bodyLines = wrapCanvasText(ctx, excerpt || "\uFF08\u7A7A\u767D\u7B14\u8BB0\uFF09", Math.max(20, item.width - pad * 2), Math.max(1, Math.floor(bodyMaxH / 18)));
-    let by = -hh + 54;
+    const footerH2 = 26;
+    const bodyMaxH = Math.max(18, item.height - headerH - footerH2 - 16);
+    const bodyLines = wrapCanvasText(ctx, excerpt || "\uFF08\u7A7A\u767D\u7B14\u8BB0\uFF09", Math.max(20, item.width - pad * 2), Math.max(1, Math.floor(bodyMaxH / 18.5)));
+    let by = -hh + headerH + 11;
     for (const line of bodyLines) {
-      if (by > hh - 30) break;
+      if (by > hh - footerH2 - 6) break;
       ctx.fillText(line, -hw + pad, by);
-      by += 18;
+      by += 18.5;
     }
   }
+  const footerH = 26;
+  ctx.fillStyle = "rgba(60, 60, 67, 0.045)";
+  ctx.fillRect(-hw, hh - footerH, item.width, footerH);
   ctx.font = `400 11px ${CANVAS_FONT_FAMILY}`;
-  ctx.fillStyle = "rgba(60, 60, 67, 0.56)";
+  ctx.fillStyle = "rgba(60, 60, 67, 0.58)";
+  ctx.textBaseline = "middle";
   const footerLines = wrapCanvasText(ctx, item.path, Math.max(20, item.width - pad * 2), 1);
-  ctx.fillText((_c = footerLines[0]) != null ? _c : item.path, -hw + pad, hh - 22);
+  ctx.fillText((_c = footerLines[0]) != null ? _c : item.path, -hw + pad, hh - footerH / 2 + 0.5);
   ctx.restore();
+  roundedRectPath(ctx, -hw, -hh, item.width, item.height, radius);
+  ctx.strokeStyle = isMissing ? "rgba(255, 149, 0, 0.50)" : "rgba(60, 60, 67, 0.13)";
+  ctx.lineWidth = 1;
+  ctx.stroke();
   ctx.restore();
 }
 function drawShapeElement(ctx, item, hideLabelForEditor = false) {
@@ -1828,20 +1894,24 @@ function drawShapeElement(ctx, item, hideLabelForEditor = false) {
   ctx.lineWidth = item.strokeWidth;
   ctx.lineCap = "round";
   ctx.lineJoin = "round";
+  const drawClosedFill = () => {
+    if (!item.fillColor) return;
+    ctx.save();
+    ctx.shadowColor = "rgba(0, 0, 0, 0.075)";
+    ctx.shadowBlur = 12;
+    ctx.shadowOffsetY = 3;
+    ctx.fillStyle = item.fillColor;
+    ctx.fill();
+    ctx.restore();
+  };
   if (item.kind === "rectangle") {
-    roundedRectPath(ctx, -hw, -hh, item.width, item.height, Math.min(12, item.width / 6, item.height / 6));
-    if (item.fillColor) {
-      ctx.fillStyle = item.fillColor;
-      ctx.fill();
-    }
+    roundedRectPath(ctx, -hw, -hh, item.width, item.height, Math.min(14, item.width / 6, item.height / 6));
+    drawClosedFill();
     ctx.stroke();
   } else if (item.kind === "ellipse") {
     ctx.beginPath();
     ctx.ellipse(0, 0, Math.max(1, hw), Math.max(1, hh), 0, 0, Math.PI * 2);
-    if (item.fillColor) {
-      ctx.fillStyle = item.fillColor;
-      ctx.fill();
-    }
+    drawClosedFill();
     ctx.stroke();
   } else if (item.kind === "diamond") {
     ctx.beginPath();
@@ -1850,10 +1920,7 @@ function drawShapeElement(ctx, item, hideLabelForEditor = false) {
     ctx.lineTo(0, hh);
     ctx.lineTo(-hw, 0);
     ctx.closePath();
-    if (item.fillColor) {
-      ctx.fillStyle = item.fillColor;
-      ctx.fill();
-    }
+    drawClosedFill();
     ctx.stroke();
   } else if (item.kind === "line") {
     ctx.beginPath();
@@ -1861,16 +1928,17 @@ function drawShapeElement(ctx, item, hideLabelForEditor = false) {
     ctx.lineTo(hw, 0);
     ctx.stroke();
   } else if (item.kind === "arrow") {
-    const headLen = Math.min(item.width * 0.4, Math.max(12, item.strokeWidth * 4));
-    const headHalfW = Math.min(Math.max(6, item.strokeWidth * 2.4), Math.max(8, hh));
-    const shaftEnd = hw - headLen * 0.72;
+    const headLen = Math.min(item.width * 0.42, Math.max(13, item.strokeWidth * 4.4));
+    const headHalfW = Math.min(Math.max(6.5, item.strokeWidth * 2.5), Math.max(9, hh));
+    const notchX = hw - headLen * 0.72;
     ctx.beginPath();
     ctx.moveTo(-hw, 0);
-    ctx.lineTo(shaftEnd, 0);
+    ctx.lineTo(notchX, 0);
     ctx.stroke();
     ctx.beginPath();
     ctx.moveTo(hw, 0);
     ctx.lineTo(hw - headLen, -headHalfW);
+    ctx.lineTo(notchX, 0);
     ctx.lineTo(hw - headLen, headHalfW);
     ctx.closePath();
     ctx.fillStyle = item.strokeColor;
@@ -1883,16 +1951,22 @@ function drawShapeElement(ctx, item, hideLabelForEditor = false) {
     ctx.textBaseline = "middle";
     if (item.kind === "line" || item.kind === "arrow") {
       const measured = ctx.measureText(item.label).width;
-      const pw = Math.min(Math.max(36, item.width), measured + 16);
+      const pw = Math.min(Math.max(38, item.width), measured + 18);
       const ph = 24;
+      ctx.save();
+      ctx.shadowColor = "rgba(0, 0, 0, 0.08)";
+      ctx.shadowBlur = 8;
+      ctx.shadowOffsetY = 2;
       roundedRectPath(ctx, -pw / 2, -ph / 2, pw, ph, 12);
-      ctx.fillStyle = "rgba(255, 255, 255, 0.92)";
+      ctx.fillStyle = "rgba(255, 255, 255, 0.96)";
       ctx.fill();
-      ctx.strokeStyle = "rgba(60, 60, 67, 0.16)";
+      ctx.restore();
+      roundedRectPath(ctx, -pw / 2, -ph / 2, pw, ph, 12);
+      ctx.strokeStyle = "rgba(60, 60, 67, 0.14)";
       ctx.lineWidth = 1;
       ctx.stroke();
       ctx.fillStyle = "#1c1c1e";
-      ctx.fillText(item.label, 0, 0.5, pw - 10);
+      ctx.fillText(item.label, 0, 0.5, pw - 12);
     } else {
       const lines = wrapCanvasText(ctx, item.label, Math.max(20, item.width - 20), Math.max(1, Math.floor((item.height - 16) / 20)));
       const totalH = lines.length * 20;
@@ -6920,25 +6994,34 @@ var TextEditorOverlay = class {
     const controller = new AbortController();
     this.controller = controller;
     const signal = controller.signal;
+    const kindCls = element.type === "text" && element.variant === "sticky" ? " is-sticky" : element.type === "shape" ? " is-shape-label" : "";
     const wrapper = this.parent.createDiv({
-      cls: `infinite-board-text-editor${element.type === "text" && element.variant === "sticky" ? " is-sticky" : element.type === "shape" ? " is-shape-label" : ""}`,
+      cls: `infinite-board-text-editor${kindCls}`,
       attr: { role: "dialog", "aria-label": element.type === "text" ? "\u7F16\u8F91\u6587\u5B57" : "\u7F16\u8F91\u56FE\u5F62\u6807\u7B7E" }
     });
     const textarea = wrapper.createEl("textarea", {
       cls: "infinite-board-text-editor-input",
       attr: {
-        placeholder: element.type === "text" ? "\u8F93\u5165\u6587\u5B57\u2026\uFF08Cmd/Ctrl+Enter \u5B8C\u6210\uFF09" : "\u8F93\u5165\u56FE\u5F62\u6807\u7B7E\u2026",
+        placeholder: element.type === "text" ? element.variant === "sticky" ? "\u8F93\u5165\u4FBF\u7B7E\u5185\u5BB9\u2026" : "\u8F93\u5165\u6587\u5B57\u2026" : "\u8F93\u5165\u56FE\u5F62\u6807\u7B7E\u2026",
         spellcheck: "false",
         "aria-label": element.type === "text" ? "\u6587\u672C\u5185\u5BB9" : "\u56FE\u5F62\u6807\u7B7E"
       }
     });
     textarea.value = element.type === "text" ? element.text : (_c = element.label) != null ? _c : "";
+    const doneBtn = wrapper.createEl("button", {
+      cls: "infinite-board-text-editor-done",
+      text: "\u5B8C\u6210",
+      attr: { type: "button", "aria-label": "\u5B8C\u6210\u7F16\u8F91", title: "\u5B8C\u6210 (Cmd/Ctrl+Enter \u6216 Esc)" }
+    });
     this.wrapper = wrapper;
     this.textarea = textarea;
     this.reposition(camera);
     wrapper.addEventListener("pointerdown", (event) => event.stopPropagation(), { signal });
     wrapper.addEventListener("touchstart", (event) => event.stopPropagation(), { signal, passive: true });
     wrapper.addEventListener("dblclick", (event) => event.stopPropagation(), { signal });
+    doneBtn.addEventListener("pointerdown", (event) => event.preventDefault(), { signal });
+    doneBtn.addEventListener("mousedown", (event) => event.preventDefault(), { signal });
+    doneBtn.addEventListener("click", () => this.commitAndClose(), { signal });
     textarea.addEventListener("compositionstart", () => {
       this.composing = true;
     }, { signal });
@@ -6976,11 +7059,11 @@ var TextEditorOverlay = class {
     const isLineLike = el.type === "shape" && (el.kind === "line" || el.kind === "arrow");
     const cx = camera.x + (el.x + el.width / 2) * camera.zoom;
     const cy = camera.y + (el.y + el.height / 2) * camera.zoom;
-    const w = isLineLike ? Math.max(140, Math.min(260, el.width * camera.zoom)) : Math.max(64, el.width * camera.zoom);
-    const h = isLineLike ? 40 : Math.max(40, el.height * camera.zoom);
-    const fontSize = el.type === "text" ? Math.max(10, Math.min(96, el.fontSize * camera.zoom)) : Math.max(12, 14 * camera.zoom);
+    const w = isLineLike ? Math.max(160, Math.min(280, el.width * camera.zoom)) : Math.max(110, el.width * camera.zoom);
+    const h = isLineLike ? 46 : Math.max(60, el.height * camera.zoom);
+    const fontSize = el.type === "text" ? Math.max(11, Math.min(96, el.fontSize * camera.zoom)) : Math.max(12, 14 * camera.zoom);
     const color2 = el.type === "text" ? el.color : "#1c1c1e";
-    const bg = el.type === "text" ? el.variant === "sticky" ? (_a = el.backgroundColor) != null ? _a : "#fff3a3" : (_b = el.backgroundColor) != null ? _b : "rgba(255,255,255,0.92)" : "rgba(255,255,255,0.95)";
+    const bg = el.type === "text" ? el.variant === "sticky" ? (_a = el.backgroundColor) != null ? _a : "#fff3a3" : (_b = el.backgroundColor) != null ? _b : "rgba(255,255,255,0.96)" : "rgba(255,255,255,0.97)";
     wrapper.style.setProperty("--ib-editor-x", `${cx - w / 2}px`);
     wrapper.style.setProperty("--ib-editor-y", `${cy - h / 2}px`);
     wrapper.style.setProperty("--ib-editor-w", `${w}px`);
@@ -7036,6 +7119,7 @@ var BoardMinimapView = class {
     this.host = host;
     this.canvas = null;
     this.bookmarksRow = null;
+    this.toggleButton = null;
     this.timer = 0;
     this.lastDrawAt = 0;
     this.dragging = false;
@@ -7097,11 +7181,22 @@ var BoardMinimapView = class {
     this.bookmarksRow = this.container.createDiv({ cls: "infinite-board-bookmark-row" });
     this.renderBookmarks();
   }
+  attachToggleButton(button) {
+    this.toggleButton = button;
+    this.syncToggleState();
+  }
+  syncToggleState() {
+    if (!this.toggleButton) return;
+    const open = this.isOpen;
+    this.toggleButton.classList.toggle("is-active", open);
+    this.toggleButton.setAttribute("aria-pressed", open ? "true" : "false");
+  }
   get isOpen() {
     return !this.container.hidden;
   }
   toggle() {
     this.container.hidden = !this.container.hidden;
+    this.syncToggleState();
     if (!this.container.hidden) {
       this.renderBookmarks();
       this.drawNow();
@@ -7109,6 +7204,7 @@ var BoardMinimapView = class {
   }
   hide() {
     this.container.hidden = true;
+    this.syncToggleState();
     this.clearTimer();
   }
   scheduleUpdate() {
@@ -7151,12 +7247,17 @@ var BoardMinimapView = class {
     if (!row) return;
     row.empty();
     const bookmarks = this.host.getBookmarks();
-    row.hidden = bookmarks.length === 0;
+    row.hidden = false;
+    if (bookmarks.length === 0) {
+      row.createSpan({ cls: "infinite-board-bookmark-empty", text: "\u70B9\u300C+ \u4E66\u7B7E\u300D\u4FDD\u5B58\u5F53\u524D\u89C6\u89D2" });
+      return;
+    }
     for (const bm of bookmarks) {
       const chip = row.createEl("button", {
         cls: "infinite-board-bookmark-chip",
         attr: { type: "button", "aria-label": `\u8DF3\u8F6C\u5230${bm.name}`, "data-bookmark-id": bm.id }
       });
+      chip.createSpan({ cls: "infinite-board-bookmark-dot", attr: { "aria-hidden": "true" } });
       chip.createSpan({ text: bm.name });
       const remove = chip.createSpan({ cls: "infinite-board-bookmark-remove", attr: { role: "button", "aria-label": "\u5220\u9664\u4E66\u7B7E" } });
       (0, import_obsidian13.setIcon)(remove, "x");
@@ -7625,35 +7726,91 @@ var MULTI_BOX_ACTIONS = /* @__PURE__ */ new Set([
 ]);
 var INK_STYLE_COLORS = ["#1c1c1e", "#007aff", "#34c759", "#ffd60a", "#ff3b30", "#8e44ad"];
 var FILL_STYLE_COLORS = ["#fff3a3", "#ffd6e7", "#d6ecff", "#d7f5dc", "#e8dcff", "#ffffff", "transparent"];
+var ACTION_GROUP = {
+  "edit-text": "primary",
+  "open-note": "primary",
+  "stroke-style": "primary",
+  "connect-arrow": "arrange",
+  "group": "arrange",
+  "ungroup": "arrange",
+  "align-left": "arrange",
+  "align-center-x": "arrange",
+  "align-right": "arrange",
+  "align-top": "arrange",
+  "align-center-y": "arrange",
+  "align-bottom": "arrange",
+  "distribute-horizontal": "arrange",
+  "distribute-vertical": "arrange",
+  "grid-arrange": "arrange",
+  "duplicate": "transform",
+  "crop": "transform",
+  "rotate": "transform",
+  "lock": "transform",
+  "open": "transform",
+  "copy-image": "transform",
+  "delete": "danger"
+};
+function currentInkColor(elements) {
+  var _a, _b;
+  for (const el of elements) {
+    if (el.locked) continue;
+    if (el.type === "stroke") return ((_b = (_a = el.brush) == null ? void 0 : _a.color) != null ? _b : el.color).toLowerCase();
+    if (el.type === "text") return el.color.toLowerCase();
+    if (el.type === "shape") return el.strokeColor.toLowerCase();
+  }
+  return null;
+}
+function currentFillColor(elements) {
+  var _a, _b;
+  for (const el of elements) {
+    if (el.locked) continue;
+    if (el.type === "text") return ((_a = el.backgroundColor) != null ? _a : "transparent").toLowerCase();
+    if (el.type === "shape" && el.kind !== "line" && el.kind !== "arrow") return ((_b = el.fillColor) != null ? _b : "transparent").toLowerCase();
+  }
+  return null;
+}
+function currentSizeLabel(elements) {
+  var _a, _b;
+  const first = elements.find((el) => !el.locked && (el.type === "stroke" || el.type === "text" || el.type === "shape"));
+  if (!first) return "\u2014";
+  if (first.type === "text") return `${Math.round(first.fontSize)}px`;
+  if (first.type === "shape") return `${Number(first.strokeWidth.toFixed(1))}px`;
+  if (first.type === "stroke") return `${Number(((_b = (_a = first.brush) == null ? void 0 : _a.size) != null ? _b : first.size).toFixed(1))}px`;
+  return "\u2014";
+}
 var SelectionToolbarView = class {
   constructor(callbacks) {
     this.callbacks = callbacks;
     this.el = null;
     this.stylePopover = null;
     this.fillRow = null;
+    this.sizeReadout = null;
     this.styleOpen = false;
+    this.lastSelectionSig = "";
     this.buttons = /* @__PURE__ */ new Map();
+    this.inkSwatches = /* @__PURE__ */ new Map();
+    this.fillSwatches = /* @__PURE__ */ new Map();
+    this.separators = [];
   }
   build(parent, uiEvents) {
     this.buttons.clear();
+    this.inkSwatches.clear();
+    this.fillSwatches.clear();
+    this.separators.length = 0;
     const toolbar = parent.createDiv({ cls: "infinite-board-selection-toolbar" });
     toolbar.hidden = true;
+    uiEvents.registerDomEvent(toolbar, "pointerdown", (event) => event.stopPropagation());
+    uiEvents.registerDomEvent(toolbar, "touchstart", (event) => event.stopPropagation(), { passive: true });
     const actions = [
       ["edit-text", "pencil", "\u7F16\u8F91\u6587\u5B57", () => this.callbacks.editText()],
       ["open-note", "external-link", "\u6253\u5F00\u5173\u8054\u7B14\u8BB0", () => this.callbacks.openNote()],
-      ["connect-arrow", "arrow-right", "\u8FDE\u63A5\u7BAD\u5934", () => this.callbacks.connectArrow()],
       ["stroke-style", "palette", "\u4FEE\u6539\u989C\u8272\u4E0E\u6837\u5F0F", () => {
         this.styleOpen = !this.styleOpen;
         this.update();
       }],
+      ["connect-arrow", "arrow-right", "\u8FDE\u63A5\u7BAD\u5934", () => this.callbacks.connectArrow()],
       ["group", "group", "\u7EC4\u5408\u9009\u4E2D\u5143\u7D20", () => this.callbacks.groupSelection()],
       ["ungroup", "ungroup", "\u53D6\u6D88\u7EC4\u5408", () => this.callbacks.ungroupSelection()],
-      ["duplicate", "copy-plus", "\u5EFA\u7ACB\u526F\u672C", () => this.callbacks.duplicate()],
-      ["crop", "crop", "\u88C1\u526A", () => this.callbacks.toggleImageEditMode("crop")],
-      ["rotate", "rotate-cw", "\u65CB\u8F6C", () => this.callbacks.toggleImageEditMode("rotate")],
-      ["lock", "lock-keyhole", "\u9501\u5B9A", () => this.callbacks.toggleLock()],
-      ["open", "image", "\u6253\u5F00\u56FE\u7247\u67E5\u770B", () => this.callbacks.openImage()],
-      ["copy-image", "clipboard-copy", "\u590D\u5236\u4E3A\u9AD8\u6E05\u56FE\u7247", () => this.callbacks.copySelectionAsImage()],
       ["align-left", "align-start-vertical", "\u5DE6\u5BF9\u9F50", () => this.callbacks.align("left")],
       ["align-center-x", "align-center-vertical", "\u6C34\u5E73\u5C45\u4E2D", () => this.callbacks.align("center-x")],
       ["align-right", "align-end-vertical", "\u53F3\u5BF9\u9F50", () => this.callbacks.align("right")],
@@ -7663,64 +7820,99 @@ var SelectionToolbarView = class {
       ["distribute-horizontal", "columns-3", "\u6C34\u5E73\u7B49\u8DDD\u5206\u5E03", () => this.callbacks.distribute("horizontal")],
       ["distribute-vertical", "rows-3", "\u5782\u76F4\u7B49\u8DDD\u5206\u5E03", () => this.callbacks.distribute("vertical")],
       ["grid-arrange", "layout-grid", "\u7F51\u683C\u5F0F\u6574\u7406", () => this.callbacks.gridArrange()],
+      ["duplicate", "copy-plus", "\u5EFA\u7ACB\u526F\u672C", () => this.callbacks.duplicate()],
+      ["crop", "crop", "\u88C1\u526A", () => this.callbacks.toggleImageEditMode("crop")],
+      ["rotate", "rotate-cw", "\u65CB\u8F6C", () => this.callbacks.toggleImageEditMode("rotate")],
+      ["lock", "lock-keyhole", "\u9501\u5B9A", () => this.callbacks.toggleLock()],
+      ["open", "image", "\u6253\u5F00\u56FE\u7247\u67E5\u770B", () => this.callbacks.openImage()],
+      ["copy-image", "clipboard-copy", "\u590D\u5236\u4E3A\u9AD8\u6E05\u56FE\u7247", () => this.callbacks.copySelectionAsImage()],
       ["delete", "trash-2", "\u5220\u9664", () => this.callbacks.deleteSelection()]
     ];
+    let lastGroup = null;
     for (const [key, icon, label, action] of actions) {
+      const group = ACTION_GROUP[key];
+      if (lastGroup && group !== lastGroup) {
+        const sep = toolbar.createDiv({ cls: "infinite-board-selection-sep", attr: { role: "separator" } });
+        this.separators.push({ el: sep, before: lastGroup, after: group });
+      }
+      lastGroup = group;
+      const isDanger = key === "delete";
       const button = toolbar.createEl("button", {
-        cls: "infinite-board-selection-action",
+        cls: `infinite-board-selection-action${isDanger ? " is-danger" : ""}`,
         attr: { type: "button", "aria-label": label, title: label, "data-action": key }
       });
       (0, import_obsidian15.setIcon)(button, icon);
       uiEvents.registerDomEvent(button, "click", action);
       this.buttons.set(key, button);
     }
-    const popover = toolbar.createDiv({ cls: "infinite-board-style-popover", attr: { role: "group", "aria-label": "\u8C03\u6574\u9009\u4E2D\u5143\u7D20\u6837\u5F0F" } });
+    const popover = parent.createDiv({
+      cls: "infinite-board-style-popover",
+      attr: { role: "dialog", "aria-label": "\u8C03\u6574\u9009\u4E2D\u5143\u7D20\u6837\u5F0F" }
+    });
     popover.hidden = true;
     uiEvents.registerDomEvent(popover, "pointerdown", (event) => event.stopPropagation());
+    uiEvents.registerDomEvent(popover, "touchstart", (event) => event.stopPropagation(), { passive: true });
+    uiEvents.registerDomEvent(popover, "dblclick", (event) => event.stopPropagation());
     const inkRow = popover.createDiv({ cls: "infinite-board-style-row" });
+    inkRow.createSpan({ cls: "infinite-board-style-row-label", text: "\u989C\u8272" });
+    const inkSwatchesWrap = inkRow.createDiv({ cls: "infinite-board-style-swatches" });
     for (const color2 of INK_STYLE_COLORS) {
-      const swatch = inkRow.createEl("button", {
+      const swatch = inkSwatchesWrap.createEl("button", {
         cls: "infinite-board-style-swatch",
         attr: { type: "button", "aria-label": `\u6539\u4E3A\u989C\u8272 ${color2}`, "data-recolor": color2 }
       });
       swatch.style.setProperty("--swatch-color", color2);
       uiEvents.registerDomEvent(swatch, "click", () => this.callbacks.recolorSelection(color2, "ink"));
+      this.inkSwatches.set(color2.toLowerCase(), swatch);
     }
-    const thinner = inkRow.createEl("button", {
+    const stepper = inkRow.createDiv({ cls: "infinite-board-style-stepper", attr: { role: "group", "aria-label": "\u7C97\u7EC6\u6216\u5B57\u53F7" } });
+    const thinner = stepper.createEl("button", {
       cls: "infinite-board-style-size-btn",
-      text: "\u7EC6",
-      attr: { type: "button", "aria-label": "\u53D8\u7EC6\u6216\u7F29\u5C0F\u5B57\u53F7", "data-size-action": "thinner" }
+      text: "\u2212",
+      attr: { type: "button", "aria-label": "\u53D8\u7EC6\u6216\u7F29\u5C0F\u5B57\u53F7", title: "\u53D8\u7EC6 / \u7F29\u5C0F\u5B57\u53F7", "data-size-action": "thinner" }
     });
-    const thicker = inkRow.createEl("button", {
+    const readout = stepper.createSpan({ cls: "infinite-board-style-size-value", text: "\u2014" });
+    const thicker = stepper.createEl("button", {
       cls: "infinite-board-style-size-btn",
-      text: "\u7C97",
-      attr: { type: "button", "aria-label": "\u53D8\u7C97\u6216\u653E\u5927\u5B57\u53F7", "data-size-action": "thicker" }
+      text: "+",
+      attr: { type: "button", "aria-label": "\u53D8\u7C97\u6216\u653E\u5927\u5B57\u53F7", title: "\u53D8\u7C97 / \u653E\u5927\u5B57\u53F7", "data-size-action": "thicker" }
     });
     uiEvents.registerDomEvent(thinner, "click", () => this.callbacks.scaleStrokeSize(0.8));
     uiEvents.registerDomEvent(thicker, "click", () => this.callbacks.scaleStrokeSize(1.25));
     const fillRow = popover.createDiv({ cls: "infinite-board-style-row infinite-board-style-fill-row" });
     fillRow.createSpan({ cls: "infinite-board-style-row-label", text: "\u5E95\u8272" });
+    const fillSwatchesWrap = fillRow.createDiv({ cls: "infinite-board-style-swatches" });
     for (const fill of FILL_STYLE_COLORS) {
       const isClear = fill === "transparent";
-      const swatch = fillRow.createEl("button", {
+      const swatch = fillSwatchesWrap.createEl("button", {
         cls: `infinite-board-style-swatch${isClear ? " is-transparent" : ""}`,
         attr: {
           type: "button",
           "aria-label": isClear ? "\u6E05\u9664\u5E95\u8272" : `\u8BBE\u7F6E\u5E95\u8272 ${fill}`,
+          title: isClear ? "\u6E05\u9664\u5E95\u8272" : fill,
           "data-refill": fill
         }
       });
       if (!isClear) swatch.style.setProperty("--swatch-color", fill);
       uiEvents.registerDomEvent(swatch, "click", () => this.callbacks.recolorSelection(fill, "fill"));
+      this.fillSwatches.set(fill.toLowerCase(), swatch);
     }
     this.stylePopover = popover;
     this.fillRow = fillRow;
+    this.sizeReadout = readout;
     this.el = toolbar;
   }
   update() {
+    var _a, _b;
     const toolbar = this.el;
     if (!toolbar) return;
-    const selected = this.callbacks.getTool() === "select" ? this.callbacks.getSelected() : [];
+    const editingText = Boolean((_b = (_a = this.callbacks).isTextEditing) == null ? void 0 : _b.call(_a));
+    const selected = this.callbacks.getTool() === "select" && !editingText ? this.callbacks.getSelected() : [];
+    const sig = selected.map((el) => el.id).join(",");
+    if (sig !== this.lastSelectionSig) {
+      this.lastSelectionSig = sig;
+      if (selected.length === 0) this.styleOpen = false;
+    }
     const allBoxes = selected.length > 0 && selected.every(isBoxElement);
     const singleBox = allBoxes && selected.length === 1;
     const singleItem = singleBox ? selected[0] : null;
@@ -7738,14 +7930,20 @@ var SelectionToolbarView = class {
     }
     if (!hasStylable) this.styleOpen = false;
     toolbar.hidden = selected.length === 0;
-    if (selected.length === 0) return;
+    if (selected.length === 0) {
+      if (this.stylePopover) this.stylePopover.hidden = true;
+      return;
+    }
+    const visibleGroups = /* @__PURE__ */ new Set();
     for (const [key, button] of this.buttons) {
       let visible = false;
       if (singleItem) {
         visible = SINGLE_BOX_BASE.has(key) && (key !== "ungroup" || grouped);
         if (singleItem.type === "image") visible = visible || key === "crop" || key === "open";
         if (singleItem.type === "note") visible = visible || key === "open-note";
-        if (singleItem.type === "text" || singleItem.type === "shape") visible = visible || key === "edit-text" || key === "stroke-style" && hasStylable;
+        if (singleItem.type === "text" || singleItem.type === "shape") {
+          visible = visible || key === "edit-text" || key === "stroke-style" && hasStylable;
+        }
       } else if (multipleBoxes) {
         visible = MULTI_BOX_ACTIONS.has(key) && (key !== "group" || canGroup) && (key !== "ungroup" || grouped) && (key !== "stroke-style" || hasStylable) && (key !== "connect-arrow" || canConnect);
       } else {
@@ -7755,10 +7953,20 @@ var SelectionToolbarView = class {
       button.disabled = false;
       button.removeAttribute("aria-pressed");
       button.classList.remove("is-active");
+      if (visible) visibleGroups.add(ACTION_GROUP[key]);
+    }
+    const groupOrder = ["primary", "arrange", "transform", "danger"];
+    for (const sep of this.separators) {
+      const beforeIdx = groupOrder.indexOf(sep.before);
+      const afterIdx = groupOrder.indexOf(sep.after);
+      const hasLeft = groupOrder.slice(0, beforeIdx + 1).some((g) => visibleGroups.has(g));
+      const hasRight = visibleGroups.has(sep.after);
+      const isLastBetween = !this.separators.some((other) => other !== sep && groupOrder.indexOf(other.before) > beforeIdx && groupOrder.indexOf(other.after) <= afterIdx && visibleGroups.has(other.before));
+      sep.el.hidden = !(hasLeft && hasRight && isLastBetween);
     }
     if (singleItem) {
       const locked = Boolean(singleItem.locked);
-      for (const key of ["crop", "rotate", "edit-text", "delete"]) {
+      for (const key of ["crop", "rotate", "edit-text", "stroke-style", "delete"]) {
         const button = this.buttons.get(key);
         if (button) button.disabled = locked;
       }
@@ -7797,11 +8005,11 @@ var SelectionToolbarView = class {
     }
     const styleBtn = this.buttons.get("stroke-style");
     if (styleBtn) {
-      styleBtn.classList.toggle("is-active", this.styleOpen && hasStylable);
-      styleBtn.setAttribute("aria-pressed", this.styleOpen && hasStylable ? "true" : "false");
+      const styleActive = this.styleOpen && hasStylable;
+      styleBtn.classList.toggle("is-active", styleActive);
+      styleBtn.setAttribute("aria-pressed", styleActive ? "true" : "false");
+      styleBtn.setAttribute("aria-expanded", styleActive ? "true" : "false");
     }
-    if (this.fillRow) this.fillRow.hidden = !hasFillable;
-    if (this.stylePopover) this.stylePopover.hidden = !(hasStylable && this.styleOpen);
     toolbar.classList.toggle("is-single-image", singleBox);
     toolbar.classList.toggle("is-multi-image", multipleBoxes);
     toolbar.classList.toggle("is-stroke-selection", strokeOrMixed);
@@ -7812,10 +8020,42 @@ var SelectionToolbarView = class {
     const screenX = camera.x + (bounds.minX + bounds.maxX) / 2 * camera.zoom;
     const screenY = camera.y + bounds.minY * camera.zoom;
     const halfWidth = Math.max(24, toolbar.offsetWidth / 2);
-    toolbar.style.left = `${Math.max(halfWidth + 7, Math.min(canvasSize.width - halfWidth - 7, screenX))}px`;
-    const bottomReserve = import_obsidian15.Platform.isMobile && window.matchMedia("(max-width: 700px)").matches ? 124 : 64;
-    const selectionToolbarOffset = 100;
-    toolbar.style.top = `${Math.max(12, Math.min(canvasSize.height - bottomReserve, screenY - selectionToolbarOffset))}px`;
+    const toolbarLeft = Math.max(halfWidth + 8, Math.min(canvasSize.width - halfWidth - 8, screenX));
+    const bottomReserve = import_obsidian15.Platform.isMobile && window.matchMedia("(max-width: 700px)").matches ? 124 : 76;
+    const toolbarHeight = Math.max(46, toolbar.offsetHeight || 50);
+    const selectionToolbarOffset = toolbarHeight + 18;
+    const toolbarTop = Math.max(12, Math.min(canvasSize.height - bottomReserve, screenY - selectionToolbarOffset));
+    toolbar.style.left = `${toolbarLeft}px`;
+    toolbar.style.top = `${toolbarTop}px`;
+    const popover = this.stylePopover;
+    if (!popover) return;
+    const showPopover = hasStylable && this.styleOpen;
+    popover.hidden = !showPopover;
+    if (!showPopover) return;
+    const activeInk = currentInkColor(selected);
+    for (const [color2, swatch] of this.inkSwatches) {
+      const active = activeInk === color2;
+      swatch.classList.toggle("is-active", active);
+      swatch.setAttribute("aria-pressed", active ? "true" : "false");
+    }
+    const activeFill = currentFillColor(selected);
+    for (const [fill, swatch] of this.fillSwatches) {
+      const active = activeFill === fill;
+      swatch.classList.toggle("is-active", active);
+      swatch.setAttribute("aria-pressed", active ? "true" : "false");
+    }
+    if (this.fillRow) this.fillRow.hidden = !hasFillable;
+    if (this.sizeReadout) this.sizeReadout.setText(currentSizeLabel(selected));
+    const popW = Math.max(280, popover.offsetWidth || 304);
+    const popH = Math.max(hasFillable ? 88 : 48, popover.offsetHeight || (hasFillable ? 92 : 52));
+    const popLeft = Math.max(8, Math.min(canvasSize.width - popW - 8, toolbarLeft - popW / 2));
+    const aboveTop = toolbarTop - popH - 8;
+    const belowTop = toolbarTop + toolbarHeight + 8;
+    const elementBottom = camera.y + bounds.maxY * camera.zoom;
+    const belowCardTop = elementBottom + 12;
+    const popTop = aboveTop >= 8 ? aboveTop : belowCardTop + popH <= canvasSize.height - 104 ? belowCardTop : Math.max(8, Math.min(canvasSize.height - popH - 8, belowTop));
+    popover.style.setProperty("--ib-style-x", `${popLeft}px`);
+    popover.style.setProperty("--ib-style-y", `${popTop}px`);
   }
 };
 
@@ -8896,12 +9136,68 @@ var BoardMenuPanel = class {
 
 // src/ui/insert-menu-panel.ts
 var import_obsidian19 = require("obsidian");
+var SVG_NS = "http://www.w3.org/2000/svg";
+function createShapeSvg(kind) {
+  const svg = document.createElementNS(SVG_NS, "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("width", "20");
+  svg.setAttribute("height", "20");
+  svg.setAttribute("fill", "none");
+  svg.setAttribute("stroke", "currentColor");
+  svg.setAttribute("stroke-width", "1.8");
+  svg.setAttribute("stroke-linecap", "round");
+  svg.setAttribute("stroke-linejoin", "round");
+  if (kind === "rectangle") {
+    const rect = document.createElementNS(SVG_NS, "rect");
+    rect.setAttribute("x", "3.5");
+    rect.setAttribute("y", "5");
+    rect.setAttribute("width", "17");
+    rect.setAttribute("height", "14");
+    rect.setAttribute("rx", "3");
+    rect.setAttribute("fill", "currentColor");
+    rect.setAttribute("fill-opacity", "0.10");
+    svg.appendChild(rect);
+  } else if (kind === "ellipse") {
+    const circle = document.createElementNS(SVG_NS, "ellipse");
+    circle.setAttribute("cx", "12");
+    circle.setAttribute("cy", "12");
+    circle.setAttribute("rx", "8.5");
+    circle.setAttribute("ry", "8.5");
+    circle.setAttribute("fill", "currentColor");
+    circle.setAttribute("fill-opacity", "0.10");
+    svg.appendChild(circle);
+  } else if (kind === "diamond") {
+    const poly = document.createElementNS(SVG_NS, "polygon");
+    poly.setAttribute("points", "12,3 21,12 12,21 3,12");
+    poly.setAttribute("fill", "currentColor");
+    poly.setAttribute("fill-opacity", "0.10");
+    svg.appendChild(poly);
+  } else if (kind === "line") {
+    const line = document.createElementNS(SVG_NS, "line");
+    line.setAttribute("x1", "4");
+    line.setAttribute("y1", "18");
+    line.setAttribute("x2", "20");
+    line.setAttribute("y2", "6");
+    svg.appendChild(line);
+  } else {
+    const shaft = document.createElementNS(SVG_NS, "line");
+    shaft.setAttribute("x1", "4");
+    shaft.setAttribute("y1", "12");
+    shaft.setAttribute("x2", "18.5");
+    shaft.setAttribute("y2", "12");
+    const head = document.createElementNS(SVG_NS, "polyline");
+    head.setAttribute("points", "13.5,7 19.5,12 13.5,17");
+    svg.appendChild(shaft);
+    svg.appendChild(head);
+  }
+  return svg;
+}
 var SHAPE_ITEMS = [
-  { kind: "rectangle", icon: "square", label: "\u77E9\u5F62" },
-  { kind: "ellipse", icon: "circle", label: "\u5706\u5F62" },
-  { kind: "diamond", icon: "diamond", label: "\u83F1\u5F62" },
-  { kind: "line", icon: "minus", label: "\u76F4\u7EBF" },
-  { kind: "arrow", icon: "arrow-right", label: "\u7BAD\u5934" }
+  { kind: "rectangle", label: "\u77E9\u5F62" },
+  { kind: "ellipse", label: "\u5706\u5F62" },
+  { kind: "diamond", label: "\u83F1\u5F62" },
+  { kind: "line", label: "\u76F4\u7EBF" },
+  { kind: "arrow", label: "\u7BAD\u5934" }
 ];
 var InsertMenuPanel = class {
   constructor(container, actions) {
@@ -8930,29 +9226,48 @@ var InsertMenuPanel = class {
     });
     (0, import_obsidian19.setIcon)(close, "x");
     close.addEventListener("click", () => this.actions.close(), { signal });
-    this.container.createDiv({ cls: "infinite-board-freeform-section-label", text: "\u6587\u5B57\u4E0E\u5361\u7247" });
-    const textCard = this.container.createDiv({ cls: "infinite-board-freeform-card" });
-    const textRows = [
-      { icon: "type", label: "\u6587\u5B57\u6846", desc: "\u81EA\u7531\u6392\u7248\u8BF4\u660E\u6587\u5B57\uFF0C\u53CC\u51FB\u7F16\u8F91", attr: "text", action: () => this.actions.insertText("text") },
-      { icon: "sticky-note", label: "\u4FBF\u5229\u8D34", desc: "\u5F69\u8272\u4FBF\u7B7E\u5361\u7247\uFF0C\u9002\u5408\u5934\u8111\u98CE\u66B4", attr: "sticky", action: () => this.actions.insertText("sticky") },
-      { icon: "file-text", label: "Obsidian \u7B14\u8BB0\u5361\u7247", desc: "\u5173\u8054\u4ED3\u5E93 Markdown\uFF0C\u53CC\u51FB\u6253\u5F00", attr: "note", action: () => this.actions.insertNoteCard() }
-    ];
-    textRows.forEach((item, index) => {
-      if (index > 0) textCard.createDiv({ cls: "infinite-board-freeform-inset-sep", attr: { role: "separator" } });
-      const btn = textCard.createEl("button", {
-        cls: "infinite-board-freeform-row",
-        attr: { type: "button", "aria-label": `\u63D2\u5165${item.label}`, "data-insert": item.attr }
-      });
-      const iconEl = btn.createSpan({ cls: "infinite-board-freeform-icon", attr: { "aria-hidden": "true" } });
-      (0, import_obsidian19.setIcon)(iconEl, item.icon);
-      const copy = btn.createSpan({ cls: "infinite-board-freeform-copy" });
-      copy.createSpan({ cls: "infinite-board-freeform-row-title", text: item.label });
-      copy.createSpan({ cls: "infinite-board-freeform-row-desc", text: item.desc });
-      const chevron = btn.createSpan({ cls: "infinite-board-freeform-chevron", attr: { "aria-hidden": "true" } });
-      (0, import_obsidian19.setIcon)(chevron, "chevron-right");
-      btn.addEventListener("click", item.action, { signal });
+    const bento = this.container.createDiv({ cls: "infinite-board-insert-bento", attr: { role: "group", "aria-label": "\u5E38\u7528\u5143\u7D20" } });
+    const stickyBtn = bento.createEl("button", {
+      cls: "infinite-board-bento-tile is-sticky",
+      attr: { type: "button", "aria-label": "\u63D2\u5165\u4FBF\u5229\u8D34", "data-insert": "sticky" }
     });
-    this.container.createDiv({ cls: "infinite-board-freeform-section-label", text: "\u56FE\u5F62\u4E0E\u7BAD\u5934" });
+    const stickyArt = stickyBtn.createSpan({ cls: "infinite-board-bento-art", attr: { "aria-hidden": "true" } });
+    const miniSticky = stickyArt.createSpan({ cls: "infinite-board-mini-sticky" });
+    miniSticky.createSpan({ cls: "infinite-board-mini-line is-short" });
+    miniSticky.createSpan({ cls: "infinite-board-mini-line" });
+    miniSticky.createSpan({ cls: "infinite-board-mini-line is-med" });
+    stickyBtn.createSpan({ cls: "infinite-board-bento-label", text: "\u4FBF\u5229\u8D34" });
+    stickyBtn.addEventListener("click", () => this.actions.insertText("sticky"), { signal });
+    const textBtn = bento.createEl("button", {
+      cls: "infinite-board-bento-tile is-text",
+      attr: { type: "button", "aria-label": "\u63D2\u5165\u6587\u5B57\u6846", "data-insert": "text" }
+    });
+    const textArt = textBtn.createSpan({ cls: "infinite-board-bento-art", attr: { "aria-hidden": "true" } });
+    textArt.createSpan({ cls: "infinite-board-mini-aa", text: "Aa" });
+    textBtn.createSpan({ cls: "infinite-board-bento-label", text: "\u6587\u5B57\u6846" });
+    textBtn.addEventListener("click", () => this.actions.insertText("text"), { signal });
+    const noteBtn = bento.createEl("button", {
+      cls: "infinite-board-bento-tile is-note",
+      attr: { type: "button", "aria-label": "\u63D2\u5165Obsidian \u7B14\u8BB0\u5361\u7247", "data-insert": "note" }
+    });
+    const noteArt = noteBtn.createSpan({ cls: "infinite-board-bento-art", attr: { "aria-hidden": "true" } });
+    const miniCard = noteArt.createSpan({ cls: "infinite-board-mini-note" });
+    const miniHeader = miniCard.createSpan({ cls: "infinite-board-mini-note-head" });
+    miniHeader.createSpan({ cls: "infinite-board-mini-note-dot" });
+    miniHeader.createSpan({ cls: "infinite-board-mini-line is-short" });
+    miniCard.createSpan({ cls: "infinite-board-mini-line" });
+    noteBtn.createSpan({ cls: "infinite-board-bento-label", text: "\u7B14\u8BB0\u5361\u7247" });
+    noteBtn.addEventListener("click", () => this.actions.insertNoteCard(), { signal });
+    const imgBtn = bento.createEl("button", {
+      cls: "infinite-board-bento-tile is-image",
+      attr: { type: "button", "aria-label": "\u63D2\u5165\u56FE\u7247", "data-insert": "image" }
+    });
+    const imgArt = imgBtn.createSpan({ cls: "infinite-board-bento-art", attr: { "aria-hidden": "true" } });
+    const miniPhoto = imgArt.createSpan({ cls: "infinite-board-mini-photo" });
+    (0, import_obsidian19.setIcon)(miniPhoto, "image-plus");
+    imgBtn.createSpan({ cls: "infinite-board-bento-label", text: "\u63D2\u5165\u56FE\u7247" });
+    imgBtn.addEventListener("click", () => this.actions.insertImage(), { signal });
+    this.container.createDiv({ cls: "infinite-board-freeform-section-label", text: "\u56FE\u5F62\u4E0E\u8FDE\u7EBF" });
     const shapeCard = this.container.createDiv({ cls: "infinite-board-freeform-card infinite-board-insert-shapes-card" });
     const shapeGrid = shapeCard.createDiv({ cls: "infinite-board-insert-shapes", attr: { role: "group", "aria-label": "\u63D2\u5165\u56FE\u5F62" } });
     for (const shape of SHAPE_ITEMS) {
@@ -8966,22 +9281,14 @@ var InsertMenuPanel = class {
         }
       });
       const iconEl = btn.createSpan({ cls: "infinite-board-insert-shape-icon", attr: { "aria-hidden": "true" } });
-      (0, import_obsidian19.setIcon)(iconEl, shape.icon);
+      iconEl.appendChild(createShapeSvg(shape.kind));
       btn.createSpan({ cls: "infinite-board-insert-shape-label", text: shape.label });
       btn.addEventListener("click", () => this.actions.insertShape(shape.kind), { signal });
     }
-    this.container.createDiv({ cls: "infinite-board-freeform-section-label", text: "\u5A92\u4F53" });
-    const mediaCard = this.container.createDiv({ cls: "infinite-board-freeform-card" });
-    const imgBtn = mediaCard.createEl("button", {
-      cls: "infinite-board-freeform-row",
-      attr: { type: "button", "aria-label": "\u63D2\u5165\u56FE\u7247", "data-insert": "image" }
+    this.container.createDiv({
+      cls: "infinite-board-insert-tip",
+      text: "\u9009\u4E2D\u4E24\u5F20\u5361\u7247\u540E\u70B9\u51FB\u5DE5\u5177\u6761\u7BAD\u5934\u53EF\u4E00\u952E\u667A\u80FD\u8FDE\u7EBF"
     });
-    const imgIcon = imgBtn.createSpan({ cls: "infinite-board-freeform-icon", attr: { "aria-hidden": "true" } });
-    (0, import_obsidian19.setIcon)(imgIcon, "image-plus");
-    imgBtn.createSpan({ cls: "infinite-board-freeform-row-title infinite-board-freeform-grow", text: "\u63D2\u5165\u56FE\u7247" });
-    const imgChevron = imgBtn.createSpan({ cls: "infinite-board-freeform-chevron", attr: { "aria-hidden": "true" } });
-    (0, import_obsidian19.setIcon)(imgChevron, "chevron-right");
-    imgBtn.addEventListener("click", () => this.actions.insertImage(), { signal });
   }
 };
 
@@ -9051,7 +9358,7 @@ function buildBoardUi(host) {
   host.uiEvents.registerDomEvent(zoomInBtn, "click", () => host.zoomByStep(1.25));
   const minimapBtn = host.contentEl.createEl("button", {
     cls: "infinite-board-minimap-toggle",
-    attr: { type: "button", "aria-label": "\u8FF7\u4F60\u5730\u56FE\u4E0E\u4E66\u7B7E", title: "\u5BFC\u822A\u5730\u56FE\u4E0E\u4E66\u7B7E" }
+    attr: { type: "button", "aria-label": "\u8FF7\u4F60\u5730\u56FE\u4E0E\u4E66\u7B7E", "aria-pressed": "false", title: "\u5BFC\u822A\u5730\u56FE\u4E0E\u4E66\u7B7E" }
   });
   (0, import_obsidian20.setIcon)(minimapBtn, "map");
   host.uiEvents.registerDomEvent(minimapBtn, "pointerdown", (event) => event.stopPropagation());
@@ -9271,6 +9578,7 @@ function buildBoardUi(host) {
     palette: toolbarUi.palette,
     zoomPillEl,
     zoomLabelEl,
+    minimapToggleBtn: minimapBtn,
     minimapEl,
     statusEl,
     diagnosticsEl,
@@ -10726,6 +11034,10 @@ var InfiniteBoardView = class extends import_obsidian22.FileView {
       ungroupSelection: () => this.selectionActions.ungroupSelection(),
       isSelectionGrouped: () => this.selectionActions.isSelectionGrouped(),
       copySelectionAsImage: () => void this.selectionActions.copySelectionAsImage(),
+      isTextEditing: () => {
+        var _a;
+        return Boolean((_a = this.textEditorOverlay) == null ? void 0 : _a.isActive());
+      },
       getTool: () => this.tool,
       getSelected: () => this.selectionActions.selectedElements(),
       getBounds: () => this.selection.bounds(this.data.elements),
@@ -11297,6 +11609,7 @@ var InfiniteBoardView = class extends import_obsidian22.FileView {
       var _a;
       return (_a = this.minimapView) == null ? void 0 : _a.hide();
     });
+    this.minimapView.attachToggleButton(refs.minimapToggleBtn);
     this.syncController.statusEl = refs.statusEl;
     this.diagnosticsEl = refs.diagnosticsEl;
     this.buildDiagnosticsPanel();
@@ -11805,6 +12118,7 @@ var InfiniteBoardView = class extends import_obsidian22.FileView {
     drawEraserPreviewOverlay(ctx, this.eraserPreview, this.plugin.settings.eraser.size, this.data.camera.zoom);
   }
   drawSelection(ctx) {
+    var _a, _b;
     if (this.tool !== "select") return;
     drawSelectionOverlay(
       ctx,
@@ -11812,7 +12126,8 @@ var InfiniteBoardView = class extends import_obsidian22.FileView {
       this.selection.bounds(this.data.elements),
       this.selection.editMode,
       this.selection.dragView,
-      this.data.camera.zoom
+      this.data.camera.zoom,
+      (_b = (_a = this.textEditorOverlay) == null ? void 0 : _a.activeElementId()) != null ? _b : null
     );
   }
   createPersistentStroke(point) {

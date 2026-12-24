@@ -22,6 +22,7 @@ export interface SelectionToolbarCallbacks {
   ungroupSelection(): void;
   isSelectionGrouped(): boolean;
   copySelectionAsImage(): void;
+  isTextEditing?(): boolean;
   getTool(): Tool;
   getSelected(): BoardElement[];
   getBounds(): Bounds | null;
@@ -42,35 +43,96 @@ const MULTI_BOX_ACTIONS = new Set([
 const INK_STYLE_COLORS = ["#1c1c1e", "#007aff", "#34c759", "#ffd60a", "#ff3b30", "#8e44ad"] as const;
 const FILL_STYLE_COLORS = ["#fff3a3", "#ffd6e7", "#d6ecff", "#d7f5dc", "#e8dcff", "#ffffff", "transparent"] as const;
 
+type ActionGroup = "primary" | "arrange" | "transform" | "danger";
+
+const ACTION_GROUP: Record<string, ActionGroup> = {
+  "edit-text": "primary",
+  "open-note": "primary",
+  "stroke-style": "primary",
+  "connect-arrow": "arrange",
+  "group": "arrange",
+  "ungroup": "arrange",
+  "align-left": "arrange",
+  "align-center-x": "arrange",
+  "align-right": "arrange",
+  "align-top": "arrange",
+  "align-center-y": "arrange",
+  "align-bottom": "arrange",
+  "distribute-horizontal": "arrange",
+  "distribute-vertical": "arrange",
+  "grid-arrange": "arrange",
+  "duplicate": "transform",
+  "crop": "transform",
+  "rotate": "transform",
+  "lock": "transform",
+  "open": "transform",
+  "copy-image": "transform",
+  "delete": "danger"
+};
+
+function currentInkColor(elements: readonly BoardElement[]): string | null {
+  for (const el of elements) {
+    if (el.locked) continue;
+    if (el.type === "stroke") return (el.brush?.color ?? el.color).toLowerCase();
+    if (el.type === "text") return el.color.toLowerCase();
+    if (el.type === "shape") return el.strokeColor.toLowerCase();
+  }
+  return null;
+}
+
+function currentFillColor(elements: readonly BoardElement[]): string | null {
+  for (const el of elements) {
+    if (el.locked) continue;
+    if (el.type === "text") return (el.backgroundColor ?? "transparent").toLowerCase();
+    if (el.type === "shape" && el.kind !== "line" && el.kind !== "arrow") return (el.fillColor ?? "transparent").toLowerCase();
+  }
+  return null;
+}
+
+function currentSizeLabel(elements: readonly BoardElement[]): string {
+  const first = elements.find((el) => !el.locked && (el.type === "stroke" || el.type === "text" || el.type === "shape"));
+  if (!first) return "—";
+  if (first.type === "text") return `${Math.round(first.fontSize)}px`;
+  if (first.type === "shape") return `${Number(first.strokeWidth.toFixed(1))}px`;
+  if (first.type === "stroke") return `${Number((first.brush?.size ?? first.size).toFixed(1))}px`;
+  return "—";
+}
+
 export class SelectionToolbarView {
   el: HTMLElement | null = null;
   private stylePopover: HTMLElement | null = null;
   private fillRow: HTMLElement | null = null;
+  private sizeReadout: HTMLElement | null = null;
   private styleOpen = false;
+  private lastSelectionSig = "";
   private readonly buttons = new Map<string, HTMLButtonElement>();
+  private readonly inkSwatches = new Map<string, HTMLButtonElement>();
+  private readonly fillSwatches = new Map<string, HTMLButtonElement>();
+  private readonly separators: Array<{ el: HTMLElement; before: ActionGroup; after: ActionGroup }> = [];
 
   constructor(private readonly callbacks: SelectionToolbarCallbacks) {}
 
   build(parent: HTMLElement, uiEvents: Component): void {
     this.buttons.clear();
+    this.inkSwatches.clear();
+    this.fillSwatches.clear();
+    this.separators.length = 0;
+
     const toolbar = parent.createDiv({ cls: "infinite-board-selection-toolbar" });
     toolbar.hidden = true;
+    uiEvents.registerDomEvent(toolbar, "pointerdown", (event) => event.stopPropagation());
+    uiEvents.registerDomEvent(toolbar, "touchstart", (event) => event.stopPropagation(), { passive: true });
+
     const actions: Array<[string, string, string, () => void]> = [
       ["edit-text", "pencil", "编辑文字", () => this.callbacks.editText()],
       ["open-note", "external-link", "打开关联笔记", () => this.callbacks.openNote()],
-      ["connect-arrow", "arrow-right", "连接箭头", () => this.callbacks.connectArrow()],
       ["stroke-style", "palette", "修改颜色与样式", () => {
         this.styleOpen = !this.styleOpen;
         this.update();
       }],
+      ["connect-arrow", "arrow-right", "连接箭头", () => this.callbacks.connectArrow()],
       ["group", "group", "组合选中元素", () => this.callbacks.groupSelection()],
       ["ungroup", "ungroup", "取消组合", () => this.callbacks.ungroupSelection()],
-      ["duplicate", "copy-plus", "建立副本", () => this.callbacks.duplicate()],
-      ["crop", "crop", "裁剪", () => this.callbacks.toggleImageEditMode("crop")],
-      ["rotate", "rotate-cw", "旋转", () => this.callbacks.toggleImageEditMode("rotate")],
-      ["lock", "lock-keyhole", "锁定", () => this.callbacks.toggleLock()],
-      ["open", "image", "打开图片查看", () => this.callbacks.openImage()],
-      ["copy-image", "clipboard-copy", "复制为高清图片", () => this.callbacks.copySelectionAsImage()],
       ["align-left", "align-start-vertical", "左对齐", () => this.callbacks.align("left")],
       ["align-center-x", "align-center-vertical", "水平居中", () => this.callbacks.align("center-x")],
       ["align-right", "align-end-vertical", "右对齐", () => this.callbacks.align("right")],
@@ -80,11 +142,27 @@ export class SelectionToolbarView {
       ["distribute-horizontal", "columns-3", "水平等距分布", () => this.callbacks.distribute("horizontal")],
       ["distribute-vertical", "rows-3", "垂直等距分布", () => this.callbacks.distribute("vertical")],
       ["grid-arrange", "layout-grid", "网格式整理", () => this.callbacks.gridArrange()],
+      ["duplicate", "copy-plus", "建立副本", () => this.callbacks.duplicate()],
+      ["crop", "crop", "裁剪", () => this.callbacks.toggleImageEditMode("crop")],
+      ["rotate", "rotate-cw", "旋转", () => this.callbacks.toggleImageEditMode("rotate")],
+      ["lock", "lock-keyhole", "锁定", () => this.callbacks.toggleLock()],
+      ["open", "image", "打开图片查看", () => this.callbacks.openImage()],
+      ["copy-image", "clipboard-copy", "复制为高清图片", () => this.callbacks.copySelectionAsImage()],
       ["delete", "trash-2", "删除", () => this.callbacks.deleteSelection()]
     ];
+
+    let lastGroup: ActionGroup | null = null;
     for (const [key, icon, label, action] of actions) {
+      const group = ACTION_GROUP[key];
+      if (lastGroup && group !== lastGroup) {
+        const sep = toolbar.createDiv({ cls: "infinite-board-selection-sep", attr: { role: "separator" } });
+        this.separators.push({ el: sep, before: lastGroup, after: group });
+      }
+      lastGroup = group;
+
+      const isDanger = key === "delete";
       const button = toolbar.createEl("button", {
-        cls: "infinite-board-selection-action",
+        cls: `infinite-board-selection-action${isDanger ? " is-danger" : ""}`,
         attr: { type: "button", "aria-label": label, title: label, "data-action": key }
       });
       setIcon(button, icon);
@@ -92,56 +170,81 @@ export class SelectionToolbarView {
       this.buttons.set(key, button);
     }
 
-    const popover = toolbar.createDiv({ cls: "infinite-board-style-popover", attr: { role: "group", "aria-label": "调整选中元素样式" } });
+    // Mount stylePopover as a sibling of toolbar inside parent so toolbar's
+    // horizontal scroll clipping never hides the popover.
+    const popover = parent.createDiv({
+      cls: "infinite-board-style-popover",
+      attr: { role: "dialog", "aria-label": "调整选中元素样式" }
+    });
     popover.hidden = true;
     uiEvents.registerDomEvent(popover, "pointerdown", (event) => event.stopPropagation());
+    uiEvents.registerDomEvent(popover, "touchstart", (event) => event.stopPropagation(), { passive: true });
+    uiEvents.registerDomEvent(popover, "dblclick", (event) => event.stopPropagation());
+
     const inkRow = popover.createDiv({ cls: "infinite-board-style-row" });
+    inkRow.createSpan({ cls: "infinite-board-style-row-label", text: "颜色" });
+    const inkSwatchesWrap = inkRow.createDiv({ cls: "infinite-board-style-swatches" });
     for (const color of INK_STYLE_COLORS) {
-      const swatch = inkRow.createEl("button", {
+      const swatch = inkSwatchesWrap.createEl("button", {
         cls: "infinite-board-style-swatch",
         attr: { type: "button", "aria-label": `改为颜色 ${color}`, "data-recolor": color }
       });
       swatch.style.setProperty("--swatch-color", color);
       uiEvents.registerDomEvent(swatch, "click", () => this.callbacks.recolorSelection(color, "ink"));
+      this.inkSwatches.set(color.toLowerCase(), swatch);
     }
-    const thinner = inkRow.createEl("button", {
+    const stepper = inkRow.createDiv({ cls: "infinite-board-style-stepper", attr: { role: "group", "aria-label": "粗细或字号" } });
+    const thinner = stepper.createEl("button", {
       cls: "infinite-board-style-size-btn",
-      text: "细",
-      attr: { type: "button", "aria-label": "变细或缩小字号", "data-size-action": "thinner" }
+      text: "−",
+      attr: { type: "button", "aria-label": "变细或缩小字号", title: "变细 / 缩小字号", "data-size-action": "thinner" }
     });
-    const thicker = inkRow.createEl("button", {
+    const readout = stepper.createSpan({ cls: "infinite-board-style-size-value", text: "—" });
+    const thicker = stepper.createEl("button", {
       cls: "infinite-board-style-size-btn",
-      text: "粗",
-      attr: { type: "button", "aria-label": "变粗或放大字号", "data-size-action": "thicker" }
+      text: "+",
+      attr: { type: "button", "aria-label": "变粗或放大字号", title: "变粗 / 放大字号", "data-size-action": "thicker" }
     });
     uiEvents.registerDomEvent(thinner, "click", () => this.callbacks.scaleStrokeSize(0.8));
     uiEvents.registerDomEvent(thicker, "click", () => this.callbacks.scaleStrokeSize(1.25));
 
     const fillRow = popover.createDiv({ cls: "infinite-board-style-row infinite-board-style-fill-row" });
     fillRow.createSpan({ cls: "infinite-board-style-row-label", text: "底色" });
+    const fillSwatchesWrap = fillRow.createDiv({ cls: "infinite-board-style-swatches" });
     for (const fill of FILL_STYLE_COLORS) {
       const isClear = fill === "transparent";
-      const swatch = fillRow.createEl("button", {
+      const swatch = fillSwatchesWrap.createEl("button", {
         cls: `infinite-board-style-swatch${isClear ? " is-transparent" : ""}`,
         attr: {
           type: "button",
           "aria-label": isClear ? "清除底色" : `设置底色 ${fill}`,
+          title: isClear ? "清除底色" : fill,
           "data-refill": fill
         }
       });
       if (!isClear) swatch.style.setProperty("--swatch-color", fill);
       uiEvents.registerDomEvent(swatch, "click", () => this.callbacks.recolorSelection(fill, "fill"));
+      this.fillSwatches.set(fill.toLowerCase(), swatch);
     }
 
     this.stylePopover = popover;
     this.fillRow = fillRow;
+    this.sizeReadout = readout;
     this.el = toolbar;
   }
 
   update(): void {
     const toolbar = this.el;
     if (!toolbar) return;
-    const selected = this.callbacks.getTool() === "select" ? this.callbacks.getSelected() : [];
+
+    const editingText = Boolean(this.callbacks.isTextEditing?.());
+    const selected = this.callbacks.getTool() === "select" && !editingText ? this.callbacks.getSelected() : [];
+    const sig = selected.map((el) => el.id).join(",");
+    if (sig !== this.lastSelectionSig) {
+      this.lastSelectionSig = sig;
+      if (selected.length === 0) this.styleOpen = false;
+    }
+
     const allBoxes = selected.length > 0 && selected.every(isBoxElement);
     const singleBox = allBoxes && selected.length === 1;
     const singleItem = singleBox ? selected[0] : null;
@@ -160,16 +263,23 @@ export class SelectionToolbarView {
       this.callbacks.setImageEditMode(null);
     }
     if (!hasStylable) this.styleOpen = false;
-    toolbar.hidden = selected.length === 0;
-    if (selected.length === 0) return;
 
+    toolbar.hidden = selected.length === 0;
+    if (selected.length === 0) {
+      if (this.stylePopover) this.stylePopover.hidden = true;
+      return;
+    }
+
+    const visibleGroups = new Set<ActionGroup>();
     for (const [key, button] of this.buttons) {
       let visible = false;
       if (singleItem) {
         visible = SINGLE_BOX_BASE.has(key) && (key !== "ungroup" || grouped);
         if (singleItem.type === "image") visible = visible || key === "crop" || key === "open";
         if (singleItem.type === "note") visible = visible || key === "open-note";
-        if (singleItem.type === "text" || singleItem.type === "shape") visible = visible || key === "edit-text" || (key === "stroke-style" && hasStylable);
+        if (singleItem.type === "text" || singleItem.type === "shape") {
+          visible = visible || key === "edit-text" || (key === "stroke-style" && hasStylable);
+        }
       } else if (multipleBoxes) {
         visible = MULTI_BOX_ACTIONS.has(key)
           && (key !== "group" || canGroup)
@@ -187,11 +297,23 @@ export class SelectionToolbarView {
       button.disabled = false;
       button.removeAttribute("aria-pressed");
       button.classList.remove("is-active");
+      if (visible) visibleGroups.add(ACTION_GROUP[key]);
+    }
+
+    // Show separators only when both sides contain at least one visible button.
+    const groupOrder: ActionGroup[] = ["primary", "arrange", "transform", "danger"];
+    for (const sep of this.separators) {
+      const beforeIdx = groupOrder.indexOf(sep.before);
+      const afterIdx = groupOrder.indexOf(sep.after);
+      const hasLeft = groupOrder.slice(0, beforeIdx + 1).some((g) => visibleGroups.has(g));
+      const hasRight = visibleGroups.has(sep.after);
+      const isLastBetween = !this.separators.some((other) => other !== sep && groupOrder.indexOf(other.before) > beforeIdx && groupOrder.indexOf(other.after) <= afterIdx && visibleGroups.has(other.before));
+      sep.el.hidden = !(hasLeft && hasRight && isLastBetween);
     }
 
     if (singleItem) {
       const locked = Boolean(singleItem.locked);
-      for (const key of ["crop", "rotate", "edit-text", "delete"]) {
+      for (const key of ["crop", "rotate", "edit-text", "stroke-style", "delete"]) {
         const button = this.buttons.get(key);
         if (button) button.disabled = locked;
       }
@@ -231,11 +353,11 @@ export class SelectionToolbarView {
 
     const styleBtn = this.buttons.get("stroke-style");
     if (styleBtn) {
-      styleBtn.classList.toggle("is-active", this.styleOpen && hasStylable);
-      styleBtn.setAttribute("aria-pressed", this.styleOpen && hasStylable ? "true" : "false");
+      const styleActive = this.styleOpen && hasStylable;
+      styleBtn.classList.toggle("is-active", styleActive);
+      styleBtn.setAttribute("aria-pressed", styleActive ? "true" : "false");
+      styleBtn.setAttribute("aria-expanded", styleActive ? "true" : "false");
     }
-    if (this.fillRow) this.fillRow.hidden = !hasFillable;
-    if (this.stylePopover) this.stylePopover.hidden = !(hasStylable && this.styleOpen);
 
     toolbar.classList.toggle("is-single-image", singleBox);
     toolbar.classList.toggle("is-multi-image", multipleBoxes);
@@ -248,9 +370,51 @@ export class SelectionToolbarView {
     const screenX = camera.x + (bounds.minX + bounds.maxX) / 2 * camera.zoom;
     const screenY = camera.y + bounds.minY * camera.zoom;
     const halfWidth = Math.max(24, toolbar.offsetWidth / 2);
-    toolbar.style.left = `${Math.max(halfWidth + 7, Math.min(canvasSize.width - halfWidth - 7, screenX))}px`;
-    const bottomReserve = Platform.isMobile && window.matchMedia("(max-width: 700px)").matches ? 124 : 64;
-    const selectionToolbarOffset = 100;
-    toolbar.style.top = `${Math.max(12, Math.min(canvasSize.height - bottomReserve, screenY - selectionToolbarOffset))}px`;
+    const toolbarLeft = Math.max(halfWidth + 8, Math.min(canvasSize.width - halfWidth - 8, screenX));
+    const bottomReserve = Platform.isMobile && window.matchMedia("(max-width: 700px)").matches ? 124 : 76;
+    const toolbarHeight = Math.max(46, toolbar.offsetHeight || 50);
+    const selectionToolbarOffset = toolbarHeight + 18;
+    const toolbarTop = Math.max(12, Math.min(canvasSize.height - bottomReserve, screenY - selectionToolbarOffset));
+    toolbar.style.left = `${toolbarLeft}px`;
+    toolbar.style.top = `${toolbarTop}px`;
+
+    // Update & position sibling style popover cleanly without clipping.
+    const popover = this.stylePopover;
+    if (!popover) return;
+    const showPopover = hasStylable && this.styleOpen;
+    popover.hidden = !showPopover;
+    if (!showPopover) return;
+
+    const activeInk = currentInkColor(selected);
+    for (const [color, swatch] of this.inkSwatches) {
+      const active = activeInk === color;
+      swatch.classList.toggle("is-active", active);
+      swatch.setAttribute("aria-pressed", active ? "true" : "false");
+    }
+    const activeFill = currentFillColor(selected);
+    for (const [fill, swatch] of this.fillSwatches) {
+      const active = activeFill === fill;
+      swatch.classList.toggle("is-active", active);
+      swatch.setAttribute("aria-pressed", active ? "true" : "false");
+    }
+    if (this.fillRow) this.fillRow.hidden = !hasFillable;
+    if (this.sizeReadout) this.sizeReadout.setText(currentSizeLabel(selected));
+
+    const popW = Math.max(280, popover.offsetWidth || 304);
+    const popH = Math.max(hasFillable ? 88 : 48, popover.offsetHeight || (hasFillable ? 92 : 52));
+    const popLeft = Math.max(8, Math.min(canvasSize.width - popW - 8, toolbarLeft - popW / 2));
+    // Prefer placing the format popover just above the selection toolbar so it
+    // never covers the selected card's body text; fall back below when near top.
+    const aboveTop = toolbarTop - popH - 8;
+    const belowTop = toolbarTop + toolbarHeight + 8;
+    const elementBottom = camera.y + bounds.maxY * camera.zoom;
+    const belowCardTop = elementBottom + 12;
+    const popTop = aboveTop >= 8
+      ? aboveTop
+      : belowCardTop + popH <= canvasSize.height - 104
+        ? belowCardTop
+        : Math.max(8, Math.min(canvasSize.height - popH - 8, belowTop));
+    popover.style.setProperty("--ib-style-x", `${popLeft}px`);
+    popover.style.setProperty("--ib-style-y", `${popTop}px`);
   }
 }

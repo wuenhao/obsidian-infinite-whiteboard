@@ -60,52 +60,81 @@ export function drawTextElement(
   const hw = item.width / 2;
   const hh = item.height / 2;
   const isSticky = item.variant === "sticky";
-  const pad = isSticky ? 16 : 8;
+  const pad = isSticky ? 18 : 8;
 
   ctx.save();
   ctx.translate(centerX, centerY);
   ctx.rotate(item.rotation * Math.PI / 180);
 
   if (isSticky) {
+    // Tactile Apple Freeform sticky note elevation + subtle warm lighting
     ctx.save();
-    ctx.shadowColor = "rgba(0, 0, 0, 0.14)";
-    ctx.shadowBlur = 14;
+    ctx.shadowColor = "rgba(0, 0, 0, 0.13)";
+    ctx.shadowBlur = 22;
     ctx.shadowOffsetX = 0;
-    ctx.shadowOffsetY = 5;
-    roundedRectPath(ctx, -hw, -hh, item.width, item.height, 10);
+    ctx.shadowOffsetY = 8;
+    roundedRectPath(ctx, -hw, -hh, item.width, item.height, 6);
     ctx.fillStyle = item.backgroundColor ?? "#fff3a3";
     ctx.fill();
     ctx.restore();
 
-    roundedRectPath(ctx, -hw, -hh, item.width, item.height, 10);
-    ctx.strokeStyle = "rgba(0, 0, 0, 0.08)";
+    ctx.save();
+    roundedRectPath(ctx, -hw, -hh, item.width, item.height, 6);
+    ctx.clip();
+    const sheen = ctx.createLinearGradient(0, -hh, 0, hh);
+    sheen.addColorStop(0, "rgba(255, 255, 255, 0.24)");
+    sheen.addColorStop(0.55, "rgba(255, 255, 255, 0)");
+    sheen.addColorStop(1, "rgba(0, 0, 0, 0.045)");
+    ctx.fillStyle = sheen;
+    ctx.fillRect(-hw, -hh, item.width, item.height);
+
+    // Subtle top specular highlight edge
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.48)";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(-hw + 2, -hh + 0.5);
+    ctx.lineTo(hw - 2, -hh + 0.5);
+    ctx.stroke();
+    ctx.restore();
+
+    roundedRectPath(ctx, -hw, -hh, item.width, item.height, 6);
+    ctx.strokeStyle = "rgba(0, 0, 0, 0.07)";
     ctx.lineWidth = 1;
     ctx.stroke();
   } else if (item.backgroundColor) {
-    roundedRectPath(ctx, -hw, -hh, item.width, item.height, 8);
+    ctx.save();
+    ctx.shadowColor = "rgba(0, 0, 0, 0.06)";
+    ctx.shadowBlur = 10;
+    ctx.shadowOffsetY = 2;
+    roundedRectPath(ctx, -hw, -hh, item.width, item.height, 10);
     ctx.fillStyle = item.backgroundColor;
     ctx.fill();
+    ctx.restore();
+    roundedRectPath(ctx, -hw, -hh, item.width, item.height, 10);
+    ctx.strokeStyle = "rgba(60, 60, 67, 0.10)";
+    ctx.lineWidth = 1;
+    ctx.stroke();
   } else if (!item.text.trim() && !hideTextForEditor) {
-    roundedRectPath(ctx, -hw, -hh, item.width, item.height, 8);
+    roundedRectPath(ctx, -hw, -hh, item.width, item.height, 10);
     ctx.setLineDash([5, 4]);
-    ctx.strokeStyle = "rgba(60, 60, 67, 0.35)";
+    ctx.strokeStyle = "rgba(60, 60, 67, 0.30)";
     ctx.lineWidth = 1;
     ctx.stroke();
     ctx.setLineDash([]);
   }
 
   if (!hideTextForEditor) {
-    const content = item.text.trim().length > 0 ? item.text : "双击输入文字";
     const isPlaceholder = item.text.trim().length === 0;
+    const content = isPlaceholder ? (isSticky ? "双击输入便签…" : "双击输入文字…") : item.text;
     const fontSize = Math.max(10, Math.min(96, item.fontSize));
-    const lineHeight = fontSize * 1.42;
+    const lineHeight = fontSize * (isSticky ? 1.48 : 1.42);
     ctx.save();
-    roundedRectPath(ctx, -hw + 2, -hh + 2, Math.max(1, item.width - 4), Math.max(1, item.height - 4), isSticky ? 8 : 6);
+    roundedRectPath(ctx, -hw + 2, -hh + 2, Math.max(1, item.width - 4), Math.max(1, item.height - 4), isSticky ? 5 : 8);
     ctx.clip();
     ctx.font = `${isSticky ? "500" : "400"} ${fontSize}px ${CANVAS_FONT_FAMILY}`;
     ctx.textBaseline = "top";
     ctx.textAlign = "left";
-    ctx.fillStyle = isPlaceholder ? "rgba(60, 60, 67, 0.45)" : item.color;
+    ctx.fillStyle = isPlaceholder ? "rgba(60, 60, 67, 0.42)" : item.color;
     const innerW = Math.max(12, item.width - pad * 2);
     const maxLines = Math.max(1, Math.floor((item.height - pad * 2) / lineHeight) + 1);
     const lines = wrapCanvasText(ctx, content, innerW, maxLines);
@@ -131,92 +160,118 @@ export function drawNoteCardElement(
   const hw = item.width / 2;
   const hh = item.height / 2;
   const pad = 16;
+  const radius = 16;
+  const isMissing = Boolean(preview?.missing);
+  const accent = isMissing ? "#ff9500" : "#007aff";
 
   ctx.save();
   ctx.translate(centerX, centerY);
   ctx.rotate(item.rotation * Math.PI / 180);
 
-  // Elevated Apple Freeform card surface
+  // Elevated Apple Freeform Link Card surface
   ctx.save();
-  ctx.shadowColor = "rgba(0, 0, 0, 0.12)";
-  ctx.shadowBlur = 16;
+  ctx.shadowColor = "rgba(0, 0, 0, 0.11)";
+  ctx.shadowBlur = 22;
   ctx.shadowOffsetX = 0;
-  ctx.shadowOffsetY = 6;
-  roundedRectPath(ctx, -hw, -hh, item.width, item.height, 14);
+  ctx.shadowOffsetY = 7;
+  roundedRectPath(ctx, -hw, -hh, item.width, item.height, radius);
   ctx.fillStyle = "#ffffff";
   ctx.fill();
   ctx.restore();
 
-  roundedRectPath(ctx, -hw, -hh, item.width, item.height, 14);
-  ctx.strokeStyle = preview?.missing ? "rgba(255, 149, 0, 0.55)" : "rgba(60, 60, 67, 0.16)";
-  ctx.lineWidth = 1.25;
-  ctx.stroke();
-
-  // Clip interior for accent bar and text
+  // Clip interior for header band, body and footer strip
   ctx.save();
-  roundedRectPath(ctx, -hw, -hh, item.width, item.height, 14);
+  roundedRectPath(ctx, -hw, -hh, item.width, item.height, radius);
   ctx.clip();
 
-  // Top blue accent bar
-  ctx.fillStyle = preview?.missing ? "#ff9500" : "#007aff";
-  ctx.fillRect(-hw, -hh, item.width, 4);
+  // Soft tinted header band (replaces harsh solid bar)
+  const headerH = 46;
+  ctx.fillStyle = isMissing ? "rgba(255, 149, 0, 0.09)" : "rgba(0, 122, 255, 0.065)";
+  ctx.fillRect(-hw, -hh, item.width, headerH);
 
-  // Small document icon
-  const iconX = -hw + pad;
-  const iconY = -hh + 18;
-  ctx.strokeStyle = preview?.missing ? "#ff9500" : "#007aff";
-  ctx.lineWidth = 1.5;
-  roundedRectPath(ctx, iconX, iconY, 13, 16, 2);
+  // Bottom hairline under header band
+  ctx.strokeStyle = isMissing ? "rgba(255, 149, 0, 0.16)" : "rgba(0, 122, 255, 0.12)";
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(-hw, -hh + headerH - 0.5);
+  ctx.lineTo(hw, -hh + headerH - 0.5);
+  ctx.stroke();
+
+  // Rounded app badge with white vector document glyph
+  const badgeSize = 26;
+  const badgeX = -hw + 12;
+  const badgeY = -hh + (headerH - badgeSize) / 2;
+  roundedRectPath(ctx, badgeX, badgeY, badgeSize, badgeSize, 7);
+  ctx.fillStyle = accent;
+  ctx.fill();
+
+  ctx.strokeStyle = "#ffffff";
+  ctx.lineWidth = 1.45;
+  roundedRectPath(ctx, badgeX + 7, badgeY + 5.5, 12, 15, 2);
   ctx.stroke();
   ctx.beginPath();
-  ctx.moveTo(iconX + 3, iconY + 6);
-  ctx.lineTo(iconX + 10, iconY + 6);
-  ctx.moveTo(iconX + 3, iconY + 10);
-  ctx.lineTo(iconX + 9, iconY + 10);
+  ctx.moveTo(badgeX + 9.5, badgeY + 10.5);
+  ctx.lineTo(badgeX + 16.5, badgeY + 10.5);
+  ctx.moveTo(badgeX + 9.5, badgeY + 14.5);
+  ctx.lineTo(badgeX + 15, badgeY + 14.5);
   ctx.stroke();
 
   // Title
   const title = item.title || preview?.title || noteBaseTitle(item.path);
-  ctx.font = `600 15px ${CANVAS_FONT_FAMILY}`;
+  ctx.font = `600 14.5px ${CANVAS_FONT_FAMILY}`;
   ctx.fillStyle = "#1c1c1e";
-  ctx.textBaseline = "top";
+  ctx.textBaseline = "middle";
   ctx.textAlign = "left";
-  const titleLines = wrapCanvasText(ctx, title, Math.max(20, item.width - pad * 2 - 22), 1);
-  ctx.fillText(titleLines[0] ?? title, iconX + 20, -hh + 18);
+  const maxTitleW = Math.max(24, item.width - 78);
+  const rawTitle = wrapCanvasText(ctx, title, maxTitleW, 1)[0] ?? title;
+  const displayTitle = rawTitle.length < title.length ? `${rawTitle.slice(0, Math.max(1, rawTitle.length - 1))}…` : rawTitle;
+  ctx.fillText(displayTitle, badgeX + badgeSize + 9, -hh + headerH / 2 + 0.5);
 
-  // Divider
-  ctx.strokeStyle = "rgba(60, 60, 67, 0.10)";
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  ctx.moveTo(-hw + pad, -hh + 44);
-  ctx.lineTo(hw - pad, -hh + 44);
-  ctx.stroke();
+  // Subtle open-link arrow cue (↗) on the right
+  ctx.font = `600 13px ${CANVAS_FONT_FAMILY}`;
+  ctx.fillStyle = isMissing ? "rgba(178, 94, 0, 0.78)" : "rgba(0, 122, 255, 0.72)";
+  ctx.textAlign = "right";
+  ctx.fillText("↗", hw - 13, -hh + headerH / 2 + 0.5);
 
   // Body excerpt
   ctx.font = `400 12.5px ${CANVAS_FONT_FAMILY}`;
-  if (preview?.missing) {
+  ctx.textAlign = "left";
+  ctx.textBaseline = "top";
+  if (isMissing) {
     ctx.fillStyle = "#b25e00";
-    ctx.fillText("找不到笔记文件（可能已移动或删除）", -hw + pad, -hh + 54);
+    ctx.fillText("找不到笔记文件（可能已移动或删除）", -hw + pad, -hh + headerH + 12);
   } else {
     const excerpt = preview?.excerpt ?? "正在载入笔记预览…";
     ctx.fillStyle = "#3c3c43";
-    const bodyMaxH = Math.max(18, item.height - 84);
-    const bodyLines = wrapCanvasText(ctx, excerpt || "（空白笔记）", Math.max(20, item.width - pad * 2), Math.max(1, Math.floor(bodyMaxH / 18)));
-    let by = -hh + 54;
+    const footerH = 26;
+    const bodyMaxH = Math.max(18, item.height - headerH - footerH - 16);
+    const bodyLines = wrapCanvasText(ctx, excerpt || "（空白笔记）", Math.max(20, item.width - pad * 2), Math.max(1, Math.floor(bodyMaxH / 18.5)));
+    let by = -hh + headerH + 11;
     for (const line of bodyLines) {
-      if (by > hh - 30) break;
+      if (by > hh - footerH - 6) break;
       ctx.fillText(line, -hw + pad, by);
-      by += 18;
+      by += 18.5;
     }
   }
 
-  // Footer path
+  // Soft frosted footer strip for vault path
+  const footerH = 26;
+  ctx.fillStyle = "rgba(60, 60, 67, 0.045)";
+  ctx.fillRect(-hw, hh - footerH, item.width, footerH);
   ctx.font = `400 11px ${CANVAS_FONT_FAMILY}`;
-  ctx.fillStyle = "rgba(60, 60, 67, 0.56)";
+  ctx.fillStyle = "rgba(60, 60, 67, 0.58)";
+  ctx.textBaseline = "middle";
   const footerLines = wrapCanvasText(ctx, item.path, Math.max(20, item.width - pad * 2), 1);
-  ctx.fillText(footerLines[0] ?? item.path, -hw + pad, hh - 22);
+  ctx.fillText(footerLines[0] ?? item.path, -hw + pad, hh - footerH / 2 + 0.5);
 
   ctx.restore();
+
+  // Outer hairline border
+  roundedRectPath(ctx, -hw, -hh, item.width, item.height, radius);
+  ctx.strokeStyle = isMissing ? "rgba(255, 149, 0, 0.50)" : "rgba(60, 60, 67, 0.13)";
+  ctx.lineWidth = 1;
+  ctx.stroke();
+
   ctx.restore();
 }
 
@@ -239,20 +294,25 @@ export function drawShapeElement(
   ctx.lineCap = "round";
   ctx.lineJoin = "round";
 
+  const drawClosedFill = (): void => {
+    if (!item.fillColor) return;
+    ctx.save();
+    ctx.shadowColor = "rgba(0, 0, 0, 0.075)";
+    ctx.shadowBlur = 12;
+    ctx.shadowOffsetY = 3;
+    ctx.fillStyle = item.fillColor;
+    ctx.fill();
+    ctx.restore();
+  };
+
   if (item.kind === "rectangle") {
-    roundedRectPath(ctx, -hw, -hh, item.width, item.height, Math.min(12, item.width / 6, item.height / 6));
-    if (item.fillColor) {
-      ctx.fillStyle = item.fillColor;
-      ctx.fill();
-    }
+    roundedRectPath(ctx, -hw, -hh, item.width, item.height, Math.min(14, item.width / 6, item.height / 6));
+    drawClosedFill();
     ctx.stroke();
   } else if (item.kind === "ellipse") {
     ctx.beginPath();
     ctx.ellipse(0, 0, Math.max(1, hw), Math.max(1, hh), 0, 0, Math.PI * 2);
-    if (item.fillColor) {
-      ctx.fillStyle = item.fillColor;
-      ctx.fill();
-    }
+    drawClosedFill();
     ctx.stroke();
   } else if (item.kind === "diamond") {
     ctx.beginPath();
@@ -261,10 +321,7 @@ export function drawShapeElement(
     ctx.lineTo(0, hh);
     ctx.lineTo(-hw, 0);
     ctx.closePath();
-    if (item.fillColor) {
-      ctx.fillStyle = item.fillColor;
-      ctx.fill();
-    }
+    drawClosedFill();
     ctx.stroke();
   } else if (item.kind === "line") {
     ctx.beginPath();
@@ -272,17 +329,19 @@ export function drawShapeElement(
     ctx.lineTo(hw, 0);
     ctx.stroke();
   } else if (item.kind === "arrow") {
-    const headLen = Math.min(item.width * 0.4, Math.max(12, item.strokeWidth * 4));
-    const headHalfW = Math.min(Math.max(6, item.strokeWidth * 2.4), Math.max(8, hh));
-    const shaftEnd = hw - headLen * 0.72;
+    const headLen = Math.min(item.width * 0.42, Math.max(13, item.strokeWidth * 4.4));
+    const headHalfW = Math.min(Math.max(6.5, item.strokeWidth * 2.5), Math.max(9, hh));
+    const notchX = hw - headLen * 0.72;
     ctx.beginPath();
     ctx.moveTo(-hw, 0);
-    ctx.lineTo(shaftEnd, 0);
+    ctx.lineTo(notchX, 0);
     ctx.stroke();
 
+    // Sleek barbed chevron arrowhead
     ctx.beginPath();
     ctx.moveTo(hw, 0);
     ctx.lineTo(hw - headLen, -headHalfW);
+    ctx.lineTo(notchX, 0);
     ctx.lineTo(hw - headLen, headHalfW);
     ctx.closePath();
     ctx.fillStyle = item.strokeColor;
@@ -296,16 +355,22 @@ export function drawShapeElement(
     ctx.textBaseline = "middle";
     if (item.kind === "line" || item.kind === "arrow") {
       const measured = ctx.measureText(item.label).width;
-      const pw = Math.min(Math.max(36, item.width), measured + 16);
+      const pw = Math.min(Math.max(38, item.width), measured + 18);
       const ph = 24;
+      ctx.save();
+      ctx.shadowColor = "rgba(0, 0, 0, 0.08)";
+      ctx.shadowBlur = 8;
+      ctx.shadowOffsetY = 2;
       roundedRectPath(ctx, -pw / 2, -ph / 2, pw, ph, 12);
-      ctx.fillStyle = "rgba(255, 255, 255, 0.92)";
+      ctx.fillStyle = "rgba(255, 255, 255, 0.96)";
       ctx.fill();
-      ctx.strokeStyle = "rgba(60, 60, 67, 0.16)";
+      ctx.restore();
+      roundedRectPath(ctx, -pw / 2, -ph / 2, pw, ph, 12);
+      ctx.strokeStyle = "rgba(60, 60, 67, 0.14)";
       ctx.lineWidth = 1;
       ctx.stroke();
       ctx.fillStyle = "#1c1c1e";
-      ctx.fillText(item.label, 0, 0.5, pw - 10);
+      ctx.fillText(item.label, 0, 0.5, pw - 12);
     } else {
       const lines = wrapCanvasText(ctx, item.label, Math.max(20, item.width - 20), Math.max(1, Math.floor((item.height - 16) / 20)));
       const totalH = lines.length * 20;

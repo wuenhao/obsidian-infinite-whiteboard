@@ -11,7 +11,7 @@ export interface TextEditorCallbacks {
 /**
  * Ephemeral inline DOM editor mounted inside the host view contentEl
  * (never inside the iPad Pencil isolated iframe) for editing BoardText
- * or BoardShape labels with full IME composition safety.
+ * or BoardShape labels with full IME composition safety and a touch-friendly Done pill.
  */
 export class TextEditorOverlay {
   private wrapper: HTMLElement | null = null;
@@ -50,19 +50,30 @@ export class TextEditorOverlay {
     this.controller = controller;
     const signal = controller.signal;
 
+    const kindCls = element.type === "text" && element.variant === "sticky"
+      ? " is-sticky"
+      : element.type === "shape"
+        ? " is-shape-label"
+        : "";
     const wrapper = this.parent.createDiv({
-      cls: `infinite-board-text-editor${element.type === "text" && element.variant === "sticky" ? " is-sticky" : element.type === "shape" ? " is-shape-label" : ""}`,
+      cls: `infinite-board-text-editor${kindCls}`,
       attr: { role: "dialog", "aria-label": element.type === "text" ? "编辑文字" : "编辑图形标签" }
     });
     const textarea = wrapper.createEl("textarea", {
       cls: "infinite-board-text-editor-input",
       attr: {
-        placeholder: element.type === "text" ? "输入文字…（Cmd/Ctrl+Enter 完成）" : "输入图形标签…",
+        placeholder: element.type === "text" ? (element.variant === "sticky" ? "输入便签内容…" : "输入文字…") : "输入图形标签…",
         spellcheck: "false",
         "aria-label": element.type === "text" ? "文本内容" : "图形标签"
       }
     });
     textarea.value = element.type === "text" ? element.text : (element.label ?? "");
+
+    const doneBtn = wrapper.createEl("button", {
+      cls: "infinite-board-text-editor-done",
+      text: "完成",
+      attr: { type: "button", "aria-label": "完成编辑", title: "完成 (Cmd/Ctrl+Enter 或 Esc)" }
+    });
 
     this.wrapper = wrapper;
     this.textarea = textarea;
@@ -71,6 +82,9 @@ export class TextEditorOverlay {
     wrapper.addEventListener("pointerdown", (event) => event.stopPropagation(), { signal });
     wrapper.addEventListener("touchstart", (event) => event.stopPropagation(), { signal, passive: true });
     wrapper.addEventListener("dblclick", (event) => event.stopPropagation(), { signal });
+    doneBtn.addEventListener("pointerdown", (event) => event.preventDefault(), { signal });
+    doneBtn.addEventListener("mousedown", (event) => event.preventDefault(), { signal });
+    doneBtn.addEventListener("click", () => this.commitAndClose(), { signal });
 
     textarea.addEventListener("compositionstart", () => { this.composing = true; }, { signal });
     textarea.addEventListener("compositionend", () => { this.composing = false; }, { signal });
@@ -106,13 +120,13 @@ export class TextEditorOverlay {
     const isLineLike = el.type === "shape" && (el.kind === "line" || el.kind === "arrow");
     const cx = camera.x + (el.x + el.width / 2) * camera.zoom;
     const cy = camera.y + (el.y + el.height / 2) * camera.zoom;
-    const w = isLineLike ? Math.max(140, Math.min(260, el.width * camera.zoom)) : Math.max(64, el.width * camera.zoom);
-    const h = isLineLike ? 40 : Math.max(40, el.height * camera.zoom);
-    const fontSize = el.type === "text" ? Math.max(10, Math.min(96, el.fontSize * camera.zoom)) : Math.max(12, 14 * camera.zoom);
+    const w = isLineLike ? Math.max(160, Math.min(280, el.width * camera.zoom)) : Math.max(110, el.width * camera.zoom);
+    const h = isLineLike ? 46 : Math.max(60, el.height * camera.zoom);
+    const fontSize = el.type === "text" ? Math.max(11, Math.min(96, el.fontSize * camera.zoom)) : Math.max(12, 14 * camera.zoom);
     const color = el.type === "text" ? el.color : "#1c1c1e";
     const bg = el.type === "text"
-      ? (el.variant === "sticky" ? (el.backgroundColor ?? "#fff3a3") : (el.backgroundColor ?? "rgba(255,255,255,0.92)"))
-      : "rgba(255,255,255,0.95)";
+      ? (el.variant === "sticky" ? (el.backgroundColor ?? "#fff3a3") : (el.backgroundColor ?? "rgba(255,255,255,0.96)"))
+      : "rgba(255,255,255,0.97)";
 
     wrapper.style.setProperty("--ib-editor-x", `${cx - w / 2}px`);
     wrapper.style.setProperty("--ib-editor-y", `${cy - h / 2}px`);
