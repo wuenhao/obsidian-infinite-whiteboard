@@ -9,9 +9,12 @@ const raw = serialization.serializeBoard(board);
 const parsed = boardModule.parseBoard(raw);
 
 assert.equal(guide.FEEDBACK_EMAIL, "wuenhao@hotmail.com");
-assert.equal(guide.WELCOME_GUIDE_VERSION, 3);
+assert.equal(guide.WELCOME_GUIDE_VERSION, 4);
 assert.equal(parsed.schemaVersion, 5);
-assert.equal(parsed.revision.documentId, "infinite-board-welcome-guide-v3");
+assert.equal(parsed.revision.documentId, "infinite-board-welcome-guide-v4");
+assert.equal(guide.isCurrentWelcomeGuideContent(raw), true);
+assert.equal(guide.isCurrentWelcomeGuideContent(JSON.stringify({ revision: { documentId: "infinite-board-welcome-guide-v2" } })), false);
+assert.equal(guide.isCurrentWelcomeGuideContent("{bad json"), false);
 
 const images = parsed.elements.filter(element => element.type === "image");
 const strokes = parsed.elements.filter(element => element.type === "stroke");
@@ -29,7 +32,7 @@ assert.ok(strokes.some(element => element.tool === "highlighter"), "guide must u
 
 for (const width of [320, 390, 620, 1024]) {
   const { x, y, zoom } = guide.welcomeCoverCamera(width);
-  assert.ok(x >= 12 && y > 0);
+  assert.ok(x >= 12 && y >= 50);
   assert.ok(width - (x + zoom * 620) >= 11.99, "the cover must fit the initial viewport");
 }
 

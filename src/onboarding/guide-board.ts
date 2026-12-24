@@ -5,12 +5,22 @@ import { GUIDE_META, GUIDE_STROKES, GUIDE_STYLES } from "./guide-strokes.generat
 
 export const WELCOME_FOLDER = "Infinite Boards";
 export const WELCOME_BOARD_PATH = `${WELCOME_FOLDER}/无限白板入门.board`;
-export const WELCOME_BOARD_V2_PATH = `${WELCOME_FOLDER}/无限白板入门 (新版).board`;
-export const WELCOME_GUIDE_VERSION = 3;
+export const WELCOME_GUIDE_VERSION = 4;
+export const WELCOME_BOARD_LATEST_PATH = `${WELCOME_FOLDER}/无限白板入门 (v${WELCOME_GUIDE_VERSION}).board`;
+export const WELCOME_BOARD_V2_PATH = WELCOME_BOARD_LATEST_PATH;
 export const FEEDBACK_EMAIL = "wuenhao@hotmail.com";
 
 const WELCOME_DETERMINISTIC_TIMESTAMP = "2026-12-24T00:00:00.000Z";
-const WELCOME_DOCUMENT_ID = "infinite-board-welcome-guide-v3";
+export const WELCOME_DOCUMENT_ID = `infinite-board-welcome-guide-v${WELCOME_GUIDE_VERSION}`;
+
+export function isCurrentWelcomeGuideContent(raw: string): boolean {
+  try {
+    const parsed = JSON.parse(raw) as { revision?: { documentId?: unknown } } | null;
+    return parsed?.revision?.documentId === WELCOME_DOCUMENT_ID;
+  } catch {
+    return false;
+  }
+}
 
 interface WelcomeStorage<File> {
   findBoard(path: string): File | null;
@@ -21,7 +31,7 @@ interface WelcomeStorage<File> {
 export function welcomeCoverCamera(viewportWidth: number): Camera {
   const coverWidth = GUIDE_META.width;
   const zoom = Math.min(1, Math.max(0.1, (viewportWidth - 24) / coverWidth));
-  return { x: Math.max(12, (viewportWidth - coverWidth * zoom) / 2), y: 18, zoom };
+  return { x: Math.max(12, (viewportWidth - coverWidth * zoom) / 2), y: 56, zoom };
 }
 
 function decodePoints(encoded: string): Point[] {

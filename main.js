@@ -787,15 +787,24 @@ var GUIDE_STROKES = [[0, "220 791 50 2 50 2 50 2 50 2 50 1 50 2 50 1 50 0 50 -1 
 // src/onboarding/guide-board.ts
 var WELCOME_FOLDER = "Infinite Boards";
 var WELCOME_BOARD_PATH = `${WELCOME_FOLDER}/\u65E0\u9650\u767D\u677F\u5165\u95E8.board`;
-var WELCOME_BOARD_V2_PATH = `${WELCOME_FOLDER}/\u65E0\u9650\u767D\u677F\u5165\u95E8 (\u65B0\u7248).board`;
-var WELCOME_GUIDE_VERSION = 3;
+var WELCOME_GUIDE_VERSION = 4;
+var WELCOME_BOARD_LATEST_PATH = `${WELCOME_FOLDER}/\u65E0\u9650\u767D\u677F\u5165\u95E8 (v${WELCOME_GUIDE_VERSION}).board`;
 var FEEDBACK_EMAIL = "wuenhao@hotmail.com";
 var WELCOME_DETERMINISTIC_TIMESTAMP = "2026-12-24T00:00:00.000Z";
-var WELCOME_DOCUMENT_ID = "infinite-board-welcome-guide-v3";
+var WELCOME_DOCUMENT_ID = `infinite-board-welcome-guide-v${WELCOME_GUIDE_VERSION}`;
+function isCurrentWelcomeGuideContent(raw) {
+  var _a;
+  try {
+    const parsed = JSON.parse(raw);
+    return ((_a = parsed == null ? void 0 : parsed.revision) == null ? void 0 : _a.documentId) === WELCOME_DOCUMENT_ID;
+  } catch (e) {
+    return false;
+  }
+}
 function welcomeCoverCamera(viewportWidth) {
   const coverWidth = GUIDE_META.width;
   const zoom = Math.min(1, Math.max(0.1, (viewportWidth - 24) / coverWidth));
-  return { x: Math.max(12, (viewportWidth - coverWidth * zoom) / 2), y: 18, zoom };
+  return { x: Math.max(12, (viewportWidth - coverWidth * zoom) / 2), y: 56, zoom };
 }
 function decodePoints(encoded) {
   const nums = encoded.split(" ");
@@ -1473,8 +1482,7 @@ var WelcomeGuideService = class {
       link.className = "infinite-board-notice-link";
       link.addEventListener("click", (event) => {
         event.preventDefault();
-        if (created) this.open();
-        else void this.createFresh();
+        this.open();
       });
       fragment.append(link, `\uFF08\u53CD\u9988\uFF1A${FEEDBACK_EMAIL}\uFF09`);
       new import_obsidian5.Notice(fragment, 12e3);
@@ -1494,21 +1502,42 @@ var WelcomeGuideService = class {
   }
   async createFresh() {
     try {
-      const { file } = await this.createWelcomeGuide(WELCOME_BOARD_V2_PATH);
+      let targetPath = WELCOME_BOARD_LATEST_PATH;
+      if (this.app.vault.getAbstractFileByPath(targetPath)) {
+        const stamp = window.moment().format("YYYY-MM-DD HH-mm-ss");
+        targetPath = (0, import_obsidian5.normalizePath)(`${WELCOME_FOLDER}/\u65E0\u9650\u767D\u677F\u5165\u95E8 (v${WELCOME_GUIDE_VERSION} ${stamp}).board`);
+        if (this.app.vault.getAbstractFileByPath(targetPath)) {
+          targetPath = (0, import_obsidian5.normalizePath)(`${WELCOME_FOLDER}/\u65E0\u9650\u767D\u677F\u5165\u95E8 (v${WELCOME_GUIDE_VERSION} ${stamp} ${makeId("guide")}).board`);
+        }
+      }
+      const { file } = await this.createWelcomeGuide(targetPath);
       if (this.unloading) return;
       const workspace = this.app.workspace;
       const existing = workspace.getLeavesOfType(this.viewType).find((leaf) => leaf.view instanceof import_obsidian5.FileView && leaf.view.file === file);
       if (existing) await workspace.revealLeaf(existing);
       else await workspace.getLeaf("tab").openFile(file);
-      new import_obsidian5.Notice(`\u5DF2\u6253\u5F00\u65B0\u7248\u624B\u5199\u4ECB\u7ECD\uFF1A${file.path}`, 5e3);
+      new import_obsidian5.Notice(`\u5DF2\u751F\u6210\u65B0\u7248\u624B\u5199\u4ECB\u7ECD\uFF1A${file.path}`, 5e3);
     } catch (error) {
       console.error("Infinite Board: fresh welcome guide creation failed", error);
       new import_obsidian5.Notice("\u65E0\u6CD5\u521B\u5EFA\u65B0\u7248\u5165\u95E8\u753B\u677F\uFF0C\u8BF7\u68C0\u67E5\u540C\u540D\u6587\u4EF6\u6216\u5B58\u50A8\u7A7A\u95F4\u3002", 6e3);
     }
   }
+  async resolveLatestGuidePath() {
+    const existing = this.app.vault.getAbstractFileByPath(WELCOME_BOARD_PATH);
+    if (!existing) return WELCOME_BOARD_PATH;
+    if (existing instanceof import_obsidian5.TFile) {
+      try {
+        const raw = await this.app.vault.read(existing);
+        if (isCurrentWelcomeGuideContent(raw)) return WELCOME_BOARD_PATH;
+      } catch (e) {
+      }
+    }
+    return WELCOME_BOARD_LATEST_PATH;
+  }
   ensureWelcomeGuide() {
     if (!this.creatingWelcome) {
-      this.creatingWelcome = this.createWelcomeGuide(WELCOME_BOARD_PATH).then(async (result) => {
+      this.creatingWelcome = this.resolveLatestGuidePath().then(async (targetPath) => {
+        const result = await this.createWelcomeGuide(targetPath);
         await this.rememberWelcomeGuide();
         return result;
       }).finally(() => {
@@ -8691,7 +8720,7 @@ var InfiniteBoardView = class extends import_obsidian17.FileView {
       await this.syncController.loadDataFromFile(file, session);
       if (!this.boardSession.isCurrent(session)) return;
       this.buildUi();
-      if ((file.path === WELCOME_BOARD_PATH || file.path === WELCOME_BOARD_V2_PATH) && this.data.revision.generation === 0 && ((_a = this.data.elements[0]) == null ? void 0 : _a.id) === "guide-cover" && ((_b = this.canvas) == null ? void 0 : _b.clientWidth)) {
+      if (this.data.revision.generation === 0 && ((_a = this.data.elements[0]) == null ? void 0 : _a.id) === "guide-cover" && ((_b = this.canvas) == null ? void 0 : _b.clientWidth)) {
         this.data.camera = welcomeCoverCamera(this.canvas.clientWidth);
         this.scheduleRender();
       }

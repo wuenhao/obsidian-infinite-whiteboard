@@ -58,7 +58,7 @@ try {
       await (plugin.welcomeService?.creatingWelcome ?? plugin.creatingWelcome);
       return plugin.loadData();
     });
-    assert.equal(settings.onboarding.welcomeGuideVersion, 3);
+    assert.equal(settings.onboarding.welcomeGuideVersion, 4);
     if (checkWelcome === "upgrade") {
       for (const [key, value] of Object.entries(oldSettings)) assert.deepEqual(settings[key], value);
     }
@@ -157,6 +157,7 @@ try {
     return { original: JSON.parse(JSON.stringify(original)), duplicateId: duplicate.id, previewX: view.data.elements[0].x };
   });
   assert.equal(selectionPreview.previewX, selectionPreview.original.x + 40);
+  await page.evaluate(() => document.querySelectorAll(".notice").forEach(el => el.remove()));
   await page.locator('.view-header [aria-label="撤销"]').click();
   const cancelledUndo = await page.evaluate(async () => {
     const view = window.foundationView;
@@ -168,6 +169,7 @@ try {
   assert.equal(cancelledUndo.active, null);
   await page.locator('.view-header [aria-label="重做"]').click();
   assert.equal(await page.evaluate(id => window.foundationView.data.elements.some(element => element.id === id), selectionPreview.duplicateId), true);
+  await page.evaluate(() => document.querySelectorAll(".notice").forEach(el => el.remove()));
   await page.locator('.view-header [aria-label="撤销"]').click();
   await page.evaluate(() => window.foundationView.saveNow());
   assert.equal(await page.evaluate(() => window.foundationView.data.elements.length), 3);

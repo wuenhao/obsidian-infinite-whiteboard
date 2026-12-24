@@ -6,9 +6,11 @@ import { serializeBoard } from "../persistence/serialization";
 import { UnsavedBoardRecovery, UnsavedBoardSnapshot } from "../persistence/unsaved-recovery";
 import {
   FEEDBACK_EMAIL,
+  isCurrentWelcomeGuideContent,
   openOrCreateWelcomeBoard,
+  WELCOME_BOARD_LATEST_PATH,
   WELCOME_BOARD_PATH,
-  WELCOME_BOARD_V2_PATH,
+  WELCOME_FOLDER,
   WELCOME_GUIDE_VERSION
 } from "../onboarding/guide-board";
 
@@ -52,8 +54,7 @@ export class WelcomeGuideService {
       link.className = "infinite-board-notice-link";
       link.addEventListener("click", event => {
         event.preventDefault();
-        if (created) this.open();
-        else void this.createFresh();
+        this.open();
       });
       fragment.append(link, `（反馈：${FEEDBACK_EMAIL}）`);
       new Notice(fragment, 12000);
@@ -73,22 +74,45 @@ export class WelcomeGuideService {
 
   async createFresh(): Promise<void> {
     try {
-      const { file } = await this.createWelcomeGuide(WELCOME_BOARD_V2_PATH);
+      let targetPath = WELCOME_BOARD_LATEST_PATH;
+      if (this.app.vault.getAbstractFileByPath(targetPath)) {
+        const stamp = window.moment().format("YYYY-MM-DD HH-mm-ss");
+        targetPath = normalizePath(`${WELCOME_FOLDER}/无限白板入门 (v${WELCOME_GUIDE_VERSION} ${stamp}).board`);
+        if (this.app.vault.getAbstractFileByPath(targetPath)) {
+          targetPath = normalizePath(`${WELCOME_FOLDER}/无限白板入门 (v${WELCOME_GUIDE_VERSION} ${stamp} ${makeId("guide")}).board`);
+        }
+      }
+      const { file } = await this.createWelcomeGuide(targetPath);
       if (this.unloading) return;
       const workspace = this.app.workspace;
       const existing = workspace.getLeavesOfType(this.viewType).find(leaf => leaf.view instanceof FileView && leaf.view.file === file);
       if (existing) await workspace.revealLeaf(existing);
       else await workspace.getLeaf("tab").openFile(file);
-      new Notice(`已打开新版手写介绍：${file.path}`, 5000);
+      new Notice(`已生成新版手写介绍：${file.path}`, 5000);
     } catch (error) {
       console.error("Infinite Board: fresh welcome guide creation failed", error);
       new Notice("无法创建新版入门画板，请检查同名文件或存储空间。", 6000);
     }
   }
 
+  private async resolveLatestGuidePath(): Promise<string> {
+    const existing = this.app.vault.getAbstractFileByPath(WELCOME_BOARD_PATH);
+    if (!existing) return WELCOME_BOARD_PATH;
+    if (existing instanceof TFile) {
+      try {
+        const raw = await this.app.vault.read(existing);
+        if (isCurrentWelcomeGuideContent(raw)) return WELCOME_BOARD_PATH;
+      } catch {
+        // Leave unreadable existing file untouched and place the latest guide alongside it.
+      }
+    }
+    return WELCOME_BOARD_LATEST_PATH;
+  }
+
   private ensureWelcomeGuide(): Promise<{ file: TFile; created: boolean }> {
     if (!this.creatingWelcome) {
-      this.creatingWelcome = this.createWelcomeGuide(WELCOME_BOARD_PATH).then(async result => {
+      this.creatingWelcome = this.resolveLatestGuidePath().then(async targetPath => {
+        const result = await this.createWelcomeGuide(targetPath);
         await this.rememberWelcomeGuide();
         return result;
       }).finally(() => { this.creatingWelcome = null; });
