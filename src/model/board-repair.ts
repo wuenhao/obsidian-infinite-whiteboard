@@ -2,10 +2,14 @@ import {
   BoardData,
   BoardElement,
   BoardImage,
+  BoardNoteCard,
+  BoardShape,
+  BoardText,
   BrushKind,
   DEFAULT_SETTINGS,
   Point,
   SCHEMA_VERSION,
+  ShapeKind,
   Stroke
 } from "./types";
 import { createBoardRevision } from "./revision";
@@ -139,6 +143,102 @@ function repairImage(value: UnknownRecord, seenIds: Set<string>, warnings: strin
   };
 }
 
+const REPAIR_SHAPE_KINDS = new Set<ShapeKind>(["rectangle", "ellipse", "diamond", "line", "arrow"]);
+
+function allocateRepairId(value: UnknownRecord, prefix: string, seenIds: Set<string>, warnings: string[], index: number, label: string): string {
+  let id = typeof value.id === "string" && value.id ? value.id : makeId(prefix);
+  if (seenIds.has(id)) {
+    id = makeId(prefix);
+    warnings.push(`${label} #${index + 1} ID 重复，已分配新 ID`);
+  }
+  seenIds.add(id);
+  return id;
+}
+
+function repairText(value: UnknownRecord, seenIds: Set<string>, warnings: string[], index: number): BoardText | null {
+  const width = Math.max(24, finite(value.width, 220));
+  const height = Math.max(24, finite(value.height, 140));
+  const variant = value.variant === "sticky" ? "sticky" : "text";
+  const text = typeof value.text === "string" ? value.text : "";
+  const now = new Date().toISOString();
+  const id = allocateRepairId(value, "text", seenIds, warnings, index, "文本");
+  return {
+    id,
+    type: "text",
+    createdAt: typeof value.createdAt === "string" ? value.createdAt : now,
+    updatedAt: typeof value.updatedAt === "string" ? value.updatedAt : now,
+    locked: value.locked === true || undefined,
+    x: finite(value.x, 0),
+    y: finite(value.y, 0),
+    width,
+    height,
+    rotation: ((finite(value.rotation, 0) % 360) + 360) % 360,
+    text,
+    fontSize: Math.min(96, Math.max(10, finite(value.fontSize, variant === "sticky" ? 18 : 20))),
+    color: typeof value.color === "string" && value.color ? value.color : "#1c1c1e",
+    backgroundColor: typeof value.backgroundColor === "string" && value.backgroundColor ? value.backgroundColor : undefined,
+    variant
+  };
+}
+
+function repairNoteCard(value: UnknownRecord, seenIds: Set<string>, warnings: string[], index: number): BoardNoteCard | null {
+  if (typeof value.path !== "string" || !value.path || !isVaultRelativePath(value.path)) {
+    warnings.push(`跳过第 ${index + 1} 个笔记卡片：路径非法或非仓库相对路径`);
+    return null;
+  }
+  const width = finite(value.width, 260);
+  const height = finite(value.height, 150);
+  if (!(width > 0) || !(height > 0)) {
+    warnings.push(`跳过第 ${index + 1} 个笔记卡片：尺寸无效`);
+    return null;
+  }
+  const now = new Date().toISOString();
+  const id = allocateRepairId(value, "note", seenIds, warnings, index, "笔记卡片");
+  return {
+    id,
+    type: "note",
+    createdAt: typeof value.createdAt === "string" ? value.createdAt : now,
+    updatedAt: typeof value.updatedAt === "string" ? value.updatedAt : now,
+    locked: value.locked === true || undefined,
+    path: value.path,
+    x: finite(value.x, 0),
+    y: finite(value.y, 0),
+    width,
+    height,
+    rotation: ((finite(value.rotation, 0) % 360) + 360) % 360,
+    title: typeof value.title === "string" && value.title ? value.title : undefined
+  };
+}
+
+function repairShape(value: UnknownRecord, seenIds: Set<string>, warnings: string[], index: number): BoardShape | null {
+  const rawKind = typeof value.kind === "string" && REPAIR_SHAPE_KINDS.has(value.kind as ShapeKind) ? (value.kind as ShapeKind) : "rectangle";
+  if (value.kind !== rawKind) warnings.push(`图形 #${index + 1} 类型未知，已回退为矩形`);
+  const width = Math.max(12, finite(value.width, 160));
+  const height = Math.max(12, finite(value.height, 100));
+  const now = new Date().toISOString();
+  const id = allocateRepairId(value, "shape", seenIds, warnings, index, "图形");
+  return {
+    id,
+    type: "shape",
+    createdAt: typeof value.createdAt === "string" ? value.createdAt : now,
+    updatedAt: typeof value.updatedAt === "string" ? value.updatedAt : now,
+    locked: value.locked === true || undefined,
+    kind: rawKind,
+    x: finite(value.x, 0),
+    y: finite(value.y, 0),
+    width,
+    height,
+    rotation: ((finite(value.rotation, 0) % 360) + 360) % 360,
+    strokeColor: typeof value.strokeColor === "string" && value.strokeColor ? value.strokeColor : "#1c1c1e",
+    fillColor: typeof value.fillColor === "string" && value.fillColor ? value.fillColor : undefined,
+    strokeWidth: Math.min(32, Math.max(1, finite(value.strokeWidth, 2.5))),
+    opacity: value.opacity !== undefined ? Math.min(1, Math.max(0.05, finite(value.opacity, 1))) : undefined,
+    label: typeof value.label === "string" && value.label ? value.label : undefined,
+    startElementId: typeof value.startElementId === "string" && value.startElementId ? value.startElementId : undefined,
+    endElementId: typeof value.endElementId === "string" && value.endElementId ? value.endElementId : undefined
+  };
+}
+
 /**
  * Best-effort read-only recovery for slightly malformed legacy board JSON.
  * Never mutates the source string; caller must write the repaired board to a NEW file.
@@ -174,9 +274,18 @@ export function repairDamagedBoard(raw: string): BoardRepairResult | null {
     if (item.type === "stroke" || (!item.type && Array.isArray(item.points))) {
       const stroke = repairStroke(item, seenIds, warnings, i);
       if (stroke) elements.push(stroke);
-    } else if (item.type === "image" || (!item.type && typeof item.path === "string")) {
+    } else if (item.type === "image" || (!item.type && typeof item.path === "string" && item.type !== "note")) {
       const image = repairImage(item, seenIds, warnings, i);
       if (image) elements.push(image);
+    } else if (item.type === "text") {
+      const text = repairText(item, seenIds, warnings, i);
+      if (text) elements.push(text);
+    } else if (item.type === "note") {
+      const note = repairNoteCard(item, seenIds, warnings, i);
+      if (note) elements.push(note);
+    } else if (item.type === "shape") {
+      const shape = repairShape(item, seenIds, warnings, i);
+      if (shape) elements.push(shape);
     } else {
       warnings.push(`跳过第 ${i + 1} 个未知类型元素`);
     }

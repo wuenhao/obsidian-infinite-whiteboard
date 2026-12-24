@@ -1,4 +1,4 @@
-import { BoardData, BoardRevision } from "../model/types";
+import { BoardData, BoardRevision, SCHEMA_VERSION } from "../model/types";
 import { advanceBoardRevision } from "../model/revision";
 import { BoardSaveState } from "./save-state";
 import { BoardSaveFlights } from "./board-session";
@@ -21,7 +21,7 @@ export type CoordinatedWriteResult =
 export class BoardSaveCoordinator<File extends { path: string }> {
   readonly state = new BoardSaveState();
   readonly flights = new BoardSaveFlights();
-  sourceSchemaVersion = 5;
+  sourceSchemaVersion = SCHEMA_VERSION;
 
   constructor(private readonly storage: SaveStorage<File>) {}
 

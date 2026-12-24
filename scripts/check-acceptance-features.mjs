@@ -156,6 +156,7 @@ try {
       },
       Plugin: Host,
       PluginSettingTab: Host,
+      FuzzySuggestModal: Host,
       Setting: SettingStub,
       Notice: class { constructor(message) { window.notices.push(String(message)); } },
       TFile: TestFile,
@@ -215,7 +216,7 @@ try {
     const boardFile = new window.TestFile("Boards/Demo.board");
     const unlinkedAsset = new window.TestFile("Boards/Demo.assets/orphan.png");
     const initialBoard = {
-      schemaVersion: 5,
+      schemaVersion: 6,
       updatedAt: "2026-12-24T00:00:00.000Z",
       revision: { documentId: "doc-e2e", revisionId: "rev-0", parentRevisionId: null, ancestors: [], generation: 0 },
       camera: { x: 0, y: 0, zoom: 1 },
@@ -352,7 +353,7 @@ try {
     // 5. Damaged Board Safe Repair (original bytes untouched)
     const damagedFile = new window.TestFile("Boards/Damaged.board");
     const damagedRaw = JSON.stringify({
-      schemaVersion: 5,
+      schemaVersion: 6,
       camera: { x: 0, y: 0, zoom: 1 },
       elements: [validStroke("good-1", 10, 10), { id: "bad", type: "stroke", points: "corrupt" }]
     });
@@ -413,7 +414,40 @@ try {
     const jumpedBack = view.data.camera.x === savedCam.x;
     view.minimapView?.hide();
 
-    // Markdown embed preview renders non-blank pixels
+    // 8. Phase 2B E2E checks (Insert menu, text/sticky inline editor, note card, shapes, smart arrow connector + undo)
+    view.toggleInsertMenu();
+    const insertMenuOpen = Boolean(view.insertMenuEl && !view.insertMenuEl.hidden);
+    document.querySelector('[data-insert-shape="rectangle"]')?.click();
+    const rectInserted = view.data.elements.at(-1);
+    const rectOk = rectInserted?.type === "shape" && rectInserted.kind === "rectangle";
+
+    const sticky = view.selectionActions.insertTextBox("sticky", true);
+    const editorOpenOnInsert = view.textEditorOverlay?.isActive() === true;
+    const editorInput = document.querySelector(".infinite-board-text-editor-input");
+    if (editorInput) {
+      editorInput.value = "Phase 2B 便利贴验证";
+      view.textEditorOverlay.commitAndClose();
+    }
+    const stickyAfterCommit = view.data.elements.find((e) => e.id === sticky?.id);
+    const stickyTextOk = stickyAfterCommit?.text === "Phase 2B 便利贴验证";
+
+    // Smart arrow connector follows moved endpoint and undoes in 1 step
+    const shapeA = view.selectionActions.insertShape("ellipse");
+    const noteFile = new window.TestFile("Notes/Linked.md");
+    files.set(noteFile.path, "# Linked Note\nHello from Obsidian vault.");
+    const noteCard = view.selectionActions.insertNoteCard(noteFile);
+    view.selection.setSelected([shapeA.id, noteCard.id]);
+    const connector = view.selectionActions.connectSelectedWithArrow();
+    const connectorRotBefore = connector?.rotation ?? 0;
+    const noteMoved = { ...structuredClone(noteCard), y: noteCard.y + 180 };
+    view.selectionActions.recordSelectionUpdate([noteCard], [noteMoved], "移动笔记卡片");
+    const connectorAfterMove = view.data.elements.find((e) => e.id === connector?.id);
+    const connectorFollowed = Boolean(connectorAfterMove && Math.abs(connectorAfterMove.rotation - connectorRotBefore) > 5);
+    view.undo();
+    const connectorAfterUndo = view.data.elements.find((e) => e.id === connector?.id);
+    const connectorUndoOk = Boolean(connectorAfterUndo && Math.abs(connectorAfterUndo.rotation - connectorRotBefore) < 0.01);
+
+    // Markdown embed preview renders all 5 element types cleanly
     const embedCanvas = document.createElement("canvas");
     const embedRendered = window.Helpers.renderBoardPreviewToCanvas(embedCanvas, view.data, plugin.settings);
     const embedHasPixels = embedRendered && embedCanvas.width > 0 && embedCanvas.height > 0;
@@ -453,7 +487,13 @@ try {
       minimapOpen,
       bmCountAfterAdd,
       jumpedBack,
-      embedHasPixels
+      embedHasPixels,
+      insertMenuOpen,
+      rectOk,
+      editorOpenOnInsert,
+      stickyTextOk,
+      connectorFollowed,
+      connectorUndoOk
     };
   });
 
@@ -476,7 +516,7 @@ try {
   assert.equal(featureResult.trashed[0].system, true, "Unlinked attachments must go to system recycle bin");
   assert.equal(featureResult.deletedCount, 0, "Unlinked cleanup must never call vault.delete");
   assert.equal(featureResult.damagedCanSave, false, "Damaged board must open read-only");
-  assert.equal(featureResult.repairedSchema, 5);
+  assert.equal(featureResult.repairedSchema, 6);
   assert.equal(featureResult.repairedElementCount, 1);
   assert.equal(featureResult.originalUnchanged, true, "Original damaged file must remain byte-for-byte untouched");
   assert.equal(featureResult.settingTabHasEmail, true);
@@ -492,6 +532,12 @@ try {
   assert.equal(featureResult.bmCountAfterAdd, 1, "Bookmark button must save region bookmark");
   assert.equal(featureResult.jumpedBack, true, "Clicking bookmark must restore saved camera");
   assert.equal(featureResult.embedHasPixels, true, "Markdown embed preview canvas must render");
+  assert.equal(featureResult.insertMenuOpen, true, "Insert menu popover must open");
+  assert.equal(featureResult.rectOk, true, "Insert menu must insert rectangle shape");
+  assert.equal(featureResult.editorOpenOnInsert, true, "Inserting sticky note must open inline text editor");
+  assert.equal(featureResult.stickyTextOk, true, "Inline text editor commit must persist sticky note text");
+  assert.equal(featureResult.connectorFollowed, true, "Smart arrow connector must follow moved endpoint");
+  assert.equal(featureResult.connectorUndoOk, true, "Single undo must restore both moved card and connector");
   assert.deepEqual(pageErrors, [], `Feature E2E page errors: ${pageErrors.join("; ")}`);
   await context.close();
 
@@ -534,7 +580,7 @@ try {
         }
         window.module = { exports: {} };
         window.require = () => ({
-          Component: Host, FileView: Host, Modal: Host, Plugin: Host, PluginSettingTab: Host, Setting: class {}, Notice: Host, TFile: Host, TFolder: Host,
+          Component: Host, FileView: Host, Modal: Host, FuzzySuggestModal: Host, Plugin: Host, PluginSettingTab: Host, Setting: class {}, Notice: Host, TFile: Host, TFolder: Host,
           Platform: { isDesktop: mode === "desktop", isTablet: mode === "tablet", isPhone: mode === "phone", isIosApp: mode !== "desktop" },
           normalizePath: (p) => p,
           setIcon(el, name) { el.innerHTML = `<svg data-icon="${name}" viewBox="0 0 24 24"></svg>`; }

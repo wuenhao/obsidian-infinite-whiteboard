@@ -1,8 +1,10 @@
 import { App, MarkdownRenderChild, Plugin, TFile } from "obsidian";
+import { NotePreview } from "../assets/note-preview-cache";
 import { parseBoard } from "../model/board";
 import { visitElement } from "../model/element-visitor";
 import { BoardData, PluginSettings } from "../model/types";
 import { drawImageElement, drawStrokeElement } from "../rendering/canvas-painter";
+import { drawNoteCardElement, drawShapeElement, drawTextElement } from "../rendering/element-painter";
 import { drawPaperBackground } from "../rendering/paper-background";
 import { unionBounds } from "../selection/geometry";
 
@@ -13,7 +15,8 @@ export function renderBoardPreviewToCanvas(
   canvas: HTMLCanvasElement,
   board: BoardData,
   settings: PluginSettings,
-  images: ReadonlyMap<string, HTMLImageElement> = new Map()
+  images: ReadonlyMap<string, HTMLImageElement> = new Map(),
+  notePreviews: ReadonlyMap<string, NotePreview> = new Map()
 ): boolean {
   const ctx = canvas.getContext("2d");
   if (!ctx) return false;
@@ -50,7 +53,10 @@ export function renderBoardPreviewToCanvas(
       },
       stroke: (stroke) => {
         drawStrokeElement(ctx, stroke, settings, true, cache, null);
-      }
+      },
+      text: (text) => drawTextElement(ctx, text),
+      note: (note) => drawNoteCardElement(ctx, note, notePreviews.get(note.path)),
+      shape: (shape) => drawShapeElement(ctx, shape)
     });
   }
   ctx.restore();
@@ -137,7 +143,8 @@ export function registerBoardEmbedProcessor(plugin: Plugin, getSettings: () => P
           const board = parseBoard(raw);
           const strokeCount = board.elements.filter((e) => e.type === "stroke").length;
           const imageElements = board.elements.filter((e) => e.type === "image");
-          metaEl.setText(`${strokeCount} 笔迹 · ${imageElements.length} 图片`);
+          const cardCount = board.elements.filter((e) => e.type === "text" || e.type === "note" || e.type === "shape").length;
+          metaEl.setText(cardCount > 0 ? `${strokeCount} 笔迹 · ${imageElements.length} 图片 · ${cardCount} 卡片/图形` : `${strokeCount} 笔迹 · ${imageElements.length} 图片`);
           renderBoardPreviewToCanvas(canvas, board, getSettings(), decodedImages);
 
           const uniquePaths = [...new Set(imageElements.map((e) => e.path))].slice(0, 12);

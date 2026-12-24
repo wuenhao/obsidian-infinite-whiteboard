@@ -10,12 +10,14 @@ import { InsertElementsCommand } from "../history/element-commands";
 import { Command } from "../history/command-history";
 import { looksLikeImage, readImageUrlDimensions } from "./image-assets";
 import { BoardAssetCoordinator } from "./board-asset-coordinator";
+import { NotePreview } from "./note-preview-cache";
 import { boardHealthSnapshot, BoardHealthSnapshot } from "./board-health";
 import { ImageImportService } from "./image-import-service";
 import { ImageImportTask } from "./image-import-task";
 import { prepareImageRecovery } from "./image-recovery-service";
 import { buildSinglePagePdfFromJpeg, ExportOptions, planExportDimensions } from "../export/board-exporter";
 import { drawImageElement, drawStrokeElement } from "../rendering/canvas-painter";
+import { drawNoteCardElement, drawShapeElement, drawTextElement } from "../rendering/element-painter";
 import { drawPaperBackground, paperBackgroundColor } from "../rendering/paper-background";
 import { bundleStorage, ExportBoardModal, ImageRecoveryModal } from "../ui/board-modals";
 
@@ -28,6 +30,7 @@ export interface BoardIoHost {
   readonly imageImportTasks: Set<ImageImportTask>;
   readonly imageRecoverySessions: Set<BoardSessionToken>;
   readonly strokePathCache: Map<string, { pointCount: number; path: Path2D }>;
+  getNotePreview?(path: string): NotePreview | undefined;
   getFile(): TFile | null;
   getData(): BoardData;
   getSettings(): PluginSettings;
@@ -315,7 +318,10 @@ export class BoardIoController {
           },
           stroke: stroke => {
             drawStrokeElement(ctx, stroke, settings, true, this.host.strokePathCache, null);
-          }
+          },
+          text: text => drawTextElement(ctx, text),
+          note: note => drawNoteCardElement(ctx, note, this.host.getNotePreview?.(note.path)),
+          shape: shape => drawShapeElement(ctx, shape)
         });
       }
       ctx.restore();

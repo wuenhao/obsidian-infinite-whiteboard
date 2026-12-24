@@ -1,5 +1,6 @@
 import { Component, Notice, setIcon } from "obsidian";
 import { makeId } from "../model/board";
+import { visitElement } from "../model/element-visitor";
 import { BoardBookmark, BoardData, Camera, PaperSettings } from "../model/types";
 import { paperBackgroundColor } from "../rendering/paper-background";
 import { Bounds, unionBounds } from "../selection/geometry";
@@ -218,33 +219,65 @@ export class BoardMinimapView {
     const toY = (wy: number) => offsetY + (wy - bounds.minY) * scale;
 
     for (const element of data.elements) {
-      if (element.type === "image") {
-        ctx.fillStyle = "rgba(0, 122, 255, 0.22)";
-        ctx.strokeStyle = "rgba(0, 122, 255, 0.5)";
-        ctx.lineWidth = 0.8;
-        const x = toX(element.x);
-        const y = toY(element.y);
-        const w = Math.max(2, element.width * scale);
-        const h = Math.max(2, element.height * scale);
-        ctx.fillRect(x, y, w, h);
-        ctx.strokeRect(x, y, w, h);
-      } else if (element.points.length > 0) {
-        ctx.strokeStyle = element.brush?.color ?? element.color;
-        ctx.globalAlpha = Math.min(0.85, element.brush?.opacity ?? element.opacity ?? 1);
-        ctx.lineWidth = Math.max(0.8, Math.min(2.2, (element.brush?.size ?? element.size) * scale));
-        ctx.beginPath();
-        const step = Math.max(1, Math.floor(element.points.length / 24));
-        for (let i = 0; i < element.points.length; i += step) {
-          const px = toX(element.points[i].x);
-          const py = toY(element.points[i].y);
-          if (i === 0) ctx.moveTo(px, py);
-          else ctx.lineTo(px, py);
+      visitElement(element, {
+        image: (image) => {
+          ctx.fillStyle = "rgba(0, 122, 255, 0.22)";
+          ctx.strokeStyle = "rgba(0, 122, 255, 0.5)";
+          ctx.lineWidth = 0.8;
+          ctx.fillRect(toX(image.x), toY(image.y), Math.max(2, image.width * scale), Math.max(2, image.height * scale));
+          ctx.strokeRect(toX(image.x), toY(image.y), Math.max(2, image.width * scale), Math.max(2, image.height * scale));
+        },
+        text: (text) => {
+          ctx.fillStyle = text.variant === "sticky" ? (text.backgroundColor ?? "#fff3a3") : "rgba(60, 60, 67, 0.16)";
+          ctx.strokeStyle = "rgba(0, 0, 0, 0.18)";
+          ctx.lineWidth = 0.7;
+          ctx.fillRect(toX(text.x), toY(text.y), Math.max(2, text.width * scale), Math.max(2, text.height * scale));
+          ctx.strokeRect(toX(text.x), toY(text.y), Math.max(2, text.width * scale), Math.max(2, text.height * scale));
+        },
+        note: (note) => {
+          ctx.fillStyle = "#ffffff";
+          ctx.strokeStyle = "rgba(0, 122, 255, 0.65)";
+          ctx.lineWidth = 0.9;
+          ctx.fillRect(toX(note.x), toY(note.y), Math.max(3, note.width * scale), Math.max(3, note.height * scale));
+          ctx.strokeRect(toX(note.x), toY(note.y), Math.max(3, note.width * scale), Math.max(3, note.height * scale));
+        },
+        shape: (shape) => {
+          ctx.strokeStyle = shape.strokeColor;
+          ctx.fillStyle = shape.fillColor ?? "transparent";
+          ctx.lineWidth = Math.max(0.8, shape.strokeWidth * scale);
+          const x = toX(shape.x);
+          const y = toY(shape.y);
+          const w = Math.max(2, shape.width * scale);
+          const h = Math.max(2, shape.height * scale);
+          if (shape.kind === "line" || shape.kind === "arrow") {
+            ctx.beginPath();
+            ctx.moveTo(x, y + h / 2);
+            ctx.lineTo(x + w, y + h / 2);
+            ctx.stroke();
+          } else {
+            if (shape.fillColor) ctx.fillRect(x, y, w, h);
+            ctx.strokeRect(x, y, w, h);
+          }
+        },
+        stroke: (stroke) => {
+          if (stroke.points.length === 0) return;
+          ctx.strokeStyle = stroke.brush?.color ?? stroke.color;
+          ctx.globalAlpha = Math.min(0.85, stroke.brush?.opacity ?? stroke.opacity ?? 1);
+          ctx.lineWidth = Math.max(0.8, Math.min(2.2, (stroke.brush?.size ?? stroke.size) * scale));
+          ctx.beginPath();
+          const step = Math.max(1, Math.floor(stroke.points.length / 24));
+          for (let i = 0; i < stroke.points.length; i += step) {
+            const px = toX(stroke.points[i].x);
+            const py = toY(stroke.points[i].y);
+            if (i === 0) ctx.moveTo(px, py);
+            else ctx.lineTo(px, py);
+          }
+          const last = stroke.points[stroke.points.length - 1];
+          ctx.lineTo(toX(last.x), toY(last.y));
+          ctx.stroke();
+          ctx.globalAlpha = 1;
         }
-        const last = element.points[element.points.length - 1];
-        ctx.lineTo(toX(last.x), toY(last.y));
-        ctx.stroke();
-        ctx.globalAlpha = 1;
-      }
+      });
     }
 
     // Bookmark pins

@@ -1,5 +1,5 @@
 import { BoardElement, BoardImage, BrushConfig, BrushKind, PluginSettings, ScreenPoint, Stroke } from "../model/types";
-import { handlePoints, imageCorners, imageCropHandlePoints, imageRotationHandlePoint } from "../selection/geometry";
+import { boxCorners, boxRotationHandlePoint, boxTopCenterPoint, handlePoints, imageCropHandlePoints, isBoxElement } from "../selection/geometry";
 import { ImageEditMode } from "../selection/controller";
 import { pressureOutline, pressureScale, smoothCenterline } from "./stroke-geometry";
 import { strokeCompositeOperation } from "./stroke-paint";
@@ -160,9 +160,10 @@ export function drawSelectionOverlay(
   ctx.setLineDash([6 / zoom, 4 / zoom]);
   if (bounds) {
     const editableImage = selected.length === 1 && selected[0].type === "image" && !selected[0].locked ? selected[0] : null;
-    const imageEditMode = editableImage ? editMode : null;
-    if (editableImage && imageEditMode) {
-      const corners = imageCorners(editableImage);
+    const rotatableBox = selected.length === 1 && isBoxElement(selected[0]) && !selected[0].locked ? selected[0] : null;
+    const activeEditMode = editMode === "crop" && editableImage ? "crop" : editMode === "rotate" && rotatableBox ? "rotate" : null;
+    if (rotatableBox && activeEditMode) {
+      const corners = boxCorners(rotatableBox);
       ctx.beginPath();
       ctx.moveTo(corners[0].x, corners[0].y);
       for (const point of corners.slice(1)) ctx.lineTo(point.x, point.y);
@@ -173,18 +174,18 @@ export function drawSelectionOverlay(
     }
     if (selected.length > 0 && selected.every((element) => !element.locked)) {
       ctx.setLineDash([]);
-      const points = editableImage && imageEditMode === "crop"
+      const points = editableImage && activeEditMode === "crop"
         ? Object.values(imageCropHandlePoints(editableImage))
-        : imageEditMode === "rotate" ? [] : Object.values(handlePoints(bounds));
+        : activeEditMode === "rotate" ? [] : Object.values(handlePoints(bounds));
       for (const point of points) {
         ctx.beginPath();
         ctx.arc(point.x, point.y, 7 / zoom, 0, Math.PI * 2);
         ctx.fill();
         ctx.stroke();
       }
-      if (editableImage && imageEditMode === "rotate") {
-        const top = imageCropHandlePoints(editableImage).n;
-        const handle = imageRotationHandlePoint(editableImage, 34 / zoom);
+      if (rotatableBox && activeEditMode === "rotate") {
+        const top = boxTopCenterPoint(rotatableBox);
+        const handle = boxRotationHandlePoint(rotatableBox, 34 / zoom);
         ctx.beginPath();
         ctx.moveTo(top.x, top.y);
         ctx.lineTo(handle.x, handle.y);

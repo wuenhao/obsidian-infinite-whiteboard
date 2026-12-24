@@ -1,4 +1,4 @@
-import { BoardElement, BoardImage } from "../model/types";
+import { BoardElement, BoardImage, BoxElement } from "../model/types";
 import { elementBounds, ImageCropHandle, translateElement } from "./geometry";
 
 export type LayerDirection = "front" | "back" | "forward" | "backward";
@@ -74,21 +74,29 @@ export function distributeElements(elements: BoardElement[], selectedIds: Readon
   return result;
 }
 
-export function rotateImage(image: BoardImage, degrees: number): BoardImage {
-  const result = structuredClone(image);
+export function rotateBox<T extends BoxElement>(box: T, degrees: number): T {
+  const result = structuredClone(box);
   result.rotation = ((result.rotation + degrees) % 360 + 360) % 360;
   result.updatedAt = new Date().toISOString();
   return result;
 }
 
-export function rotateImageToPoint(image: BoardImage, point: { x: number; y: number }): BoardImage {
-  const centerX = image.x + image.width / 2;
-  const centerY = image.y + image.height / 2;
+export function rotateBoxToPoint<T extends BoxElement>(box: T, point: { x: number; y: number }): T {
+  const centerX = box.x + box.width / 2;
+  const centerY = box.y + box.height / 2;
   const degrees = Math.atan2(point.y - centerY, point.x - centerX) * 180 / Math.PI + 90;
-  const result = structuredClone(image);
+  const result = structuredClone(box);
   result.rotation = ((degrees % 360) + 360) % 360;
   result.updatedAt = new Date().toISOString();
   return result;
+}
+
+export function rotateImage(image: BoardImage, degrees: number): BoardImage {
+  return rotateBox(image, degrees);
+}
+
+export function rotateImageToPoint(image: BoardImage, point: { x: number; y: number }): BoardImage {
+  return rotateBoxToPoint(image, point);
 }
 
 export function cropImageFromHandle(image: BoardImage, handle: ImageCropHandle, point: { x: number; y: number }, minimumSize: number): BoardImage {

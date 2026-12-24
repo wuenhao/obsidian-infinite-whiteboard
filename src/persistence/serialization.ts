@@ -47,7 +47,64 @@ interface CachedImageEntry {
   cropH: number;
 }
 
-type CachedElementEntry = CachedStrokeEntry | CachedImageEntry;
+interface CachedTextEntry {
+  kind: "text";
+  json: string;
+  id: string;
+  createdAt: string;
+  updatedAt: string;
+  locked: boolean | undefined;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  rotation: number;
+  text: string;
+  fontSize: number;
+  color: string;
+  backgroundColor: string | undefined;
+  variant: string;
+}
+
+interface CachedNoteEntry {
+  kind: "note";
+  json: string;
+  id: string;
+  createdAt: string;
+  updatedAt: string;
+  locked: boolean | undefined;
+  path: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  rotation: number;
+  title: string | undefined;
+}
+
+interface CachedShapeEntry {
+  kind: "shape";
+  json: string;
+  id: string;
+  createdAt: string;
+  updatedAt: string;
+  locked: boolean | undefined;
+  shapeKind: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  rotation: number;
+  strokeColor: string;
+  fillColor: string | undefined;
+  strokeWidth: number;
+  opacity: number | undefined;
+  label: string | undefined;
+  startElementId: string | undefined;
+  endElementId: string | undefined;
+}
+
+type CachedElementEntry = CachedStrokeEntry | CachedImageEntry | CachedTextEntry | CachedNoteEntry | CachedShapeEntry;
 
 const serializedElementCache = new WeakMap<BoardElement, CachedElementEntry>();
 
@@ -83,6 +140,48 @@ function persistentElement(element: BoardElement): BoardElement {
         opacity: element.brush.opacity, pressure: element.brush.pressure
       } : undefined,
       points: element.points.map(point => ({ x: point.x, y: point.y, pressure: point.pressure, time: point.time }))
+    }),
+    text: element => ({
+      ...base,
+      type: "text",
+      x: element.x,
+      y: element.y,
+      width: element.width,
+      height: element.height,
+      rotation: element.rotation,
+      text: element.text,
+      fontSize: element.fontSize,
+      color: element.color,
+      backgroundColor: element.backgroundColor,
+      variant: element.variant
+    }),
+    note: element => ({
+      ...base,
+      type: "note",
+      path: element.path,
+      x: element.x,
+      y: element.y,
+      width: element.width,
+      height: element.height,
+      rotation: element.rotation,
+      title: element.title
+    }),
+    shape: element => ({
+      ...base,
+      type: "shape",
+      kind: element.kind,
+      x: element.x,
+      y: element.y,
+      width: element.width,
+      height: element.height,
+      rotation: element.rotation,
+      strokeColor: element.strokeColor,
+      fillColor: element.fillColor,
+      strokeWidth: element.strokeWidth,
+      opacity: element.opacity,
+      label: element.label,
+      startElementId: element.startElementId,
+      endElementId: element.endElementId
     })
   });
 }
@@ -149,6 +248,135 @@ function serializeElementCached(element: BoardElement): string {
       lastY: last?.y ?? Number.NaN,
       lastP: last?.pressure ?? Number.NaN,
       lastT: last?.time ?? Number.NaN
+    });
+    return json;
+  }
+
+  if (element.type === "text") {
+    if (
+      cached &&
+      cached.kind === "text" &&
+      cached.id === element.id &&
+      cached.createdAt === element.createdAt &&
+      cached.updatedAt === element.updatedAt &&
+      cached.locked === element.locked &&
+      cached.x === element.x &&
+      cached.y === element.y &&
+      cached.width === element.width &&
+      cached.height === element.height &&
+      cached.rotation === element.rotation &&
+      cached.text === element.text &&
+      cached.fontSize === element.fontSize &&
+      cached.color === element.color &&
+      cached.backgroundColor === element.backgroundColor &&
+      cached.variant === element.variant
+    ) {
+      return cached.json;
+    }
+    const json = JSON.stringify(persistentElement(element));
+    serializedElementCache.set(element, {
+      kind: "text",
+      json,
+      id: element.id,
+      createdAt: element.createdAt,
+      updatedAt: element.updatedAt,
+      locked: element.locked,
+      x: element.x,
+      y: element.y,
+      width: element.width,
+      height: element.height,
+      rotation: element.rotation,
+      text: element.text,
+      fontSize: element.fontSize,
+      color: element.color,
+      backgroundColor: element.backgroundColor,
+      variant: element.variant
+    });
+    return json;
+  }
+
+  if (element.type === "note") {
+    if (
+      cached &&
+      cached.kind === "note" &&
+      cached.id === element.id &&
+      cached.createdAt === element.createdAt &&
+      cached.updatedAt === element.updatedAt &&
+      cached.locked === element.locked &&
+      cached.path === element.path &&
+      cached.x === element.x &&
+      cached.y === element.y &&
+      cached.width === element.width &&
+      cached.height === element.height &&
+      cached.rotation === element.rotation &&
+      cached.title === element.title
+    ) {
+      return cached.json;
+    }
+    const json = JSON.stringify(persistentElement(element));
+    serializedElementCache.set(element, {
+      kind: "note",
+      json,
+      id: element.id,
+      createdAt: element.createdAt,
+      updatedAt: element.updatedAt,
+      locked: element.locked,
+      path: element.path,
+      x: element.x,
+      y: element.y,
+      width: element.width,
+      height: element.height,
+      rotation: element.rotation,
+      title: element.title
+    });
+    return json;
+  }
+
+  if (element.type === "shape") {
+    if (
+      cached &&
+      cached.kind === "shape" &&
+      cached.id === element.id &&
+      cached.createdAt === element.createdAt &&
+      cached.updatedAt === element.updatedAt &&
+      cached.locked === element.locked &&
+      cached.shapeKind === element.kind &&
+      cached.x === element.x &&
+      cached.y === element.y &&
+      cached.width === element.width &&
+      cached.height === element.height &&
+      cached.rotation === element.rotation &&
+      cached.strokeColor === element.strokeColor &&
+      cached.fillColor === element.fillColor &&
+      cached.strokeWidth === element.strokeWidth &&
+      cached.opacity === element.opacity &&
+      cached.label === element.label &&
+      cached.startElementId === element.startElementId &&
+      cached.endElementId === element.endElementId
+    ) {
+      return cached.json;
+    }
+    const json = JSON.stringify(persistentElement(element));
+    serializedElementCache.set(element, {
+      kind: "shape",
+      json,
+      id: element.id,
+      createdAt: element.createdAt,
+      updatedAt: element.updatedAt,
+      locked: element.locked,
+      shapeKind: element.kind,
+      x: element.x,
+      y: element.y,
+      width: element.width,
+      height: element.height,
+      rotation: element.rotation,
+      strokeColor: element.strokeColor,
+      fillColor: element.fillColor,
+      strokeWidth: element.strokeWidth,
+      opacity: element.opacity,
+      label: element.label,
+      startElementId: element.startElementId,
+      endElementId: element.endElementId
     });
     return json;
   }

@@ -1,10 +1,11 @@
 import { Component, FileView, Notice, Platform, setIcon } from "obsidian";
-import { BrushKind, BrushPreset, PaperPattern, PaperTone, PluginSettings, ScreenPoint, Tool } from "../model/types";
+import { BrushKind, BrushPreset, PaperPattern, PaperTone, PluginSettings, ScreenPoint, ShapeKind, TextVariant, Tool } from "../model/types";
 import { FEEDBACK_EMAIL } from "../onboarding/guide-board";
 import { ColorSource, isColorTool } from "../ui/creative-toolbar";
 import { createCreativeToolbar, CreativeToolbarView } from "../ui/creative-toolbar-view";
 import { BrushSettingsPanel, isConfigurableTool } from "../ui/brush-settings-panel";
 import { BoardMenuPanel } from "../ui/board-menu-panel";
+import { InsertMenuPanel } from "../ui/insert-menu-panel";
 import { bindPhoneGestures } from "../ui/touch-controls";
 
 export interface BoardUiRefs {
@@ -20,6 +21,8 @@ export interface BoardUiRefs {
   brushPanelView: BrushSettingsPanel;
   boardMenuEl: HTMLElement;
   boardMenuView: BoardMenuPanel;
+  insertMenuEl: HTMLElement;
+  insertMenuView: InsertMenuPanel;
   imageInput: HTMLInputElement;
   canvas: HTMLCanvasElement;
   context: CanvasRenderingContext2D;
@@ -48,6 +51,12 @@ export interface BoardUiHost {
   disposePreviousUi(): void;
   toggleBoardMenu(): void;
   hideBoardMenu(): void;
+  toggleInsertMenu(): void;
+  hideInsertMenu(): void;
+  insertText(variant: TextVariant): void;
+  openNotePicker(): void;
+  insertShape(kind: ShapeKind): void;
+  onCanvasDoubleClick(event: MouseEvent): void;
   fitContent(): void;
   openImagePicker(): void;
   undo(): void;
@@ -123,7 +132,7 @@ export function buildBoardUi(host: BoardUiHost): BoardUiRefs {
   // status open it without consuming another header action slot.
   host.addHeaderAction("sliders-horizontal", "画板与纸张", () => host.toggleBoardMenu());
   host.addHeaderAction("maximize", "适合内容", () => host.fitContent());
-  host.addHeaderAction("image-plus", "插入图片", () => host.openImagePicker());
+  host.addHeaderAction("plus", "插入元素", () => host.toggleInsertMenu());
   host.addHeaderAction("redo-2", "重做", () => host.redo());
   host.addHeaderAction("undo-2", "撤销", () => host.undo());
 
@@ -271,9 +280,37 @@ export function buildBoardUi(host: BoardUiHost): BoardUiRefs {
       );
     }
   });
+  const insertMenuEl = host.contentEl.createDiv({
+    cls: "infinite-board-canvas-menu infinite-board-insert-menu",
+    attr: { role: "dialog", "aria-label": "插入元素" }
+  });
+  insertMenuEl.hidden = true;
+  const insertMenuView = new InsertMenuPanel(insertMenuEl, {
+    close: () => host.hideInsertMenu(),
+    insertText: (variant) => {
+      host.hideInsertMenu();
+      host.insertText(variant);
+    },
+    insertNoteCard: () => {
+      host.hideInsertMenu();
+      host.openNotePicker();
+    },
+    insertShape: (kind) => {
+      host.hideInsertMenu();
+      host.insertShape(kind);
+    },
+    insertImage: () => {
+      host.hideInsertMenu();
+      host.openImagePicker();
+    }
+  });
   host.uiEvents.registerDomEvent(host.contentEl, "pointerdown", (event) => {
+    if (!insertMenuEl.hidden && event.target instanceof Node && !insertMenuEl.contains(event.target)) {
+      const target = event.target instanceof Element ? event.target.closest(".infinite-board-header-action, .view-action") : null;
+      if (!target) host.hideInsertMenu();
+    }
     if (!boardMenuEl.hidden && event.target instanceof Node && !boardMenuEl.contains(event.target)) {
-      const target = event.target instanceof Element ? event.target.closest(".infinite-board-header-action") : null;
+      const target = event.target instanceof Element ? event.target.closest(".infinite-board-header-action, .view-action") : null;
       if (!target) host.hideBoardMenu();
     }
   });
@@ -293,6 +330,7 @@ export function buildBoardUi(host: BoardUiHost): BoardUiRefs {
   const dismissSettings = (): void => {
     if (!host.isCanvasPasteMenuHidden()) host.hideCanvasPasteMenu();
     if (boardMenuEl && !boardMenuEl.hidden) host.hideBoardMenu();
+    if (insertMenuEl && !insertMenuEl.hidden) host.hideInsertMenu();
     if (brushPanel.hidden) return;
     brushPanel.hidden = true;
     host.setBrushPanelColorOnly(false);
@@ -363,6 +401,9 @@ export function buildBoardUi(host: BoardUiHost): BoardUiRefs {
   host.uiEvents.registerDomEvent(canvas, "contextmenu", (event) => {
     host.handleContextMenu(event);
   });
+  host.uiEvents.registerDomEvent(canvas, "dblclick", (event) => {
+    host.onCanvasDoubleClick(event);
+  });
   host.uiEvents.registerDomEvent(canvas, "keydown", (event) => host.onKeyDown(event));
   host.uiEvents.registerDomEvent(canvas, "paste", (event) => void host.onPaste(event));
 
@@ -382,6 +423,8 @@ export function buildBoardUi(host: BoardUiHost): BoardUiRefs {
     brushPanelView,
     boardMenuEl,
     boardMenuView,
+    insertMenuEl,
+    insertMenuView,
     imageInput,
     canvas,
     context,

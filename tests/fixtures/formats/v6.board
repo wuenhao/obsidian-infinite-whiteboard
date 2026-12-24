@@ -1,0 +1,105 @@
+{
+  "schemaVersion": 6,
+  "updatedAt": "2026-12-24T00:00:00.000Z",
+  "camera": {
+    "x": 20,
+    "y": 30,
+    "zoom": 1.25
+  },
+  "elements": [
+    {
+      "id": "image-fixture",
+      "type": "image",
+      "createdAt": "2026-01-01T00:00:00.000Z",
+      "updatedAt": "2026-01-01T00:00:00.000Z",
+      "locked": true,
+      "path": "Fixture.assets/sample.png",
+      "x": 100,
+      "y": 200,
+      "width": 300,
+      "height": 180,
+      "rotation": 90,
+      "crop": {
+        "x": 0.1,
+        "y": 0.2,
+        "width": 0.7,
+        "height": 0.6
+      }
+    },
+    {
+      "id": "stroke-fixture",
+      "type": "stroke",
+      "createdAt": "2026-01-01T00:00:00.000Z",
+      "updatedAt": "2026-01-01T00:00:00.000Z",
+      "tool": "pen",
+      "color": "#123456",
+      "size": 4,
+      "opacity": 0.85,
+      "brush": {
+        "kind": "pen",
+        "color": "#123456",
+        "size": 4,
+        "opacity": 0.85,
+        "pressure": "strong"
+      },
+      "points": [
+        { "x": 12, "y": 23, "pressure": 0.15, "time": 0 },
+        { "x": 32, "y": 53, "pressure": 0.8, "time": 16 },
+        { "x": 61, "y": 22, "pressure": 0.3, "time": 32 }
+      ]
+    },
+    {
+      "id": "text-fixture",
+      "type": "text",
+      "createdAt": "2026-12-24T00:00:00.000Z",
+      "updatedAt": "2026-12-24T00:00:00.000Z",
+      "x": 460,
+      "y": 140,
+      "width": 220,
+      "height": 160,
+      "rotation": 0,
+      "text": "Phase 2B 便利贴",
+      "fontSize": 18,
+      "color": "#1c1c1e",
+      "backgroundColor": "#fff3a3",
+      "variant": "sticky"
+    },
+    {
+      "id": "note-fixture",
+      "type": "note",
+      "createdAt": "2026-12-24T00:00:00.000Z",
+      "updatedAt": "2026-12-24T00:00:00.000Z",
+      "path": "Notes/Guide.md",
+      "x": 760,
+      "y": 140,
+      "width": 260,
+      "height": 156,
+      "rotation": 0,
+      "title": "Guide"
+    },
+    {
+      "id": "shape-fixture",
+      "type": "shape",
+      "createdAt": "2026-12-24T00:00:00.000Z",
+      "updatedAt": "2026-12-24T00:00:00.000Z",
+      "kind": "arrow",
+      "x": 686,
+      "y": 208,
+      "width": 68,
+      "height": 24,
+      "rotation": 0,
+      "strokeColor": "#007aff",
+      "strokeWidth": 2.5,
+      "label": "关联",
+      "startElementId": "text-fixture",
+      "endElementId": "note-fixture"
+    }
+  ],
+  "revision": {
+    "documentId": "fixture-board-v6",
+    "revisionId": "fixture-revision-v6",
+    "parentRevisionId": null,
+    "ancestors": [],
+    "generation": 0
+  }
+}

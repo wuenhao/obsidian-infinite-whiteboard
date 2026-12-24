@@ -11,12 +11,17 @@ import {
   BoardData,
   BoardElement,
   BoardImage,
+  BoardNoteCard,
+  BoardShape,
+  BoardText,
   BrushConfig,
   BrushKind,
   BrushPreset,
   PluginSettings,
   Point,
+  SCHEMA_VERSION,
   ScreenPoint,
+  ShapeKind,
   Stroke,
   Tool
 } from "../model/types";
@@ -27,6 +32,7 @@ import {
   drawSelectionOverlay,
   drawStrokeElement
 } from "../rendering/canvas-painter";
+import { drawNoteCardElement, drawShapeElement, drawTextElement } from "../rendering/element-painter";
 import { drawPaperBackground, paperBackgroundColor } from "../rendering/paper-background";
 import { SceneRenderer } from "../rendering/scene-renderer";
 import { ElementSpatialIndex } from "../rendering/spatial-index";
@@ -42,7 +48,7 @@ import { serializeBoard } from "../persistence/serialization";
 import { BoardSession, BoardSessionToken } from "../persistence/board-session";
 import { UnsavedBoardRecovery } from "../persistence/unsaved-recovery";
 import { SelectionController } from "../selection/controller";
-import { unionBounds } from "../selection/geometry";
+import { hitTestElement, unionBounds } from "../selection/geometry";
 import { planToolTransition, ToolControllerRegistry, ToolInput } from "../tools/registry";
 import { LaserController } from "../tools/laser-controller";
 import { applyIncrementalIndexAndCacheDiff, eraseStrokeSamplesBatch, HoldToShapeScheduler } from "../tools/board-edit-helpers";
@@ -51,10 +57,14 @@ import { acceptsFileTransfer, imageFilesFromTransfer } from "../assets/image-ass
 import { BoardAssetCoordinator } from "../assets/board-asset-coordinator";
 import { BoardIoController } from "../assets/board-io-controller";
 import { ImageImportTask } from "../assets/image-import-task";
+import { NotePreviewCache } from "../assets/note-preview-cache";
 import { ColorSource, inferredColorSource, isColorTool } from "../ui/creative-toolbar";
 import { CreativeToolbarView } from "../ui/creative-toolbar-view";
 import { BrushSettingsPanel, isConfigurableTool } from "../ui/brush-settings-panel";
 import { BoardMenuPanel } from "../ui/board-menu-panel";
+import { InsertMenuPanel } from "../ui/insert-menu-panel";
+import { InsertNoteCardModal } from "../ui/note-picker-modal";
+import { TextEditorOverlay } from "../ui/text-editor-overlay";
 import { BoardMinimapView } from "../ui/board-minimap";
 import { CanvasPasteController } from "../ui/canvas-paste-controller";
 import { SelectionToolbarView } from "../ui/selection-toolbar-view";
@@ -84,7 +94,7 @@ export class InfiniteBoardView extends FileView {
   private readonly recoveryOwnerId = makeId("view");
   private readonly uiEvents = new Component();
   private data: BoardData = {
-    schemaVersion: 5,
+    schemaVersion: SCHEMA_VERSION,
     updatedAt: new Date().toISOString(),
     revision: { documentId: makeId("doc"), revisionId: makeId("rev"), parentRevisionId: null, ancestors: [], generation: 0 },
     camera: { x: 0, y: 0, zoom: 1 },
@@ -109,6 +119,10 @@ export class InfiniteBoardView extends FileView {
   private brushPanelView: BrushSettingsPanel | null = null;
   private boardMenuEl!: HTMLElement;
   private boardMenuView: BoardMenuPanel | null = null;
+  private insertMenuEl!: HTMLElement;
+  private insertMenuView: InsertMenuPanel | null = null;
+  private textEditorOverlay: TextEditorOverlay | null = null;
+  private readonly notePreviews: NotePreviewCache;
   private minimapView: BoardMinimapView | null = null;
   private brushPanelColorOnly = false;
   private readonly colorSources = new Map<BrushKind | "laser", ColorSource>();
@@ -212,6 +226,11 @@ export class InfiniteBoardView extends FileView {
       }
     });
 
+    this.notePreviews = new NotePreviewCache(this.app, () => {
+      this.invalidateSceneCache();
+      this.scheduleRender();
+    });
+
     this.diagnostics = new InputDiagnosticsTracker({
       app: this.app,
       getManifestVersion: () => this.plugin.manifest.version,
@@ -300,6 +319,10 @@ export class InfiniteBoardView extends FileView {
       },
       saveSettings: () => { void this.plugin.saveSettings(); },
       copySelectionAsImage: () => this.ioController.copySelectionAsImage("selection"),
+      getCanvasSize: () => ({ width: this.canvas?.clientWidth ?? 0, height: this.canvas?.clientHeight ?? 0 }),
+      setToolSelect: () => this.setTool("select"),
+      openTextEditor: (el) => this.openTextEditorFor(el),
+      invalidateNotePreview: (path) => this.notePreviews.invalidate(path),
       isEditingAllowed: () => this.editingAllowed,
       setActiveInputPersistent: (value) => { this.activeInputPersistent = value; },
       screenToWorld: (point) => this.screenToWorld(point),
@@ -338,11 +361,14 @@ export class InfiniteBoardView extends FileView {
       toggleImageEditMode: (mode) => this.selectionActions.toggleSelectedImageEditMode(mode),
       toggleLock: () => this.selectionActions.toggleSelectionLock(),
       openImage: () => void this.selectionActions.openSelectedImage(),
+      openNote: () => void this.selectionActions.openSelectedNote(),
+      editText: () => this.selectionActions.editSelectedText(),
+      connectArrow: () => { this.selectionActions.connectSelectedWithArrow(); },
       deleteSelection: () => this.deleteSelection(),
       align: (alignment) => this.selectionActions.alignSelection(alignment),
       distribute: (direction) => this.selectionActions.distributeSelection(direction),
       gridArrange: () => this.selectionActions.gridArrangeSelection(),
-      recolorSelection: (color) => this.selectionActions.recolorSelection(color),
+      recolorSelection: (color, target) => this.selectionActions.recolorSelection(color, target),
       scaleStrokeSize: (factor) => this.selectionActions.scaleSelectionStrokeSize(factor),
       groupSelection: () => this.selectionActions.groupSelection(),
       ungroupSelection: () => this.selectionActions.ungroupSelection(),
@@ -413,6 +439,7 @@ export class InfiniteBoardView extends FileView {
       imageImportTasks: this.imageImportTasks,
       imageRecoverySessions: this.imageRecoverySessions,
       strokePathCache: this.strokePathCache,
+      getNotePreview: (path) => this.notePreviews.get(path),
       getFile: () => this.file,
       getData: () => this.data,
       getSettings: () => this.plugin.settings,
@@ -461,6 +488,13 @@ export class InfiniteBoardView extends FileView {
       if (file instanceof TFile) {
         void this.syncController.onExternalModify(file);
         this.boardAssets.onVaultFile(file.path, this.data.elements);
+        if (file.extension === "md") {
+          this.notePreviews.invalidate(file.path);
+          if (this.data.elements.some((el) => el.type === "note" && el.path === file.path)) {
+            this.invalidateSceneCache();
+            this.scheduleRender();
+          }
+        }
       }
     }));
     this.registerEvent(this.app.vault.on("create", (file) => {
@@ -515,6 +549,11 @@ export class InfiniteBoardView extends FileView {
     this.cancelImageImports();
     this.diagnostics.clearTimer();
     this.holdShapeScheduler.clear();
+    this.textEditorOverlay?.dispose();
+    this.textEditorOverlay = null;
+    this.insertMenuView?.dispose();
+    this.insertMenuView = null;
+    this.notePreviews.clear();
     this.minimapView?.dispose();
     this.viewport.reset(true);
     this.selectionActions.resetSession();
@@ -574,6 +613,12 @@ export class InfiniteBoardView extends FileView {
     this.brushPanelView = null;
     this.boardMenuView?.dispose();
     this.boardMenuView = null;
+    this.insertMenuView?.dispose();
+    this.insertMenuView = null;
+    this.textEditorOverlay?.commitAndClose();
+    this.textEditorOverlay?.dispose();
+    this.textEditorOverlay = null;
+    this.notePreviews.clear();
     this.minimapView?.dispose();
     this.minimapView = null;
     this.syncController.clearTimers();
@@ -628,10 +673,18 @@ export class InfiniteBoardView extends FileView {
         this.toolbarUi?.dispose();
         this.brushPanelView?.dispose();
         this.boardMenuView?.dispose();
+        this.insertMenuView?.dispose();
+        this.textEditorOverlay?.dispose();
         this.minimapView?.dispose();
       },
       toggleBoardMenu: () => this.toggleBoardMenu(),
       hideBoardMenu: () => this.hideBoardMenu(),
+      toggleInsertMenu: () => this.toggleInsertMenu(),
+      hideInsertMenu: () => this.hideInsertMenu(),
+      insertText: (variant) => { this.selectionActions.insertTextBox(variant, true); },
+      openNotePicker: () => this.openNotePicker(),
+      insertShape: (kind) => { this.selectionActions.insertShape(kind); },
+      onCanvasDoubleClick: (event) => this.onCanvasDoubleClick(event),
       fitContent: () => this.viewport.fitContent(),
       openImagePicker: () => this.openImagePicker(),
       undo: () => this.undo(),
@@ -729,6 +782,23 @@ export class InfiniteBoardView extends FileView {
     this.brushPanelView = refs.brushPanelView;
     this.boardMenuEl = refs.boardMenuEl;
     this.boardMenuView = refs.boardMenuView;
+    this.insertMenuEl = refs.insertMenuEl;
+    this.insertMenuView = refs.insertMenuView;
+    this.textEditorOverlay = new TextEditorOverlay(this.contentEl, {
+      onCommit: (id, nextText) => {
+        this.selectionActions.commitTextEdit(id, nextText);
+        this.invalidateSceneCache();
+        this.scheduleRender();
+      },
+      onCancel: () => {
+        this.invalidateSceneCache();
+        this.scheduleRender();
+      },
+      onChange: () => {
+        this.invalidateSceneCache();
+        this.scheduleRender();
+      }
+    });
     this.buildSelectionToolbar();
     this.imageInput = refs.imageInput;
     this.buildCanvasPasteMenu();
@@ -892,6 +962,7 @@ export class InfiniteBoardView extends FileView {
       this.finishActiveInput(transition.persistFinishedInput);
     }
     if (transition.clearSelection) {
+      this.textEditorOverlay?.commitAndClose();
       this.cancelSelection();
       this.selection.clear();
     }
@@ -950,6 +1021,7 @@ export class InfiniteBoardView extends FileView {
       this.hideBoardMenu();
       return;
     }
+    this.hideInsertMenu();
     this.brushPanel.hidden = true;
     this.brushPanelColorOnly = false;
     this.brushPanelView?.dispose();
@@ -962,6 +1034,81 @@ export class InfiniteBoardView extends FileView {
     if (!this.boardMenuEl || this.boardMenuEl.hidden) return;
     this.boardMenuEl.hidden = true;
     this.boardMenuView?.dispose();
+  }
+
+  private toggleInsertMenu(): void {
+    if (!this.insertMenuEl) return;
+    if (!this.insertMenuEl.hidden) {
+      this.hideInsertMenu();
+      return;
+    }
+    this.hideBoardMenu();
+    if (this.brushPanel) this.brushPanel.hidden = true;
+    this.brushPanelColorOnly = false;
+    this.brushPanelView?.dispose();
+    this.updateToolButtons();
+    this.insertMenuEl.hidden = false;
+    this.insertMenuView?.render();
+  }
+
+  private hideInsertMenu(): void {
+    if (!this.insertMenuEl || this.insertMenuEl.hidden) return;
+    this.insertMenuEl.hidden = true;
+    this.insertMenuView?.dispose();
+  }
+
+  insertTextBox(): void {
+    this.selectionActions.insertTextBox("text", true);
+  }
+
+  insertStickyNote(): void {
+    this.selectionActions.insertTextBox("sticky", true);
+  }
+
+  openNotePicker(): void {
+    if (!this.editingAllowed) return;
+    new InsertNoteCardModal(this.app, (file) => {
+      this.selectionActions.insertNoteCard(file);
+    }).open();
+  }
+
+  insertShape(kind: ShapeKind): void {
+    this.selectionActions.insertShape(kind);
+  }
+
+  private openTextEditorFor(element: BoardText | BoardShape): void {
+    if (!this.textEditorOverlay || element.locked) return;
+    this.hideInsertMenu();
+    this.hideBoardMenu();
+    this.textEditorOverlay.open(element, this.data.camera);
+  }
+
+  private onCanvasDoubleClick(event: MouseEvent): void {
+    if (!this.editingAllowed) return;
+    const world = this.screenToWorld(this.eventPoint(event));
+    const tolerance = 10 / this.data.camera.zoom;
+    const candidates = this.spatialIndex.query(this.data.elements, {
+      minX: world.x - tolerance,
+      minY: world.y - tolerance,
+      maxX: world.x + tolerance,
+      maxY: world.y + tolerance
+    });
+    for (let i = candidates.length - 1; i >= 0; i--) {
+      const el = candidates[i];
+      if (!hitTestElement(el, world, tolerance)) continue;
+      if (el.type === "note") {
+        this.selection.setSelected([el.id]);
+        this.setTool("select");
+        void this.selectionActions.openSelectedNote();
+        return;
+      }
+      if ((el.type === "text" || el.type === "shape") && !el.locked) {
+        this.selection.setSelected([el.id]);
+        this.setTool("select");
+        this.openTextEditorFor(el);
+        return;
+      }
+    }
   }
 
   private toggleBrushPanel(colorOnly = false): void {
@@ -1006,21 +1153,29 @@ export class InfiniteBoardView extends FileView {
         drawPaperBackground(context, width, height, this.data.camera, paper);
       },
       drawStaticWorld: (context) => {
+        const editingId = this.textEditorOverlay?.activeElementId() ?? null;
         for (const element of this.visibleElements()) {
           if (element.id === this.currentStroke?.id) continue;
           if (dragSet?.has(element.id)) continue;
           visitElement(element, {
             image: (image) => this.drawImage(context, image),
-            stroke: (stroke) => this.drawStroke(context, stroke)
+            stroke: (stroke) => this.drawStroke(context, stroke),
+            text: (text) => drawTextElement(context, text, editingId === text.id),
+            note: (note) => this.drawNoteCard(context, note),
+            shape: (shape) => drawShapeElement(context, shape, editingId === shape.id)
           });
         }
       },
       drawDynamicWorld: (context) => {
+        const editingId = this.textEditorOverlay?.activeElementId() ?? null;
         if (dragSet) {
           for (const element of this.selectionActions.selectedElements()) {
             visitElement(element, {
               image: (image) => this.drawImage(context, image),
-              stroke: (stroke) => this.drawStroke(context, stroke)
+              stroke: (stroke) => this.drawStroke(context, stroke),
+              text: (text) => drawTextElement(context, text, editingId === text.id),
+              note: (note) => this.drawNoteCard(context, note),
+              shape: (shape) => drawShapeElement(context, shape, editingId === shape.id)
             });
           }
         }
@@ -1030,6 +1185,7 @@ export class InfiniteBoardView extends FileView {
         this.drawSelection(context);
       }
     });
+    if (this.textEditorOverlay?.isActive()) this.textEditorOverlay.reposition(this.data.camera);
     this.selectionToolbarView.update();
     this.updateZoomPill();
     this.minimapView?.scheduleUpdate();
@@ -1062,6 +1218,11 @@ export class InfiniteBoardView extends FileView {
       ? this.boardAssets.getRenderSource(item.path, item.width * this.data.camera.zoom, item.height * this.data.camera.zoom)
       : undefined;
     drawImageElement(ctx, item, image, renderSource);
+  }
+
+  private drawNoteCard(ctx: CanvasRenderingContext2D, item: BoardNoteCard): void {
+    const preview = this.notePreviews.ensure(item.path);
+    drawNoteCardElement(ctx, item, preview);
   }
 
   private drawEraserPreview(ctx: CanvasRenderingContext2D): void {
@@ -1155,6 +1316,7 @@ export class InfiniteBoardView extends FileView {
   private pasteCopiedElements(): void { this.selectionActions.pasteCopiedElements(); }
 
   private settleInputForCommand(): void {
+    this.textEditorOverlay?.commitAndClose();
     if (this.selection.activePointerId !== null) this.cancelSelection();
     if (this.drawingPointer !== null || this.penPointer !== null || this.stylusTouchId !== null) {
       this.finishActiveInput(this.activeInputPersistent);
@@ -1769,6 +1931,9 @@ export class InfiniteBoardView extends FileView {
 
   private onKeyDown(event: KeyboardEvent): void {
     handleBoardKeyDown(event, {
+      isTextEditing: () => Boolean(this.textEditorOverlay?.isActive()),
+      isInsertMenuOpen: () => Boolean(this.insertMenuEl && !this.insertMenuEl.hidden),
+      hideInsertMenu: () => this.hideInsertMenu(),
       hasSelection: () => this.selection.selectedIds.size > 0,
       hasClipboard: () => this.elementClipboard.length > 0,
       isBoardMenuOpen: () => Boolean(this.boardMenuEl && !this.boardMenuEl.hidden),

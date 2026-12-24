@@ -25,7 +25,7 @@ for (const image of images) {
   assert.equal(raw.toString("hex", 0, 8), "89504e470d0a1a0a");
   assert.equal(raw.readUInt32BE(16), 3000); assert.equal(raw.readUInt32BE(20), 2000);
 }
-for (let version = 1; version <= 5; version++) assert.equal(parseBoard(await readFile(join(target, `Historical v${version}.board`), "utf8")).schemaVersion, 5);
+for (let version = 1; version <= 5; version++) assert.equal(parseBoard(await readFile(join(target, `Historical v${version}.board`), "utf8")).schemaVersion, 6);
 for (const path of ["Protected - future schema.board", "Protected - invalid point.board"]) {
   const raw = await readFile(join(target, path), "utf8"); assert.throws(() => parseBoard(raw));
 }

@@ -1,19 +1,20 @@
-import { BoardElement, ScreenPoint, SelectionMode } from "../model/types";
+import { BoardElement, BoxElement, ScreenPoint, SelectionMode } from "../model/types";
 import {
   Bounds,
   ImageCropHandle,
   ResizeHandle,
+  boxRotationHandlePoint,
   elementIntersectsLasso,
   elementIntersectsBounds,
   handlePoints,
   hitTestElement,
   imageCropHandlePoints,
-  imageRotationHandlePoint,
+  isBoxElement,
   scaleElementFromAnchor,
   translateElement,
   unionBounds
 } from "./geometry";
-import { cropImageFromHandle, rotateImageToPoint } from "./operations";
+import { cropImageFromHandle, rotateBoxToPoint } from "./operations";
 
 export type ImageEditMode = "crop" | "rotate" | null;
 
@@ -117,10 +118,11 @@ export class SelectionController {
 
   start(elements: BoardElement[], hitCandidates: readonly BoardElement[], pointerId: number, world: ScreenPoint, zoom: number, additive: boolean, mode: SelectionMode = "lasso"): void {
     const selectedImage = this.singleEditableImage(elements);
+    const rotatableBox = this.singleRotatableBox(elements);
     const imageHandle = selectedImage && this.imageEditMode === "crop" ? this.imageCropHandleAt(selectedImage, world, zoom) : null;
-    const rotationHandle = selectedImage && this.imageEditMode === "rotate" && this.imageRotationHandleAt(selectedImage, world, zoom);
+    const rotationHandle = rotatableBox && this.imageEditMode === "rotate" && this.boxRotationHandleAt(rotatableBox, world, zoom);
     const handle = imageHandle || rotationHandle ? null : this.resizeHandleAt(elements, world, zoom);
-    const hit = imageHandle || rotationHandle ? selectedImage : handle ? this.selected(elements)[0] : this.hitElement(hitCandidates, world, zoom);
+    const hit = imageHandle ? selectedImage : rotationHandle ? rotatableBox : handle ? this.selected(elements)[0] : this.hitElement(hitCandidates, world, zoom);
     if (hit && !this.ids.has(hit.id)) {
       if (!additive) this.ids.clear();
       this.ids.add(hit.id);
@@ -130,7 +132,7 @@ export class SelectionController {
       this.imageEditMode = null;
       return;
     }
-    if (this.ids.size !== 1 || (hit && selectedImage && hit.id !== selectedImage.id)) this.imageEditMode = null;
+    if (this.ids.size !== 1 || (hit && rotatableBox && hit.id !== rotatableBox.id)) this.imageEditMode = null;
     const originals = new Map<string, BoardElement>();
     for (const element of this.selected(elements)) originals.set(element.id, structuredClone(element));
     this.drag = {
@@ -173,12 +175,15 @@ export class SelectionController {
     const editable = this.selected(elements).filter((element) => !element.locked);
     if (!editable.length) return false;
     drag.changed = true;
-    if ((drag.kind === "crop" || drag.kind === "rotate") && editable.length === 1 && editable[0].type === "image") {
+    if (drag.kind === "crop" && editable.length === 1 && editable[0].type === "image") {
       const source = drag.originals.get(editable[0].id);
-      if (!source || source.type !== "image") return false;
-      const next = drag.kind === "crop" && drag.imageHandle
-        ? cropImageFromHandle(source, drag.imageHandle, point, 24 / zoom)
-        : rotateImageToPoint(source, point);
+      if (!source || source.type !== "image" || !drag.imageHandle) return false;
+      const next = cropImageFromHandle(source, drag.imageHandle, point, 24 / zoom);
+      Object.assign(editable[0], next);
+    } else if (drag.kind === "rotate" && editable.length === 1 && isBoxElement(editable[0])) {
+      const source = drag.originals.get(editable[0].id);
+      if (!source || !isBoxElement(source)) return false;
+      const next = rotateBoxToPoint(source, point);
       Object.assign(editable[0], next);
     } else if (drag.kind === "resize" && drag.handle) {
       const originals = [...drag.originals.values()].filter((element) => !element.locked);
@@ -247,6 +252,11 @@ export class SelectionController {
     return selected.length === 1 && selected[0].type === "image" && !selected[0].locked ? selected[0] : null;
   }
 
+  private singleRotatableBox(elements: BoardElement[]): BoxElement | null {
+    const selected = this.selected(elements);
+    return selected.length === 1 && isBoxElement(selected[0]) && !selected[0].locked ? selected[0] : null;
+  }
+
   private imageCropHandleAt(image: Extract<BoardElement, { type: "image" }>, point: ScreenPoint, zoom: number): ImageCropHandle | null {
     const tolerance = 14 / zoom;
     for (const [handle, position] of Object.entries(imageCropHandlePoints(image)) as Array<[ImageCropHandle, ScreenPoint]>) {
@@ -255,8 +265,8 @@ export class SelectionController {
     return null;
   }
 
-  private imageRotationHandleAt(image: Extract<BoardElement, { type: "image" }>, point: ScreenPoint, zoom: number): boolean {
-    const position = imageRotationHandlePoint(image, 34 / zoom);
+  private boxRotationHandleAt(box: BoxElement, point: ScreenPoint, zoom: number): boolean {
+    const position = boxRotationHandlePoint(box, 34 / zoom);
     return Math.hypot(point.x - position.x, point.y - position.y) <= 14 / zoom;
   }
 

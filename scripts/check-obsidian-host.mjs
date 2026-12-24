@@ -58,7 +58,7 @@ try {
       await (plugin.welcomeService?.creatingWelcome ?? plugin.creatingWelcome);
       return plugin.loadData();
     });
-    assert.equal(settings.onboarding.welcomeGuideVersion, 5);
+    assert.equal(settings.onboarding.welcomeGuideVersion, 6);
     if (checkWelcome === "upgrade") {
       for (const [key, value] of Object.entries(oldSettings)) assert.deepEqual(settings[key], value);
     }
@@ -75,7 +75,7 @@ try {
         strokeCount: data.elements.filter(item => item.type === "stroke").length
       };
     }, path);
-    assert.equal(guide.schema, 5);
+    assert.equal(guide.schema, 6);
     assert.equal(guide.imageCount, 0);
     assert.ok(guide.strokeCount > 1000);
     assert.equal(guide.ids[0], "guide-cover");
@@ -202,8 +202,8 @@ try {
     schema: JSON.parse(await app.vault.read(app.vault.getAbstractFileByPath("Legacy.board"))).schemaVersion,
     backups: await Promise.all(app.vault.getFiles().filter(file => file.path.startsWith("Legacy.board.backups/")).map(file => app.vault.read(file)))
   }));
-  assert.equal(migrated.schema, 5); assert.ok(migrated.backups.includes(legacy));
-  console.log("✓ actual Vault migration creates a verified original-byte backup before schema-v5 writeback");
+  assert.equal(migrated.schema, 6); assert.ok(migrated.backups.includes(legacy));
+  console.log("✓ actual Vault migration creates a verified original-byte backup before schema-v6 writeback");
 
   const conflict = await page.evaluate(async () => {
     const view = window.foundationView;

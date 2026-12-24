@@ -2527,3 +2527,115 @@ body .infinite-board-view.is-phone .infinite-board-toolbar {
 .theme-dark .infinite-board-preset-dot {
   border-color: rgba(255, 255, 255, 0.28);
 }
+
+/* ===== Phase 2B: Insert Menu, Style Fill Row & Inline Text Editor ===== */
+.infinite-board-insert-shapes-card {
+  padding: 8px;
+}
+
+.infinite-board-insert-shapes {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.infinite-board-view .infinite-board-canvas-menu .infinite-board-insert-shape-btn {
+  appearance: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 8px 4px;
+  border-radius: 10px;
+  background: var(--freeform-bg, rgba(120, 120, 128, 0.08));
+  color: var(--freeform-label);
+  cursor: pointer;
+}
+
+.infinite-board-view .infinite-board-canvas-menu .infinite-board-insert-shape-btn:hover {
+  background: rgba(0, 122, 255, 0.14);
+  color: var(--freeform-blue, #007aff);
+}
+
+.infinite-board-insert-shape-icon svg {
+  width: 18px;
+  height: 18px;
+}
+
+.infinite-board-insert-shape-label {
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.infinite-board-style-popover {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+}
+
+.infinite-board-style-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.infinite-board-style-fill-row[hidden] {
+  display: none;
+}
+
+.infinite-board-style-row-label {
+  font-size: 11px;
+  color: var(--text-muted);
+  margin-right: 2px;
+  white-space: nowrap;
+}
+
+.infinite-board-style-swatch.is-transparent {
+  background: linear-gradient(135deg, transparent 44%, #ff3b30 46%, #ff3b30 54%, transparent 56%), #ffffff;
+}
+
+.infinite-board-text-editor {
+  position: absolute;
+  z-index: 25;
+  left: var(--ib-editor-x, 100px);
+  top: var(--ib-editor-y, 100px);
+  width: var(--ib-editor-w, 220px);
+  height: var(--ib-editor-h, 120px);
+  transform: rotate(var(--ib-editor-rot, 0deg));
+  transform-origin: center center;
+  border-radius: 10px;
+  border: 2px solid var(--freeform-blue, #007aff);
+  background: var(--ib-editor-bg, rgba(255, 255, 255, 0.94));
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.16);
+  overflow: hidden;
+}
+
+.infinite-board-text-editor.is-shape-label {
+  border-radius: 12px;
+}
+
+.infinite-board-text-editor-input {
+  width: 100%;
+  height: 100%;
+  padding: 8px 10px;
+  margin: 0;
+  border: 0;
+  outline: none;
+  resize: none;
+  background: transparent;
+  color: var(--ib-editor-color, #1c1c1e);
+  font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  font-size: var(--ib-editor-fs, 18px);
+  line-height: 1.42;
+  box-shadow: none !important;
+}
+
+.infinite-board-text-editor.is-sticky .infinite-board-text-editor-input {
+  padding: 16px;
+}
+
+.infinite-board-text-editor.is-shape-label .infinite-board-text-editor-input {
+  padding: 6px 10px;
+  text-align: center;
+}

@@ -1,7 +1,7 @@
 import { Component, Platform, setIcon } from "obsidian";
 import { BoardElement, Camera, Tool } from "../model/types";
 import { ImageEditMode } from "../selection/controller";
-import { Bounds } from "../selection/geometry";
+import { Bounds, isBoxElement, isLineLikeShape } from "../selection/geometry";
 import { Alignment, Distribution } from "../selection/operations";
 
 export interface SelectionToolbarCallbacks {
@@ -9,11 +9,14 @@ export interface SelectionToolbarCallbacks {
   toggleImageEditMode(mode: Exclude<ImageEditMode, null>): void;
   toggleLock(): void;
   openImage(): void;
+  openNote(): void;
+  editText(): void;
+  connectArrow(): void;
   deleteSelection(): void;
   align(alignment: Alignment): void;
   distribute(direction: Distribution): void;
   gridArrange(): void;
-  recolorSelection(color: string): void;
+  recolorSelection(color: string, target: "ink" | "fill"): void;
   scaleStrokeSize(factor: number): void;
   groupSelection(): void;
   ungroupSelection(): void;
@@ -28,19 +31,21 @@ export interface SelectionToolbarCallbacks {
   setImageEditMode(mode: ImageEditMode | null): void;
 }
 
-const SINGLE_IMAGE_ACTIONS = new Set(["duplicate", "crop", "rotate", "lock", "open", "copy-image", "ungroup", "delete"]);
-const MULTI_IMAGE_ACTIONS = new Set([
-  "group", "ungroup",
+const SINGLE_BOX_BASE = new Set(["duplicate", "rotate", "lock", "copy-image", "ungroup", "delete"]);
+const MULTI_BOX_ACTIONS = new Set([
+  "connect-arrow", "group", "ungroup",
   "align-left", "align-center-x", "align-right",
   "align-top", "align-center-y", "align-bottom",
   "distribute-horizontal", "distribute-vertical", "grid-arrange",
-  "copy-image", "duplicate", "delete"
+  "stroke-style", "copy-image", "duplicate", "delete"
 ]);
-const STROKE_STYLE_COLORS = ["#1c1c1e", "#007aff", "#34c759", "#ffd60a", "#ff3b30", "#8e44ad"] as const;
+const INK_STYLE_COLORS = ["#1c1c1e", "#007aff", "#34c759", "#ffd60a", "#ff3b30", "#8e44ad"] as const;
+const FILL_STYLE_COLORS = ["#fff3a3", "#ffd6e7", "#d6ecff", "#d7f5dc", "#e8dcff", "#ffffff", "transparent"] as const;
 
 export class SelectionToolbarView {
   el: HTMLElement | null = null;
   private stylePopover: HTMLElement | null = null;
+  private fillRow: HTMLElement | null = null;
   private styleOpen = false;
   private readonly buttons = new Map<string, HTMLButtonElement>();
 
@@ -51,7 +56,10 @@ export class SelectionToolbarView {
     const toolbar = parent.createDiv({ cls: "infinite-board-selection-toolbar" });
     toolbar.hidden = true;
     const actions: Array<[string, string, string, () => void]> = [
-      ["stroke-style", "palette", "修改笔迹颜色与粗细", () => {
+      ["edit-text", "pencil", "编辑文字", () => this.callbacks.editText()],
+      ["open-note", "external-link", "打开关联笔记", () => this.callbacks.openNote()],
+      ["connect-arrow", "arrow-right", "连接箭头", () => this.callbacks.connectArrow()],
+      ["stroke-style", "palette", "修改颜色与样式", () => {
         this.styleOpen = !this.styleOpen;
         this.update();
       }],
@@ -84,31 +92,49 @@ export class SelectionToolbarView {
       this.buttons.set(key, button);
     }
 
-    const popover = toolbar.createDiv({ cls: "infinite-board-style-popover", attr: { role: "group", "aria-label": "批量调整笔迹样式" } });
+    const popover = toolbar.createDiv({ cls: "infinite-board-style-popover", attr: { role: "group", "aria-label": "调整选中元素样式" } });
     popover.hidden = true;
     uiEvents.registerDomEvent(popover, "pointerdown", (event) => event.stopPropagation());
-    for (const color of STROKE_STYLE_COLORS) {
-      const swatch = popover.createEl("button", {
+    const inkRow = popover.createDiv({ cls: "infinite-board-style-row" });
+    for (const color of INK_STYLE_COLORS) {
+      const swatch = inkRow.createEl("button", {
         cls: "infinite-board-style-swatch",
         attr: { type: "button", "aria-label": `改为颜色 ${color}`, "data-recolor": color }
       });
       swatch.style.setProperty("--swatch-color", color);
-      uiEvents.registerDomEvent(swatch, "click", () => this.callbacks.recolorSelection(color));
+      uiEvents.registerDomEvent(swatch, "click", () => this.callbacks.recolorSelection(color, "ink"));
     }
-    const thinner = popover.createEl("button", {
+    const thinner = inkRow.createEl("button", {
       cls: "infinite-board-style-size-btn",
       text: "细",
-      attr: { type: "button", "aria-label": "笔迹变细", "data-size-action": "thinner" }
+      attr: { type: "button", "aria-label": "变细或缩小字号", "data-size-action": "thinner" }
     });
-    const thicker = popover.createEl("button", {
+    const thicker = inkRow.createEl("button", {
       cls: "infinite-board-style-size-btn",
       text: "粗",
-      attr: { type: "button", "aria-label": "笔迹变粗", "data-size-action": "thicker" }
+      attr: { type: "button", "aria-label": "变粗或放大字号", "data-size-action": "thicker" }
     });
     uiEvents.registerDomEvent(thinner, "click", () => this.callbacks.scaleStrokeSize(0.8));
     uiEvents.registerDomEvent(thicker, "click", () => this.callbacks.scaleStrokeSize(1.25));
 
+    const fillRow = popover.createDiv({ cls: "infinite-board-style-row infinite-board-style-fill-row" });
+    fillRow.createSpan({ cls: "infinite-board-style-row-label", text: "底色" });
+    for (const fill of FILL_STYLE_COLORS) {
+      const isClear = fill === "transparent";
+      const swatch = fillRow.createEl("button", {
+        cls: `infinite-board-style-swatch${isClear ? " is-transparent" : ""}`,
+        attr: {
+          type: "button",
+          "aria-label": isClear ? "清除底色" : `设置底色 ${fill}`,
+          "data-refill": fill
+        }
+      });
+      if (!isClear) swatch.style.setProperty("--swatch-color", fill);
+      uiEvents.registerDomEvent(swatch, "click", () => this.callbacks.recolorSelection(fill, "fill"));
+    }
+
     this.stylePopover = popover;
+    this.fillRow = fillRow;
     this.el = toolbar;
   }
 
@@ -116,27 +142,44 @@ export class SelectionToolbarView {
     const toolbar = this.el;
     if (!toolbar) return;
     const selected = this.callbacks.getTool() === "select" ? this.callbacks.getSelected() : [];
-    const allImages = selected.length > 0 && selected.every((element) => element.type === "image");
-    const hasStrokes = selected.some((element) => element.type === "stroke" && !element.locked);
-    const single = allImages && selected.length === 1;
-    const multiple = allImages && selected.length > 1;
-    const strokeOrMixed = selected.length > 0 && !allImages;
+    const allBoxes = selected.length > 0 && selected.every(isBoxElement);
+    const singleBox = allBoxes && selected.length === 1;
+    const singleItem = singleBox ? selected[0] : null;
+    const multipleBoxes = allBoxes && selected.length > 1;
+    const strokeOrMixed = selected.length > 0 && !allBoxes;
+    const hasStylable = selected.some((element) => !element.locked && (element.type === "stroke" || element.type === "text" || element.type === "shape"));
+    const hasFillable = selected.some((element) => !element.locked && (element.type === "text" || (element.type === "shape" && !isLineLikeShape(element))));
+    const canConnect = selected.length === 2
+      && selected.every((element) => !element.locked && !isLineLikeShape(element));
     const grouped = selected.length > 0 && this.callbacks.isSelectionGrouped();
     const canGroup = selected.filter((element) => !element.locked).length >= 2;
     const anyUnlocked = selected.some((element) => !element.locked);
 
-    if (!single && this.callbacks.getEditMode()) this.callbacks.setImageEditMode(null);
-    if (!strokeOrMixed || !hasStrokes) this.styleOpen = false;
-    toolbar.hidden = !single && !multiple && !strokeOrMixed;
-    if (!single && !multiple && !strokeOrMixed) return;
+    if (!singleBox && this.callbacks.getEditMode()) this.callbacks.setImageEditMode(null);
+    if (singleItem && singleItem.type !== "image" && this.callbacks.getEditMode() === "crop") {
+      this.callbacks.setImageEditMode(null);
+    }
+    if (!hasStylable) this.styleOpen = false;
+    toolbar.hidden = selected.length === 0;
+    if (selected.length === 0) return;
 
     for (const [key, button] of this.buttons) {
       let visible = false;
-      if (single) visible = SINGLE_IMAGE_ACTIONS.has(key) && (key !== "ungroup" || grouped);
-      else if (multiple) visible = MULTI_IMAGE_ACTIONS.has(key) && (key !== "group" || canGroup) && (key !== "ungroup" || grouped);
-      else {
+      if (singleItem) {
+        visible = SINGLE_BOX_BASE.has(key) && (key !== "ungroup" || grouped);
+        if (singleItem.type === "image") visible = visible || key === "crop" || key === "open";
+        if (singleItem.type === "note") visible = visible || key === "open-note";
+        if (singleItem.type === "text" || singleItem.type === "shape") visible = visible || key === "edit-text" || (key === "stroke-style" && hasStylable);
+      } else if (multipleBoxes) {
+        visible = MULTI_BOX_ACTIONS.has(key)
+          && (key !== "group" || canGroup)
+          && (key !== "ungroup" || grouped)
+          && (key !== "stroke-style" || hasStylable)
+          && (key !== "connect-arrow" || canConnect);
+      } else {
         visible = key === "duplicate" || key === "copy-image" || key === "lock" || key === "delete"
-          || (key === "stroke-style" && hasStrokes)
+          || (key === "stroke-style" && hasStylable)
+          || (key === "connect-arrow" && canConnect)
           || (key === "group" && canGroup)
           || (key === "ungroup" && grouped);
       }
@@ -146,10 +189,9 @@ export class SelectionToolbarView {
       button.classList.remove("is-active");
     }
 
-    if (single) {
-      const image = selected[0];
-      const locked = Boolean(image.locked);
-      for (const key of ["crop", "rotate", "delete"]) {
+    if (singleItem) {
+      const locked = Boolean(singleItem.locked);
+      for (const key of ["crop", "rotate", "edit-text", "delete"]) {
         const button = this.buttons.get(key);
         if (button) button.disabled = locked;
       }
@@ -167,10 +209,10 @@ export class SelectionToolbarView {
         button?.setAttribute("aria-pressed", active ? "true" : "false");
       }
       if (locked && this.callbacks.getEditMode()) this.callbacks.setImageEditMode(null);
-    } else if (multiple) {
+    } else if (multipleBoxes) {
       const disabled = selected.some((element) => element.locked);
-      for (const buttonKey of MULTI_IMAGE_ACTIONS) {
-        if (buttonKey === "copy-image" || buttonKey === "duplicate" || buttonKey === "ungroup") continue;
+      for (const buttonKey of MULTI_BOX_ACTIONS) {
+        if (buttonKey === "copy-image" || buttonKey === "duplicate" || buttonKey === "ungroup" || buttonKey === "stroke-style") continue;
         const element = this.buttons.get(buttonKey);
         if (element) element.disabled = disabled || (buttonKey.startsWith("distribute-") && selected.length < 3);
       }
@@ -185,19 +227,18 @@ export class SelectionToolbarView {
         lockButton.setAttribute("title", label);
         setIcon(lockButton, allLocked ? "lock-open" : "lock-keyhole");
       }
-      const styleBtn = this.buttons.get("stroke-style");
-      if (styleBtn) {
-        styleBtn.classList.toggle("is-active", this.styleOpen);
-        styleBtn.setAttribute("aria-pressed", this.styleOpen ? "true" : "false");
-      }
     }
 
-    if (this.stylePopover) {
-      this.stylePopover.hidden = !(strokeOrMixed && hasStrokes && this.styleOpen);
+    const styleBtn = this.buttons.get("stroke-style");
+    if (styleBtn) {
+      styleBtn.classList.toggle("is-active", this.styleOpen && hasStylable);
+      styleBtn.setAttribute("aria-pressed", this.styleOpen && hasStylable ? "true" : "false");
     }
+    if (this.fillRow) this.fillRow.hidden = !hasFillable;
+    if (this.stylePopover) this.stylePopover.hidden = !(hasStylable && this.styleOpen);
 
-    toolbar.classList.toggle("is-single-image", single);
-    toolbar.classList.toggle("is-multi-image", multiple);
+    toolbar.classList.toggle("is-single-image", singleBox);
+    toolbar.classList.toggle("is-multi-image", multipleBoxes);
     toolbar.classList.toggle("is-stroke-selection", strokeOrMixed);
 
     const bounds = this.callbacks.getBounds();

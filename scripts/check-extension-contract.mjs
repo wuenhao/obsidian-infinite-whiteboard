@@ -7,7 +7,7 @@ const { BoardHistory } = await loadTypescript("src/history/board-history.ts");
 const { InsertElementsCommand } = await loadTypescript("src/history/element-commands.ts");
 const { visitElement, referencedAssetPaths } = await loadTypescript("src/model/element-visitor.ts");
 const { parseBoard } = await loadTypescript("src/model/board.ts");
-const source = parseBoard(await readFile("tests/fixtures/formats/v5.board", "utf8"));
+const source = parseBoard(await readFile("tests/fixtures/formats/v6.board", "utf8"));
 const empty = { ...source, elements: [] };
 const history = new BoardHistory(); let allowed = false;
 const edits = new BoardEditCoordinator(() => allowed, history);
@@ -51,9 +51,16 @@ console.log("✓ completed edit contract enforces permissions and produces exact
   assert.equal(history.usage.redoCount, 1);
   console.log("✓ edit coordinator guards undo/redo, preserves rejected history and ignores empty operations");
 }
-assert.deepEqual(source.elements.map(referencedAssetPaths), [["Fixture.assets/sample.png"], []]);
-assert.deepEqual(source.elements.map(element => visitElement(element, { image: image => image.path, stroke: stroke => stroke.tool })), ["Fixture.assets/sample.png", "pen"]);
-assert.throws(() => visitElement({ type: "future-text" }, { image: () => "image", stroke: () => "stroke" }), /Unsupported/);
+const allHandlers = {
+  image: image => image.path,
+  stroke: stroke => stroke.tool,
+  text: text => text.variant,
+  note: note => note.path,
+  shape: shape => shape.kind
+};
+assert.deepEqual(source.elements.map(referencedAssetPaths), [["Fixture.assets/sample.png"], [], [], [], []]);
+assert.deepEqual(source.elements.map(element => visitElement(element, allHandlers)), ["Fixture.assets/sample.png", "pen", "sticky", "Notes/Guide.md", "arrow"]);
+assert.throws(() => visitElement({ type: "future-video" }, allHandlers), /Unsupported/);
 console.log("✓ typed element dispatch never silently treats an unknown type as a stroke");
 
 const { preserveConflictCopies } = await loadTypescript("src/persistence/conflict-copies.ts");

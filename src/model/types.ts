@@ -1,4 +1,4 @@
-export const SCHEMA_VERSION = 5;
+export const SCHEMA_VERSION = 6;
 
 export type BrushKind = "ballpoint" | "pen" | "highlighter";
 export type PressureMode = "off" | "soft" | "standard" | "strong";
@@ -88,7 +88,7 @@ export interface Point {
 
 export interface ElementBase {
   id: string;
-  type: "stroke" | "image";
+  type: "stroke" | "image" | "text" | "note" | "shape";
   createdAt: string;
   updatedAt: string;
   locked?: boolean;
@@ -124,6 +124,57 @@ export interface BoardImage extends ElementBase {
   crop: { x: number; y: number; width: number; height: number };
 }
 
+export type TextVariant = "text" | "sticky";
+
+export interface BoardText extends ElementBase {
+  id: string;
+  type: "text";
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  rotation: number;
+  text: string;
+  fontSize: number;
+  color: string;
+  backgroundColor?: string;
+  variant: TextVariant;
+}
+
+export interface BoardNoteCard extends ElementBase {
+  id: string;
+  type: "note";
+  path: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  rotation: number;
+  title?: string;
+}
+
+export type ShapeKind = "rectangle" | "ellipse" | "diamond" | "line" | "arrow";
+
+export interface BoardShape extends ElementBase {
+  id: string;
+  type: "shape";
+  kind: ShapeKind;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  rotation: number;
+  strokeColor: string;
+  fillColor?: string;
+  strokeWidth: number;
+  opacity?: number;
+  label?: string;
+  startElementId?: string;
+  endElementId?: string;
+}
+
+export type BoxElement = BoardImage | BoardText | BoardNoteCard | BoardShape;
+
 export interface Camera {
   x: number;
   y: number;
@@ -146,7 +197,7 @@ export interface BoardRevision {
   generation: number;
 }
 
-export type BoardElement = Stroke | BoardImage;
+export type BoardElement = Stroke | BoardImage | BoardText | BoardNoteCard | BoardShape;
 
 export interface ScreenPoint {
   x: number;

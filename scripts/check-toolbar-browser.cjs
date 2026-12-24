@@ -62,7 +62,7 @@ const output = fs.mkdtempSync(path.join(os.tmpdir(), 'infinite-board-ui-'));
         }
         window.module = { exports: {} };
         window.require = () => ({
-          Component: Host, FileView: Host, Modal: Host, Plugin: Host, PluginSettingTab: Host, Setting: class {
+          Component: Host, FileView: Host, Modal: Host, FuzzySuggestModal: Host, Plugin: Host, PluginSettingTab: Host, Setting: class {
             setName() { return this; }
             setDesc() { return this; }
             addDropdown() { return this; }
@@ -126,8 +126,15 @@ const output = fs.mkdtempSync(path.join(os.tmpdir(), 'infinite-board-ui-'));
         assert.equal(await actions.isVisible(), true);
         assert.equal(await page.locator('.infinite-board-canvas-paste-menu').count(), 1);
         await page.evaluate(() => window.ui.hideCanvasPasteMenu());
+        await page.evaluate(() => window.ui.toggleInsertMenu());
+        const insertMenu = page.locator('.infinite-board-insert-menu');
+        assert.equal(await insertMenu.isVisible(), true, 'insert menu opens');
+        const insertBox = await insertMenu.boundingBox();
+        assert.ok(insertBox && insertBox.width <= 340 && insertBox.x >= 0 && insertBox.x + insertBox.width <= 1024 && insertBox.y >= 0 && insertBox.y + insertBox.height <= 820, 'insert menu stays compact and fits viewport');
+        await page.evaluate(() => window.ui.hideInsertMenu());
+        assert.equal(await insertMenu.isVisible(), false, 'insert menu closes');
         await page.evaluate(() => window.ui.toggleBoardMenu());
-        const boardMenu = page.locator('.infinite-board-canvas-menu');
+        const boardMenu = page.locator('.infinite-board-canvas-menu[aria-label="画板与纸张"]');
         assert.equal(await boardMenu.isVisible(), true, 'board and paper menu opens');
         const menuBox = await boardMenu.boundingBox();
         assert.ok(menuBox && menuBox.width <= 340 && menuBox.x >= 0 && menuBox.x + menuBox.width <= 1024 && menuBox.y >= 0 && menuBox.y + menuBox.height <= 820, 'board menu stays compact and fits viewport');

@@ -1,6 +1,9 @@
 import { Tool } from "../model/types";
 
 export interface BoardShortcutActions {
+  isTextEditing?(): boolean;
+  isInsertMenuOpen?(): boolean;
+  hideInsertMenu?(): void;
   hasSelection(): boolean;
   hasClipboard(): boolean;
   isBoardMenuOpen(): boolean;
@@ -28,6 +31,16 @@ const TOOL_KEY_MAP: Record<string, Tool> = {
 };
 
 export function handleBoardKeyDown(event: KeyboardEvent, actions: BoardShortcutActions): void {
+  const target = event.target as HTMLElement | null;
+  if (
+    actions.isTextEditing?.() ||
+    event.isComposing ||
+    target?.tagName === "TEXTAREA" ||
+    target?.tagName === "INPUT" ||
+    target?.isContentEditable
+  ) {
+    return;
+  }
   const command = event.ctrlKey || event.metaKey;
   const key = event.key.toLowerCase();
   if (command && key === "z") {
@@ -53,6 +66,10 @@ export function handleBoardKeyDown(event: KeyboardEvent, actions: BoardShortcutA
     event.preventDefault();
     actions.deleteSelection();
   } else if (event.key === "Escape") {
+    if (actions.isInsertMenuOpen?.()) {
+      actions.hideInsertMenu?.();
+      return;
+    }
     if (actions.isBoardMenuOpen()) {
       actions.hideBoardMenu();
       return;

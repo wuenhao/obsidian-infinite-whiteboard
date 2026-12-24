@@ -21,7 +21,7 @@ await mkdir(join(target, "Fixture.assets"));
 await copyFile("tests/fixtures/image-import-smoke.png", remember("Fixture.assets/sample.png"));
 for (let version = 1; version <= 5; version++) await copyFile(`tests/fixtures/formats/v${version}.board`, remember(`Historical v${version}.board`));
 const fixture = JSON.parse(await readFile("tests/fixtures/formats/v5.board", "utf8"));
-await writeFile(remember("Protected - future schema.board"), JSON.stringify({ ...fixture, schemaVersion: 6 }), { flag: "wx" });
+await writeFile(remember("Protected - future schema.board"), JSON.stringify({ ...fixture, schemaVersion: 7 }), { flag: "wx" });
 const damaged = structuredClone(fixture); damaged.elements[1].points[0].x = "damaged";
 await writeFile(remember("Protected - invalid point.board"), JSON.stringify(damaged), { flag: "wx" });
 

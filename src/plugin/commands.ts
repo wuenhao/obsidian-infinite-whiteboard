@@ -11,6 +11,10 @@ export interface BoardCommandView {
   inspectAndRecoverImages(): Promise<void>;
   createCompleteBackup(): Promise<void>;
   openExportModal(): void;
+  insertTextBox(): void;
+  insertStickyNote(): void;
+  openNotePicker(): void;
+  insertShape(kind: "rectangle" | "ellipse" | "diamond" | "line" | "arrow"): void;
 }
 
 export interface CommandPluginHost extends Plugin {
@@ -97,6 +101,46 @@ export function registerPluginCommands(
       void plugin.saveSettings();
       plugin.refreshOpenViews();
       new Notice(`已切换纸张背景：${PAPER_PATTERNS[next]}`, 2200);
+    }
+  });
+  plugin.addCommand({
+    id: "insert-text-box",
+    name: "插入文字框",
+    checkCallback: (checking) => {
+      const view = getActiveView();
+      if (!view) return false;
+      if (!checking) view.insertTextBox();
+      return true;
+    }
+  });
+  plugin.addCommand({
+    id: "insert-sticky-note",
+    name: "插入便利贴",
+    checkCallback: (checking) => {
+      const view = getActiveView();
+      if (!view) return false;
+      if (!checking) view.insertStickyNote();
+      return true;
+    }
+  });
+  plugin.addCommand({
+    id: "insert-note-card",
+    name: "插入 Obsidian 笔记卡片",
+    checkCallback: (checking) => {
+      const view = getActiveView();
+      if (!view) return false;
+      if (!checking) view.openNotePicker();
+      return true;
+    }
+  });
+  plugin.addCommand({
+    id: "insert-arrow-shape",
+    name: "插入箭头",
+    checkCallback: (checking) => {
+      const view = getActiveView();
+      if (!view) return false;
+      if (!checking) view.insertShape("arrow");
+      return true;
     }
   });
 }

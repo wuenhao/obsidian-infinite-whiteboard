@@ -2,6 +2,10 @@ type RecordValue = Record<string, unknown>;
 const rootKeys = new Set(["schemaVersion", "updatedAt", "camera", "elements", "revision", "strokes", "images"]);
 const strokeKeys = new Set(["id", "type", "createdAt", "updatedAt", "locked", "tool", "color", "size", "opacity", "brush", "points"]);
 const imageKeys = new Set(["id", "type", "createdAt", "updatedAt", "locked", "path", "x", "y", "width", "height", "rotation", "crop"]);
+const textKeys = new Set(["id", "type", "createdAt", "updatedAt", "locked", "x", "y", "width", "height", "rotation", "text", "fontSize", "color", "backgroundColor", "variant"]);
+const noteKeys = new Set(["id", "type", "createdAt", "updatedAt", "locked", "path", "x", "y", "width", "height", "rotation", "title"]);
+const shapeKeys = new Set(["id", "type", "createdAt", "updatedAt", "locked", "kind", "x", "y", "width", "height", "rotation", "strokeColor", "fillColor", "strokeWidth", "opacity", "label", "startElementId", "endElementId"]);
+const validShapeKinds = new Set(["rectangle", "ellipse", "diamond", "line", "arrow"]);
 const brushKeys = new Set(["kind", "color", "size", "opacity", "pressure"]);
 const pointKeys = new Set(["x", "y", "pressure", "time"]);
 const cameraKeys = new Set(["x", "y", "zoom"]);
@@ -46,8 +50,18 @@ function validateElementList(list: unknown, version: unknown): void {
   for (let i = 0; i < list.length; i++) {
     const element = list[i];
     if (!record(element)) throw new Error("Invalid persistent element");
-    if (element.type !== "stroke" && element.type !== "image") throw new Error("Unknown persistent element type");
-    keys(element, element.type === "stroke" ? strokeKeys : imageKeys, "element");
+    if (element.type !== "stroke" && element.type !== "image" && element.type !== "text" && element.type !== "note" && element.type !== "shape") {
+      throw new Error("Unknown persistent element type");
+    }
+    if ((element.type === "text" || element.type === "note" || element.type === "shape") && (typeof version !== "number" || version < 6)) {
+      throw new Error("Unsupported element type in legacy document");
+    }
+    const allowedKeys = element.type === "stroke" ? strokeKeys
+      : element.type === "image" ? imageKeys
+      : element.type === "text" ? textKeys
+      : element.type === "note" ? noteKeys
+      : shapeKeys;
+    keys(element, allowedKeys, "element");
     checkString(element.id, "element", "id");
     checkString(element.createdAt, "element", "createdAt");
     checkString(element.updatedAt, "element", "updatedAt");
@@ -67,6 +81,39 @@ function validateElementList(list: unknown, version: unknown): void {
         checkFinite(element.crop.width, "crop", "width");
         checkFinite(element.crop.height, "crop", "height");
       }
+    } else if (element.type === "text") {
+      checkFinite(element.x, "text", "x");
+      checkFinite(element.y, "text", "y");
+      checkFinite(element.width, "text", "width");
+      checkFinite(element.height, "text", "height");
+      checkFinite(element.rotation, "text", "rotation");
+      checkString(element.text, "text", "text");
+      checkFinite(element.fontSize, "text", "fontSize");
+      checkString(element.color, "text", "color");
+      checkString(element.backgroundColor, "text", "backgroundColor");
+      if (element.variant !== "text" && element.variant !== "sticky") throw new Error("Invalid text variant");
+    } else if (element.type === "note") {
+      checkString(element.path, "note", "path");
+      checkFinite(element.x, "note", "x");
+      checkFinite(element.y, "note", "y");
+      checkFinite(element.width, "note", "width");
+      checkFinite(element.height, "note", "height");
+      checkFinite(element.rotation, "note", "rotation");
+      checkString(element.title, "note", "title");
+    } else if (element.type === "shape") {
+      if (typeof element.kind !== "string" || !validShapeKinds.has(element.kind)) throw new Error("Invalid shape kind");
+      checkFinite(element.x, "shape", "x");
+      checkFinite(element.y, "shape", "y");
+      checkFinite(element.width, "shape", "width");
+      checkFinite(element.height, "shape", "height");
+      checkFinite(element.rotation, "shape", "rotation");
+      checkString(element.strokeColor, "shape", "strokeColor");
+      checkString(element.fillColor, "shape", "fillColor");
+      checkFinite(element.strokeWidth, "shape", "strokeWidth");
+      checkFinite(element.opacity, "shape", "opacity");
+      checkString(element.label, "shape", "label");
+      checkString(element.startElementId, "shape", "startElementId");
+      checkString(element.endElementId, "shape", "endElementId");
     } else {
       checkFinite(element.size, "stroke", "size");
       checkFinite(element.opacity, "stroke", "opacity");

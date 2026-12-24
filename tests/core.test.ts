@@ -16,9 +16,11 @@ import { SnapshotHistory } from "../src/history/snapshot-history";
 import { Command, CommandHistory } from "../src/history/command-history";
 import { BoardHistory, HISTORY_MEMORY_BUDGET_BYTES } from "../src/history/board-history";
 import { isExternalContent, serializeBoard } from "../src/persistence/serialization";
-import { boundsIntersect, elementBounds, elementIntersectsBounds, elementIntersectsLasso, hitTestElement, imageCropHandlePoints, imageRotationHandlePoint, resizeImageFromHandle, scaleElementFromAnchor, translateElement } from "../src/selection/geometry";
-import { BoardImage, Stroke } from "../src/model/types";
-import { alignElements, cropImage, cropImageFromHandle, distributeElements, reorderElements, resetImageCrop, rotateImage, rotateImageToPoint } from "../src/selection/operations";
+import { boundsIntersect, elementBounds, elementIntersectsBounds, elementIntersectsLasso, hitTestElement, imageCropHandlePoints, imageRotationHandlePoint, resizeImageFromHandle, scaleElementFromAnchor, syncConnectedShapes, syncConnectorGeometry, translateElement } from "../src/selection/geometry";
+import { BoardImage, BoardNoteCard, BoardShape, BoardText, Stroke } from "../src/model/types";
+import { alignElements, cropImage, cropImageFromHandle, distributeElements, reorderElements, resetImageCrop, rotateBoxToPoint, rotateImage, rotateImageToPoint } from "../src/selection/operations";
+import { handleBoardKeyDown } from "../src/view/board-keyboard-shortcuts";
+import { buildNoteExcerpt } from "../src/assets/note-excerpt";
 import { findStylusTouch, isStylusOnlyTouchList, isStylusPointer, shouldRecoverMissingStylus, shouldRecoverPenPointerMove, shouldStartStylusTouchFallback, usesCanvasPointerCapture, usesNativeStylusTouch } from "../src/platform/stylus";
 import { SelectionController } from "../src/selection/controller";
 import { DeleteElementsCommand, InsertElementsCommand, ReorderElementsCommand, UpdateElementsCommand } from "../src/history/element-commands";
@@ -148,7 +150,7 @@ test("schema v4 boards migrate to a stable schema-v5 revision and preserve it th
     camera: { x: 0, y: 0, zoom: 1 },
     elements: []
   }));
-  assert.equal(migrated.schemaVersion, 5);
+  assert.equal(migrated.schemaVersion, 6);
   assert.ok(migrated.revision.documentId.startsWith("legacy-board-"));
   const roundTrip = parseBoard(serializeBoard(migrated));
   assert.deepEqual(roundTrip.revision, migrated.revision);
@@ -914,7 +916,7 @@ test("schema v3 images migrate through v5 without changing their visual rectangl
     elements: [{ id: "image", type: "image", createdAt: "a", updatedAt: "a", path: "image.png", x: 10, y: 20, width: 300, height: 200 }]
   }));
   const image = board.elements[0] as BoardImage;
-  assert.equal(board.schemaVersion, 5);
+  assert.equal(board.schemaVersion, 6);
   assert.equal(image.rotation, 0);
   assert.deepEqual(image.crop, { x: 0, y: 0, width: 1, height: 1 });
   assert.deepEqual({ x: image.x, y: image.y, width: image.width, height: image.height }, { x: 10, y: 20, width: 300, height: 200 });
@@ -1974,4 +1976,145 @@ test("mergeSettings safely validates favoriteBrushes, boardGroups and boardBookm
   assert.ok(legacy.favoriteBrushes.length >= 4);
   assert.deepEqual(legacy.boardGroups, {});
   assert.deepEqual(legacy.boardBookmarks, {});
+});
+
+test("schema v6 text, note and shape elements roundtrip cleanly and reject unsafe note paths", () => {
+  const board = emptyBoard();
+  const now = "2026-12-24T00:00:00.000Z";
+  const text: BoardText = {
+    id: "t1", type: "text", createdAt: now, updatedAt: now,
+    x: 100, y: 120, width: 220, height: 160, rotation: 15,
+    text: "你好世界", fontSize: 18, color: "#1c1c1e", backgroundColor: "#fff3a3", variant: "sticky"
+  };
+  const note: BoardNoteCard = {
+    id: "n1", type: "note", createdAt: now, updatedAt: now,
+    path: "Notes/Idea.md", x: 420, y: 120, width: 260, height: 156, rotation: 0, title: "Idea"
+  };
+  const shape: BoardShape = {
+    id: "sh1", type: "shape", createdAt: now, updatedAt: now,
+    kind: "arrow", x: 326, y: 188, width: 88, height: 24, rotation: 0,
+    strokeColor: "#007aff", strokeWidth: 2.5, label: "关联",
+    startElementId: "t1", endElementId: "n1"
+  };
+  board.elements.push(text, note, shape);
+  const raw = serializeBoard(board);
+  const parsed = parseBoard(raw);
+  assert.equal(parsed.schemaVersion, 6);
+  assert.equal(parsed.elements.length, 3);
+  assert.deepEqual(JSON.parse(JSON.stringify(parsed.elements[0])), JSON.parse(JSON.stringify(text)));
+  assert.deepEqual(JSON.parse(JSON.stringify(parsed.elements[1])), JSON.parse(JSON.stringify(note)));
+  assert.deepEqual(JSON.parse(JSON.stringify(parsed.elements[2])), JSON.parse(JSON.stringify(shape)));
+  assert.equal(serializeBoard(parsed), raw);
+
+  // Reject unsafe note path traversal or URLs
+  const badNote = structuredClone(board);
+  (badNote.elements[1] as BoardNoteCard).path = "../secrets.md";
+  assert.throws(() => parseBoard(JSON.stringify(badNote)));
+  (badNote.elements[1] as BoardNoteCard).path = "https://example.com/note.md";
+  assert.throws(() => parseBoard(JSON.stringify(badNote)));
+
+  // Reject v6 element inside a v5 document
+  assert.throws(() => parseBoard(JSON.stringify({ ...board, schemaVersion: 5 })));
+});
+
+test("box geometry, arrow hit-testing, rotation and smart connectors follow moved endpoints", () => {
+  const now = "2026-12-24T00:00:00.000Z";
+  const a: BoardText = {
+    id: "a", type: "text", createdAt: now, updatedAt: now,
+    x: 0, y: 0, width: 200, height: 100, rotation: 0,
+    text: "Start", fontSize: 18, color: "#1c1c1e", variant: "sticky"
+  };
+  const b: BoardNoteCard = {
+    id: "b", type: "note", createdAt: now, updatedAt: now,
+    path: "B.md", x: 400, y: 0, width: 200, height: 100, rotation: 0
+  };
+  const draft: BoardShape = {
+    id: "conn", type: "shape", createdAt: now, updatedAt: now,
+    kind: "arrow", x: 0, y: 0, width: 80, height: 24, rotation: 0,
+    strokeColor: "#007aff", strokeWidth: 2, startElementId: "a", endElementId: "b"
+  };
+  const connected = syncConnectorGeometry(draft, a, b, now);
+  assert.ok(connected.width > 150 && connected.width < 200);
+  assert.equal(Math.round(connected.rotation), 0);
+  assert.equal(hitTestElement(connected, { x: 300, y: 50 }, 4), true);
+  assert.equal(hitTestElement(connected, { x: 300, y: 120 }, 4), false);
+
+  // Moving b down must update connected arrow rotation and record before/after
+  const elements = [a, { ...b, y: 300 }, connected];
+  const synced = syncConnectedShapes(elements, new Set(["b"]), now);
+  assert.equal(synced.before.length, 1);
+  assert.equal(synced.after.length, 1);
+  assert.ok((elements[2] as BoardShape).rotation > 20 && (elements[2] as BoardShape).rotation < 60);
+
+  // Scaling a text element scales fontSize proportionally
+  const scaledText = structuredClone(a);
+  scaleElementFromAnchor(scaledText, a, { x: 0, y: 0 }, 1.5);
+  assert.equal(scaledText.width, 300);
+  assert.equal(scaledText.fontSize, 27);
+
+  // Rotating a sticky note updates its angle
+  const rotated = rotateBoxToPoint(a, { x: 300, y: 50 });
+  assert.equal(Math.round(rotated.rotation), 90);
+
+  // Translating a note card moves x/y cleanly
+  const movedNote = structuredClone(b);
+  translateElement(movedNote, b, 25, -10);
+  assert.equal(movedNote.x, 425);
+  assert.equal(movedNote.y, -10);
+});
+
+test("repairDamagedBoard recovers text, note and shape elements cleanly", () => {
+  const raw = JSON.stringify({
+    schemaVersion: 6,
+    elements: [
+      { id: "t", type: "text", variant: "sticky", text: "ok", x: 1, y: 2, width: 200, height: 100 },
+      { id: "n", type: "note", path: "Folder/A.md", x: 3, y: 4, width: 240, height: 150 },
+      { id: "bad-n", type: "note", path: "../escape.md", x: 0, y: 0, width: 100, height: 100 },
+      { id: "s", type: "shape", kind: "diamond", x: 10, y: 20, width: 100, height: 100 }
+    ]
+  });
+  const result = repairDamagedBoard(raw);
+  assert.ok(result);
+  assert.equal(result.board.elements.length, 3);
+  assert.ok(result.warnings.length >= 1);
+  assert.deepEqual(result.board.elements.map((el) => el.type), ["text", "note", "shape"]);
+});
+
+test("handleBoardKeyDown suppresses shortcuts while editing text or IME composing", () => {
+  let toolSwitched = false;
+  let deleted = false;
+  const actions = {
+    isTextEditing: () => true,
+    hasSelection: () => true,
+    hasClipboard: () => false,
+    isBoardMenuOpen: () => false,
+    hideBoardMenu: () => {},
+    undo: () => {},
+    redo: () => {},
+    duplicateSelection: () => {},
+    copySelection: () => {},
+    pasteCopiedElements: () => {},
+    groupSelection: () => {},
+    ungroupSelection: () => {},
+    deleteSelection: () => { deleted = true; },
+    clearSelection: () => {},
+    setTool: () => { toolSwitched = true; }
+  };
+  handleBoardKeyDown({ key: "4", ctrlKey: false, metaKey: false, shiftKey: false, isComposing: false, preventDefault() {} } as KeyboardEvent, actions);
+  handleBoardKeyDown({ key: "Backspace", ctrlKey: false, metaKey: false, shiftKey: false, isComposing: false, preventDefault() {} } as KeyboardEvent, actions);
+  assert.equal(toolSwitched, false);
+  assert.equal(deleted, false);
+
+  handleBoardKeyDown(
+    { key: "Backspace", ctrlKey: false, metaKey: false, shiftKey: false, isComposing: true, preventDefault() {} } as KeyboardEvent,
+    { ...actions, isTextEditing: () => false }
+  );
+  assert.equal(deleted, false);
+});
+
+test("buildNoteExcerpt strips frontmatter and markdown syntax cleanly", () => {
+  const excerpt = buildNoteExcerpt("---\ntags: [a]\n---\n# Title\n\nSee [[Target|My Link]] and `code`.\n");
+  assert.equal(excerpt.includes("tags:"), false);
+  assert.ok(excerpt.includes("My Link"));
+  assert.ok(excerpt.includes("code"));
 });

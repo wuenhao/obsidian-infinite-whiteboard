@@ -37,6 +37,10 @@ const migrations: Record<number, Migration> = {
     ...board,
     schemaVersion: 5,
     revision: legacyBoardRevision(board)
+  }),
+  5: (board) => ({
+    ...board,
+    schemaVersion: 6
   })
 };
 

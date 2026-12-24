@@ -24,7 +24,7 @@ console.log("✓ full disk and failed readback cannot authorize a migration writ
   h.view.data.camera.x = 17; h.view.markDirty();
   await h.view.saveNow();
   assert.ok(h.created.some(path => h.contents.get(path) === raw), "first migration write must back up the exact legacy source");
-  assert.equal(JSON.parse(h.contents.get(h.files.a.path)).schemaVersion, 5);
+  assert.equal(JSON.parse(h.contents.get(h.files.a.path)).schemaVersion, 6);
   assert.equal(JSON.parse(h.contents.get(h.files.a.path)).camera.x, 17);
   console.log("✓ opening legacy content is read-only I/O; first edited save verifies backup before upgrading");
 }

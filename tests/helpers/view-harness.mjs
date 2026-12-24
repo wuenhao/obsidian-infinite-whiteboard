@@ -44,7 +44,7 @@ export const context = {
   require(id) {
     assert.equal(id, "obsidian");
     return {
-      Component: ComponentStub, FileView: FileViewStub, Modal: class {}, Plugin: class {}, PluginSettingTab: class {}, Setting: class {
+      Component: ComponentStub, FileView: FileViewStub, Modal: class {}, FuzzySuggestModal: class {}, Plugin: class {}, PluginSettingTab: class {}, Setting: class {
         setName() { return this; }
         setDesc() { return this; }
         addDropdown() { return this; }
@@ -74,7 +74,7 @@ export const { TestView, settings, UnsavedRecovery } = context.module.exports;
 
 export function fixture(documentId) {
   return JSON.stringify({
-    schemaVersion: 5, updatedAt: "2026-09-23T00:00:00.000Z",
+    schemaVersion: 6, updatedAt: "2026-09-23T00:00:00.000Z",
     revision: { documentId, revisionId: `${documentId}-root`, parentRevisionId: null, ancestors: [], generation: 0 },
     camera: { x: 0, y: 0, zoom: 1 }, elements: []
   });

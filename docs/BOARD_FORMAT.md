@@ -1,13 +1,13 @@
 # `.board` 文档格式契约
 
-状态：2026-11-21，schema v5。对应 `src/model/types.ts`、`document-contract.ts`、`migrations.ts`、`board.ts` 和白名单序列化器。本文描述当前实现；标为后续的能力不代表已经实现。
+状态：2026-12-24，schema v6。对应 `src/model/types.ts`、`document-contract.ts`、`migrations.ts`、`board.ts` 和白名单序列化器。本文描述当前实现；标为后续的能力不代表已经实现。
 
 ## 四种版本分别负责什么
 
 | 标识 | 含义 | 何时变化 |
 | --- | --- | --- |
 | 插件版本 | 可安装软件版本，目前 0.4.84 | 仅经用户确认的正式发布提升 |
-| schemaVersion | 持久文档结构/语义，目前 5 | 当前旧写入器不能无损保存的格式变化 |
+| schemaVersion | 持久文档结构/语义，目前 6 | 当前旧写入器不能无损保存的格式变化 |
 | revision | 一个文档的内容因果关系 | 每次成功保存推进 revisionId 与 generation |
 | 显示算法版本 | 当前未单独持久化此字段 | 先保持现有算法；确需视觉不兼容变化时另行设计 |
 
@@ -19,7 +19,7 @@
 
 | 字段 | 数据与语义 |
 | --- | --- |
-| schemaVersion | 整数 1–5；缺省仅代表历史 v1。字符串/null/非整数/非有限数字非法，未来版本拒绝 |
+| schemaVersion | 整数 1–6；缺省仅代表历史 v1。字符串/null/非整数/非有限数字非法，未来版本拒绝 |
 | updatedAt | 时间字符串，用于记录；不使用设备时钟决定 Sync 谁覆盖谁 |
 | revision | documentId、revisionId、parentRevisionId、ancestors、generation |
 | camera | x/y 为 CSS 画布坐标偏移，zoom 为世界坐标到 CSS 坐标的比例 |
@@ -37,6 +37,11 @@ revision 的标识为非空字符串；parent 为 null 或非空标识，ancesto
 | --- | --- |
 | stroke | tool：pen / ballpoint / highlighter；color、size、opacity、brush、points |
 | image | path、x、y、width、height、rotation、crop |
+| text | x、y、width、height、rotation、text、fontSize（10–96）、color、可选 backgroundColor、variant（text / sticky） |
+| note | path（合法 Vault 相对路径）、x、y、width、height、rotation、可选 title |
+| shape | kind（rectangle / ellipse / diamond / line / arrow）、x、y、width、height、rotation、strokeColor、可选 fillColor、strokeWidth（1–32）、可选 opacity（0.05–1）、可选 label、可选 startElementId / endElementId |
+
+`text`、`note`、`shape` 仅允许出现在 `schemaVersion >= 6` 的文档中；旧版本文档包含新元素类型会被拒绝写入。`note.path` 与 `image.path` 共用 `isVaultRelativePath` 安全校验，拒绝 `..`、绝对路径、URL 与反斜线；笔记正文摘录仅在会话内存缓存，绝不写入 `.board`。
 
 笔迹 points 是非空采样数组，每点为 x、y、pressure、time。x/y 必须为有限数字，任一点非法都拒绝普通加载，不能过滤后回写。pressure 历史缺省为 0.25、time 为 0；已提供但类型错误/非有限则拒绝。pressure 当前规范化到 0–1。time 是输入事件时间值，用于采样，不代表跨设备绝对时间。
 
@@ -68,7 +73,8 @@ path 为 Vault 相对路径，只允许普通正斜线分段；不接受绝对�
 | v2 | 图片在下、笔迹在上，合并成有序 elements 并补日期 |
 | v3 | 图片补 rotation=0 与全图 crop |
 | v4 | 添加稳定的旧文档因果身份，进入 v5 |
-| v5 | 无格式迁移 |
+| v5 | 升级文档门禁为 v6（支持 text / note / shape 持久元素） |
+| v6 | 无格式迁移 |
 
 打开只在内存迁移，不自动写回。首次实际编辑保存前，原始 JSON 放到 `<原画板完整路径>.backups/schema-<来源版本>-<内容键>.board`，验证读回与原文完全一致；备份失败或空间不足就不升级覆盖。内容键用于查找而非密码学校验；去重以完整原文比较为准，不同内容绝不覆盖已有备份。不存在自动清理。
 
@@ -76,7 +82,7 @@ path 为 Vault 相对路径，只允许普通正斜线分段；不接受绝对�
 
 ## 兼容检查
 
-`tests/fixtures/formats/v1.board` 至 `v5.board` 是固定合成样本。`check-format-migrations.mjs` 验证压力、笔刷、图层、锁定、几何、资源引用和稳定往返；`check-migration-backup.mjs` 验证首次写回前备份以及磁盘/读回失败。
+`tests/fixtures/formats/v1.board` 至 `v6.board` 是固定合成样本。`check-format-migrations.mjs` 验证压力、笔刷、图层、锁定、几何、资源引用和稳定往返；`check-migration-backup.mjs` 验证首次写回前备份以及磁盘/读回失败。
 
 这些检查不等于真实所有历史文档已逐一验收。后续显示回归、实际 Sync、多端字体/媒体等验证仍按基础计划执行。
 
