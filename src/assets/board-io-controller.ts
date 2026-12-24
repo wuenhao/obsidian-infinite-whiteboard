@@ -19,6 +19,7 @@ import { buildSinglePagePdfFromJpeg, ExportOptions, planExportDimensions } from 
 import { drawImageElement, drawStrokeElement } from "../rendering/canvas-painter";
 import { drawNoteCardElement, drawShapeElement, drawTextElement } from "../rendering/element-painter";
 import { drawPaperBackground, paperBackgroundColor } from "../rendering/paper-background";
+import { orthogonalConnectorPolylines } from "../selection/geometry";
 import { bundleStorage, ExportBoardModal, ImageRecoveryModal } from "../ui/board-modals";
 
 const BOARD_EXTENSION = "board";
@@ -310,6 +311,7 @@ export class BoardIoController {
         );
       }
       ctx.translate(-plan.bounds.minX, -plan.bounds.minY);
+      const orthoPolylines = orthogonalConnectorPolylines(this.host.getData().elements);
       for (const element of sourceElements) {
         visitElement(element, {
           image: image => {
@@ -321,7 +323,7 @@ export class BoardIoController {
           },
           text: text => drawTextElement(ctx, text),
           note: note => drawNoteCardElement(ctx, note, this.host.getNotePreview?.(note.path)),
-          shape: shape => drawShapeElement(ctx, shape)
+          shape: shape => drawShapeElement(ctx, shape, false, orthoPolylines.get(shape.id) ?? null)
         });
       }
       ctx.restore();

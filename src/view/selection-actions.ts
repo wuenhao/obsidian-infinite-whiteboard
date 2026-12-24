@@ -1,13 +1,15 @@
 import { App, Notice, TFile } from "obsidian";
 import { makeId } from "../model/board";
-import { BoardData, BoardElement, BoardNoteCard, BoardShape, BoardText, ScreenPoint, SelectionMode, ShapeKind, TextVariant } from "../model/types";
+import { BoardData, BoardElement, BoardNoteCard, BoardShape, BoardText, ConnectorRouting, ScreenPoint, SelectionMode, ShapeKind, ShapeLineStyle, TextVariant } from "../model/types";
 import { Command } from "../history/command-history";
-import { DeleteElementsCommand, InsertElementsCommand, UpdateElementsCommand } from "../history/element-commands";
+import { DeleteElementsCommand, InsertElementsCommand, ReorderElementsCommand, UpdateElementsCommand } from "../history/element-commands";
 import { ElementSpatialIndex } from "../rendering/spatial-index";
 import { ImageEditMode, SelectionController } from "../selection/controller";
-import { isBoxElement, isLineLikeShape, pointBounds, syncConnectedShapes, syncConnectorGeometry, translateElement } from "../selection/geometry";
+import { hitTestElement, isBoxElement, isLineLikeShape, pointBounds, syncConnectedShapes, translateElement } from "../selection/geometry";
+import { AlignmentGuide, computeAlignmentGuides } from "../selection/alignment-guides";
+import { createConnectorElement, createShapeElement, flipConnectorDirection, planQuickAdd, QuickAddDirection } from "../selection/flowchart";
 import { arrangeElementsInGrid } from "../selection/grid-arrange";
-import { Alignment, alignElements, Distribution, distributeElements } from "../selection/operations";
+import { Alignment, alignElements, Distribution, distributeElements, reorderElements } from "../selection/operations";
 import { adjustSelectedFontOrWidth, recolorSelectedElements } from "../selection/stroke-style";
 import {
   BoardGroupsMap,
@@ -41,12 +43,17 @@ export interface SelectionActionsHost {
   invalidateSceneCache(): void;
   scheduleSave(): void;
   scheduleRender(): void;
+  onConnectModeChanged?(active: boolean): void;
 }
 
 export class SelectionActionsController {
   elementClipboard: BoardElement[] = [];
   pasteSequence = 0;
   draggingSelectionActive = false;
+  /** Transient magnetic alignment lines; never persisted. */
+  alignmentGuides: AlignmentGuide[] = [];
+  connectModeActive = false;
+  private connectModeStartId: string | null = null;
   private connectorDragOriginals = new Map<string, BoardShape>();
 
   constructor(private readonly host: SelectionActionsHost) {}
@@ -57,6 +64,10 @@ export class SelectionActionsController {
 
   startSelection(pointerId: number, screen: ScreenPoint, additive: boolean): void {
     if (!this.host.isEditingAllowed()) return;
+    if (this.connectModeActive) {
+      this.handleConnectModeClick(screen);
+      return;
+    }
     const data = this.host.getData();
     const world = this.host.screenToWorld(screen);
     const tolerance = 18 / data.camera.zoom;
@@ -82,7 +93,9 @@ export class SelectionActionsController {
     if (!this.host.isEditingAllowed()) return;
     const data = this.host.getData();
     const candidates = this.selectionCandidates(point);
-    if (this.host.selection.update(data.elements, point, data.camera.zoom, candidates)) {
+    const target = this.draggingSelectionActive ? this.snapMovePoint(point, data) : point;
+    if (!this.draggingSelectionActive) this.alignmentGuides = [];
+    if (this.host.selection.update(data.elements, target, data.camera.zoom, candidates)) {
       const justPromoted = !this.draggingSelectionActive;
       this.draggingSelectionActive = true;
       for (const id of this.host.selection.selectedIds) this.host.strokePathCache.delete(id);
@@ -101,7 +114,9 @@ export class SelectionActionsController {
     const data = this.host.getData();
     const wasDragging = this.draggingSelectionActive;
     this.draggingSelectionActive = false;
-    const edit = this.host.selection.finish(data.elements, point, data.camera.zoom, this.selectionCandidates(point));
+    const target = wasDragging ? this.snapMovePoint(point, data) : point;
+    this.alignmentGuides = [];
+    const edit = this.host.selection.finish(data.elements, target, data.camera.zoom, this.selectionCandidates(point));
     let committed = false;
     if (edit !== null) {
       const synced = syncConnectedShapes(data.elements, this.host.selection.selectedIds);
@@ -145,6 +160,7 @@ export class SelectionActionsController {
     const affectedIds = new Set(this.host.selection.selectedIds);
     const wasDragging = this.draggingSelectionActive;
     this.draggingSelectionActive = false;
+    this.alignmentGuides = [];
     if (this.host.selection.cancel(data.elements)) {
       for (const id of affectedIds) this.host.strokePathCache.delete(id);
       for (const [id, orig] of this.connectorDragOriginals) {
@@ -395,27 +411,12 @@ export class SelectionActionsController {
     if (!this.host.isEditingAllowed()) return null;
     this.host.settleInputForCommand();
     const center = this.viewportCenterWorld();
-    const isLine = kind === "line" || kind === "arrow";
-    const width = isLine ? 180 : kind === "diamond" ? 130 : 160;
-    const height = isLine ? 24 : kind === "diamond" ? 130 : 108;
     const now = new Date().toISOString();
-    const element: BoardShape = {
-      id: makeId("shape"),
-      type: "shape",
-      createdAt: now,
-      updatedAt: now,
-      kind,
-      x: center.x - width / 2,
-      y: center.y - height / 2,
-      width,
-      height,
-      rotation: 0,
-      strokeColor: "#1c1c1e",
-      fillColor: isLine ? undefined : "#e8f2ff",
-      strokeWidth: 2.5
-    };
-    const startIndex = this.host.getData().elements.length;
-    if (!this.host.submitEdit(new InsertElementsCommand([{ index: startIndex, element }], "插入图形"))) {
+    const element = createShapeElement(kind, center, now, makeId("shape"));
+    const data = this.host.getData();
+    // Architecture group frames belong underneath the nodes they enclose.
+    const index = kind === "container" ? 0 : data.elements.length;
+    if (!this.host.submitEdit(new InsertElementsCommand([{ index, element }], "插入图形"))) {
       return null;
     }
     this.host.selection.setSelected([element.id]);
@@ -427,28 +428,22 @@ export class SelectionActionsController {
 
   connectSelectedWithArrow(): BoardShape | null {
     if (!this.host.isEditingAllowed()) return null;
-    this.host.settleInputForCommand();
     const selected = this.selectedElements().filter((el) => !el.locked && !isLineLikeShape(el));
     if (selected.length !== 2) return null;
-    const [startEl, endEl] = selected;
+    return this.connectElementsWithArrow(selected[0].id, selected[1].id, "straight");
+  }
+
+  connectElementsWithArrow(startId: string, endId: string, routing: ConnectorRouting = "orthogonal"): BoardShape | null {
+    if (!this.host.isEditingAllowed()) return null;
+    if (!startId || !endId || startId === endId) return null;
+    const data = this.host.getData();
+    const startEl = data.elements.find((element) => element.id === startId);
+    const endEl = data.elements.find((element) => element.id === endId);
+    if (!startEl || !endEl || startEl.locked || endEl.locked) return null;
+    if (isLineLikeShape(startEl) || isLineLikeShape(endEl)) return null;
+    this.host.settleInputForCommand();
     const now = new Date().toISOString();
-    const draft: BoardShape = {
-      id: makeId("shape"),
-      type: "shape",
-      createdAt: now,
-      updatedAt: now,
-      kind: "arrow",
-      x: 0,
-      y: 0,
-      width: 100,
-      height: 24,
-      rotation: 0,
-      strokeColor: "#007aff",
-      strokeWidth: 2.5,
-      startElementId: startEl.id,
-      endElementId: endEl.id
-    };
-    const connector = syncConnectorGeometry(draft, startEl, endEl, now);
+    const connector = createConnectorElement(startEl, endEl, routing, now, makeId("shape"));
     const startIndex = this.host.getData().elements.length;
     if (!this.host.submitEdit(new InsertElementsCommand([{ index: startIndex, element: connector }], "连接箭头"))) {
       return null;
@@ -458,6 +453,164 @@ export class SelectionActionsController {
     this.host.scheduleSave();
     this.host.scheduleRender();
     return connector;
+  }
+
+  startConnectMode(): void {
+    if (!this.host.isEditingAllowed()) return;
+    this.connectModeActive = true;
+    this.connectModeStartId = null;
+    this.host.setToolSelect();
+    this.host.onConnectModeChanged?.(true);
+    this.host.scheduleRender();
+    new Notice("快速连线：先点起点，再点终点（Esc 取消）。", 2600);
+  }
+
+  cancelConnectMode(): void {
+    if (!this.connectModeActive && !this.connectModeStartId) return;
+    this.connectModeActive = false;
+    this.connectModeStartId = null;
+    this.host.onConnectModeChanged?.(false);
+    this.host.scheduleRender();
+  }
+
+  private handleConnectModeClick(screen: ScreenPoint): void {
+    const data = this.host.getData();
+    const world = this.host.screenToWorld(screen);
+    const tolerance = 18 / data.camera.zoom;
+    const candidates = this.host.spatialIndex.query(data.elements, {
+      minX: world.x - tolerance,
+      minY: world.y - tolerance,
+      maxX: world.x + tolerance,
+      maxY: world.y + tolerance
+    });
+    let hit: BoardElement | null = null;
+    for (let index = candidates.length - 1; index >= 0; index -= 1) {
+      const element = candidates[index];
+      if (element.locked || isLineLikeShape(element)) continue;
+      if (hitTestElement(element, world, tolerance)) {
+        hit = element;
+        break;
+      }
+    }
+    if (!hit) {
+      new Notice("快速连线：请点选一个图形或卡片。", 2000);
+      return;
+    }
+    if (!this.connectModeStartId) {
+      this.connectModeStartId = hit.id;
+      this.host.selection.setSelected([hit.id]);
+      this.host.scheduleRender();
+      new Notice("已选起点，请点击终点（Esc 取消）。", 2000);
+      return;
+    }
+    if (this.connectModeStartId === hit.id) {
+      new Notice("起点已选中，请点击另一个元素作为终点。", 1800);
+      return;
+    }
+    const startId = this.connectModeStartId;
+    this.connectModeStartId = null;
+    const created = this.connectElementsWithArrow(startId, hit.id, "orthogonal");
+    if (created) {
+      this.connectModeActive = false;
+      this.host.onConnectModeChanged?.(false);
+      new Notice("已创建直角折线箭头。", 1800);
+    }
+  }
+
+  setSelectedRouting(routing: ConnectorRouting): void {
+    if (!this.host.isEditingAllowed()) return;
+    this.host.settleInputForCommand();
+    const before = this.selectedElements().filter((element): element is BoardShape => element.type === "shape" && !element.locked && isLineLikeShape(element));
+    if (!before.length) return;
+    const now = new Date().toISOString();
+    const after = before.map((element) => ({ ...element, routing, updatedAt: now }));
+    this.recordSelectionUpdate(before, after, "切换连线方式");
+  }
+
+  setSelectedLineStyle(style: ShapeLineStyle): void {
+    if (!this.host.isEditingAllowed()) return;
+    this.host.settleInputForCommand();
+    const before = this.selectedElements().filter((element): element is BoardShape => element.type === "shape" && !element.locked);
+    if (!before.length) return;
+    const now = new Date().toISOString();
+    const after = before.map((element) => ({ ...element, lineStyle: style, updatedAt: now }));
+    this.recordSelectionUpdate(before, after, "切换线条样式");
+  }
+
+  flipSelectedConnector(): void {
+    if (!this.host.isEditingAllowed()) return;
+    this.host.settleInputForCommand();
+    const before = this.selectedElements().filter((element): element is BoardShape => element.type === "shape" && !element.locked && isLineLikeShape(element));
+    if (!before.length) return;
+    const now = new Date().toISOString();
+    const after = before.map((element) => flipConnectorDirection(element, now));
+    this.recordSelectionUpdate(before, after, "反转连线方向");
+  }
+
+  reorderSelectionLayer(direction: "front" | "back"): void {
+    if (!this.host.isEditingAllowed()) return;
+    if (!this.host.selection.selectedIds.size) return;
+    this.host.settleInputForCommand();
+    const data = this.host.getData();
+    const beforeIds = data.elements.map((element) => element.id);
+    const afterIds = reorderElements(data.elements, this.host.selection.selectedIds, direction).map((element) => element.id);
+    if (beforeIds.length === afterIds.length && beforeIds.every((id, index) => id === afterIds[index])) return;
+    if (!this.host.submitEdit(new ReorderElementsCommand(beforeIds, afterIds))) return;
+    this.host.scheduleSave();
+    this.host.scheduleRender();
+  }
+
+  quickAddConnectedNode(direction: QuickAddDirection): BoardShape | null {
+    if (!this.host.isEditingAllowed()) return null;
+    const selected = this.selectedElements();
+    if (selected.length !== 1) return null;
+    const source = selected[0];
+    if (source.locked || isLineLikeShape(source)) return null;
+    this.host.settleInputForCommand();
+    const now = new Date().toISOString();
+    const plan = planQuickAdd(source, direction, now, () => makeId("shape"));
+    if (!plan) return null;
+    const startIndex = this.host.getData().elements.length;
+    const command = new InsertElementsCommand([
+      { index: startIndex, element: plan.node },
+      { index: startIndex + 1, element: plan.connector }
+    ], "快捷延伸节点");
+    if (!this.host.submitEdit(command)) return null;
+    this.host.selection.setSelected([plan.node.id]);
+    this.host.setToolSelect();
+    this.host.scheduleSave();
+    this.host.scheduleRender();
+    this.host.openTextEditor?.(plan.node);
+    return plan.node;
+  }
+
+  private snapMovePoint(point: ScreenPoint, data: BoardData): ScreenPoint {
+    const drag = this.host.selection.dragView;
+    const start = this.host.selection.dragStart;
+    const originals = this.host.selection.dragOriginalBounds();
+    if (!drag || drag.kind !== "move" || !start || !originals) {
+      this.alignmentGuides = [];
+      return point;
+    }
+    const dx = point.x - start.x;
+    const dy = point.y - start.y;
+    const moving = {
+      minX: originals.minX + dx,
+      minY: originals.minY + dy,
+      maxX: originals.maxX + dx,
+      maxY: originals.maxY + dy
+    };
+    const threshold = 6 / data.camera.zoom;
+    const padding = threshold * 2 + 8;
+    const candidates = this.host.spatialIndex.query(data.elements, {
+      minX: moving.minX - padding,
+      minY: moving.minY - padding,
+      maxX: moving.maxX + padding,
+      maxY: moving.maxY + padding
+    });
+    const snap = computeAlignmentGuides(moving, candidates, this.host.selection.selectedIds, threshold);
+    this.alignmentGuides = snap.guides;
+    return { x: point.x + snap.dx, y: point.y + snap.dy };
   }
 
   editSelectedText(): void {
@@ -535,7 +688,10 @@ export class SelectionActionsController {
 
   resetSession(): void {
     this.draggingSelectionActive = false;
+    this.alignmentGuides = [];
     this.connectorDragOriginals.clear();
+    this.connectModeActive = false;
+    this.connectModeStartId = null;
   }
 
   private cloneWithOffset(sources: readonly BoardElement[], offset: number, now: string): BoardElement[] {

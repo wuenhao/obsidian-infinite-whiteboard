@@ -233,6 +233,7 @@ try {
     const vault = {
       configDir: ".obsidian",
       async read(file) { return files.get(file.path) ?? ""; },
+      async cachedRead(file) { return files.get(file.path) ?? ""; },
       async create(path, content) {
         const f = new window.TestFile(path);
         files.set(path, content);
@@ -417,9 +418,72 @@ try {
     // 8. Phase 2B E2E checks (Insert menu, text/sticky inline editor, note card, shapes, smart arrow connector + undo)
     view.toggleInsertMenu();
     const insertMenuOpen = Boolean(view.insertMenuEl && !view.insertMenuEl.hidden);
-    document.querySelector('[data-insert-shape="rectangle"]')?.click();
+    const insertMenuHasShapes = Boolean(document.querySelector('[data-insert-shape]'));
+    view.hideInsertMenu();
+
+    // 8b. 独立图形工具条：打开 / 停靠循环 / 收起 / 展开 / 关闭 + 新图形
+    view.toggleShapeBar();
+    const shapeBarEl = document.querySelector('.infinite-board-shape-bar');
+    const shapeBarOpen = Boolean(shapeBarEl && !shapeBarEl.hidden);
+    const dockInitialLeft = shapeBarEl?.classList.contains('is-dock-left') === true;
+    document.querySelector('[data-shape-bar-dock]')?.click();
+    const dockTop = shapeBarEl?.classList.contains('is-dock-top') === true;
+    document.querySelector('[data-shape-bar-dock]')?.click();
+    const dockRight = shapeBarEl?.classList.contains('is-dock-right') === true;
+    const dockSaved = plugin.settings.shapeBarDock;
+    document.querySelector('[data-shape-bar-collapse]')?.click();
+    const shapeBarCollapsed = shapeBarEl?.classList.contains('is-collapsed') === true;
+    document.querySelector('[data-shape-bar-collapse]')?.click();
+    const shapeBarExpanded = shapeBarEl?.classList.contains('is-collapsed') === false;
+    const shapeButtonCount = document.querySelectorAll('[data-shape-kind]').length;
+
+    document.querySelector('[data-shape-kind="rectangle"]')?.click();
     const rectInserted = view.data.elements.at(-1);
     const rectOk = rectInserted?.type === "shape" && rectInserted.kind === "rectangle";
+
+    document.querySelector('[data-shape-kind="cylinder"]')?.click();
+    const cylinderInserted = view.data.elements.at(-1);
+    const cylinderOk = cylinderInserted?.type === "shape" && cylinderInserted.kind === "cylinder";
+
+    const elementsBeforeContainer = view.data.elements.length;
+    document.querySelector('[data-shape-kind="container"]')?.click();
+    const containerBottom = view.data.elements[0];
+    const containerOk = containerBottom?.type === "shape" && containerBottom.kind === "container"
+      && view.data.elements.length === elementsBeforeContainer + 1;
+
+    document.querySelector('[data-shape-bar-close]')?.click();
+    const shapeBarClosed = Boolean(shapeBarEl && shapeBarEl.hidden);
+
+    // 8c. 四向 + 快捷延伸：一次插入节点 + 正交箭头，一步撤销
+    view.textEditorOverlay?.commitAndClose();
+    const quickSource = view.selectionActions.insertShape('rectangle');
+    view.selection.setSelected([quickSource.id]);
+    const quickHandleCount = document.querySelectorAll('[data-quick-dir]').length;
+    const elementsBeforeQuick = view.data.elements.length;
+    document.querySelector('[data-quick-dir="right"]')?.click();
+    const elementsAfterQuick = view.data.elements.length;
+    const quickNode = view.data.elements.at(-2);
+    const quickConnector = view.data.elements.at(-1);
+    const quickAddOk = elementsAfterQuick === elementsBeforeQuick + 2
+      && quickNode?.type === "shape" && quickNode.kind === "rectangle"
+      && quickConnector?.type === "shape" && quickConnector.kind === "arrow" && quickConnector.routing === "orthogonal";
+    view.textEditorOverlay?.commitAndClose();
+    view.undo();
+    const quickAddUndone = view.data.elements.length === elementsBeforeQuick;
+
+    // 8d. 连线格式：切换 orthogonal / dashed 与反转方向
+    const flowA = view.selectionActions.insertShape('rectangle');
+    const flowB = view.selectionActions.insertShape('rectangle');
+    view.selectionActions.recordSelectionUpdate([flowB], [{ ...structuredClone(flowB), x: flowB.x + 320 }], '移动节点');
+    const styledConnector = view.selectionActions.connectElementsWithArrow(flowA.id, flowB.id, 'straight');
+    view.selection.setSelected([styledConnector.id]);
+    view.selectionActions.setSelectedRouting('orthogonal');
+    view.selectionActions.setSelectedLineStyle('dashed');
+    const styledAfter = view.data.elements.find((element) => element.id === styledConnector.id);
+    const routingStyleOk = styledAfter?.routing === "orthogonal" && styledAfter?.lineStyle === "dashed";
+    view.selectionActions.flipSelectedConnector();
+    const flippedAfter = view.data.elements.find((element) => element.id === styledConnector.id);
+    const flipOk = flippedAfter?.startElementId === flowB.id && flippedAfter?.endElementId === flowA.id;
 
     const sticky = view.selectionActions.insertTextBox("sticky", true);
     const editorOpenOnInsert = view.textEditorOverlay?.isActive() === true;
@@ -466,6 +530,14 @@ try {
     const embedRendered = window.Helpers.renderBoardPreviewToCanvas(embedCanvas, view.data, plugin.settings);
     const embedHasPixels = embedRendered && embedCanvas.width > 0 && embedCanvas.height > 0;
 
+    // 8e. 单选盒元素时四向 + 手柄浮层必须可见（放在最后，避免影响既有断言的渲染时机）
+    view.textEditorOverlay?.commitAndClose();
+    const handleSource = view.selectionActions.insertShape('rectangle');
+    view.selection.setSelected([handleSource.id]);
+    view.render();
+    const quickLayer = document.querySelector('.infinite-board-quick-add-layer');
+    const quickLayerVisible = Boolean(quickLayer && !quickLayer.hidden);
+
     return {
       paperAfterClick,
       snappedLineKind: snappedLine?.kind ?? null,
@@ -503,6 +575,24 @@ try {
       jumpedBack,
       embedHasPixels,
       insertMenuOpen,
+      insertMenuHasShapes,
+      shapeBarOpen,
+      dockInitialLeft,
+      dockTop,
+      dockRight,
+      dockSaved,
+      shapeBarCollapsed,
+      shapeBarExpanded,
+      shapeButtonCount,
+      shapeBarClosed,
+      cylinderOk,
+      containerOk,
+      quickHandleCount,
+      quickLayerVisible,
+      quickAddOk,
+      quickAddUndone,
+      routingStyleOk,
+      flipOk,
       rectOk,
       editorOpenOnInsert,
       toolbarHiddenWhileEditing,
@@ -550,7 +640,25 @@ try {
   assert.equal(featureResult.jumpedBack, true, "Clicking bookmark must restore saved camera");
   assert.equal(featureResult.embedHasPixels, true, "Markdown embed preview canvas must render");
   assert.equal(featureResult.insertMenuOpen, true, "Insert menu popover must open");
-  assert.equal(featureResult.rectOk, true, "Insert menu must insert rectangle shape");
+  assert.equal(featureResult.insertMenuHasShapes, false, "Insert menu must no longer contain the shape section");
+  assert.equal(featureResult.shapeBarOpen, true, "Shape palette bar must open from the header action");
+  assert.equal(featureResult.dockInitialLeft, true, "Shape palette bar must default to the left dock");
+  assert.equal(featureResult.dockTop, true, "Dock toggle must move the shape bar to the top");
+  assert.equal(featureResult.dockRight, true, "Dock toggle must move the shape bar to the right");
+  assert.equal(featureResult.dockSaved, "right", "Dock preference must persist into plugin settings");
+  assert.equal(featureResult.shapeBarCollapsed, true, "Collapse button must collapse the shape bar");
+  assert.equal(featureResult.shapeBarExpanded, true, "Collapse button must expand the shape bar again");
+  assert.equal(featureResult.shapeButtonCount, 8, "Shape bar must expose the 8 flowchart and architecture shapes");
+  assert.equal(featureResult.shapeBarClosed, true, "Close button must hide the shape bar");
+  assert.equal(featureResult.rectOk, true, "Shape bar must insert a rectangle shape");
+  assert.equal(featureResult.cylinderOk, true, "Shape bar must insert a cylinder shape");
+  assert.equal(featureResult.containerOk, true, "Container frames must be inserted at the bottom layer (index 0)");
+  assert.equal(featureResult.quickHandleCount, 4, "Single box selection must expose four quick-add handles");
+  assert.equal(featureResult.quickLayerVisible, true, "Quick-add handles must be visible for a single box selection");
+  assert.equal(featureResult.quickAddOk, true, "Quick add must insert a node plus an orthogonal arrow in one command");
+  assert.equal(featureResult.quickAddUndone, true, "One undo must remove both the quick-added node and its arrow");
+  assert.equal(featureResult.routingStyleOk, true, "Connector routing and line style must switch to orthogonal and dashed");
+  assert.equal(featureResult.flipOk, true, "Flip must swap connector endpoints");
   assert.equal(featureResult.editorOpenOnInsert, true, "Inserting sticky note must open inline text editor");
   assert.equal(featureResult.toolbarHiddenWhileEditing, true, "Selection toolbar must hide while inline text editor is active");
   assert.equal(featureResult.stickyTextOk, true, "Inline text editor Done button must persist sticky note text");

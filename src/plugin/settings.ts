@@ -1,4 +1,4 @@
-import { BoardBookmark, BrushConfig, BrushKind, BrushPreset, DEFAULT_SETTINGS, EraserMode, LaserConfig, PaperPattern, PaperTone, PluginSettings, PressureMode, SelectionMode, Tool } from "../model/types";
+import { BoardBookmark, BrushConfig, BrushKind, BrushPreset, DEFAULT_SETTINGS, EraserMode, LaserConfig, PaperPattern, PaperTone, PluginSettings, PressureMode, SelectionMode, ShapeBarDock, Tool } from "../model/types";
 
 const TOOLS: Tool[] = ["ballpoint", "pen", "highlighter", "laser", "eraser", "select", "hand"];
 const PRESSURE_MODES: PressureMode[] = ["off", "soft", "standard", "strong"];
@@ -6,6 +6,7 @@ const ERASER_MODES: EraserMode[] = ["partial", "stroke"];
 const SELECTION_MODES: SelectionMode[] = ["lasso", "rectangle"];
 const PAPER_PATTERNS: PaperPattern[] = ["grid", "dots", "ruled", "plain"];
 const PAPER_TONES: PaperTone[] = ["classic", "warm", "pure"];
+const SHAPE_BAR_DOCKS: ShapeBarDock[] = ["left", "top", "right"];
 
 function numberInRange(value: unknown, fallback: number, minimum: number, maximum: number): number {
   return typeof value === "number" && Number.isFinite(value) ? Math.min(maximum, Math.max(minimum, value)) : fallback;
@@ -115,6 +116,7 @@ export function mergeSettings(loaded: Partial<PluginSettings> | null): PluginSet
     favoriteBrushes: mergeFavoriteBrushes(loaded?.favoriteBrushes),
     boardGroups: mergeBoardGroups(loaded?.boardGroups),
     boardBookmarks: mergeBoardBookmarks(loaded?.boardBookmarks),
+    shapeBarDock: loaded?.shapeBarDock && SHAPE_BAR_DOCKS.includes(loaded.shapeBarDock) ? loaded.shapeBarDock : DEFAULT_SETTINGS.shapeBarDock,
     onboarding: {
       welcomeGuideVersion: numberInRange(
         loaded?.onboarding?.welcomeGuideVersion,

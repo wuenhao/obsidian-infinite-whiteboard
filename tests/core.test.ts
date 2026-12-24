@@ -16,7 +16,9 @@ import { SnapshotHistory } from "../src/history/snapshot-history";
 import { Command, CommandHistory } from "../src/history/command-history";
 import { BoardHistory, HISTORY_MEMORY_BUDGET_BYTES } from "../src/history/board-history";
 import { isExternalContent, serializeBoard } from "../src/persistence/serialization";
-import { boundsIntersect, elementBounds, elementIntersectsBounds, elementIntersectsLasso, hitTestElement, imageCropHandlePoints, imageRotationHandlePoint, resizeImageFromHandle, scaleElementFromAnchor, syncConnectedShapes, syncConnectorGeometry, translateElement } from "../src/selection/geometry";
+import { boundsIntersect, computeOrthogonalConnectorPoints, elementBounds, elementIntersectsBounds, elementIntersectsLasso, hitTestElement, imageCropHandlePoints, imageRotationHandlePoint, orthogonalConnectorPolylines, resizeImageFromHandle, scaleElementFromAnchor, syncConnectedShapes, syncConnectorGeometry, translateElement } from "../src/selection/geometry";
+import { computeAlignmentGuides } from "../src/selection/alignment-guides";
+import { createConnectorElement, createShapeElement, flipConnectorDirection, planQuickAdd } from "../src/selection/flowchart";
 import { BoardImage, BoardNoteCard, BoardShape, BoardText, Stroke } from "../src/model/types";
 import { alignElements, cropImage, cropImageFromHandle, distributeElements, reorderElements, resetImageCrop, rotateBoxToPoint, rotateImage, rotateImageToPoint } from "../src/selection/operations";
 import { handleBoardKeyDown } from "../src/view/board-keyboard-shortcuts";
@@ -2117,4 +2119,229 @@ test("buildNoteExcerpt strips frontmatter and markdown syntax cleanly", () => {
   assert.equal(excerpt.includes("tags:"), false);
   assert.ok(excerpt.includes("My Link"));
   assert.ok(excerpt.includes("code"));
+});
+
+test("schema v6 accepts pill, cylinder and container shapes plus optional lineStyle and routing", () => {
+  const now = "2026-12-24T00:00:00.000Z";
+  const board = emptyBoard();
+  const pill: BoardShape = {
+    id: "pill", type: "shape", createdAt: now, updatedAt: now,
+    kind: "pill", x: 10, y: 20, width: 168, height: 76, rotation: 0,
+    strokeColor: "#1c1c1e", fillColor: "#e8f2ff", strokeWidth: 2.5
+  };
+  const cylinder: BoardShape = { ...pill, id: "cyl", kind: "cylinder", width: 140, height: 150 };
+  const container: BoardShape = { ...pill, id: "group", kind: "container", width: 320, height: 220, fillColor: undefined, lineStyle: "dashed" };
+  const connector: BoardShape = {
+    id: "conn", type: "shape", createdAt: now, updatedAt: now,
+    kind: "arrow", x: 100, y: 40, width: 180, height: 24, rotation: 0,
+    strokeColor: "#007aff", strokeWidth: 2.5, startElementId: "pill", endElementId: "cyl",
+    routing: "orthogonal", lineStyle: "dashed"
+  };
+  board.elements.push(pill, cylinder, container, connector);
+  const raw = serializeBoard(board);
+  const parsed = parseBoard(raw);
+  assert.equal(parsed.schemaVersion, 6);
+  assert.equal(parsed.elements.length, 4);
+  assert.equal(serializeBoard(parsed), raw);
+  assert.equal((parsed.elements[0] as BoardShape).kind, "pill");
+  assert.equal((parsed.elements[1] as BoardShape).kind, "cylinder");
+  assert.equal((parsed.elements[2] as BoardShape).kind, "container");
+  assert.equal((parsed.elements[2] as BoardShape).lineStyle, "dashed");
+  assert.equal((parsed.elements[3] as BoardShape).routing, "orthogonal");
+  assert.equal((parsed.elements[3] as BoardShape).lineStyle, "dashed");
+
+  const reject = (patch: Record<string, unknown>): void => {
+    const mutated = JSON.parse(raw) as { elements: Array<Record<string, unknown>> };
+    Object.assign(mutated.elements[3], patch);
+    assert.throws(() => parseBoard(JSON.stringify(mutated)));
+  };
+  reject({ lineStyle: "dotted" });
+  reject({ routing: "curved" });
+  reject({ kind: "hexagon" });
+  reject({ unexpectedField: 1 });
+});
+
+test("computeAlignmentGuides snaps to the nearest edge or centre and reports reference lines", () => {
+  const now = "2026-12-24T00:00:00.000Z";
+  const anchorElement: BoardText = {
+    id: "anchor", type: "text", createdAt: now, updatedAt: now,
+    x: 0, y: 0, width: 200, height: 100, rotation: 0,
+    text: "A", fontSize: 18, color: "#1c1c1e", variant: "text"
+  };
+  const moving = { minX: 204, minY: 300, maxX: 364, maxY: 400 };
+  const snap = computeAlignmentGuides(moving, [anchorElement], new Set<string>(), 6);
+  assert.equal(snap.dx, -4);
+  assert.equal(snap.dy, 0);
+  assert.ok(snap.guides.some((guide) => guide.axis === "x" && Math.abs(guide.value - 200) < 0.01));
+
+  const far = computeAlignmentGuides({ minX: 400, minY: 400, maxX: 560, maxY: 500 }, [anchorElement], new Set<string>(), 6);
+  assert.equal(far.dx, 0);
+  assert.equal(far.dy, 0);
+  assert.equal(far.guides.length, 0);
+
+  const excluded = computeAlignmentGuides(moving, [anchorElement], new Set(["anchor"]), 6);
+  assert.equal(excluded.dx, 0);
+  assert.equal(excluded.guides.length, 0);
+});
+
+test("quick add inserts a neighbour node and an orthogonal arrow in one reversible command", () => {
+  const now = "2026-12-24T00:00:00.000Z";
+  const board = emptyBoard();
+  const source: BoardShape = {
+    id: "src", type: "shape", createdAt: now, updatedAt: now,
+    kind: "rectangle", x: 100, y: 100, width: 160, height: 100, rotation: 0,
+    strokeColor: "#1c1c1e", fillColor: "#e8f2ff", strokeWidth: 2.5, label: "开始"
+  };
+  board.elements.push(source);
+  let counter = 0;
+  const nextId = (): string => "new-" + (counter += 1);
+  const plan = planQuickAdd(source, "right", now, nextId);
+  assert.ok(plan);
+  assert.equal(plan.node.kind, "rectangle");
+  assert.equal(plan.node.width, 160);
+  assert.equal(plan.node.height, 100);
+  assert.equal(plan.node.x, 100 + 160 + 96);
+  assert.equal(plan.node.label, undefined);
+  assert.equal(plan.connector.kind, "arrow");
+  assert.equal(plan.connector.routing, "orthogonal");
+  assert.equal(plan.connector.startElementId, "src");
+  assert.equal(plan.connector.endElementId, plan.node.id);
+
+  const command = new InsertElementsCommand([
+    { index: board.elements.length, element: plan.node },
+    { index: board.elements.length + 1, element: plan.connector }
+  ], "快捷延伸节点");
+  const inserted = command.execute(board);
+  assert.equal(inserted.elements.length, 3);
+  const undone = command.undo(inserted);
+  assert.deepEqual(undone.elements.map((element) => element.id), ["src"]);
+
+  const containerSource: BoardShape = { ...source, id: "group", kind: "container", width: 320, height: 220 };
+  const fromContainer = planQuickAdd(containerSource, "bottom", now, nextId);
+  assert.ok(fromContainer);
+  assert.equal(fromContainer.node.kind, "rectangle");
+  assert.equal(fromContainer.node.width, 160);
+  assert.equal(fromContainer.node.height, 100);
+  assert.equal(fromContainer.node.y, 100 + 220 + 96);
+
+  const arrowSource: BoardShape = { ...source, id: "arr", kind: "arrow" };
+  assert.equal(planQuickAdd(arrowSource, "left", now, nextId), null);
+});
+
+test("flipConnectorDirection swaps endpoints and rotates the segment 180 degrees", () => {
+  const now = "2026-12-24T00:00:00.000Z";
+  const connector: BoardShape = {
+    id: "conn", type: "shape", createdAt: now, updatedAt: now,
+    kind: "arrow", x: 100, y: 50, width: 180, height: 24, rotation: 30,
+    strokeColor: "#007aff", strokeWidth: 2.5, startElementId: "a", endElementId: "b", routing: "straight"
+  };
+  const flipped = flipConnectorDirection(connector, now);
+  assert.equal(flipped.startElementId, "b");
+  assert.equal(flipped.endElementId, "a");
+  assert.equal(flipped.rotation, 210);
+  assert.equal(flipped.x, connector.x);
+  assert.equal(flipped.width, connector.width);
+  assert.equal(flipped.routing, "straight");
+});
+
+test("orthogonal connector routes stay axis-aligned and hit-test along the polyline", () => {
+  const now = "2026-12-24T00:00:00.000Z";
+  const a: BoardText = {
+    id: "a", type: "text", createdAt: now, updatedAt: now,
+    x: 0, y: 0, width: 200, height: 100, rotation: 0,
+    text: "A", fontSize: 18, color: "#1c1c1e", variant: "text"
+  };
+  const b: BoardText = {
+    id: "b", type: "text", createdAt: now, updatedAt: now,
+    x: 400, y: 260, width: 200, height: 100, rotation: 0,
+    text: "B", fontSize: 18, color: "#1c1c1e", variant: "text"
+  };
+  const points = computeOrthogonalConnectorPoints(a, b);
+  assert.equal(points.length, 4);
+  for (let index = 0; index < points.length - 1; index += 1) {
+    const dx = Math.abs(points[index + 1].x - points[index].x);
+    const dy = Math.abs(points[index + 1].y - points[index].y);
+    assert.ok(dx < 1e-6 || dy < 1e-6, "every connector segment must stay axis-aligned");
+  }
+  assert.ok(points[0].x >= 200);
+  assert.ok(points[3].x <= 400);
+
+  const connector = createConnectorElement(a, b, "orthogonal", now, "conn");
+  assert.equal(connector.routing, "orthogonal");
+  const polylines = orthogonalConnectorPolylines([a, b, connector]);
+  const polyline = polylines.get("conn");
+  assert.ok(polyline);
+  assert.equal(hitTestElement(connector, { x: polyline[1].x, y: (polyline[1].y + polyline[2].y) / 2 }, 4, polyline), true);
+  assert.equal(hitTestElement(connector, { x: 100, y: 500 }, 4, polyline), false);
+  assert.equal(orthogonalConnectorPolylines([a, b, { ...connector, routing: "straight" }]).size, 0);
+});
+
+test("mergeSettings validates shapeBarDock and falls back to the left dock", () => {
+  assert.equal(mergeSettings(null).shapeBarDock, "left");
+  assert.equal(mergeSettings({ shapeBarDock: "top" }).shapeBarDock, "top");
+  assert.equal(mergeSettings({ shapeBarDock: "right" }).shapeBarDock, "right");
+  assert.equal(mergeSettings({ shapeBarDock: "bottom" as never }).shapeBarDock, "left");
+  assert.equal(mergeSettings({ shapeBarDock: 3 as never }).shapeBarDock, "left");
+});
+
+test("createShapeElement gives container frames a dashed default and keeps connector defaults", () => {
+  const now = "2026-12-24T00:00:00.000Z";
+  const container = createShapeElement("container", { x: 500, y: 400 }, now, "group");
+  assert.equal(container.kind, "container");
+  assert.equal(container.lineStyle, "dashed");
+  assert.equal(container.fillColor, undefined);
+  assert.equal(container.x, 500 - container.width / 2);
+  const pill = createShapeElement("pill", { x: 0, y: 0 }, now, "pill");
+  assert.equal(pill.fillColor, "#e8f2ff");
+  assert.equal(pill.lineStyle, undefined);
+});
+
+test("computeOrthogonalConnectorPoints deduplicates aligned nodes and Esc prioritizes deselecting before closing shape bar", () => {
+  const now = "2026-12-24T00:00:00.000Z";
+  const left: BoardText = {
+    id: "left", type: "text", createdAt: now, updatedAt: now,
+    x: 0, y: 100, width: 160, height: 80, rotation: 0,
+    text: "Start", fontSize: 16, color: "#1c1c1e", variant: "text"
+  };
+  const right: BoardText = {
+    id: "right", type: "text", createdAt: now, updatedAt: now,
+    x: 320, y: 100, width: 160, height: 80, rotation: 0,
+    text: "End", fontSize: 16, color: "#1c1c1e", variant: "text"
+  };
+  const aligned = computeOrthogonalConnectorPoints(left, right);
+  assert.equal(aligned.length, 3);
+  assert.equal(aligned[0].y, aligned[2].y);
+
+  const calls: string[] = [];
+  const makeActions = (opts: { connect?: boolean; selected?: boolean; shapeBar?: boolean }) => ({
+    isConnectModeActive: () => Boolean(opts.connect),
+    cancelConnectMode: () => { calls.push("cancelConnect"); },
+    isInsertMenuOpen: () => false,
+    hideInsertMenu: () => { calls.push("hideInsert"); },
+    isBoardMenuOpen: () => false,
+    hideBoardMenu: () => { calls.push("hideBoard"); },
+    isShapeBarOpen: () => Boolean(opts.shapeBar),
+    hideShapeBar: () => { calls.push("hideShapeBar"); },
+    hasSelection: () => Boolean(opts.selected),
+    hasClipboard: () => false,
+    undo: () => {},
+    redo: () => {},
+    duplicateSelection: () => {},
+    copySelection: () => {},
+    pasteCopiedElements: () => {},
+    groupSelection: () => {},
+    ungroupSelection: () => {},
+    deleteSelection: () => {},
+    clearSelection: () => { calls.push("clearSelection"); },
+    setTool: () => {}
+  });
+  const esc = { key: "Escape", ctrlKey: false, metaKey: false, shiftKey: false, isComposing: false, target: null, preventDefault() {} } as unknown as KeyboardEvent;
+  handleBoardKeyDown(esc, makeActions({ connect: true, selected: true, shapeBar: true }));
+  assert.deepEqual(calls, ["cancelConnect"]);
+  calls.length = 0;
+  handleBoardKeyDown(esc, makeActions({ selected: true, shapeBar: true }));
+  assert.deepEqual(calls, ["clearSelection"]);
+  calls.length = 0;
+  handleBoardKeyDown(esc, makeActions({ selected: false, shapeBar: true }));
+  assert.deepEqual(calls, ["hideShapeBar"]);
 });

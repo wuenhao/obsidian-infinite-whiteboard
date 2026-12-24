@@ -1,0 +1,116 @@
+import { Camera } from "../model/types";
+import { QuickAddDirection } from "../selection/flowchart";
+import { Bounds } from "../selection/geometry";
+
+export interface QuickAddHandlesHost {
+  getCamera(): Camera;
+  getTargetBounds(): Bounds | null;
+  quickAdd(direction: QuickAddDirection): void;
+}
+
+const SVG_NS = "http://www.w3.org/2000/svg";
+const HANDLE_OFFSET = 26;
+
+const DIRECTIONS: ReadonlyArray<{ dir: QuickAddDirection; label: string }> = [
+  { dir: "top", label: "向上延伸新节点" },
+  { dir: "right", label: "向右延伸新节点" },
+  { dir: "bottom", label: "向下延伸新节点" },
+  { dir: "left", label: "向左延伸新节点" }
+];
+
+function createPlusIcon(): SVGSVGElement {
+  const svg = document.createElementNS(SVG_NS, "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("width", "14");
+  svg.setAttribute("height", "14");
+  svg.setAttribute("fill", "none");
+  svg.setAttribute("stroke", "currentColor");
+  svg.setAttribute("stroke-width", "2.4");
+  svg.setAttribute("stroke-linecap", "round");
+  for (const [x1, y1, x2, y2] of [["12", "5", "12", "19"], ["5", "12", "19", "12"]]) {
+    const line = document.createElementNS(SVG_NS, "line");
+    line.setAttribute("x1", x1);
+    line.setAttribute("y1", y1);
+    line.setAttribute("x2", x2);
+    line.setAttribute("y2", y2);
+    svg.appendChild(line);
+  }
+  return svg;
+}
+
+/**
+ * Four directional "+" handles around a single selected box element.
+ * Mounted on the host view contentEl, never inside the isolated Pencil iframe.
+ */
+export class QuickAddHandlesView {
+  private layer: HTMLElement | null = null;
+  private readonly buttons = new Map<QuickAddDirection, HTMLButtonElement>();
+  private controller: AbortController | null = null;
+
+  constructor(
+    private readonly parent: HTMLElement,
+    private readonly host: QuickAddHandlesHost
+  ) {}
+
+  build(): void {
+    this.dispose();
+    const controller = new AbortController();
+    this.controller = controller;
+    const signal = controller.signal;
+
+    const layer = this.parent.createDiv({ cls: "infinite-board-quick-add-layer" });
+    layer.hidden = true;
+    for (const { dir, label } of DIRECTIONS) {
+      const button = layer.createEl("button", {
+        cls: "infinite-board-quick-add",
+        attr: { type: "button", "aria-label": label, title: label, "data-quick-dir": dir }
+      });
+      button.appendChild(createPlusIcon());
+      button.addEventListener("pointerdown", (event) => event.stopPropagation(), { signal });
+      button.addEventListener("touchstart", (event) => event.stopPropagation(), { signal, passive: true });
+      button.addEventListener("click", (event) => {
+        event.stopPropagation();
+        this.host.quickAdd(dir);
+      }, { signal });
+      this.buttons.set(dir, button);
+    }
+    this.layer = layer;
+  }
+
+  update(): void {
+    const layer = this.layer;
+    if (!layer) return;
+    const bounds = this.host.getTargetBounds();
+    if (!bounds) {
+      if (!layer.hidden) layer.hidden = true;
+      return;
+    }
+    layer.hidden = false;
+    const camera = this.host.getCamera();
+    const centerX = camera.x + ((bounds.minX + bounds.maxX) / 2) * camera.zoom;
+    const centerY = camera.y + ((bounds.minY + bounds.maxY) / 2) * camera.zoom;
+    const minX = camera.x + bounds.minX * camera.zoom;
+    const maxX = camera.x + bounds.maxX * camera.zoom;
+    const minY = camera.y + bounds.minY * camera.zoom;
+    const maxY = camera.y + bounds.maxY * camera.zoom;
+    this.place("top", centerX, minY - HANDLE_OFFSET);
+    this.place("right", maxX + HANDLE_OFFSET, centerY);
+    this.place("bottom", centerX, maxY + HANDLE_OFFSET);
+    this.place("left", minX - HANDLE_OFFSET, centerY);
+  }
+
+  dispose(): void {
+    this.controller?.abort();
+    this.controller = null;
+    this.layer?.remove();
+    this.layer = null;
+    this.buttons.clear();
+  }
+
+  private place(direction: QuickAddDirection, x: number, y: number): void {
+    const button = this.buttons.get(direction);
+    if (!button) return;
+    button.style.setProperty("--ib-quick-x", `${x}px`);
+    button.style.setProperty("--ib-quick-y", `${y}px`);
+  }
+}

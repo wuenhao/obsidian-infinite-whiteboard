@@ -1,6 +1,7 @@
 import { BoardElement, BoardImage, BrushConfig, BrushKind, PluginSettings, ScreenPoint, Stroke } from "../model/types";
 import { boxCorners, boxRotationHandlePoint, boxTopCenterPoint, handlePoints, imageCropHandlePoints, isBoxElement } from "../selection/geometry";
 import { ImageEditMode } from "../selection/controller";
+import { AlignmentGuide } from "../selection/alignment-guides";
 import { pressureOutline, pressureScale, smoothCenterline } from "./stroke-geometry";
 import { strokeCompositeOperation } from "./stroke-paint";
 import { ActiveStrokeCache, centerlineToPath, outlineToPath } from "./active-stroke-cache";
@@ -152,7 +153,8 @@ export function drawSelectionOverlay(
   editMode: ImageEditMode | null,
   dragView: { kind: string; lasso: readonly ScreenPoint[] } | null,
   zoom: number,
-  editingElementId: string | null = null
+  editingElementId: string | null = null,
+  guides: readonly AlignmentGuide[] = []
 ): void {
   ctx.save();
   ctx.strokeStyle = "#007aff";
@@ -216,6 +218,25 @@ export function drawSelectionOverlay(
         ctx.restore();
       }
     }
+  }
+  if (guides.length > 0) {
+    ctx.save();
+    ctx.strokeStyle = "#007aff";
+    ctx.lineWidth = 0.75 / zoom;
+    ctx.setLineDash([]);
+    ctx.globalAlpha = 0.9;
+    for (const guide of guides) {
+      ctx.beginPath();
+      if (guide.axis === "x") {
+        ctx.moveTo(guide.value, guide.start);
+        ctx.lineTo(guide.value, guide.end);
+      } else {
+        ctx.moveTo(guide.start, guide.value);
+        ctx.lineTo(guide.end, guide.value);
+      }
+      ctx.stroke();
+    }
+    ctx.restore();
   }
   ctx.setLineDash([6 / zoom, 4 / zoom]);
   if (dragView?.kind === "lasso" && dragView.lasso.length > 1) {

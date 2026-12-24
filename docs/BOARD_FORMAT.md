@@ -39,8 +39,11 @@ revision 的标识为非空字符串；parent 为 null 或非空标识，ancesto
 | image | path、x、y、width、height、rotation、crop |
 | text | x、y、width、height、rotation、text、fontSize（10–96）、color、可选 backgroundColor、variant（text / sticky） |
 | note | path（合法 Vault 相对路径）、x、y、width、height、rotation、可选 title |
-| shape | kind（rectangle / ellipse / diamond / line / arrow）、x、y、width、height、rotation、strokeColor、可选 fillColor、strokeWidth（1–32）、可选 opacity（0.05–1）、可选 label、可选 startElementId / endElementId |
+| shape | kind（rectangle / ellipse / diamond / pill / cylinder / container / line / arrow）、x、y、width、height、rotation、strokeColor、可选 fillColor、strokeWidth（1–32）、可选 opacity（0.05–1）、可选 label、可选 startElementId / endElementId、可选 lineStyle（solid / dashed）、可选 routing（straight / orthogonal） |
 
+`shape.kind` 在 Schema v6 内新增 `pill`（起止胶囊）、`cylinder`（数据库圆柱）与 `container`（架构分组框 / 泳道）三种流程与架构图形，版本号保持 6，v1–v5 文档的零损迁移不变。
+
+可选 `lineStyle` 只接受 `solid` / `dashed`；缺省按实线绘制，`container` 缺省按虚线绘制。可选 `routing` 只接受 `straight` / `orthogonal`，且仅对 `line` / `arrow` 生效：`orthogonal` 表示在世界坐标中绘制「水平→垂直→水平」或「垂直→水平→垂直」的三段直角折线，端点落在两端元素边框外 6px，折线永远横平竖直；它不改变 `.board` 结构，`x` / `y` / `width` / `height` / `rotation` 仍由 `syncConnectorGeometry` 维护，因此旧读取器不会丢失任何语义。出现其他枚举值时按未知持久语义拒绝，不静默剥离。
 `text`、`note`、`shape` 仅允许出现在 `schemaVersion >= 6` 的文档中；旧版本文档包含新元素类型会被拒绝写入。`note.path` 与 `image.path` 共用 `isVaultRelativePath` 安全校验，拒绝 `..`、绝对路径、URL 与反斜线；笔记正文摘录仅在会话内存缓存，绝不写入 `.board`。
 
 笔迹 points 是非空采样数组，每点为 x、y、pressure、time。x/y 必须为有限数字，任一点非法都拒绝普通加载，不能过滤后回写。pressure 历史缺省为 0.25、time 为 0；已提供但类型错误/非有限则拒绝。pressure 当前规范化到 0–1。time 是输入事件时间值，用于采样，不代表跨设备绝对时间。

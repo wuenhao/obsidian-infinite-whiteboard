@@ -6,7 +6,7 @@ import { BoardData, PluginSettings } from "../model/types";
 import { drawImageElement, drawStrokeElement } from "../rendering/canvas-painter";
 import { drawNoteCardElement, drawShapeElement, drawTextElement } from "../rendering/element-painter";
 import { drawPaperBackground } from "../rendering/paper-background";
-import { unionBounds } from "../selection/geometry";
+import { orthogonalConnectorPolylines, unionBounds } from "../selection/geometry";
 
 const PREVIEW_WIDTH = 560;
 const PREVIEW_HEIGHT = 280;
@@ -45,6 +45,7 @@ export function renderBoardPreviewToCanvas(
   ctx.translate(offsetX, offsetY);
   ctx.scale(scale, scale);
   const cache = new Map<string, { pointCount: number; path: Path2D }>();
+  const orthoPolylines = orthogonalConnectorPolylines(board.elements);
   for (const element of board.elements) {
     visitElement(element, {
       image: (image) => {
@@ -56,7 +57,7 @@ export function renderBoardPreviewToCanvas(
       },
       text: (text) => drawTextElement(ctx, text),
       note: (note) => drawNoteCardElement(ctx, note, notePreviews.get(note.path)),
-      shape: (shape) => drawShapeElement(ctx, shape)
+      shape: (shape) => drawShapeElement(ctx, shape, false, orthoPolylines.get(shape.id) ?? null)
     });
   }
   ctx.restore();

@@ -171,8 +171,11 @@ function polylineIntersectsPolygon(points: readonly ScreenPoint[], polygon: read
   return false;
 }
 
-export function elementIntersectsLasso(element: BoardElement, polygon: ScreenPoint[]): boolean {
+export function elementIntersectsLasso(element: BoardElement, polygon: ScreenPoint[], polyline?: readonly ScreenPoint[] | null): boolean {
   if (polygon.length < 3) return false;
+  if (polyline && polyline.length >= 2) {
+    return polyline.some((point) => pointInPolygon(point, polygon)) || polylineIntersectsPolygon(polyline, polygon);
+  }
   if (element.type === "stroke") {
     return element.points.some((point) => pointInPolygon(point, polygon)) || polylineIntersectsPolygon(element.points, polygon);
   }
@@ -187,14 +190,17 @@ export function elementIntersectsLasso(element: BoardElement, polygon: ScreenPoi
     || polylineIntersectsPolygon([...corners, corners[0]], polygon);
 }
 
-export function elementIntersectsBounds(element: BoardElement, bounds: Bounds): boolean {
-  if (!boundsIntersect(elementBounds(element), bounds)) return false;
+export function elementIntersectsBounds(element: BoardElement, bounds: Bounds, polyline?: readonly ScreenPoint[] | null): boolean {
   const rectangle = [
     { x: bounds.minX, y: bounds.minY },
     { x: bounds.maxX, y: bounds.minY },
     { x: bounds.maxX, y: bounds.maxY },
     { x: bounds.minX, y: bounds.maxY }
   ];
+  if (polyline && polyline.length >= 2) {
+    return polyline.some((point) => pointInBounds(point, bounds)) || polylineIntersectsPolygon(polyline, rectangle);
+  }
+  if (!boundsIntersect(elementBounds(element), bounds)) return false;
   if (isBoxElement(element)) {
     if (isLineLikeShape(element)) {
       const start = boxLocalToWorld(element, { x: element.x, y: element.y + element.height / 2 });
@@ -246,7 +252,14 @@ function distanceToSegment(point: ScreenPoint, start: ScreenPoint, end: ScreenPo
   return Math.hypot(point.x - (start.x + t * dx), point.y - (start.y + t * dy));
 }
 
-export function hitTestElement(element: BoardElement, point: ScreenPoint, tolerance: number): boolean {
+export function hitTestElement(element: BoardElement, point: ScreenPoint, tolerance: number, polyline?: readonly ScreenPoint[] | null): boolean {
+  if (polyline && polyline.length >= 2) {
+    const polylineBounds = pointBounds(polyline);
+    if (!polylineBounds) return false;
+    const strokeHalf = element.type === "shape" ? element.strokeWidth / 2 : 0;
+    const hitTol = Math.max(10, strokeHalf + tolerance);
+    return pointInBounds(point, polylineBounds, hitTol) && distanceToPolyline(point, polyline) <= hitTol;
+  }
   if (!pointInBounds(point, elementBounds(element), Math.max(tolerance, isLineLikeShape(element) ? 10 : 0))) return false;
   if (isLineLikeShape(element)) {
     const start = boxLocalToWorld(element, { x: element.x, y: element.y + element.height / 2 });
@@ -407,6 +420,89 @@ export function resizeImageFromHandle(image: BoardImage, source: BoardImage, han
   image.x = signX > 0 ? anchorX : anchorX - image.width;
   image.y = signY > 0 ? anchorY : anchorY - image.height;
   image.updatedAt = new Date().toISOString();
+}
+
+export function distanceToPolyline(point: ScreenPoint, points: readonly ScreenPoint[]): number {
+  let best = Infinity;
+  for (let index = 0; index < points.length - 1; index++) {
+    best = Math.min(best, distanceToSegment(point, points[index], points[index + 1]));
+  }
+  return best;
+}
+
+export function polylineMidpoint(points: readonly ScreenPoint[]): ScreenPoint {
+  if (points.length === 0) return { x: 0, y: 0 };
+  if (points.length === 1) return { x: points[0].x, y: points[0].y };
+  let total = 0;
+  for (let index = 0; index < points.length - 1; index++) {
+    total += Math.hypot(points[index + 1].x - points[index].x, points[index + 1].y - points[index].y);
+  }
+  if (total <= 1e-6) return { x: points[0].x, y: points[0].y };
+  let remaining = total / 2;
+  for (let index = 0; index < points.length - 1; index++) {
+    const start = points[index];
+    const end = points[index + 1];
+    const length = Math.hypot(end.x - start.x, end.y - start.y);
+    if (remaining <= length) {
+      const ratio = length > 1e-6 ? remaining / length : 0;
+      return { x: start.x + (end.x - start.x) * ratio, y: start.y + (end.y - start.y) * ratio };
+    }
+    remaining -= length;
+  }
+  const last = points[points.length - 1];
+  return { x: last.x, y: last.y };
+}
+
+/**
+ * Three-segment orthogonal route between two elements: the end points land
+ * `gap` pixels outside each box edge and every segment stays axis-aligned, so
+ * architecture connectors never cut diagonally through nodes.
+ */
+function dedupePolylinePoints(raw: ScreenPoint[]): ScreenPoint[] {
+  const result: ScreenPoint[] = [];
+  for (const pt of raw) {
+    const prev = result[result.length - 1];
+    if (!prev || Math.hypot(pt.x - prev.x, pt.y - prev.y) >= 0.5) result.push(pt);
+  }
+  if (result.length < 2 && raw.length >= 2) return [raw[0], raw[raw.length - 1]];
+  return result;
+}
+
+export function computeOrthogonalConnectorPoints(startEl: BoardElement, endEl: BoardElement, gap = 6): ScreenPoint[] {
+  const sb = elementBounds(startEl);
+  const eb = elementBounds(endEl);
+  const scx = (sb.minX + sb.maxX) / 2;
+  const scy = (sb.minY + sb.maxY) / 2;
+  const ecx = (eb.minX + eb.maxX) / 2;
+  const ecy = (eb.minY + eb.maxY) / 2;
+  if (Math.abs(ecx - scx) >= Math.abs(ecy - scy)) {
+    const dir = ecx >= scx ? 1 : -1;
+    const p1 = { x: dir > 0 ? sb.maxX + gap : sb.minX - gap, y: scy };
+    const p2 = { x: dir > 0 ? eb.minX - gap : eb.maxX + gap, y: ecy };
+    const midX = (p1.x + p2.x) / 2;
+    return dedupePolylinePoints([p1, { x: midX, y: p1.y }, { x: midX, y: p2.y }, p2]);
+  }
+  const dir = ecy >= scy ? 1 : -1;
+  const p1 = { x: scx, y: dir > 0 ? sb.maxY + gap : sb.minY - gap };
+  const p2 = { x: ecx, y: dir > 0 ? eb.minY - gap : eb.maxY + gap };
+  const midY = (p1.y + p2.y) / 2;
+  return dedupePolylinePoints([p1, { x: p1.x, y: midY }, { x: p2.x, y: midY }, p2]);
+}
+
+/** World-space orthogonal routes for every resolvable orthogonal connector. */
+export function orthogonalConnectorPolylines(elements: readonly BoardElement[]): Map<string, ScreenPoint[]> {
+  const byId = new Map<string, BoardElement>();
+  for (const element of elements) byId.set(element.id, element);
+  const polylines = new Map<string, ScreenPoint[]>();
+  for (const element of elements) {
+    if (element.type !== "shape" || element.routing !== "orthogonal") continue;
+    if (!element.startElementId || !element.endElementId) continue;
+    const startEl = byId.get(element.startElementId);
+    const endEl = byId.get(element.endElementId);
+    if (!startEl || !endEl) continue;
+    polylines.set(element.id, computeOrthogonalConnectorPoints(startEl, endEl));
+  }
+  return polylines;
 }
 
 export function handlePoints(bounds: Bounds): Record<ResizeHandle, ScreenPoint> {

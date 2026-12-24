@@ -102,6 +102,8 @@ interface CachedShapeEntry {
   label: string | undefined;
   startElementId: string | undefined;
   endElementId: string | undefined;
+  lineStyle: string | undefined;
+  routing: string | undefined;
 }
 
 type CachedElementEntry = CachedStrokeEntry | CachedImageEntry | CachedTextEntry | CachedNoteEntry | CachedShapeEntry;
@@ -181,7 +183,9 @@ function persistentElement(element: BoardElement): BoardElement {
       opacity: element.opacity,
       label: element.label,
       startElementId: element.startElementId,
-      endElementId: element.endElementId
+      endElementId: element.endElementId,
+      lineStyle: element.lineStyle,
+      routing: element.routing
     })
   });
 }
@@ -352,7 +356,9 @@ function serializeElementCached(element: BoardElement): string {
       cached.opacity === element.opacity &&
       cached.label === element.label &&
       cached.startElementId === element.startElementId &&
-      cached.endElementId === element.endElementId
+      cached.endElementId === element.endElementId &&
+      cached.lineStyle === element.lineStyle &&
+      cached.routing === element.routing
     ) {
       return cached.json;
     }
@@ -376,7 +382,9 @@ function serializeElementCached(element: BoardElement): string {
       opacity: element.opacity,
       label: element.label,
       startElementId: element.startElementId,
-      endElementId: element.endElementId
+      endElementId: element.endElementId,
+      lineStyle: element.lineStyle,
+      routing: element.routing
     });
     return json;
   }

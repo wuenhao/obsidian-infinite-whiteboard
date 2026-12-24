@@ -1,5 +1,6 @@
 import { NotePreview, noteBaseTitle } from "../assets/note-excerpt";
-import { BoardNoteCard, BoardShape, BoardText } from "../model/types";
+import { BoardNoteCard, BoardShape, BoardText, ScreenPoint } from "../model/types";
+import { polylineMidpoint } from "../selection/geometry";
 
 const CANVAS_FONT_FAMILY = `-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif`;
 
@@ -275,15 +276,134 @@ export function drawNoteCardElement(
   ctx.restore();
 }
 
+function drawOrthogonalConnector(
+  ctx: CanvasRenderingContext2D,
+  item: BoardShape,
+  points: readonly ScreenPoint[],
+  hideLabelForEditor: boolean
+): void {
+  ctx.save();
+  ctx.globalAlpha = item.opacity ?? 1;
+  ctx.strokeStyle = item.strokeColor;
+  ctx.lineWidth = item.strokeWidth;
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+  if (item.lineStyle === "dashed") ctx.setLineDash([7, 5]);
+
+  const last = points[points.length - 1];
+  let previous = points[points.length - 2];
+  let dirX = last.x - previous.x;
+  let dirY = last.y - previous.y;
+  let length = Math.hypot(dirX, dirY);
+  for (let index = points.length - 2; index >= 0 && length <= 1e-3; index -= 1) {
+    previous = points[index];
+    dirX = last.x - previous.x;
+    dirY = last.y - previous.y;
+    length = Math.hypot(dirX, dirY);
+  }
+  if (length <= 1e-3) {
+    ctx.restore();
+    return;
+  }
+  const ux = dirX / length;
+  const uy = dirY / length;
+  const headLen = Math.min(18, Math.max(13, item.strokeWidth * 4.4));
+  const headHalfW = Math.max(6.5, item.strokeWidth * 2.5);
+  const notch = { x: last.x - ux * headLen * 0.72, y: last.y - uy * headLen * 0.72 };
+
+  ctx.beginPath();
+  ctx.moveTo(points[0].x, points[0].y);
+  for (let index = 1; index < points.length - 1; index += 1) ctx.lineTo(points[index].x, points[index].y);
+  if (item.kind === "arrow") ctx.lineTo(notch.x, notch.y);
+  else ctx.lineTo(last.x, last.y);
+  ctx.stroke();
+
+  if (item.kind === "arrow") {
+    ctx.setLineDash([]);
+    const perpX = -uy;
+    const perpY = ux;
+    ctx.beginPath();
+    ctx.moveTo(last.x, last.y);
+    ctx.lineTo(last.x - ux * headLen + perpX * headHalfW, last.y - uy * headLen + perpY * headHalfW);
+    ctx.lineTo(notch.x, notch.y);
+    ctx.lineTo(last.x - ux * headLen - perpX * headHalfW, last.y - uy * headLen - perpY * headHalfW);
+    ctx.closePath();
+    ctx.fillStyle = item.strokeColor;
+    ctx.fill();
+  }
+
+  ctx.setLineDash([]);
+  if (item.label && !hideLabelForEditor) {
+    const mid = polylineMidpoint(points);
+    ctx.font = `500 14px ${CANVAS_FONT_FAMILY}`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    const measured = ctx.measureText(item.label).width;
+    const pw = Math.min(Math.max(38, measured + 18), 320);
+    const ph = 24;
+    ctx.save();
+    ctx.shadowColor = "rgba(0, 0, 0, 0.08)";
+    ctx.shadowBlur = 8;
+    ctx.shadowOffsetY = 2;
+    roundedRectPath(ctx, mid.x - pw / 2, mid.y - ph / 2, pw, ph, 12);
+    ctx.fillStyle = "rgba(255, 255, 255, 0.96)";
+    ctx.fill();
+    ctx.restore();
+    roundedRectPath(ctx, mid.x - pw / 2, mid.y - ph / 2, pw, ph, 12);
+    ctx.strokeStyle = "rgba(60, 60, 67, 0.14)";
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.fillStyle = "#1c1c1e";
+    ctx.fillText(item.label, mid.x, mid.y + 0.5, pw - 12);
+  }
+  ctx.restore();
+}
+
+function drawContainerTitle(ctx: CanvasRenderingContext2D, item: BoardShape): void {
+  const title = item.label || "分组域";
+  const fontSize = 12.5;
+  ctx.font = `600 ${fontSize}px ${CANVAS_FONT_FAMILY}`;
+  const measured = ctx.measureText(title).width;
+  const padX = 10;
+  const pw = Math.min(Math.max(44, measured + padX * 2), Math.max(44, item.width - 24));
+  const ph = 24;
+  const x = -item.width / 2 + 12;
+  const y = -item.height / 2 + 12;
+  ctx.save();
+  ctx.shadowColor = "rgba(0, 0, 0, 0.08)";
+  ctx.shadowBlur = 8;
+  ctx.shadowOffsetY = 2;
+  roundedRectPath(ctx, x, y, pw, ph, 12);
+  ctx.fillStyle = "rgba(255, 255, 255, 0.96)";
+  ctx.fill();
+  ctx.restore();
+  roundedRectPath(ctx, x, y, pw, ph, 12);
+  ctx.strokeStyle = "rgba(60, 60, 67, 0.14)";
+  ctx.lineWidth = 1;
+  ctx.stroke();
+  ctx.fillStyle = "#1c1c1e";
+  ctx.textAlign = "left";
+  ctx.textBaseline = "middle";
+  ctx.fillText(title, x + padX, y + ph / 2 + 0.5, Math.max(12, pw - padX * 2));
+}
+
 export function drawShapeElement(
   ctx: CanvasRenderingContext2D,
   item: BoardShape,
-  hideLabelForEditor = false
+  hideLabelForEditor = false,
+  orthoWorldPoints: readonly ScreenPoint[] | null = null
 ): void {
+  if (orthoWorldPoints && orthoWorldPoints.length >= 2 && (item.kind === "line" || item.kind === "arrow")) {
+    drawOrthogonalConnector(ctx, item, orthoWorldPoints, hideLabelForEditor);
+    return;
+  }
+
   const centerX = item.x + item.width / 2;
   const centerY = item.y + item.height / 2;
   const hw = item.width / 2;
   const hh = item.height / 2;
+  const dashed = item.lineStyle === "dashed" || (item.kind === "container" && item.lineStyle !== "solid");
+  const capRy = Math.max(6, Math.min(hh * 0.3, item.width * 0.16));
 
   ctx.save();
   ctx.translate(centerX, centerY);
@@ -293,6 +413,7 @@ export function drawShapeElement(
   ctx.lineWidth = item.strokeWidth;
   ctx.lineCap = "round";
   ctx.lineJoin = "round";
+  if (dashed) ctx.setLineDash([7, 5]);
 
   const drawClosedFill = (): void => {
     if (!item.fillColor) return;
@@ -309,6 +430,10 @@ export function drawShapeElement(
     roundedRectPath(ctx, -hw, -hh, item.width, item.height, Math.min(14, item.width / 6, item.height / 6));
     drawClosedFill();
     ctx.stroke();
+  } else if (item.kind === "pill") {
+    roundedRectPath(ctx, -hw, -hh, item.width, item.height, Math.min(item.width, item.height) / 2);
+    drawClosedFill();
+    ctx.stroke();
   } else if (item.kind === "ellipse") {
     ctx.beginPath();
     ctx.ellipse(0, 0, Math.max(1, hw), Math.max(1, hh), 0, 0, Math.PI * 2);
@@ -322,6 +447,41 @@ export function drawShapeElement(
     ctx.lineTo(-hw, 0);
     ctx.closePath();
     drawClosedFill();
+    ctx.stroke();
+  } else if (item.kind === "cylinder") {
+    const topY = -hh + capRy;
+    const bottomY = hh - capRy;
+    ctx.beginPath();
+    ctx.moveTo(-hw, topY);
+    ctx.lineTo(-hw, bottomY);
+    ctx.ellipse(0, bottomY, Math.max(1, hw), capRy, 0, Math.PI, 0, true);
+    ctx.lineTo(hw, topY);
+    ctx.ellipse(0, topY, Math.max(1, hw), capRy, 0, 0, Math.PI, false);
+    ctx.closePath();
+    drawClosedFill();
+    ctx.stroke();
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.ellipse(0, topY, Math.max(1, hw), capRy, 0, 0, Math.PI * 2);
+    ctx.fillStyle = item.fillColor ?? "rgba(255, 255, 255, 0.9)";
+    ctx.fill();
+    ctx.fillStyle = "rgba(255, 255, 255, 0.32)";
+    ctx.fill();
+    ctx.restore();
+    ctx.beginPath();
+    ctx.ellipse(0, topY, Math.max(1, hw), capRy, 0, 0, Math.PI * 2);
+    ctx.stroke();
+  } else if (item.kind === "container") {
+    roundedRectPath(ctx, -hw, -hh, item.width, item.height, 16);
+    ctx.save();
+    ctx.fillStyle = "rgba(0, 122, 255, 0.04)";
+    ctx.fill();
+    if (item.fillColor) {
+      ctx.fillStyle = item.fillColor;
+      ctx.fill();
+    }
+    ctx.restore();
     ctx.stroke();
   } else if (item.kind === "line") {
     ctx.beginPath();
@@ -348,7 +508,12 @@ export function drawShapeElement(
     ctx.fill();
   }
 
-  if (item.label && !hideLabelForEditor) {
+  // Dashes must never leak into the label capsule or container title borders.
+  ctx.setLineDash([]);
+
+  if (item.kind === "container") {
+    if (!hideLabelForEditor) drawContainerTitle(ctx, item);
+  } else if (item.label && !hideLabelForEditor) {
     const fontSize = 14;
     ctx.font = `500 ${fontSize}px ${CANVAS_FONT_FAMILY}`;
     ctx.textAlign = "center";
@@ -372,9 +537,10 @@ export function drawShapeElement(
       ctx.fillStyle = "#1c1c1e";
       ctx.fillText(item.label, 0, 0.5, pw - 12);
     } else {
+      const labelCenterY = item.kind === "cylinder" ? capRy : 0;
       const lines = wrapCanvasText(ctx, item.label, Math.max(20, item.width - 20), Math.max(1, Math.floor((item.height - 16) / 20)));
       const totalH = lines.length * 20;
-      let ly = -totalH / 2 + 10;
+      let ly = labelCenterY - totalH / 2 + 10;
       ctx.fillStyle = "#1c1c1e";
       for (const line of lines) {
         ctx.fillText(line, 0, ly);

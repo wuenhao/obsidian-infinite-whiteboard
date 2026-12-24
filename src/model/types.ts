@@ -51,6 +51,7 @@ export interface PluginSettings {
   favoriteBrushes: BrushPreset[];
   boardGroups: Record<string, Record<string, string[]>>;
   boardBookmarks: Record<string, BoardBookmark[]>;
+  shapeBarDock: ShapeBarDock;
   onboarding: {
     welcomeGuideVersion: number;
   };
@@ -76,6 +77,7 @@ export const DEFAULT_SETTINGS: PluginSettings = {
   ],
   boardGroups: {},
   boardBookmarks: {},
+  shapeBarDock: "left",
   onboarding: { welcomeGuideVersion: 0 }
 };
 
@@ -153,7 +155,10 @@ export interface BoardNoteCard extends ElementBase {
   title?: string;
 }
 
-export type ShapeKind = "rectangle" | "ellipse" | "diamond" | "line" | "arrow";
+export type ShapeKind = "rectangle" | "ellipse" | "diamond" | "pill" | "cylinder" | "container" | "line" | "arrow";
+export type ShapeLineStyle = "solid" | "dashed";
+export type ConnectorRouting = "straight" | "orthogonal";
+export type ShapeBarDock = "left" | "top" | "right";
 
 export interface BoardShape extends ElementBase {
   id: string;
@@ -171,6 +176,8 @@ export interface BoardShape extends ElementBase {
   label?: string;
   startElementId?: string;
   endElementId?: string;
+  lineStyle?: ShapeLineStyle;
+  routing?: ConnectorRouting;
 }
 
 export type BoxElement = BoardImage | BoardText | BoardNoteCard | BoardShape;

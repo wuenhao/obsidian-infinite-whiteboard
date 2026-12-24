@@ -10,6 +10,7 @@ import {
   hitTestElement,
   imageCropHandlePoints,
   isBoxElement,
+  orthogonalConnectorPolylines,
   scaleElementFromAnchor,
   translateElement,
   unionBounds
@@ -45,6 +46,24 @@ export class SelectionController {
   private ids = new Set<string>();
   private drag: SelectionDrag | null = null;
   private imageEditMode: ImageEditMode = null;
+  private connectorPolylines: Map<string, ScreenPoint[]> | null = null;
+
+  /** World-space drag origin, used by magnetic alignment while moving. */
+  get dragStart(): ScreenPoint | null {
+    return this.drag?.start ?? null;
+  }
+
+  /** Union bounds of the pre-drag originals for the active gesture. */
+  dragOriginalBounds(): Bounds | null {
+    if (!this.drag) return null;
+    return unionBounds([...this.drag.originals.values()]);
+  }
+
+  private polylineFor(allElements: readonly BoardElement[], element: BoardElement): readonly ScreenPoint[] | null {
+    if (element.type !== "shape" || element.routing !== "orthogonal" || !element.startElementId || !element.endElementId) return null;
+    if (!this.connectorPolylines) this.connectorPolylines = orthogonalConnectorPolylines(allElements);
+    return this.connectorPolylines.get(element.id) ?? null;
+  }
 
   get selectedIds(): ReadonlySet<string> {
     return this.ids;
@@ -102,6 +121,7 @@ export class SelectionController {
     this.ids.clear();
     this.drag = null;
     this.imageEditMode = null;
+    this.connectorPolylines = null;
   }
 
   selected(elements: BoardElement[]): BoardElement[] {
@@ -117,12 +137,13 @@ export class SelectionController {
   }
 
   start(elements: BoardElement[], hitCandidates: readonly BoardElement[], pointerId: number, world: ScreenPoint, zoom: number, additive: boolean, mode: SelectionMode = "lasso"): void {
+    this.connectorPolylines = null;
     const selectedImage = this.singleEditableImage(elements);
     const rotatableBox = this.singleRotatableBox(elements);
     const imageHandle = selectedImage && this.imageEditMode === "crop" ? this.imageCropHandleAt(selectedImage, world, zoom) : null;
     const rotationHandle = rotatableBox && this.imageEditMode === "rotate" && this.boxRotationHandleAt(rotatableBox, world, zoom);
     const handle = imageHandle || rotationHandle ? null : this.resizeHandleAt(elements, world, zoom);
-    const hit = imageHandle ? selectedImage : rotationHandle ? rotatableBox : handle ? this.selected(elements)[0] : this.hitElement(hitCandidates, world, zoom);
+    const hit = imageHandle ? selectedImage : rotationHandle ? rotatableBox : handle ? this.selected(elements)[0] : this.hitElement(hitCandidates, world, zoom, elements);
     if (hit && !this.ids.has(hit.id)) {
       if (!additive) this.ids.clear();
       this.ids.add(hit.id);
@@ -153,6 +174,7 @@ export class SelectionController {
   update(elements: BoardElement[], point: ScreenPoint, zoom: number, selectionCandidates: readonly BoardElement[] = elements): boolean {
     const drag = this.drag;
     if (!drag) return false;
+    this.connectorPolylines = null;
     drag.current = point;
     if (drag.kind === "lasso" || drag.kind === "marquee") {
       const previous = drag.lasso[drag.lasso.length - 1];
@@ -166,7 +188,8 @@ export class SelectionController {
         maxY: Math.max(drag.start.y, point.y)
       };
       for (const element of selectionCandidates) {
-        if (drag.kind === "marquee" ? elementIntersectsBounds(element, bounds) : elementIntersectsLasso(element, drag.lasso)) selected.add(element.id);
+        const polyline = this.polylineFor(elements, element);
+        if (drag.kind === "marquee" ? elementIntersectsBounds(element, bounds, polyline) : elementIntersectsLasso(element, drag.lasso, polyline)) selected.add(element.id);
       }
       this.ids = selected;
       return false;
@@ -213,6 +236,7 @@ export class SelectionController {
 
   finish(elements: BoardElement[], point: ScreenPoint, zoom: number, selectionCandidates: readonly BoardElement[] = elements): SelectionEdit | null {
     if (!this.drag) return null;
+    this.connectorPolylines = null;
     this.update(elements, point, zoom, selectionCandidates);
     const drag = this.drag;
     this.drag = null;
@@ -227,6 +251,7 @@ export class SelectionController {
     if (!this.drag) return false;
     const drag = this.drag;
     this.drag = null;
+    this.connectorPolylines = null;
     if (!drag.changed) return false;
     for (const element of elements) {
       const original = drag.originals.get(element.id);
@@ -270,11 +295,11 @@ export class SelectionController {
     return Math.hypot(point.x - position.x, point.y - position.y) <= 14 / zoom;
   }
 
-  private hitElement(elements: readonly BoardElement[], point: ScreenPoint, zoom: number): BoardElement | null {
+  private hitElement(candidates: readonly BoardElement[], point: ScreenPoint, zoom: number, allElements: readonly BoardElement[] = candidates): BoardElement | null {
     const tolerance = 8 / zoom;
-    for (let index = elements.length - 1; index >= 0; index--) {
-      const element = elements[index];
-      if (hitTestElement(element, point, tolerance)) return element;
+    for (let index = candidates.length - 1; index >= 0; index--) {
+      const element = candidates[index];
+      if (hitTestElement(element, point, tolerance, this.polylineFor(allElements, element))) return element;
     }
     return null;
   }

@@ -4,6 +4,11 @@ export interface BoardShortcutActions {
   isTextEditing?(): boolean;
   isInsertMenuOpen?(): boolean;
   hideInsertMenu?(): void;
+  isShapeBarOpen?(): boolean;
+  hideShapeBar?(): void;
+  isConnectModeActive?(): boolean;
+  cancelConnectMode?(): void;
+  quickAddRight?(): boolean;
   hasSelection(): boolean;
   hasClipboard(): boolean;
   isBoardMenuOpen(): boolean;
@@ -66,6 +71,10 @@ export function handleBoardKeyDown(event: KeyboardEvent, actions: BoardShortcutA
     event.preventDefault();
     actions.deleteSelection();
   } else if (event.key === "Escape") {
+    if (actions.isConnectModeActive?.()) {
+      actions.cancelConnectMode?.();
+      return;
+    }
     if (actions.isInsertMenuOpen?.()) {
       actions.hideInsertMenu?.();
       return;
@@ -74,7 +83,17 @@ export function handleBoardKeyDown(event: KeyboardEvent, actions: BoardShortcutA
       actions.hideBoardMenu();
       return;
     }
+    if (actions.hasSelection()) {
+      actions.clearSelection();
+      return;
+    }
+    if (actions.isShapeBarOpen?.()) {
+      actions.hideShapeBar?.();
+      return;
+    }
     actions.clearSelection();
+  } else if (event.key === "Tab" && !command && actions.quickAddRight?.()) {
+    event.preventDefault();
   } else {
     const tool = TOOL_KEY_MAP[event.key];
     if (tool) actions.setTool(tool);

@@ -1,5 +1,5 @@
 import { Component, Platform, setIcon } from "obsidian";
-import { BoardElement, Camera, Tool } from "../model/types";
+import { BoardElement, BoardShape, Camera, ConnectorRouting, ShapeLineStyle, Tool } from "../model/types";
 import { ImageEditMode } from "../selection/controller";
 import { Bounds, isBoxElement, isLineLikeShape } from "../selection/geometry";
 import { Alignment, Distribution } from "../selection/operations";
@@ -18,6 +18,10 @@ export interface SelectionToolbarCallbacks {
   gridArrange(): void;
   recolorSelection(color: string, target: "ink" | "fill"): void;
   scaleStrokeSize(factor: number): void;
+  setRouting(routing: ConnectorRouting): void;
+  setLineStyle(style: ShapeLineStyle): void;
+  flipConnector(): void;
+  reorderLayer(direction: "front" | "back"): void;
   groupSelection(): void;
   ungroupSelection(): void;
   isSelectionGrouped(): boolean;
@@ -103,6 +107,11 @@ export class SelectionToolbarView {
   private stylePopover: HTMLElement | null = null;
   private fillRow: HTMLElement | null = null;
   private sizeReadout: HTMLElement | null = null;
+  private extraRow: HTMLElement | null = null;
+  private routingGroup: HTMLElement | null = null;
+  private layerGroup: HTMLElement | null = null;
+  private readonly routingButtons = new Map<string, HTMLButtonElement>();
+  private readonly lineStyleButtons = new Map<string, HTMLButtonElement>();
   private styleOpen = false;
   private lastSelectionSig = "";
   private readonly buttons = new Map<string, HTMLButtonElement>();
@@ -116,6 +125,8 @@ export class SelectionToolbarView {
     this.buttons.clear();
     this.inkSwatches.clear();
     this.fillSwatches.clear();
+    this.routingButtons.clear();
+    this.lineStyleButtons.clear();
     this.separators.length = 0;
 
     const toolbar = parent.createDiv({ cls: "infinite-board-selection-toolbar" });
@@ -227,9 +238,53 @@ export class SelectionToolbarView {
       this.fillSwatches.set(fill.toLowerCase(), swatch);
     }
 
+    const extraRow = popover.createDiv({ cls: "infinite-board-style-row infinite-board-style-extra-row" });
+    extraRow.hidden = true;
+
+    const routingGroup = extraRow.createDiv({ cls: "infinite-board-style-extra-group", attr: { role: "group", "aria-label": "连线方式" } });
+    for (const [routing, label] of [["straight", "直线"], ["orthogonal", "折线"]] as const) {
+      const button = routingGroup.createEl("button", {
+        cls: "infinite-board-style-chip",
+        text: label,
+        attr: { type: "button", "aria-label": `${label}连线`, title: label, "data-routing": routing }
+      });
+      uiEvents.registerDomEvent(button, "click", () => this.callbacks.setRouting(routing));
+      this.routingButtons.set(routing, button);
+    }
+    const flipButton = routingGroup.createEl("button", {
+      cls: "infinite-board-style-chip",
+      text: "⇄ 反转",
+      attr: { type: "button", "aria-label": "反转连线方向", title: "反转连线方向", "data-action": "flip-connector" }
+    });
+    uiEvents.registerDomEvent(flipButton, "click", () => this.callbacks.flipConnector());
+
+    const styleGroup = extraRow.createDiv({ cls: "infinite-board-style-extra-group", attr: { role: "group", "aria-label": "线条样式" } });
+    for (const [style, label] of [["solid", "实线"], ["dashed", "虚线"]] as const) {
+      const button = styleGroup.createEl("button", {
+        cls: "infinite-board-style-chip",
+        text: label,
+        attr: { type: "button", "aria-label": `${label}描边`, title: label, "data-line-style": style }
+      });
+      uiEvents.registerDomEvent(button, "click", () => this.callbacks.setLineStyle(style));
+      this.lineStyleButtons.set(style, button);
+    }
+
+    const layerGroup = extraRow.createDiv({ cls: "infinite-board-style-extra-group", attr: { role: "group", "aria-label": "图层顺序" } });
+    for (const [layer, label] of [["front", "置顶"], ["back", "置底"]] as const) {
+      const button = layerGroup.createEl("button", {
+        cls: "infinite-board-style-chip",
+        text: label,
+        attr: { type: "button", "aria-label": `${label}所选图形`, title: label, "data-layer": layer }
+      });
+      uiEvents.registerDomEvent(button, "click", () => this.callbacks.reorderLayer(layer));
+    }
+
     this.stylePopover = popover;
     this.fillRow = fillRow;
     this.sizeReadout = readout;
+    this.extraRow = extraRow;
+    this.routingGroup = routingGroup;
+    this.layerGroup = layerGroup;
     this.el = toolbar;
   }
 
@@ -373,7 +428,8 @@ export class SelectionToolbarView {
     const toolbarLeft = Math.max(halfWidth + 8, Math.min(canvasSize.width - halfWidth - 8, screenX));
     const bottomReserve = Platform.isMobile && window.matchMedia("(max-width: 700px)").matches ? 124 : 76;
     const toolbarHeight = Math.max(46, toolbar.offsetHeight || 50);
-    const selectionToolbarOffset = toolbarHeight + 18;
+    const hasQuickAddAbove = singleBox && selected[0].type !== "image" && !selected[0].locked && !isLineLikeShape(selected[0]) && !this.callbacks.getEditMode();
+    const selectionToolbarOffset = toolbarHeight + (hasQuickAddAbove ? 46 : 18);
     const toolbarTop = Math.max(12, Math.min(canvasSize.height - bottomReserve, screenY - selectionToolbarOffset));
     toolbar.style.left = `${toolbarLeft}px`;
     toolbar.style.top = `${toolbarTop}px`;
@@ -400,8 +456,33 @@ export class SelectionToolbarView {
     if (this.fillRow) this.fillRow.hidden = !hasFillable;
     if (this.sizeReadout) this.sizeReadout.setText(currentSizeLabel(selected));
 
+    const shapes = selected.filter((element): element is BoardShape => element.type === "shape" && !element.locked);
+    const lineShapes = shapes.filter((shape) => isLineLikeShape(shape));
+    const boxShapes = shapes.filter((shape) => !isLineLikeShape(shape));
+    if (this.extraRow) this.extraRow.hidden = shapes.length === 0;
+    if (this.routingGroup) this.routingGroup.hidden = lineShapes.length === 0;
+    if (this.layerGroup) this.layerGroup.hidden = boxShapes.length === 0;
+    if (shapes.length > 0) {
+      const routings = lineShapes.map((shape) => shape.routing ?? "straight");
+      const activeRouting = routings.length > 0 && routings.every((value) => value === routings[0]) ? routings[0] : null;
+      for (const [routing, button] of this.routingButtons) {
+        const active = routing === activeRouting;
+        button.classList.toggle("is-active", active);
+        button.setAttribute("aria-pressed", active ? "true" : "false");
+      }
+      const styles = shapes.map((shape) => shape.lineStyle ?? (shape.kind === "container" ? "dashed" : "solid"));
+      const activeStyle = styles.every((value) => value === styles[0]) ? styles[0] : null;
+      for (const [style, button] of this.lineStyleButtons) {
+        const active = style === activeStyle;
+        button.classList.toggle("is-active", active);
+        button.setAttribute("aria-pressed", active ? "true" : "false");
+      }
+    }
+
+    const hasExtra = shapes.length > 0;
     const popW = Math.max(280, popover.offsetWidth || 304);
-    const popH = Math.max(hasFillable ? 88 : 48, popover.offsetHeight || (hasFillable ? 92 : 52));
+    const fallbackH = 52 + (hasFillable ? 40 : 0) + (hasExtra ? 40 : 0);
+    const popH = Math.max(fallbackH - 4, popover.offsetHeight || fallbackH);
     const popLeft = Math.max(8, Math.min(canvasSize.width - popW - 8, toolbarLeft - popW / 2));
     // Prefer placing the format popover just above the selection toolbar so it
     // never covers the selected card's body text; fall back below when near top.

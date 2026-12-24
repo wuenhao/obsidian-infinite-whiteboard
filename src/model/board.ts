@@ -117,7 +117,7 @@ function normalizeImage(value: unknown): BoardImage | null {
   };
 }
 
-const VALID_SHAPE_KINDS = new Set<ShapeKind>(["rectangle", "ellipse", "diamond", "line", "arrow"]);
+const VALID_SHAPE_KINDS = new Set<ShapeKind>(["rectangle", "ellipse", "diamond", "pill", "cylinder", "container", "line", "arrow"]);
 
 function normalizeText(value: unknown): BoardText | null {
   if (!isRecord(value)) return null;
@@ -194,7 +194,9 @@ function normalizeShape(value: unknown): BoardShape | null {
     opacity: value.opacity !== undefined ? Math.min(1, Math.max(0.05, finite(value.opacity, 1))) : undefined,
     label: typeof value.label === "string" && value.label ? value.label : undefined,
     startElementId: typeof value.startElementId === "string" && value.startElementId ? value.startElementId : undefined,
-    endElementId: typeof value.endElementId === "string" && value.endElementId ? value.endElementId : undefined
+    endElementId: typeof value.endElementId === "string" && value.endElementId ? value.endElementId : undefined,
+    lineStyle: value.lineStyle === "solid" || value.lineStyle === "dashed" ? value.lineStyle : undefined,
+    routing: value.routing === "straight" || value.routing === "orthogonal" ? value.routing : undefined
   };
 }
 

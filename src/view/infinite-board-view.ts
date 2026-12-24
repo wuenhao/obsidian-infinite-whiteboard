@@ -21,6 +21,7 @@ import {
   Point,
   SCHEMA_VERSION,
   ScreenPoint,
+  ShapeBarDock,
   ShapeKind,
   Stroke,
   Tool
@@ -48,7 +49,7 @@ import { serializeBoard } from "../persistence/serialization";
 import { BoardSession, BoardSessionToken } from "../persistence/board-session";
 import { UnsavedBoardRecovery } from "../persistence/unsaved-recovery";
 import { SelectionController } from "../selection/controller";
-import { hitTestElement, unionBounds } from "../selection/geometry";
+import { Bounds, elementBounds, hitTestElement, isBoxElement, isLineLikeShape, orthogonalConnectorPolylines, unionBounds } from "../selection/geometry";
 import { planToolTransition, ToolControllerRegistry, ToolInput } from "../tools/registry";
 import { LaserController } from "../tools/laser-controller";
 import { applyIncrementalIndexAndCacheDiff, eraseStrokeSamplesBatch, HoldToShapeScheduler } from "../tools/board-edit-helpers";
@@ -68,6 +69,8 @@ import { TextEditorOverlay } from "../ui/text-editor-overlay";
 import { BoardMinimapView } from "../ui/board-minimap";
 import { CanvasPasteController } from "../ui/canvas-paste-controller";
 import { SelectionToolbarView } from "../ui/selection-toolbar-view";
+import { QuickAddHandlesView } from "../ui/quick-add-handles";
+import { ShapePaletteBar } from "../ui/shape-palette-bar";
 import { welcomeCoverCamera } from "../onboarding/guide-board";
 import { Component } from "obsidian";
 import { handleBoardKeyDown } from "./board-keyboard-shortcuts";
@@ -121,6 +124,11 @@ export class InfiniteBoardView extends FileView {
   private boardMenuView: BoardMenuPanel | null = null;
   private insertMenuEl!: HTMLElement;
   private insertMenuView: InsertMenuPanel | null = null;
+  private shapeBarEl!: HTMLElement;
+  private shapeBarView: ShapePaletteBar | null = null;
+  private shapeBarCollapsed = false;
+  private quickAddView: QuickAddHandlesView | null = null;
+  private orthoCache: Map<string, ScreenPoint[]> | null = null;
   private textEditorOverlay: TextEditorOverlay | null = null;
   private readonly notePreviews: NotePreviewCache;
   private minimapView: BoardMinimapView | null = null;
@@ -330,7 +338,8 @@ export class InfiniteBoardView extends FileView {
       submitEdit: (cmd, alreadyApplied) => this.submitEdit(cmd, alreadyApplied),
       invalidateSceneCache: () => this.invalidateSceneCache(),
       scheduleSave: () => this.scheduleSave(),
-      scheduleRender: () => this.scheduleRender()
+      scheduleRender: () => this.scheduleRender(),
+      onConnectModeChanged: (active) => { this.shapeBarView?.setConnectModeActive(active); }
     });
 
     this.laserController = new LaserController(
@@ -381,7 +390,11 @@ export class InfiniteBoardView extends FileView {
       getCamera: () => this.data.camera,
       getCanvasSize: () => ({ width: this.canvas.clientWidth, height: this.canvas.clientHeight }),
       getEditMode: () => this.selection.editMode,
-      setImageEditMode: (mode) => this.selection.setImageEditMode(mode)
+      setImageEditMode: (mode) => this.selection.setImageEditMode(mode),
+      setRouting: (routing) => this.selectionActions.setSelectedRouting(routing),
+      setLineStyle: (style) => this.selectionActions.setSelectedLineStyle(style),
+      flipConnector: () => this.selectionActions.flipSelectedConnector(),
+      reorderLayer: (direction) => this.selectionActions.reorderSelectionLayer(direction)
     });
 
     this.phoneFingerController = new PhoneFingerController({
@@ -558,6 +571,8 @@ export class InfiniteBoardView extends FileView {
     this.minimapView?.dispose();
     this.viewport.reset(true);
     this.selectionActions.resetSession();
+    this.shapeBarView?.setConnectModeActive(false);
+    this.quickAddView?.update();
     for (const frame of [this.frame, this.presentationFrame]) {
       if (frame) window.cancelAnimationFrame(frame);
     }
@@ -629,6 +644,8 @@ export class InfiniteBoardView extends FileView {
     this.holdShapeScheduler.clear();
     this.viewport.reset(false);
     this.selectionActions.resetSession();
+    this.shapeBarView?.setConnectModeActive(false);
+    this.quickAddView?.update();
     this.resizeObserver?.disconnect();
     if (this.frame) window.cancelAnimationFrame(this.frame);
     if (this.presentationFrame) window.cancelAnimationFrame(this.presentationFrame);
@@ -677,11 +694,18 @@ export class InfiniteBoardView extends FileView {
         this.insertMenuView?.dispose();
         this.textEditorOverlay?.dispose();
         this.minimapView?.dispose();
+        this.shapeBarView?.dispose();
+        this.quickAddView?.dispose();
       },
       toggleBoardMenu: () => this.toggleBoardMenu(),
       hideBoardMenu: () => this.hideBoardMenu(),
       toggleInsertMenu: () => this.toggleInsertMenu(),
       hideInsertMenu: () => this.hideInsertMenu(),
+      toggleShapeBar: () => this.toggleShapeBar(),
+      hideShapeBar: () => this.hideShapeBar(),
+      toggleShapeBarCollapsed: () => this.toggleShapeBarCollapsed(),
+      cycleShapeBarDock: () => this.cycleShapeBarDock(),
+      toggleConnectMode: () => this.toggleConnectMode(),
       insertText: (variant) => { this.selectionActions.insertTextBox(variant, true); },
       openNotePicker: () => this.openNotePicker(),
       insertShape: (kind) => { this.selectionActions.insertShape(kind); },
@@ -786,6 +810,16 @@ export class InfiniteBoardView extends FileView {
     this.boardMenuView = refs.boardMenuView;
     this.insertMenuEl = refs.insertMenuEl;
     this.insertMenuView = refs.insertMenuView;
+    this.shapeBarEl = refs.shapeBarEl;
+    this.shapeBarView = refs.shapeBarView;
+    this.shapeBarView.setDock(this.plugin.settings.shapeBarDock);
+    this.shapeBarView.setCollapsed(this.shapeBarCollapsed);
+    this.quickAddView = new QuickAddHandlesView(this.contentEl, {
+      getCamera: () => this.data.camera,
+      getTargetBounds: () => this.quickAddTargetBounds(),
+      quickAdd: (direction) => { this.selectionActions.quickAddConnectedNode(direction); }
+    });
+    this.quickAddView.build();
     this.textEditorOverlay = new TextEditorOverlay(this.contentEl, {
       onCommit: (id, nextText) => {
         this.selectionActions.commitTextEdit(id, nextText);
@@ -1113,6 +1147,74 @@ export class InfiniteBoardView extends FileView {
     }
   }
 
+  private orthoPointsFor(shape: BoardShape): ScreenPoint[] | null {
+    if (shape.routing !== "orthogonal" || !shape.startElementId || !shape.endElementId) return null;
+    if (!this.orthoCache) this.orthoCache = orthogonalConnectorPolylines(this.data.elements);
+    return this.orthoCache.get(shape.id) ?? null;
+  }
+
+  private quickAddTargetBounds(): Bounds | null {
+    if (this.tool !== "select") return null;
+    if (this.textEditorOverlay?.isActive()) return null;
+    if (this.selectionActions.draggingSelectionActive) return null;
+    if (this.selection.editMode !== null) return null;
+    const selected = this.selectionActions.selectedElements();
+    if (selected.length !== 1) return null;
+    const element = selected[0];
+    if (element.locked || element.type === "image") return null;
+    if (!isBoxElement(element) || isLineLikeShape(element)) return null;
+    return elementBounds(element);
+  }
+
+  private toggleShapeBar(): void {
+    if (!this.shapeBarEl) return;
+    if (!this.shapeBarEl.hidden) {
+      this.hideShapeBar();
+      return;
+    }
+    this.hideInsertMenu();
+    this.hideBoardMenu();
+    this.shapeBarEl.hidden = false;
+    this.syncShapeBarHeaderState();
+    this.scheduleRender();
+  }
+
+  private hideShapeBar(): void {
+    if (!this.shapeBarEl || this.shapeBarEl.hidden) return;
+    this.shapeBarEl.hidden = true;
+    this.selectionActions.cancelConnectMode();
+    this.syncShapeBarHeaderState();
+    this.scheduleRender();
+  }
+
+  private toggleShapeBarCollapsed(): void {
+    this.shapeBarCollapsed = !this.shapeBarCollapsed;
+    this.shapeBarView?.setCollapsed(this.shapeBarCollapsed);
+  }
+
+  private cycleShapeBarDock(): void {
+    const order: ShapeBarDock[] = ["left", "top", "right"];
+    const current = this.plugin.settings.shapeBarDock;
+    const next = order[(order.indexOf(current) + 1) % order.length];
+    this.plugin.settings.shapeBarDock = next;
+    this.shapeBarView?.setDock(next);
+    void this.plugin.saveSettings();
+  }
+
+  private toggleConnectMode(): void {
+    if (this.selectionActions.connectModeActive) this.selectionActions.cancelConnectMode();
+    else this.selectionActions.startConnectMode();
+  }
+
+  private syncShapeBarHeaderState(): void {
+    const button = this.headerActionEls.find((element) =>
+      element.getAttribute("aria-label") === "图形工具条" || element.getAttribute("title") === "图形工具条");
+    if (!button) return;
+    const active = Boolean(this.shapeBarEl && !this.shapeBarEl.hidden);
+    button.classList.toggle("is-active", active);
+    button.setAttribute("aria-pressed", active ? "true" : "false");
+  }
+
   private toggleBrushPanel(colorOnly = false): void {
     if (!isConfigurableTool(this.tool)) this.setTool("pen");
     const closeExisting = !this.brushPanel.hidden && this.brushPanelColorOnly === colorOnly;
@@ -1143,6 +1245,7 @@ export class InfiniteBoardView extends FileView {
   }
 
   private render(): void {
+    this.orthoCache = null;
     const dragSet = this.selectionActions.draggingSelectionActive ? this.selection.selectedIds : null;
     const paper = this.plugin.settings.paper;
     this.sceneRenderer.render({
@@ -1164,7 +1267,7 @@ export class InfiniteBoardView extends FileView {
             stroke: (stroke) => this.drawStroke(context, stroke),
             text: (text) => drawTextElement(context, text, editingId === text.id),
             note: (note) => this.drawNoteCard(context, note),
-            shape: (shape) => drawShapeElement(context, shape, editingId === shape.id)
+            shape: (shape) => drawShapeElement(context, shape, editingId === shape.id, this.orthoPointsFor(shape))
           });
         }
       },
@@ -1177,7 +1280,7 @@ export class InfiniteBoardView extends FileView {
               stroke: (stroke) => this.drawStroke(context, stroke),
               text: (text) => drawTextElement(context, text, editingId === text.id),
               note: (note) => this.drawNoteCard(context, note),
-              shape: (shape) => drawShapeElement(context, shape, editingId === shape.id)
+              shape: (shape) => drawShapeElement(context, shape, editingId === shape.id, this.orthoPointsFor(shape))
             });
           }
         }
@@ -1189,6 +1292,7 @@ export class InfiniteBoardView extends FileView {
     });
     if (this.textEditorOverlay?.isActive()) this.textEditorOverlay.reposition(this.data.camera);
     this.selectionToolbarView.update();
+    this.quickAddView?.update();
     this.updateZoomPill();
     this.minimapView?.scheduleUpdate();
   }
@@ -1241,7 +1345,8 @@ export class InfiniteBoardView extends FileView {
       this.selection.editMode,
       this.selection.dragView,
       this.data.camera.zoom,
-      this.textEditorOverlay?.activeElementId() ?? null
+      this.textEditorOverlay?.activeElementId() ?? null,
+      this.selectionActions.alignmentGuides
     );
   }
 
@@ -1937,6 +2042,11 @@ export class InfiniteBoardView extends FileView {
       isTextEditing: () => Boolean(this.textEditorOverlay?.isActive()),
       isInsertMenuOpen: () => Boolean(this.insertMenuEl && !this.insertMenuEl.hidden),
       hideInsertMenu: () => this.hideInsertMenu(),
+      isShapeBarOpen: () => Boolean(this.shapeBarEl && !this.shapeBarEl.hidden),
+      hideShapeBar: () => this.hideShapeBar(),
+      isConnectModeActive: () => this.selectionActions.connectModeActive,
+      cancelConnectMode: () => this.selectionActions.cancelConnectMode(),
+      quickAddRight: () => this.selectionActions.quickAddConnectedNode("right") !== null,
       hasSelection: () => this.selection.selectedIds.size > 0,
       hasClipboard: () => this.elementClipboard.length > 0,
       isBoardMenuOpen: () => Boolean(this.boardMenuEl && !this.boardMenuEl.hidden),

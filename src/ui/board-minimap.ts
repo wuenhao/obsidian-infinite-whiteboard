@@ -3,7 +3,7 @@ import { makeId } from "../model/board";
 import { visitElement } from "../model/element-visitor";
 import { BoardBookmark, BoardData, Camera, PaperSettings } from "../model/types";
 import { paperBackgroundColor } from "../rendering/paper-background";
-import { Bounds, unionBounds } from "../selection/geometry";
+import { Bounds, orthogonalConnectorPolylines, unionBounds } from "../selection/geometry";
 
 export interface BoardMinimapHost {
   getData(): BoardData;
@@ -19,6 +19,21 @@ export interface BoardMinimapHost {
 const MAP_WIDTH = 176;
 const MAP_HEIGHT = 104;
 const PADDING = 120;
+
+function minimapRoundedRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number): void {
+  const radius = Math.max(0, Math.min(r, w / 2, h / 2));
+  ctx.beginPath();
+  ctx.moveTo(x + radius, y);
+  ctx.lineTo(x + w - radius, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + radius);
+  ctx.lineTo(x + w, y + h - radius);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - radius, y + h);
+  ctx.lineTo(x + radius, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - radius);
+  ctx.lineTo(x, y + radius);
+  ctx.quadraticCurveTo(x, y, x + radius, y);
+  ctx.closePath();
+}
 
 export class BoardMinimapView {
   private canvas: HTMLCanvasElement | null = null;
@@ -238,6 +253,7 @@ export class BoardMinimapView {
     const toX = (wx: number) => offsetX + (wx - bounds.minX) * scale;
     const toY = (wy: number) => offsetY + (wy - bounds.minY) * scale;
 
+    const orthoPolylines = orthogonalConnectorPolylines(data.elements);
     for (const element of data.elements) {
       visitElement(element, {
         image: (image) => {
@@ -269,15 +285,60 @@ export class BoardMinimapView {
           const y = toY(shape.y);
           const w = Math.max(2, shape.width * scale);
           const h = Math.max(2, shape.height * scale);
+          const dashed = shape.lineStyle === "dashed" || (shape.kind === "container" && shape.lineStyle !== "solid");
+          ctx.setLineDash(dashed ? [3, 2] : []);
           if (shape.kind === "line" || shape.kind === "arrow") {
+            const poly = orthoPolylines.get(shape.id);
             ctx.beginPath();
-            ctx.moveTo(x, y + h / 2);
+            if (poly && poly.length >= 2) {
+              ctx.moveTo(toX(poly[0].x), toY(poly[0].y));
+              for (let i = 1; i < poly.length; i += 1) ctx.lineTo(toX(poly[i].x), toY(poly[i].y));
+            } else {
+              ctx.moveTo(x, y + h / 2);
+              ctx.lineTo(x + w, y + h / 2);
+            }
+            ctx.stroke();
+          } else if (shape.kind === "container") {
+            ctx.fillStyle = "rgba(0, 122, 255, 0.06)";
+            ctx.fillRect(x, y, w, h);
+            ctx.strokeRect(x, y, w, h);
+          } else if (shape.kind === "cylinder") {
+            const ry = Math.max(1, Math.min(h * 0.3, w * 0.16));
+            ctx.beginPath();
+            ctx.moveTo(x, y + ry);
+            ctx.lineTo(x, y + h - ry);
+            ctx.ellipse(x + w / 2, y + h - ry, w / 2, ry, 0, Math.PI, 0, true);
+            ctx.lineTo(x + w, y + ry);
+            ctx.ellipse(x + w / 2, y + ry, w / 2, ry, 0, 0, Math.PI, false);
+            ctx.closePath();
+            if (shape.fillColor) ctx.fill();
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.ellipse(x + w / 2, y + ry, w / 2, ry, 0, 0, Math.PI * 2);
+            ctx.stroke();
+          } else if (shape.kind === "ellipse") {
+            ctx.beginPath();
+            ctx.ellipse(x + w / 2, y + h / 2, w / 2, h / 2, 0, 0, Math.PI * 2);
+            if (shape.fillColor) ctx.fill();
+            ctx.stroke();
+          } else if (shape.kind === "diamond") {
+            ctx.beginPath();
+            ctx.moveTo(x + w / 2, y);
             ctx.lineTo(x + w, y + h / 2);
+            ctx.lineTo(x + w / 2, y + h);
+            ctx.lineTo(x, y + h / 2);
+            ctx.closePath();
+            if (shape.fillColor) ctx.fill();
+            ctx.stroke();
+          } else if (shape.kind === "pill") {
+            minimapRoundedRect(ctx, x, y, w, h, Math.min(w, h) / 2);
+            if (shape.fillColor) ctx.fill();
             ctx.stroke();
           } else {
             if (shape.fillColor) ctx.fillRect(x, y, w, h);
             ctx.strokeRect(x, y, w, h);
           }
+          ctx.setLineDash([]);
         },
         stroke: (stroke) => {
           if (stroke.points.length === 0) return;

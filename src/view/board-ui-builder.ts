@@ -6,6 +6,7 @@ import { createCreativeToolbar, CreativeToolbarView } from "../ui/creative-toolb
 import { BrushSettingsPanel, isConfigurableTool } from "../ui/brush-settings-panel";
 import { BoardMenuPanel } from "../ui/board-menu-panel";
 import { InsertMenuPanel } from "../ui/insert-menu-panel";
+import { ShapePaletteBar } from "../ui/shape-palette-bar";
 import { bindPhoneGestures } from "../ui/touch-controls";
 
 export interface BoardUiRefs {
@@ -24,6 +25,8 @@ export interface BoardUiRefs {
   boardMenuView: BoardMenuPanel;
   insertMenuEl: HTMLElement;
   insertMenuView: InsertMenuPanel;
+  shapeBarEl: HTMLElement;
+  shapeBarView: ShapePaletteBar;
   imageInput: HTMLInputElement;
   canvas: HTMLCanvasElement;
   context: CanvasRenderingContext2D;
@@ -54,6 +57,11 @@ export interface BoardUiHost {
   hideBoardMenu(): void;
   toggleInsertMenu(): void;
   hideInsertMenu(): void;
+  toggleShapeBar(): void;
+  hideShapeBar(): void;
+  toggleShapeBarCollapsed(): void;
+  cycleShapeBarDock(): void;
+  toggleConnectMode(): void;
   insertText(variant: TextVariant): void;
   openNotePicker(): void;
   insertShape(kind: ShapeKind): void;
@@ -133,6 +141,7 @@ export function buildBoardUi(host: BoardUiHost): BoardUiRefs {
   // status open it without consuming another header action slot.
   host.addHeaderAction("sliders-horizontal", "画板与纸张", () => host.toggleBoardMenu());
   host.addHeaderAction("maximize", "适合内容", () => host.fitContent());
+  host.addHeaderAction("shapes", "图形工具条", () => host.toggleShapeBar());
   host.addHeaderAction("plus", "插入元素", () => host.toggleInsertMenu());
   host.addHeaderAction("redo-2", "重做", () => host.redo());
   host.addHeaderAction("undo-2", "撤销", () => host.undo());
@@ -296,15 +305,25 @@ export function buildBoardUi(host: BoardUiHost): BoardUiRefs {
       host.hideInsertMenu();
       host.openNotePicker();
     },
-    insertShape: (kind) => {
-      host.hideInsertMenu();
-      host.insertShape(kind);
-    },
     insertImage: () => {
       host.hideInsertMenu();
       host.openImagePicker();
     }
   });
+
+  const shapeBarEl = host.contentEl.createDiv({
+    cls: "infinite-board-shape-bar is-dock-left",
+    attr: { role: "toolbar", "aria-label": "图形工具条" }
+  });
+  shapeBarEl.hidden = true;
+  const shapeBarView = new ShapePaletteBar(shapeBarEl, {
+    insertShape: (kind) => host.insertShape(kind),
+    toggleConnectMode: () => host.toggleConnectMode(),
+    cycleDock: () => host.cycleShapeBarDock(),
+    toggleCollapsed: () => host.toggleShapeBarCollapsed(),
+    close: () => host.hideShapeBar()
+  });
+  shapeBarView.render();
   host.uiEvents.registerDomEvent(host.contentEl, "pointerdown", (event) => {
     if (!insertMenuEl.hidden && event.target instanceof Node && !insertMenuEl.contains(event.target)) {
       const target = event.target instanceof Element ? event.target.closest(".infinite-board-header-action, .view-action") : null;
@@ -427,6 +446,8 @@ export function buildBoardUi(host: BoardUiHost): BoardUiRefs {
     boardMenuView,
     insertMenuEl,
     insertMenuView,
+    shapeBarEl,
+    shapeBarView,
     imageInput,
     canvas,
     context,
