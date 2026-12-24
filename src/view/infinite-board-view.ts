@@ -56,7 +56,7 @@ import { BrushSettingsPanel, isConfigurableTool } from "../ui/brush-settings-pan
 import { BoardMenuPanel } from "../ui/board-menu-panel";
 import { CanvasPasteController } from "../ui/canvas-paste-controller";
 import { SelectionToolbarView } from "../ui/selection-toolbar-view";
-import { welcomeCoverCamera, WELCOME_BOARD_PATH } from "../onboarding/guide-board";
+import { welcomeCoverCamera, WELCOME_BOARD_PATH, WELCOME_BOARD_V2_PATH } from "../onboarding/guide-board";
 import { Component } from "obsidian";
 import { handleBoardKeyDown } from "./board-keyboard-shortcuts";
 import { BoardSyncController, SaveState } from "./board-sync-controller";
@@ -480,7 +480,7 @@ export class InfiniteBoardView extends FileView {
       await this.syncController.loadDataFromFile(file, session);
       if (!this.boardSession.isCurrent(session)) return;
       this.buildUi();
-      if (file.path === WELCOME_BOARD_PATH && this.data.revision.generation === 0 && this.data.elements[0]?.id === "guide-cover" && this.canvas?.clientWidth) {
+      if ((file.path === WELCOME_BOARD_PATH || file.path === WELCOME_BOARD_V2_PATH) && this.data.revision.generation === 0 && this.data.elements[0]?.id === "guide-cover" && this.canvas?.clientWidth) {
         this.data.camera = welcomeCoverCamera(this.canvas.clientWidth);
         this.scheduleRender();
       }

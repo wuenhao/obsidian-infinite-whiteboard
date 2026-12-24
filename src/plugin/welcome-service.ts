@@ -7,7 +7,6 @@ import { UnsavedBoardRecovery, UnsavedBoardSnapshot } from "../persistence/unsav
 import {
   FEEDBACK_EMAIL,
   openOrCreateWelcomeBoard,
-  sameWelcomeAsset,
   WELCOME_BOARD_PATH,
   WELCOME_BOARD_V2_PATH,
   WELCOME_GUIDE_VERSION
@@ -117,21 +116,6 @@ export class WelcomeGuideService {
           await vault.createFolder(path);
         } catch (error) {
           if (!(vault.getAbstractFileByPath(path) instanceof TFolder)) throw error;
-        }
-      },
-      ensureAsset: async (path, bytes) => {
-        checkActive();
-        if (!vault.getAbstractFileByPath(path)) {
-          try {
-            await vault.createBinary(path, bytes);
-            return;
-          } catch (error) {
-            if (!vault.getAbstractFileByPath(path)) throw error;
-          }
-        }
-        const entry = vault.getAbstractFileByPath(path);
-        if (!(entry instanceof TFile) || entry.stat.size !== bytes.byteLength || !sameWelcomeAsset(await vault.readBinary(entry), bytes)) {
-          throw new Error(`Guide asset path is occupied: ${path}`);
         }
       },
       createBoard: (path, raw) => {

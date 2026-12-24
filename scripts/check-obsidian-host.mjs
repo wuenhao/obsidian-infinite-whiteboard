@@ -58,7 +58,7 @@ try {
       await (plugin.welcomeService?.creatingWelcome ?? plugin.creatingWelcome);
       return plugin.loadData();
     });
-    assert.equal(settings.onboarding.welcomeGuideVersion, 2);
+    assert.equal(settings.onboarding.welcomeGuideVersion, 3);
     if (checkWelcome === "upgrade") {
       for (const [key, value] of Object.entries(oldSettings)) assert.deepEqual(settings[key], value);
     }
@@ -68,21 +68,27 @@ try {
       const file = app.vault.getAbstractFileByPath(path);
       const raw = await app.vault.read(file);
       const data = JSON.parse(raw);
-      return { schema: data.schemaVersion, ids: data.elements.map(item => item.id), imageCount: data.elements.filter(item => item.type === "image" && app.vault.getAbstractFileByPath(item.path)).length };
+      return {
+        schema: data.schemaVersion,
+        ids: data.elements.map(item => item.id),
+        imageCount: data.elements.filter(item => item.type === "image").length,
+        strokeCount: data.elements.filter(item => item.type === "stroke").length
+      };
     }, path);
     assert.equal(guide.schema, 5);
-    assert.equal(guide.imageCount, 8);
+    assert.equal(guide.imageCount, 0);
+    assert.ok(guide.strokeCount > 1000);
+    assert.equal(guide.ids[0], "guide-cover");
+    assert.ok(guide.ids.includes("guide-practice-box"));
     assert.ok(guide.ids.includes("guide-practice-check"));
-    await page.waitForFunction(() => {
-      const leaf = app.workspace.getLeavesOfType("infinite-board-view")[0];
-      return leaf?.view.boardAssets.get(leaf.view.data.elements[0]?.path)?.naturalWidth > 0;
-    });
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     const guideCanvas = page.locator(".infinite-board-canvas:visible");
     await guideCanvas.screenshot({ path: join(root, "welcome-cover.jpg"), type: "jpeg" });
     await page.evaluate(() => {
       const view = app.workspace.getLeavesOfType("infinite-board-view")[0].view;
-      const practice = view.data.elements.find(element => element.id === "guide-doodle");
-      view.data.camera = { x: 20, y: 70 - practice.y, zoom: 1 };
+      const box = view.data.elements.find(element => element.id === "guide-practice-box");
+      const practiceY = box.points[0].y;
+      view.data.camera = { x: 20, y: 70 - practiceY, zoom: 1 };
       view.scheduleRender();
     });
     const guideBounds = await guideCanvas.boundingBox();
