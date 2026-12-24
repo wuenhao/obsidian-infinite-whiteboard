@@ -13,6 +13,7 @@ import {
   BoardImage,
   BrushConfig,
   BrushKind,
+  BrushPreset,
   PluginSettings,
   Point,
   ScreenPoint,
@@ -54,6 +55,7 @@ import { ColorSource, inferredColorSource, isColorTool } from "../ui/creative-to
 import { CreativeToolbarView } from "../ui/creative-toolbar-view";
 import { BrushSettingsPanel, isConfigurableTool } from "../ui/brush-settings-panel";
 import { BoardMenuPanel } from "../ui/board-menu-panel";
+import { BoardMinimapView } from "../ui/board-minimap";
 import { CanvasPasteController } from "../ui/canvas-paste-controller";
 import { SelectionToolbarView } from "../ui/selection-toolbar-view";
 import { welcomeCoverCamera } from "../onboarding/guide-board";
@@ -107,6 +109,7 @@ export class InfiniteBoardView extends FileView {
   private brushPanelView: BrushSettingsPanel | null = null;
   private boardMenuEl!: HTMLElement;
   private boardMenuView: BoardMenuPanel | null = null;
+  private minimapView: BoardMinimapView | null = null;
   private brushPanelColorOnly = false;
   private readonly colorSources = new Map<BrushKind | "laser", ColorSource>();
   private readonly selectionToolbarView: SelectionToolbarView;
@@ -288,6 +291,15 @@ export class InfiniteBoardView extends FileView {
       strokePathCache: this.strokePathCache,
       getData: () => this.data,
       getSelectionMode: () => this.plugin.settings.selectionMode,
+      getBoardGroups: () => this.plugin.settings.boardGroups[this.data.revision.documentId],
+      setBoardGroups: (next) => {
+        const docId = this.data.revision.documentId;
+        if (!docId) return;
+        if (next && Object.keys(next).length > 0) this.plugin.settings.boardGroups[docId] = next;
+        else delete this.plugin.settings.boardGroups[docId];
+      },
+      saveSettings: () => { void this.plugin.saveSettings(); },
+      copySelectionAsImage: () => this.ioController.copySelectionAsImage("selection"),
       isEditingAllowed: () => this.editingAllowed,
       setActiveInputPersistent: (value) => { this.activeInputPersistent = value; },
       screenToWorld: (point) => this.screenToWorld(point),
@@ -330,6 +342,12 @@ export class InfiniteBoardView extends FileView {
       align: (alignment) => this.selectionActions.alignSelection(alignment),
       distribute: (direction) => this.selectionActions.distributeSelection(direction),
       gridArrange: () => this.selectionActions.gridArrangeSelection(),
+      recolorSelection: (color) => this.selectionActions.recolorSelection(color),
+      scaleStrokeSize: (factor) => this.selectionActions.scaleSelectionStrokeSize(factor),
+      groupSelection: () => this.selectionActions.groupSelection(),
+      ungroupSelection: () => this.selectionActions.ungroupSelection(),
+      isSelectionGrouped: () => this.selectionActions.isSelectionGrouped(),
+      copySelectionAsImage: () => void this.selectionActions.copySelectionAsImage(),
       getTool: () => this.tool,
       getSelected: () => this.selectionActions.selectedElements(),
       getBounds: () => this.selection.bounds(this.data.elements),
@@ -497,6 +515,7 @@ export class InfiniteBoardView extends FileView {
     this.cancelImageImports();
     this.diagnostics.clearTimer();
     this.holdShapeScheduler.clear();
+    this.minimapView?.dispose();
     this.viewport.reset(true);
     this.selectionActions.resetSession();
     for (const frame of [this.frame, this.presentationFrame]) {
@@ -555,6 +574,8 @@ export class InfiniteBoardView extends FileView {
     this.brushPanelView = null;
     this.boardMenuView?.dispose();
     this.boardMenuView = null;
+    this.minimapView?.dispose();
+    this.minimapView = null;
     this.syncController.clearTimers();
     this.syncController.boardTitleEl = null;
     this.syncController.damagedRawContent = null;
@@ -607,6 +628,7 @@ export class InfiniteBoardView extends FileView {
         this.toolbarUi?.dispose();
         this.brushPanelView?.dispose();
         this.boardMenuView?.dispose();
+        this.minimapView?.dispose();
       },
       toggleBoardMenu: () => this.toggleBoardMenu(),
       hideBoardMenu: () => this.hideBoardMenu(),
@@ -621,6 +643,8 @@ export class InfiniteBoardView extends FileView {
       applyToolbarColor: (color, source) => this.applyToolbarColor(color, source),
       colorSource: (tool, color) => this.colorSource(tool, color),
       setMoreColor: (tool) => { this.colorSources.set(tool, "more"); },
+      applyBrushPreset: (preset) => this.applyBrushPreset(preset),
+      toggleMinimap: () => this.toggleMinimap(),
       updateToolButtons: () => this.updateToolButtons(),
       saveSettings: () => { void this.plugin.saveSettings(); },
       refreshOpenViews: () => this.plugin.refreshOpenViews(),
@@ -669,6 +693,35 @@ export class InfiniteBoardView extends FileView {
     this.toolbar = refs.toolbar;
     this.palette = refs.palette;
     this.viewport.attachZoomPill(refs.zoomPillEl, refs.zoomLabelEl);
+    this.minimapView = new BoardMinimapView(refs.minimapEl, {
+      getData: () => this.data,
+      getPaper: () => this.plugin.settings.paper,
+      getCanvasSize: () => ({ width: this.canvas?.clientWidth ?? 0, height: this.canvas?.clientHeight ?? 0 }),
+      getBookmarks: () => this.plugin.settings.boardBookmarks[this.data.revision.documentId] ?? [],
+      setBookmarks: (next) => {
+        const docId = this.data.revision.documentId;
+        if (!docId) return;
+        if (next.length > 0) this.plugin.settings.boardBookmarks[docId] = next;
+        else delete this.plugin.settings.boardBookmarks[docId];
+      },
+      saveSettings: () => { void this.plugin.saveSettings(); },
+      jumpToCamera: (camera) => {
+        this.data.camera = camera;
+        this.invalidateSceneCache();
+        this.scheduleRender();
+        this.scheduleSave(2500);
+      },
+      panCameraCenterTo: (worldX, worldY) => {
+        if (!this.canvas) return;
+        this.data.camera.x = this.canvas.clientWidth / 2 - worldX * this.data.camera.zoom;
+        this.data.camera.y = this.canvas.clientHeight / 2 - worldY * this.data.camera.zoom;
+        this.viewport.markCameraInteracting();
+        this.markDirty(false);
+        this.scheduleRender();
+        this.scheduleSave(2500);
+      }
+    });
+    this.minimapView.build(this.uiEvents, () => this.minimapView?.hide());
     this.syncController.statusEl = refs.statusEl;
     this.diagnosticsEl = refs.diagnosticsEl;
     this.buildDiagnosticsPanel();
@@ -979,6 +1032,7 @@ export class InfiniteBoardView extends FileView {
     });
     this.selectionToolbarView.update();
     this.updateZoomPill();
+    this.minimapView?.scheduleUpdate();
   }
 
   private visibleElements(): BoardElement[] {
@@ -1693,6 +1747,26 @@ export class InfiniteBoardView extends FileView {
     this.scheduleRender();
   }
 
+  private toggleMinimap(): void {
+    this.minimapView?.toggle();
+  }
+
+  private applyBrushPreset(preset: BrushPreset): void {
+    this.plugin.settings.brushes[preset.kind] = {
+      kind: preset.kind,
+      color: preset.color,
+      size: preset.size,
+      opacity: preset.opacity,
+      pressure: preset.pressure
+    };
+    this.colorSources.set(preset.kind, inferredColorSource(preset.color));
+    this.setTool(preset.kind, true);
+    this.updateToolButtons();
+    if (this.brushPanel && !this.brushPanel.hidden) this.renderBrushPanel();
+    void this.plugin.saveSettings();
+    this.scheduleRender();
+  }
+
   private onKeyDown(event: KeyboardEvent): void {
     handleBoardKeyDown(event, {
       hasSelection: () => this.selection.selectedIds.size > 0,
@@ -1704,6 +1778,8 @@ export class InfiniteBoardView extends FileView {
       duplicateSelection: () => this.duplicateSelection(),
       copySelection: () => this.selectionActions.copySelection(),
       pasteCopiedElements: () => this.pasteCopiedElements(),
+      groupSelection: () => this.selectionActions.groupSelection(),
+      ungroupSelection: () => this.selectionActions.ungroupSelection(),
       deleteSelection: () => this.deleteSelection(),
       clearSelection: () => {
         this.cancelSelection();

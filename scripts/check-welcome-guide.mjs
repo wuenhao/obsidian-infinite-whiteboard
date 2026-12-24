@@ -9,9 +9,9 @@ const raw = serialization.serializeBoard(board);
 const parsed = boardModule.parseBoard(raw);
 
 assert.equal(guide.FEEDBACK_EMAIL, "wuenhao@hotmail.com");
-assert.equal(guide.WELCOME_GUIDE_VERSION, 4);
+assert.equal(guide.WELCOME_GUIDE_VERSION, 5);
 assert.equal(parsed.schemaVersion, 5);
-assert.equal(parsed.revision.documentId, "infinite-board-welcome-guide-v4");
+assert.equal(parsed.revision.documentId, "infinite-board-welcome-guide-v5");
 assert.equal(guide.isCurrentWelcomeGuideContent(raw), true);
 assert.equal(guide.isCurrentWelcomeGuideContent(JSON.stringify({ revision: { documentId: "infinite-board-welcome-guide-v2" } })), false);
 assert.equal(guide.isCurrentWelcomeGuideContent("{bad json"), false);

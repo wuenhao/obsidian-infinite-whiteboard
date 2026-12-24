@@ -1,0 +1,271 @@
+import { Component, Notice, setIcon } from "obsidian";
+import { makeId } from "../model/board";
+import { BoardBookmark, BoardData, Camera, PaperSettings } from "../model/types";
+import { paperBackgroundColor } from "../rendering/paper-background";
+import { Bounds, unionBounds } from "../selection/geometry";
+
+export interface BoardMinimapHost {
+  getData(): BoardData;
+  getPaper(): PaperSettings;
+  getCanvasSize(): { width: number; height: number };
+  getBookmarks(): BoardBookmark[];
+  setBookmarks(next: BoardBookmark[]): void;
+  saveSettings(): void;
+  jumpToCamera(camera: Camera): void;
+  panCameraCenterTo(worldX: number, worldY: number): void;
+}
+
+const MAP_WIDTH = 176;
+const MAP_HEIGHT = 104;
+const PADDING = 120;
+
+export class BoardMinimapView {
+  private canvas: HTMLCanvasElement | null = null;
+  private bookmarksRow: HTMLElement | null = null;
+  private timer = 0;
+  private lastDrawAt = 0;
+  private dragging = false;
+  private lastTransform: { bounds: Bounds; scale: number; offsetX: number; offsetY: number } | null = null;
+
+  constructor(
+    private readonly container: HTMLElement,
+    private readonly host: BoardMinimapHost
+  ) {}
+
+  build(uiEvents: Component, onClose: () => void): void {
+    this.container.empty();
+    this.container.hidden = true;
+    uiEvents.registerDomEvent(this.container, "pointerdown", (event) => event.stopPropagation());
+    uiEvents.registerDomEvent(this.container, "touchstart", (event) => event.stopPropagation(), { passive: true });
+
+    const header = this.container.createDiv({ cls: "infinite-board-minimap-header" });
+    header.createSpan({ cls: "infinite-board-minimap-title", text: "导航地图" });
+    const actions = header.createDiv({ cls: "infinite-board-minimap-actions" });
+    const addBtn = actions.createEl("button", {
+      cls: "infinite-board-minimap-add",
+      text: "+ 书签",
+      attr: { type: "button", "aria-label": "保存当前位置为书签" }
+    });
+    const closeBtn = actions.createEl("button", {
+      cls: "infinite-board-minimap-close",
+      attr: { type: "button", "aria-label": "关闭导航地图", title: "关闭" }
+    });
+    setIcon(closeBtn, "x");
+    uiEvents.registerDomEvent(addBtn, "click", () => this.addBookmark());
+    uiEvents.registerDomEvent(closeBtn, "click", onClose);
+
+    const canvas = this.container.createEl("canvas", {
+      cls: "infinite-board-minimap-canvas",
+      attr: { width: String(MAP_WIDTH * 2), height: String(MAP_HEIGHT * 2), "aria-label": "画布缩略导航图" }
+    });
+    this.canvas = canvas;
+
+    const panFromEvent = (event: PointerEvent): void => {
+      const transform = this.lastTransform;
+      if (!transform) return;
+      const rect = canvas.getBoundingClientRect();
+      const x = (event.clientX - rect.left) / Math.max(1, rect.width) * MAP_WIDTH;
+      const y = (event.clientY - rect.top) / Math.max(1, rect.height) * MAP_HEIGHT;
+      const worldX = transform.bounds.minX + (x - transform.offsetX) / transform.scale;
+      const worldY = transform.bounds.minY + (y - transform.offsetY) / transform.scale;
+      this.host.panCameraCenterTo(worldX, worldY);
+    };
+    uiEvents.registerDomEvent(canvas, "pointerdown", (event) => {
+      event.preventDefault();
+      this.dragging = true;
+      try { canvas.setPointerCapture(event.pointerId); } catch {}
+      panFromEvent(event);
+    });
+    uiEvents.registerDomEvent(canvas, "pointermove", (event) => {
+      if (!this.dragging) return;
+      panFromEvent(event);
+    });
+    const stopDrag = (): void => { this.dragging = false; };
+    uiEvents.registerDomEvent(canvas, "pointerup", stopDrag);
+    uiEvents.registerDomEvent(canvas, "pointercancel", stopDrag);
+
+    this.bookmarksRow = this.container.createDiv({ cls: "infinite-board-bookmark-row" });
+    this.renderBookmarks();
+  }
+
+  get isOpen(): boolean {
+    return !this.container.hidden;
+  }
+
+  toggle(): void {
+    this.container.hidden = !this.container.hidden;
+    if (!this.container.hidden) {
+      this.renderBookmarks();
+      this.drawNow();
+    }
+  }
+
+  hide(): void {
+    this.container.hidden = true;
+    this.clearTimer();
+  }
+
+  scheduleUpdate(): void {
+    if (this.container.hidden || this.timer) return;
+    const delay = Math.max(0, 120 - (performance.now() - this.lastDrawAt));
+    this.timer = window.setTimeout(() => {
+      this.timer = 0;
+      this.drawNow();
+    }, delay);
+  }
+
+  dispose(): void {
+    this.clearTimer();
+    this.dragging = false;
+    this.lastTransform = null;
+  }
+
+  private clearTimer(): void {
+    if (this.timer) window.clearTimeout(this.timer);
+    this.timer = 0;
+  }
+
+  private addBookmark(): void {
+    const existing = this.host.getBookmarks();
+    if (existing.length >= 12) {
+      new Notice("每张画板最多保存 12 个区域书签。", 2600);
+      return;
+    }
+    const camera = this.host.getData().camera;
+    const next: BoardBookmark = {
+      id: makeId("bm"),
+      name: `区域 ${existing.length + 1}`,
+      camera: { x: camera.x, y: camera.y, zoom: camera.zoom }
+    };
+    this.host.setBookmarks([...existing, next]);
+    this.host.saveSettings();
+    this.renderBookmarks();
+    this.drawNow();
+    new Notice(`已保存书签：${next.name}`, 2000);
+  }
+
+  renderBookmarks(): void {
+    const row = this.bookmarksRow;
+    if (!row) return;
+    row.empty();
+    const bookmarks = this.host.getBookmarks();
+    row.hidden = bookmarks.length === 0;
+    for (const bm of bookmarks) {
+      const chip = row.createEl("button", {
+        cls: "infinite-board-bookmark-chip",
+        attr: { type: "button", "aria-label": `跳转到${bm.name}`, "data-bookmark-id": bm.id }
+      });
+      chip.createSpan({ text: bm.name });
+      const remove = chip.createSpan({ cls: "infinite-board-bookmark-remove", attr: { role: "button", "aria-label": "删除书签" } });
+      setIcon(remove, "x");
+      remove.addEventListener("click", (event) => {
+        event.stopPropagation();
+        this.host.setBookmarks(this.host.getBookmarks().filter((item) => item.id !== bm.id));
+        this.host.saveSettings();
+        this.renderBookmarks();
+        this.drawNow();
+      });
+      chip.addEventListener("click", () => {
+        this.host.jumpToCamera({ ...bm.camera });
+        this.drawNow();
+      });
+    }
+  }
+
+  drawNow(): void {
+    const canvas = this.canvas;
+    if (!canvas || this.container.hidden) return;
+    this.lastDrawAt = performance.now();
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+
+    const dpr = 2;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.fillStyle = paperBackgroundColor(this.host.getPaper());
+    ctx.fillRect(0, 0, MAP_WIDTH, MAP_HEIGHT);
+
+    const data = this.host.getData();
+    const canvasSize = this.host.getCanvasSize();
+    const viewWorld: Bounds = {
+      minX: -data.camera.x / data.camera.zoom,
+      minY: -data.camera.y / data.camera.zoom,
+      maxX: (Math.max(1, canvasSize.width) - data.camera.x) / data.camera.zoom,
+      maxY: (Math.max(1, canvasSize.height) - data.camera.y) / data.camera.zoom
+    };
+    const contentBounds = unionBounds(data.elements);
+    const bounds: Bounds = contentBounds
+      ? {
+          minX: Math.min(contentBounds.minX, viewWorld.minX) - PADDING,
+          minY: Math.min(contentBounds.minY, viewWorld.minY) - PADDING,
+          maxX: Math.max(contentBounds.maxX, viewWorld.maxX) + PADDING,
+          maxY: Math.max(contentBounds.maxY, viewWorld.maxY) + PADDING
+        }
+      : {
+          minX: viewWorld.minX - PADDING,
+          minY: viewWorld.minY - PADDING,
+          maxX: viewWorld.maxX + PADDING,
+          maxY: viewWorld.maxY + PADDING
+        };
+
+    const worldW = Math.max(1, bounds.maxX - bounds.minX);
+    const worldH = Math.max(1, bounds.maxY - bounds.minY);
+    const scale = Math.min((MAP_WIDTH - 8) / worldW, (MAP_HEIGHT - 8) / worldH);
+    const offsetX = (MAP_WIDTH - worldW * scale) / 2;
+    const offsetY = (MAP_HEIGHT - worldH * scale) / 2;
+    this.lastTransform = { bounds, scale, offsetX, offsetY };
+
+    const toX = (wx: number) => offsetX + (wx - bounds.minX) * scale;
+    const toY = (wy: number) => offsetY + (wy - bounds.minY) * scale;
+
+    for (const element of data.elements) {
+      if (element.type === "image") {
+        ctx.fillStyle = "rgba(0, 122, 255, 0.22)";
+        ctx.strokeStyle = "rgba(0, 122, 255, 0.5)";
+        ctx.lineWidth = 0.8;
+        const x = toX(element.x);
+        const y = toY(element.y);
+        const w = Math.max(2, element.width * scale);
+        const h = Math.max(2, element.height * scale);
+        ctx.fillRect(x, y, w, h);
+        ctx.strokeRect(x, y, w, h);
+      } else if (element.points.length > 0) {
+        ctx.strokeStyle = element.brush?.color ?? element.color;
+        ctx.globalAlpha = Math.min(0.85, element.brush?.opacity ?? element.opacity ?? 1);
+        ctx.lineWidth = Math.max(0.8, Math.min(2.2, (element.brush?.size ?? element.size) * scale));
+        ctx.beginPath();
+        const step = Math.max(1, Math.floor(element.points.length / 24));
+        for (let i = 0; i < element.points.length; i += step) {
+          const px = toX(element.points[i].x);
+          const py = toY(element.points[i].y);
+          if (i === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        const last = element.points[element.points.length - 1];
+        ctx.lineTo(toX(last.x), toY(last.y));
+        ctx.stroke();
+        ctx.globalAlpha = 1;
+      }
+    }
+
+    // Bookmark pins
+    for (const bm of this.host.getBookmarks()) {
+      const cx = (Math.max(1, canvasSize.width) / 2 - bm.camera.x) / bm.camera.zoom;
+      const cy = (Math.max(1, canvasSize.height) / 2 - bm.camera.y) / bm.camera.zoom;
+      ctx.fillStyle = "#ff3b30";
+      ctx.beginPath();
+      ctx.arc(toX(cx), toY(cy), 2.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Active viewport box
+    const vx = toX(viewWorld.minX);
+    const vy = toY(viewWorld.minY);
+    const vw = Math.max(6, (viewWorld.maxX - viewWorld.minX) * scale);
+    const vh = Math.max(6, (viewWorld.maxY - viewWorld.minY) * scale);
+    ctx.fillStyle = "rgba(0, 122, 255, 0.10)";
+    ctx.strokeStyle = "#007aff";
+    ctx.lineWidth = 1.4;
+    ctx.fillRect(vx, vy, vw, vh);
+    ctx.strokeRect(vx, vy, vw, vh);
+  }
+}

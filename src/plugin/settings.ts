@@ -1,4 +1,4 @@
-import { BrushConfig, BrushKind, DEFAULT_SETTINGS, EraserMode, LaserConfig, PaperPattern, PaperTone, PluginSettings, PressureMode, SelectionMode, Tool } from "../model/types";
+import { BoardBookmark, BrushConfig, BrushKind, BrushPreset, DEFAULT_SETTINGS, EraserMode, LaserConfig, PaperPattern, PaperTone, PluginSettings, PressureMode, SelectionMode, Tool } from "../model/types";
 
 const TOOLS: Tool[] = ["ballpoint", "pen", "highlighter", "laser", "eraser", "select", "hand"];
 const PRESSURE_MODES: PressureMode[] = ["off", "soft", "standard", "strong"];
@@ -38,6 +38,58 @@ function laser(loaded: Partial<LaserConfig> | undefined): LaserConfig {
   };
 }
 
+const BRUSH_KINDS: BrushKind[] = ["ballpoint", "pen", "highlighter"];
+
+function mergeFavoriteBrushes(loaded: unknown): BrushPreset[] {
+  if (!Array.isArray(loaded)) return structuredClone(DEFAULT_SETTINGS.favoriteBrushes);
+  const out: BrushPreset[] = [];
+  for (const item of loaded) {
+    if (out.length >= 6) break;
+    if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+    const raw = item as Partial<BrushPreset>;
+    if (typeof raw.id !== "string" || !raw.id) continue;
+    const kind = raw.kind && BRUSH_KINDS.includes(raw.kind) ? raw.kind : "pen";
+    out.push({ id: raw.id, ...brush(kind, raw) });
+  }
+  return out;
+}
+
+function mergeBoardGroups(loaded: unknown): Record<string, Record<string, string[]>> {
+  const out: Record<string, Record<string, string[]>> = {};
+  if (!loaded || typeof loaded !== "object" || Array.isArray(loaded)) return out;
+  for (const [docId, groupMap] of Object.entries(loaded as Record<string, unknown>)) {
+    if (!docId || !groupMap || typeof groupMap !== "object" || Array.isArray(groupMap)) continue;
+    const cleanGroups: Record<string, string[]> = {};
+    for (const [gid, ids] of Object.entries(groupMap as Record<string, unknown>)) {
+      if (!gid || !Array.isArray(ids)) continue;
+      const validIds = [...new Set(ids.filter((id): id is string => typeof id === "string" && id.length > 0))];
+      if (validIds.length >= 2) cleanGroups[gid] = validIds;
+    }
+    if (Object.keys(cleanGroups).length > 0) out[docId] = cleanGroups;
+  }
+  return out;
+}
+
+function mergeBoardBookmarks(loaded: unknown): Record<string, BoardBookmark[]> {
+  const out: Record<string, BoardBookmark[]> = {};
+  if (!loaded || typeof loaded !== "object" || Array.isArray(loaded)) return out;
+  for (const [docId, list] of Object.entries(loaded as Record<string, unknown>)) {
+    if (!docId || !Array.isArray(list)) continue;
+    const clean: BoardBookmark[] = [];
+    for (const item of list) {
+      if (clean.length >= 12) break;
+      if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+      const bm = item as Partial<BoardBookmark>;
+      if (typeof bm.id !== "string" || !bm.id || typeof bm.name !== "string" || !bm.name.trim()) continue;
+      const cam = bm.camera;
+      if (!cam || typeof cam.x !== "number" || !Number.isFinite(cam.x) || typeof cam.y !== "number" || !Number.isFinite(cam.y) || typeof cam.zoom !== "number" || !Number.isFinite(cam.zoom) || cam.zoom <= 0) continue;
+      clean.push({ id: bm.id, name: bm.name.trim().slice(0, 24), camera: { x: cam.x, y: cam.y, zoom: Math.min(8, Math.max(0.1, cam.zoom)) } });
+    }
+    if (clean.length > 0) out[docId] = clean;
+  }
+  return out;
+}
+
 export function mergeSettings(loaded: Partial<PluginSettings> | null): PluginSettings {
   const activeTool = loaded?.activeTool && TOOLS.includes(loaded.activeTool) ? loaded.activeTool : DEFAULT_SETTINGS.activeTool;
   return {
@@ -60,6 +112,9 @@ export function mergeSettings(loaded: Partial<PluginSettings> | null): PluginSet
       tone: loaded?.paper?.tone && PAPER_TONES.includes(loaded.paper.tone) ? loaded.paper.tone : DEFAULT_SETTINGS.paper.tone
     },
     holdToShape: typeof loaded?.holdToShape === "boolean" ? loaded.holdToShape : DEFAULT_SETTINGS.holdToShape,
+    favoriteBrushes: mergeFavoriteBrushes(loaded?.favoriteBrushes),
+    boardGroups: mergeBoardGroups(loaded?.boardGroups),
+    boardBookmarks: mergeBoardBookmarks(loaded?.boardBookmarks),
     onboarding: {
       welcomeGuideVersion: numberInRange(
         loaded?.onboarding?.welcomeGuideVersion,

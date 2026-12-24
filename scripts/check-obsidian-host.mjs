@@ -58,7 +58,7 @@ try {
       await (plugin.welcomeService?.creatingWelcome ?? plugin.creatingWelcome);
       return plugin.loadData();
     });
-    assert.equal(settings.onboarding.welcomeGuideVersion, 4);
+    assert.equal(settings.onboarding.welcomeGuideVersion, 5);
     if (checkWelcome === "upgrade") {
       for (const [key, value] of Object.entries(oldSettings)) assert.deepEqual(settings[key], value);
     }

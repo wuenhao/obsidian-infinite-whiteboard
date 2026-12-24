@@ -4,6 +4,7 @@ import { DEFAULT_SETTINGS, PluginSettings } from "./src/model/types";
 import { serializeBoard } from "./src/persistence/serialization";
 import { UnsavedBoardRecovery, UnsavedBoardSnapshot } from "./src/persistence/unsaved-recovery";
 import { RUNTIME_VERSION, runtimeMatchesManifest } from "./src/platform/runtime-integrity";
+import { registerBoardEmbedProcessor } from "./src/plugin/board-embed";
 import { registerPluginCommands } from "./src/plugin/commands";
 import { mergeSettings } from "./src/plugin/settings";
 import { InfiniteBoardSettingTab } from "./src/plugin/settings-tab";
@@ -36,6 +37,7 @@ export default class InfiniteBoardPlugin extends Plugin {
 
     this.addRibbonIcon("pen-tool", "新建无限画布", () => void this.createBoard());
     registerPluginCommands(this, () => this.app.workspace.getActiveViewOfType(InfiniteBoardView));
+    registerBoardEmbedProcessor(this, () => this.settings);
     this.addSettingTab(new InfiniteBoardSettingTab(this.app, this));
     this.app.workspace.onLayoutReady(() => void this.provisionWelcomeGuide());
   }

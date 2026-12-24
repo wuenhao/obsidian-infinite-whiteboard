@@ -2205,3 +2205,325 @@ body .infinite-board-view.is-phone .infinite-board-toolbar {
   font-weight: 600;
   text-decoration: underline;
 }
+
+/* ===== Phase 2A: Selection Stroke Style Popover ===== */
+.infinite-board-style-popover {
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 8px);
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-radius: 999px;
+  background: var(--freeform-sheet-bg, rgba(255, 255, 255, 0.94));
+  border: 1px solid var(--freeform-sep, rgba(60, 60, 67, 0.16));
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.14);
+  backdrop-filter: blur(20px);
+  white-space: nowrap;
+}
+
+.infinite-board-style-popover[hidden] {
+  display: none;
+}
+
+.infinite-board-style-swatch {
+  appearance: none;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1.5px solid rgba(0, 0, 0, 0.18);
+  background-color: var(--swatch-color, #1c1c1e);
+  box-shadow: none !important;
+  cursor: pointer;
+}
+
+.infinite-board-style-size-btn {
+  appearance: none;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 999px;
+  border: 1px solid var(--freeform-sep, rgba(60, 60, 67, 0.16));
+  background: var(--freeform-card-bg, rgba(255, 255, 255, 0.9));
+  color: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  box-shadow: none !important;
+  cursor: pointer;
+}
+
+/* ===== Phase 2A: Brush Favorites ===== */
+.infinite-board-preset-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.infinite-board-preset-chip,
+.infinite-board-preset-add {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 999px;
+  border: 1px solid var(--freeform-sep, rgba(60, 60, 67, 0.16));
+  background: var(--freeform-card-bg, rgba(255, 255, 255, 0.92));
+  color: inherit;
+  font-size: 12px;
+  box-shadow: none !important;
+  cursor: pointer;
+}
+
+.infinite-board-preset-add {
+  color: var(--freeform-blue, #007aff);
+  font-weight: 600;
+}
+
+.infinite-board-preset-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background-color: var(--preset-color, #1c1c1e);
+  border: 1px solid rgba(0, 0, 0, 0.15);
+  flex: none;
+}
+
+.infinite-board-preset-remove,
+.infinite-board-bookmark-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  opacity: 0.55;
+}
+
+.infinite-board-preset-remove svg,
+.infinite-board-bookmark-remove svg {
+  width: 10px;
+  height: 10px;
+}
+
+/* ===== Phase 2A: Minimap & Bookmarks ===== */
+.infinite-board-view .infinite-board-minimap-toggle {
+  appearance: none;
+  position: absolute;
+  z-index: 5;
+  right: 16px;
+  bottom: calc(var(--infinite-board-host-bottom) + max(18px, env(safe-area-inset-bottom)));
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid var(--freeform-sep, rgba(60, 60, 67, 0.16));
+  background: var(--freeform-pill-bg, rgba(255, 255, 255, 0.88));
+  color: var(--freeform-label, inherit);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.10) !important;
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  cursor: pointer;
+}
+
+.infinite-board-view .infinite-board-minimap-toggle svg {
+  width: 18px;
+  height: 18px;
+}
+
+.infinite-board-view.is-phone .infinite-board-minimap-toggle {
+  top: 94px;
+  right: 12px;
+  bottom: auto;
+  width: 34px;
+  height: 34px;
+}
+
+@container (max-width: 720px) {
+  .infinite-board-view:not(.is-phone) .infinite-board-minimap-toggle {
+    top: max(10px, calc(env(safe-area-inset-top) + 10px));
+    right: 12px;
+    bottom: auto;
+    width: 34px;
+    height: 34px;
+  }
+}
+
+.infinite-board-minimap {
+  position: absolute;
+  right: 16px;
+  bottom: calc(var(--infinite-board-host-bottom) + max(18px, env(safe-area-inset-bottom)) + 48px);
+  z-index: 18;
+  width: 196px;
+  padding: 8px 10px;
+  border-radius: 14px;
+  background: var(--freeform-sheet-bg, rgba(246, 246, 248, 0.92));
+  border: 1px solid var(--freeform-sep, rgba(60, 60, 67, 0.16));
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.14);
+  backdrop-filter: blur(20px);
+}
+
+.infinite-board-view.is-phone .infinite-board-minimap {
+  top: 136px;
+  right: 12px;
+  bottom: auto;
+}
+
+.infinite-board-minimap[hidden] {
+  display: none;
+}
+
+.infinite-board-minimap-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 6px;
+}
+
+.infinite-board-minimap-title {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.infinite-board-minimap-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.infinite-board-minimap-add,
+.infinite-board-minimap-close {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--freeform-blue, #007aff);
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 5px;
+  border-radius: 6px;
+  box-shadow: none !important;
+  cursor: pointer;
+}
+
+.infinite-board-minimap-close {
+  color: inherit;
+  opacity: 0.65;
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+}
+
+.infinite-board-minimap-close svg {
+  width: 14px;
+  height: 14px;
+}
+
+.infinite-board-minimap-canvas {
+  display: block;
+  width: 176px;
+  height: 104px;
+  border-radius: 8px;
+  border: 1px solid var(--freeform-sep, rgba(60, 60, 67, 0.14));
+  cursor: pointer;
+  touch-action: none;
+}
+
+.infinite-board-bookmark-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 6px;
+}
+
+.infinite-board-bookmark-row[hidden] {
+  display: none;
+}
+
+.infinite-board-bookmark-chip {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 22px;
+  padding: 0 6px;
+  border-radius: 999px;
+  border: 1px solid var(--freeform-sep, rgba(60, 60, 67, 0.14));
+  background: var(--freeform-card-bg, rgba(255, 255, 255, 0.9));
+  color: inherit;
+  font-size: 11px;
+  box-shadow: none !important;
+  cursor: pointer;
+}
+
+/* ===== Phase 2A: Markdown Embed Preview Card ===== */
+.infinite-board-embed-card {
+  border-radius: 14px;
+  overflow: hidden;
+  border: 1px solid var(--background-modifier-border);
+  background: var(--background-primary);
+  margin: 8px 0;
+  cursor: pointer;
+}
+
+.infinite-board-embed-canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 2 / 1;
+}
+
+.infinite-board-embed-footer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-top: 1px solid var(--background-modifier-border);
+  background: var(--background-secondary);
+  font-size: 13px;
+}
+
+.infinite-board-embed-title {
+  font-weight: 600;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.infinite-board-embed-meta {
+  color: var(--text-muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.infinite-board-embed-open {
+  appearance: none;
+  border: none;
+  border-radius: 999px;
+  padding: 4px 10px;
+  background: var(--freeform-blue, #007aff);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 600;
+  box-shadow: none !important;
+  cursor: pointer;
+}
+
+.infinite-board-view:is(.is-phone, .is-tablet) .infinite-board-style-popover,
+.infinite-board-view:is(.is-phone, .is-tablet) .infinite-board-minimap,
+.infinite-board-view:is(.is-phone, .is-tablet) .infinite-board-minimap-toggle {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+.theme-dark .infinite-board-style-swatch,
+.theme-dark .infinite-board-preset-dot {
+  border-color: rgba(255, 255, 255, 0.28);
+}

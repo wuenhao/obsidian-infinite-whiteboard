@@ -263,15 +263,14 @@ export class BoardIoController {
     ).open();
   }
 
-  private async exportBoard(options: ExportOptions): Promise<void> {
-    const file = this.host.getFile();
-    if (!file) return;
-    const sourceElements = options.scope === "selection" ? this.host.getSelectedElements() : this.host.getData().elements;
-    const plan = planExportDimensions(sourceElements, options.scale);
-    if (!plan) {
-      new Notice("当前范围没有可导出的内容。", 3500);
-      return;
-    }
+  private async renderElementsToBlob(
+    sourceElements: readonly BoardElement[],
+    scale: number,
+    mime: "image/png" | "image/jpeg",
+    drawBackground: boolean
+  ): Promise<{ blob: Blob; pixelWidth: number; pixelHeight: number; cssWidth: number; cssHeight: number } | null> {
+    const plan = planExportDimensions(sourceElements, scale);
+    if (!plan) return null;
     const exportCanvas = document.createElement("canvas");
     exportCanvas.width = plan.pixelWidth;
     exportCanvas.height = plan.pixelHeight;
@@ -279,7 +278,6 @@ export class BoardIoController {
     if (!ctx) throw new Error("无法创建导出画布");
 
     const settings = this.host.getSettings();
-    const drawBackground = options.includeBackground || options.format === "pdf";
     const tempImages = new Map<string, HTMLImageElement>();
     const missingPaths = new Set<string>();
     for (const element of sourceElements) {
@@ -296,11 +294,6 @@ export class BoardIoController {
       }));
     }
 
-    let bytes: ArrayBuffer;
-    const exportFolder = "Infinite Board Exports";
-    const stamp = window.moment().format("YYYY-MM-DD HH-mm-ss");
-    const ext = options.format === "pdf" ? "pdf" : "png";
-    const targetPath = normalizePath(`${exportFolder}/${file.basename}-${stamp}.${ext}`);
     try {
       ctx.save();
       ctx.scale(plan.effectiveScale, plan.effectiveScale);
@@ -326,22 +319,9 @@ export class BoardIoController {
         });
       }
       ctx.restore();
-
-      const existingFolder = this.host.app.vault.getAbstractFileByPath(exportFolder);
-      if (existingFolder && !(existingFolder instanceof TFolder)) throw new Error("导出目录被同名文件占用。");
-      if (!existingFolder) await this.host.app.vault.createFolder(exportFolder);
-
-      if (options.format === "png") {
-        const blob = await new Promise<Blob | null>(resolve => exportCanvas.toBlob(resolve, "image/png"));
-        if (!blob) throw new Error("PNG 编码失败");
-        bytes = await blob.arrayBuffer();
-      } else {
-        const blob = await new Promise<Blob | null>(resolve => exportCanvas.toBlob(resolve, "image/jpeg", 0.92));
-        if (!blob) throw new Error("PDF 图像编码失败");
-        const jpeg = new Uint8Array(await blob.arrayBuffer());
-        const pdf = buildSinglePagePdfFromJpeg(jpeg, plan.pixelWidth, plan.pixelHeight, plan.cssWidth, plan.cssHeight);
-        bytes = pdf.buffer.slice(pdf.byteOffset, pdf.byteOffset + pdf.byteLength) as ArrayBuffer;
-      }
+      const blob = await new Promise<Blob | null>(resolve => exportCanvas.toBlob(resolve, mime, mime === "image/jpeg" ? 0.92 : undefined));
+      if (!blob) throw new Error(mime === "image/png" ? "PNG 编码失败" : "PDF 图像编码失败");
+      return { blob, pixelWidth: plan.pixelWidth, pixelHeight: plan.pixelHeight, cssWidth: plan.cssWidth, cssHeight: plan.cssHeight };
     } finally {
       for (const img of tempImages.values()) {
         img.onload = null;
@@ -352,9 +332,73 @@ export class BoardIoController {
       exportCanvas.width = 1;
       exportCanvas.height = 1;
     }
+  }
+
+  async copySelectionAsImage(scope: "selection" | "all" = "selection"): Promise<void> {
+    const file = this.host.getFile();
+    if (!file) return;
+    const selected = this.host.getSelectedElements();
+    const sourceElements = scope === "selection" && selected.length > 0 ? selected : this.host.getData().elements;
+    const rendered = await this.renderElementsToBlob(sourceElements, 2, "image/png", true);
+    if (!rendered) {
+      new Notice("当前范围没有可复制的内容。", 3000);
+      return;
+    }
+    const clipboard = navigator.clipboard as (Clipboard & { write?: (items: ClipboardItem[]) => Promise<void> }) | undefined;
+    if (typeof ClipboardItem !== "undefined" && typeof clipboard?.write === "function") {
+      try {
+        await clipboard.write([new ClipboardItem({ "image/png": rendered.blob })]);
+        new Notice(`已将选中区域复制为高清图片（${rendered.pixelWidth}×${rendered.pixelHeight}）。`, 3500);
+        return;
+      } catch (error) {
+        console.error("Infinite Board: clipboard image write failed, falling back to export file", error);
+      }
+    }
+    const exportFolder = "Infinite Board Exports";
+    const existingFolder = this.host.app.vault.getAbstractFileByPath(exportFolder);
+    if (existingFolder && !(existingFolder instanceof TFolder)) throw new Error("导出目录被同名文件占用。");
+    if (!existingFolder) await this.host.app.vault.createFolder(exportFolder);
+    const stamp = window.moment().format("YYYY-MM-DD HH-mm-ss");
+    const targetPath = normalizePath(`${exportFolder}/${file.basename}-选区-${stamp}.png`);
+    await this.host.app.vault.createBinary(targetPath, await rendered.blob.arrayBuffer());
+    new Notice(`当前环境不支持直接写入图片剪贴板，已另存为：${targetPath}`, 6000);
+  }
+
+  private async exportBoard(options: ExportOptions): Promise<void> {
+    const file = this.host.getFile();
+    if (!file) return;
+    const sourceElements = options.scope === "selection" ? this.host.getSelectedElements() : this.host.getData().elements;
+    const drawBackground = options.includeBackground || options.format === "pdf";
+    const rendered = await this.renderElementsToBlob(
+      sourceElements,
+      options.scale,
+      options.format === "png" ? "image/png" : "image/jpeg",
+      drawBackground
+    );
+    if (!rendered) {
+      new Notice("当前范围没有可导出的内容。", 3500);
+      return;
+    }
+    const exportFolder = "Infinite Board Exports";
+    const existingFolder = this.host.app.vault.getAbstractFileByPath(exportFolder);
+    if (existingFolder && !(existingFolder instanceof TFolder)) throw new Error("导出目录被同名文件占用。");
+    if (!existingFolder) await this.host.app.vault.createFolder(exportFolder);
+
+    const stamp = window.moment().format("YYYY-MM-DD HH-mm-ss");
+    const ext = options.format === "pdf" ? "pdf" : "png";
+    const targetPath = normalizePath(`${exportFolder}/${file.basename}-${stamp}.${ext}`);
+
+    let bytes: ArrayBuffer;
+    if (options.format === "png") {
+      bytes = await rendered.blob.arrayBuffer();
+    } else {
+      const jpeg = new Uint8Array(await rendered.blob.arrayBuffer());
+      const pdf = buildSinglePagePdfFromJpeg(jpeg, rendered.pixelWidth, rendered.pixelHeight, rendered.cssWidth, rendered.cssHeight);
+      bytes = pdf.buffer.slice(pdf.byteOffset, pdf.byteOffset + pdf.byteLength) as ArrayBuffer;
+    }
 
     await this.host.app.vault.createBinary(targetPath, bytes);
-    new Notice(`已导出为：${targetPath}（${plan.pixelWidth}×${plan.pixelHeight}）`, 6000);
+    new Notice(`已导出为：${targetPath}（${rendered.pixelWidth}×${rendered.pixelHeight}）`, 6000);
   }
 
   async createRepairCopyFromDamaged(): Promise<void> {

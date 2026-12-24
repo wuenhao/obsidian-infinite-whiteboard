@@ -77,6 +77,26 @@ export class SelectionController {
     if (changed || this.ids.size !== 1) this.imageEditMode = null;
   }
 
+  expandSelected(elements: BoardElement[], extraIds: Iterable<string>): void {
+    let added = false;
+    for (const id of extraIds) {
+      if (!this.ids.has(id)) {
+        this.ids.add(id);
+        added = true;
+      }
+    }
+    if (!added) return;
+    if (this.ids.size !== 1) this.imageEditMode = null;
+    if (this.drag) {
+      for (const element of elements) {
+        if (this.ids.has(element.id) && !this.drag.originals.has(element.id)) {
+          this.drag.originals.set(element.id, structuredClone(element));
+        }
+      }
+      this.drag.baseSelection = new Set(this.ids);
+    }
+  }
+
   clear(): void {
     this.ids.clear();
     this.drag = null;

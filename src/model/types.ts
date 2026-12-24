@@ -21,6 +21,16 @@ export interface BrushConfig {
   pressure: PressureMode;
 }
 
+export interface BrushPreset extends BrushConfig {
+  id: string;
+}
+
+export interface BoardBookmark {
+  id: string;
+  name: string;
+  camera: Camera;
+}
+
 export interface LaserConfig {
   color: string;
   opacity?: number;
@@ -38,6 +48,9 @@ export interface PluginSettings {
   selectionMode: SelectionMode;
   paper: PaperSettings;
   holdToShape: boolean;
+  favoriteBrushes: BrushPreset[];
+  boardGroups: Record<string, Record<string, string[]>>;
+  boardBookmarks: Record<string, BoardBookmark[]>;
   onboarding: {
     welcomeGuideVersion: number;
   };
@@ -55,6 +68,14 @@ export const DEFAULT_SETTINGS: PluginSettings = {
   selectionMode: "lasso",
   paper: { pattern: "grid", tone: "classic" },
   holdToShape: true,
+  favoriteBrushes: [
+    { id: "preset-black-ball", kind: "ballpoint", color: "#1c1c1e", size: 2.2, opacity: 1, pressure: "soft" },
+    { id: "preset-blue-pen", kind: "pen", color: "#007aff", size: 3.6, opacity: 1, pressure: "strong" },
+    { id: "preset-red-pen", kind: "pen", color: "#ff3b30", size: 3.2, opacity: 1, pressure: "standard" },
+    { id: "preset-yellow-hl", kind: "highlighter", color: "#ffd60a", size: 18, opacity: 0.35, pressure: "off" }
+  ],
+  boardGroups: {},
+  boardBookmarks: {},
   onboarding: { welcomeGuideVersion: 0 }
 };
 

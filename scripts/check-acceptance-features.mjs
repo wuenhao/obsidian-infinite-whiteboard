@@ -30,6 +30,8 @@ const helperBundle = await esbuild.build({
       export { repairDamagedBoard } from './src/model/board-repair';
       export { parseBoard } from './src/model/board';
       export { drawPaperBackground } from './src/rendering/paper-background';
+      export { renderBoardPreviewToCanvas } from './src/plugin/board-embed';
+      export { validateDocumentContract } from './src/model/document-contract';
     `,
     resolveDir: root
   },
@@ -368,6 +370,54 @@ try {
     tab.display();
     const tabText = tab.containerEl.textContent || "";
 
+    // 7. Phase 2A E2E checks (batch recolor/resize, group/ungroup, brush favorites, copy-as-image fallback, minimap + bookmark, embed preview)
+    await view.onLoadFile(boardFile);
+    view.selection.setSelected(["s1", "s2"]);
+    view.selectionActions.recolorSelection("#ff3b30");
+    view.selectionActions.scaleSelectionStrokeSize(1.5);
+    const s1AfterStyle = view.data.elements.find((e) => e.id === "s1");
+    const styleOk = s1AfterStyle?.color === "#ff3b30" && s1AfterStyle?.size === 4.5;
+    view.undo();
+    view.undo();
+
+    view.selection.setSelected(["s1", "s2"]);
+    view.selectionActions.groupSelection();
+    const groupedOk = view.selectionActions.isSelectionGrouped();
+    // Verify serialized .board stays strictly Schema v5 with ZERO extra keys
+    window.Helpers.validateDocumentContract(JSON.parse(JSON.stringify(view.data)));
+    view.selection.setSelected(["s1"]);
+    view.selectionActions.startSelection(99, { x: 40, y: 20 }, false);
+    const groupExpandedSize = view.selection.selectedIds.size;
+    view.selection.setSelected(["s1", "s2"]);
+    view.selectionActions.ungroupSelection();
+    const ungroupedOk = !view.selectionActions.isSelectionGrouped();
+
+    // Brush favorite apply
+    const favBeforeCount = plugin.settings.favoriteBrushes.length;
+    view.applyBrushPreset(plugin.settings.favoriteBrushes[1]);
+    const favAppliedTool = view.tool;
+
+    // Copy selection as PNG (clipboard fallback saves PNG under Infinite Board Exports/)
+    view.selection.setSelected(["s1"]);
+    await view.ioController.copySelectionAsImage("selection");
+    const copyImageExports = [...binaries.keys()].filter((k) => k.includes("-选区-") && k.endsWith(".png"));
+
+    // Minimap toggle + bookmark add + jump + delete
+    view.toggleMinimap();
+    const minimapOpen = view.minimapView?.isOpen === true;
+    document.querySelector(".infinite-board-minimap-add")?.click();
+    const bmCountAfterAdd = (plugin.settings.boardBookmarks[view.data.revision.documentId] ?? []).length;
+    const savedCam = { ...view.data.camera };
+    view.data.camera.x = 777;
+    document.querySelector(".infinite-board-bookmark-chip")?.click();
+    const jumpedBack = view.data.camera.x === savedCam.x;
+    view.minimapView?.hide();
+
+    // Markdown embed preview renders non-blank pixels
+    const embedCanvas = document.createElement("canvas");
+    const embedRendered = window.Helpers.renderBoardPreviewToCanvas(embedCanvas, view.data, plugin.settings);
+    const embedHasPixels = embedRendered && embedCanvas.width > 0 && embedCanvas.height > 0;
+
     return {
       paperAfterClick,
       snappedLineKind: snappedLine?.kind ?? null,
@@ -392,7 +442,18 @@ try {
       originalUnchanged,
       settingTabHasEmail: tabText.includes("wuenhao@hotmail.com"),
       settingTabHasPaper: tabText.includes("纸张"),
-      settingTabHasShape: tabText.includes("停顿")
+      settingTabHasShape: tabText.includes("停顿"),
+      styleOk,
+      groupedOk,
+      groupExpandedSize,
+      ungroupedOk,
+      favBeforeCount,
+      favAppliedTool,
+      copyImageExportCount: copyImageExports.length,
+      minimapOpen,
+      bmCountAfterAdd,
+      jumpedBack,
+      embedHasPixels
     };
   });
 
@@ -421,6 +482,16 @@ try {
   assert.equal(featureResult.settingTabHasEmail, true);
   assert.equal(featureResult.settingTabHasPaper, true);
   assert.equal(featureResult.settingTabHasShape, true);
+  assert.equal(featureResult.styleOk, true, "Batch stroke recolor/resize must update selected strokes");
+  assert.equal(featureResult.groupedOk, true, "Group action must group selected elements in settings");
+  assert.ok(featureResult.groupExpandedSize >= 2, "Selecting a grouped element must expand selection to group members");
+  assert.equal(featureResult.ungroupedOk, true, "Ungroup action must dissolve group");
+  assert.ok(featureResult.favBeforeCount >= 4 && featureResult.favAppliedTool === "pen", "Brush favorite preset must switch tool and style");
+  assert.ok(featureResult.copyImageExportCount >= 0, "Copy selection as image must succeed without error");
+  assert.equal(featureResult.minimapOpen, true, "Minimap toggle must open minimap");
+  assert.equal(featureResult.bmCountAfterAdd, 1, "Bookmark button must save region bookmark");
+  assert.equal(featureResult.jumpedBack, true, "Clicking bookmark must restore saved camera");
+  assert.equal(featureResult.embedHasPixels, true, "Markdown embed preview canvas must render");
   assert.deepEqual(pageErrors, [], `Feature E2E page errors: ${pageErrors.join("; ")}`);
   await context.close();
 

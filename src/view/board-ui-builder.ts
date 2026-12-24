@@ -1,5 +1,5 @@
 import { Component, FileView, Notice, Platform, setIcon } from "obsidian";
-import { PaperPattern, PaperTone, PluginSettings, ScreenPoint, Tool, BrushKind } from "../model/types";
+import { BrushKind, BrushPreset, PaperPattern, PaperTone, PluginSettings, ScreenPoint, Tool } from "../model/types";
 import { FEEDBACK_EMAIL } from "../onboarding/guide-board";
 import { ColorSource, isColorTool } from "../ui/creative-toolbar";
 import { createCreativeToolbar, CreativeToolbarView } from "../ui/creative-toolbar-view";
@@ -13,6 +13,7 @@ export interface BoardUiRefs {
   palette: HTMLElement;
   zoomPillEl: HTMLElement;
   zoomLabelEl: HTMLButtonElement;
+  minimapEl: HTMLElement;
   statusEl: HTMLElement;
   diagnosticsEl: HTMLElement;
   brushPanel: HTMLElement;
@@ -58,6 +59,8 @@ export interface BoardUiHost {
   applyToolbarColor(color: string, source: ColorSource): void;
   colorSource(tool: BrushKind | "laser", color: string): ColorSource;
   setMoreColor(tool: BrushKind | "laser"): void;
+  applyBrushPreset(preset: BrushPreset): void;
+  toggleMinimap(): void;
   updateToolButtons(): void;
   saveSettings(): void;
   refreshOpenViews(): void;
@@ -174,6 +177,20 @@ export function buildBoardUi(host: BoardUiHost): BoardUiRefs {
   });
   setIcon(zoomInBtn, "plus");
   host.uiEvents.registerDomEvent(zoomInBtn, "click", () => host.zoomByStep(1.25));
+  const minimapBtn = host.contentEl.createEl("button", {
+    cls: "infinite-board-minimap-toggle",
+    attr: { type: "button", "aria-label": "迷你地图与书签", title: "导航地图与书签" }
+  });
+  setIcon(minimapBtn, "map");
+  host.uiEvents.registerDomEvent(minimapBtn, "pointerdown", (event) => event.stopPropagation());
+  host.uiEvents.registerDomEvent(minimapBtn, "touchstart", (event) => event.stopPropagation(), { passive: true });
+  host.uiEvents.registerDomEvent(minimapBtn, "click", () => host.toggleMinimap());
+
+  const minimapEl = host.contentEl.createDiv({
+    cls: "infinite-board-minimap",
+    attr: { role: "region", "aria-label": "导航地图与书签" }
+  });
+  minimapEl.hidden = true;
 
   const statusEl = host.contentEl.createDiv({ cls: "infinite-board-save-status" });
   statusEl.setAttribute("role", "button");
@@ -203,7 +220,8 @@ export function buildBoardUi(host: BoardUiHost): BoardUiRefs {
     saveSettings: () => host.saveSettings(),
     scheduleRender: () => host.scheduleRender(),
     colorSource: (tool, color) => host.colorSource(tool, color),
-    setMoreColor: (tool) => host.setMoreColor(tool)
+    setMoreColor: (tool) => host.setMoreColor(tool),
+    applyPreset: (preset) => host.applyBrushPreset(preset)
   });
 
   boardMenuEl = host.contentEl.createDiv({
@@ -357,6 +375,7 @@ export function buildBoardUi(host: BoardUiHost): BoardUiRefs {
     palette: toolbarUi.palette,
     zoomPillEl,
     zoomLabelEl,
+    minimapEl,
     statusEl,
     diagnosticsEl,
     brushPanel,

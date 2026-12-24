@@ -10,6 +10,8 @@ export interface BoardShortcutActions {
   duplicateSelection(): void;
   copySelection(): void;
   pasteCopiedElements(): void;
+  groupSelection(): void;
+  ungroupSelection(): void;
   deleteSelection(): void;
   clearSelection(): void;
   setTool(tool: Tool): void;
@@ -43,6 +45,10 @@ export function handleBoardKeyDown(event: KeyboardEvent, actions: BoardShortcutA
   } else if (command && key === "v" && actions.hasClipboard()) {
     event.preventDefault();
     actions.pasteCopiedElements();
+  } else if (command && key === "g" && actions.hasSelection()) {
+    event.preventDefault();
+    if (event.shiftKey) actions.ungroupSelection();
+    else actions.groupSelection();
   } else if ((event.key === "Delete" || event.key === "Backspace") && actions.hasSelection()) {
     event.preventDefault();
     actions.deleteSelection();

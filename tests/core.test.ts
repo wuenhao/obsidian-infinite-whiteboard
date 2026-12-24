@@ -3,6 +3,8 @@ import { cloneBoard, emptyBoard, parseBoard, parseBoardWithSourceVersion } from 
 import { repairDamagedBoard } from "../src/model/board-repair";
 import { recognizeHoldShape } from "../src/tools/hold-to-shape";
 import { arrangeElementsInGrid } from "../src/selection/grid-arrange";
+import { recolorSelectedStrokes, scaleSelectedStrokesSize } from "../src/selection/stroke-style";
+import { expandIdsWithGroups, groupElementIds, hasGroupInSelection, pruneBoardGroups, ungroupElementIds } from "../src/selection/group-store";
 import { buildSinglePagePdfFromJpeg, planExportDimensions } from "../src/export/board-exporter";
 import { nextPaperPattern } from "../src/rendering/paper-background";
 import { SCHEMA_VERSION } from "../src/model/types";
@@ -1907,4 +1909,69 @@ test("paper settings merge safely and cycle deterministically", () => {
   assert.equal(nextPaperPattern("dots"), "ruled");
   assert.equal(nextPaperPattern("ruled"), "plain");
   assert.equal(nextPaperPattern("plain"), "grid");
+});
+
+test("recolorSelectedStrokes and scaleSelectedStrokesSize update unlocked strokes cleanly", () => {
+  const mk = (id: string, x: number, color: string, size: number, locked?: boolean): Stroke => ({
+    id, type: "stroke", tool: "pen", color, size, opacity: 1, locked,
+    createdAt: "2026-12-24T00:00:00.000Z", updatedAt: "2026-12-24T00:00:00.000Z",
+    brush: { kind: "pen", color, size, opacity: 1, pressure: "standard" },
+    points: [{ x, y: 10, pressure: 0.5, time: 0 }, { x: x + 20, y: 10, pressure: 0.5, time: 10 }]
+  });
+  const s1 = mk("s1", 10, "#111111", 3);
+  const s2 = mk("s2", 40, "#222222", 4, true);
+  const recolored = recolorSelectedStrokes([s1, s2], new Set(["s1", "s2"]), "#ff3b30");
+  assert.ok(recolored);
+  assert.equal(recolored.after.length, 1);
+  assert.equal(recolored.after[0].id, "s1");
+  assert.equal(recolored.after[0].color, "#ff3b30");
+  assert.equal(recolored.after[0].brush?.color, "#ff3b30");
+
+  const scaled = scaleSelectedStrokesSize([s1, s2], new Set(["s1", "s2"]), 2);
+  assert.ok(scaled);
+  assert.equal(scaled.after.length, 1);
+  assert.equal(scaled.after[0].size, 6);
+  assert.equal(scaled.after[0].brush?.size, 6);
+});
+
+test("group-store manages grouping, expansion, pruning and ungrouping cleanly", () => {
+  const grouped = groupElementIds(undefined, new Set(["a", "b"]), () => "g1");
+  assert.ok(grouped);
+  const live = new Set(["a", "b", "c"]);
+  assert.deepEqual([...expandIdsWithGroups(new Set(["a"]), grouped.groups, live)].sort(), ["a", "b"]);
+  assert.equal(hasGroupInSelection(grouped.groups, new Set(["b"])), true);
+  assert.equal(hasGroupInSelection(grouped.groups, new Set(["c"])), false);
+  const pruned = pruneBoardGroups(grouped.groups, new Set(["a", "c"]));
+  assert.deepEqual(pruned, {});
+  const ungrouped = ungroupElementIds(grouped.groups, new Set(["a"]));
+  assert.equal(ungrouped.removed, 1);
+  assert.deepEqual(ungrouped.groups, {});
+});
+
+test("mergeSettings safely validates favoriteBrushes, boardGroups and boardBookmarks", () => {
+  const merged = mergeSettings({
+    favoriteBrushes: [
+      { id: "p1", kind: "pen", color: "#007aff", size: 99, opacity: 1, pressure: "strong" },
+      { id: "", kind: "pen", color: "bad", size: 2, opacity: 1, pressure: "off" }
+    ],
+    boardGroups: {
+      doc1: { g1: ["a", "b"], tooSmall: ["onlyOne"] }
+    },
+    boardBookmarks: {
+      doc1: [
+        { id: "b1", name: "封面", camera: { x: 10, y: 20, zoom: 1.5 } },
+        { id: "bad", name: "坏坐标", camera: { x: NaN, y: 0, zoom: 1 } }
+      ]
+    }
+  });
+  assert.equal(merged.favoriteBrushes.length, 1);
+  assert.equal(merged.favoriteBrushes[0].size, 64);
+  assert.deepEqual(merged.boardGroups, { doc1: { g1: ["a", "b"] } });
+  assert.equal(merged.boardBookmarks.doc1.length, 1);
+  assert.equal(merged.boardBookmarks.doc1[0].name, "封面");
+
+  const legacy = mergeSettings(null);
+  assert.ok(legacy.favoriteBrushes.length >= 4);
+  assert.deepEqual(legacy.boardGroups, {});
+  assert.deepEqual(legacy.boardBookmarks, {});
 });

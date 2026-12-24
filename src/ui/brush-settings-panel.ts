@@ -1,5 +1,5 @@
 import { setIcon } from "obsidian";
-import { BrushKind, EraserMode, PluginSettings, PressureMode, SelectionMode, Tool } from "../model/types";
+import { BrushKind, BrushPreset, EraserMode, PluginSettings, PressureMode, SelectionMode, Tool } from "../model/types";
 import { ColorSource, isColorTool, MORE_COLORS } from "./creative-toolbar";
 import { bindRangeDrag } from "./touch-controls";
 
@@ -16,6 +16,7 @@ export interface BrushPanelActions {
   scheduleRender(): void;
   colorSource(tool: BrushKind | "laser", color: string): ColorSource;
   setMoreColor(tool: BrushKind | "laser"): void;
+  applyPreset(preset: BrushPreset): void;
 }
 
 /** Owns the settings DOM and disposes listeners from every previous render. */
@@ -188,6 +189,51 @@ export class BrushSettingsPanel {
     }
 
     const brush = this.settings.brushes[tool];
+    const presetSection = this.panel.createDiv({ cls: "infinite-board-brush-section infinite-board-preset-section" });
+    presetSection.createDiv({ cls: "infinite-board-brush-label", text: "常用笔刷" });
+    const presetRow = presetSection.createDiv({ cls: "infinite-board-preset-row", attr: { role: "group", "aria-label": "常用笔刷收藏" } });
+    const shortKind: Record<BrushKind, string> = { ballpoint: "圆珠", pen: "钢笔", highlighter: "荧光" };
+    for (const preset of this.settings.favoriteBrushes) {
+      const chip = presetRow.createEl("button", {
+        cls: "infinite-board-preset-chip",
+        attr: {
+          type: "button",
+          "aria-label": `切换预设：${shortKind[preset.kind]} ${preset.size}px ${preset.color}`,
+          "data-preset-id": preset.id
+        }
+      });
+      const dot = chip.createSpan({ cls: "infinite-board-preset-dot", attr: { "aria-hidden": "true" } });
+      dot.style.setProperty("--preset-color", preset.color);
+      chip.createSpan({ cls: "infinite-board-preset-label", text: `${shortKind[preset.kind]} ${preset.size}` });
+      const remove = chip.createSpan({
+        cls: "infinite-board-preset-remove",
+        attr: { role: "button", "aria-label": "删除常用笔刷", title: "移除" }
+      });
+      setIcon(remove, "x");
+      remove.addEventListener("click", (event) => {
+        event.stopPropagation();
+        this.settings.favoriteBrushes = this.settings.favoriteBrushes.filter((item) => item.id !== preset.id);
+        this.actions.saveSettings();
+        this.render(tool, colorOnlyRequested);
+      }, { signal });
+      chip.addEventListener("click", () => {
+        this.actions.applyPreset(preset);
+      }, { signal });
+    }
+    if (this.settings.favoriteBrushes.length < 6) {
+      const addPreset = presetRow.createEl("button", {
+        cls: "infinite-board-preset-add",
+        text: "+ 收藏",
+        attr: { type: "button", "aria-label": "收藏当前笔刷为常用预设" }
+      });
+      addPreset.addEventListener("click", () => {
+        const id = `preset-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+        this.settings.favoriteBrushes = [...this.settings.favoriteBrushes, { id, ...structuredClone(brush) }].slice(0, 6);
+        this.actions.saveSettings();
+        this.render(tool, colorOnlyRequested);
+      }, { signal });
+    }
+
     const maximumSize = tool === "highlighter" ? 64 : 16;
     addRange("粗细", 1, maximumSize, 0.5, brush.size, (value) => `${value} px`, (value) => brush.size = value);
     addRange("透明度", 10, 100, 1, Math.round(brush.opacity * 100), (value) => `${Math.round(value)}%`, (value) => brush.opacity = value / 100);

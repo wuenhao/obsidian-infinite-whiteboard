@@ -8,6 +8,15 @@ import { ImageEditMode, SelectionController } from "../selection/controller";
 import { pointBounds, translateElement } from "../selection/geometry";
 import { arrangeElementsInGrid } from "../selection/grid-arrange";
 import { Alignment, alignElements, Distribution, distributeElements } from "../selection/operations";
+import { recolorSelectedStrokes, scaleSelectedStrokesSize } from "../selection/stroke-style";
+import {
+  BoardGroupsMap,
+  expandIdsWithGroups,
+  groupElementIds,
+  hasGroupInSelection,
+  pruneBoardGroups,
+  ungroupElementIds
+} from "../selection/group-store";
 
 export interface SelectionActionsHost {
   readonly app: App;
@@ -16,6 +25,10 @@ export interface SelectionActionsHost {
   readonly strokePathCache: Map<string, { pointCount: number; path: Path2D }>;
   getData(): BoardData;
   getSelectionMode(): SelectionMode;
+  getBoardGroups(): BoardGroupsMap | undefined;
+  setBoardGroups(groups: BoardGroupsMap | null): void;
+  saveSettings(): void;
+  copySelectionAsImage(): Promise<void>;
   isEditingAllowed(): boolean;
   setActiveInputPersistent(value: boolean): void;
   screenToWorld(point: ScreenPoint): ScreenPoint;
@@ -49,6 +62,13 @@ export class SelectionActionsController {
       maxY: world.y + tolerance
     });
     this.host.selection.start(data.elements, candidates, pointerId, world, data.camera.zoom, additive, this.host.getSelectionMode());
+    const editMode = this.host.selection.editMode;
+    const groups = this.host.getBoardGroups();
+    if (groups && editMode === null && this.host.selection.selectedIds.size > 0) {
+      const liveIds = new Set(data.elements.map((el) => el.id));
+      const expanded = expandIdsWithGroups(this.host.selection.selectedIds, groups, liveIds);
+      this.host.selection.expandSelected(data.elements, expanded);
+    }
     this.host.setActiveInputPersistent(false);
     this.host.scheduleRender();
   }
@@ -233,6 +253,57 @@ export class SelectionActionsController {
     const arranged = arrangeElementsInGrid(this.host.getData().elements, this.host.selection.selectedIds);
     if (!arranged) return;
     this.recordSelectionUpdate(arranged.before, arranged.after, "网格式整理");
+  }
+
+  recolorSelection(color: string): void {
+    if (!this.host.isEditingAllowed()) return;
+    this.host.settleInputForCommand();
+    const edit = recolorSelectedStrokes(this.host.getData().elements, this.host.selection.selectedIds, color);
+    if (!edit) return;
+    this.recordSelectionUpdate(edit.before, edit.after, "修改笔迹颜色");
+  }
+
+  scaleSelectionStrokeSize(factor: number): void {
+    if (!this.host.isEditingAllowed()) return;
+    this.host.settleInputForCommand();
+    const edit = scaleSelectedStrokesSize(this.host.getData().elements, this.host.selection.selectedIds, factor);
+    if (!edit) return;
+    this.recordSelectionUpdate(edit.before, edit.after, "调整笔迹粗细");
+  }
+
+  isSelectionGrouped(): boolean {
+    return hasGroupInSelection(this.host.getBoardGroups(), this.host.selection.selectedIds);
+  }
+
+  groupSelection(): void {
+    if (!this.host.isEditingAllowed()) return;
+    this.host.settleInputForCommand();
+    const selected = this.selectedElements().filter((element) => !element.locked);
+    if (selected.length < 2) return;
+    const liveIds = new Set(this.host.getData().elements.map((element) => element.id));
+    const current = pruneBoardGroups(this.host.getBoardGroups() ?? {}, liveIds);
+    const result = groupElementIds(current, new Set(selected.map((element) => element.id)), () => makeId("group"));
+    if (!result) return;
+    this.host.setBoardGroups(result.groups);
+    this.host.saveSettings();
+    this.host.scheduleRender();
+    new Notice(`已组合 ${result.memberIds.length} 个元素。`, 2200);
+  }
+
+  ungroupSelection(): void {
+    if (!this.host.isEditingAllowed()) return;
+    const current = this.host.getBoardGroups();
+    if (!current) return;
+    const { groups, removed } = ungroupElementIds(current, this.host.selection.selectedIds);
+    if (removed === 0) return;
+    this.host.setBoardGroups(Object.keys(groups).length > 0 ? groups : null);
+    this.host.saveSettings();
+    this.host.scheduleRender();
+    new Notice("已取消组合。", 2200);
+  }
+
+  async copySelectionAsImage(): Promise<void> {
+    await this.host.copySelectionAsImage();
   }
 
   resetSession(): void {

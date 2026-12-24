@@ -20,42 +20,43 @@ export const GUIDE_CONTENT = {
         { icon: "marker", title: "荧光笔", text: "半透明划重点，不会盖住下面的字。" },
         { icon: "laser", title: "激光笔", text: "临时指示，笔迹过几秒自动消失。" },
         { icon: "eraser", title: "橡皮擦", text: "可以擦一小段，也可以整笔擦掉。" },
-        { icon: "colors", title: "颜色与笔刷", text: "点色点换色，再点一次选中的笔调粗细、透明度。" },
-        { icon: "spark", title: "停顿自动拉直", text: "画线、箭头、圆或方框，笔尖停半秒自动变规整。", new: true }
+        { icon: "colors", title: "颜色与常用笔刷", text: "笔刷面板可收藏最多六支常用笔，一键切换。", new: true },
+        { icon: "spark", title: "停顿自动拉直", text: "画线、箭头、圆或方框，笔尖停半秒自动变规整。" }
       ]
     },
     {
       icon: "hand",
       title: "画布与选择",
       items: [
-        { icon: "hand", title: "无限画布", text: "双指或滚轮移动缩放，左下角缩放胶囊一点即达。", new: true },
+        { icon: "hand", title: "无限画布", text: "双指或滚轮移动缩放，左下角缩放胶囊一点即达。" },
+        { icon: "paper", title: "迷你地图与书签", text: "点缩放胶囊右侧地图图标，可保存区域书签一键跳转。", new: true },
         { icon: "fit", title: "适合内容", text: "一键拉远，看到整张白板。" },
         { icon: "undo", title: "撤销与重做", text: "每次编辑都能退回，也能恢复。" },
-        { icon: "cursor", title: "选择", text: "点选、套索或框选，再拖动、缩放。" },
-        { icon: "align", title: "对齐与等距", text: "多选后贴齐边缘，或者均匀排开。" },
-        { icon: "grid", title: "网格式整理", text: "选中一堆图片，一键排成整齐的网格。", new: true }
+        { icon: "cursor", title: "选择与批量改样式", text: "选中笔迹后可直接批量改颜色和粗细。", new: true },
+        { icon: "grid", title: "图文一键组合", text: "多选图片和笔迹可组合或解组，拖动不再散架。", new: true },
+        { icon: "align", title: "对齐、分布与网格整理", text: "多选图片贴齐边缘、均匀排开或排成网格。" }
       ]
     },
     {
       icon: "picture",
-      title: "图片与纸张",
+      title: "图片、纸张与嵌入",
       items: [
         { icon: "picture", title: "插入图片", text: "点按钮、粘贴或直接拖进来。" },
         { icon: "crop", title: "裁剪与旋转", text: "选中图片后拖手柄，还能锁定防止误移。" },
-        { icon: "paper", title: "纸张背景", text: "方格、点阵、横线、空白，加三种底色，随时切换。", new: true },
-        { icon: "menu", title: "画板与纸张菜单", text: "右上角新菜单，纸张、导出、备份都在这里。", new: true }
+        { icon: "paper", title: "纸张背景与菜单", text: "右上角菜单支持方格、点阵、横线、空白与三种底色。" },
+        { icon: "menu", title: "笔记内嵌预览", text: "在笔记中输入双链嵌入画板文件即可预览缩略图。", new: true }
       ]
     },
     {
       icon: "download",
       title: "导出、备份与同步",
       items: [
-        { icon: "download", title: "导出 PNG 和 PDF", text: "可选范围、清晰度和背景，大图也不会糊。", new: true },
+        { icon: "download", title: "导出 PNG 和 PDF", text: "可选范围、清晰度和纸张背景，离屏图片也会自动导出。" },
+        { icon: "spark", title: "复制选区为图片", text: "选中工具条一键复制为高清图，直接粘贴到聊天或笔记。", new: true },
         { icon: "shield", title: "完整备份与恢复", text: "连图片一起备份，恢复成新画板，不覆盖原件。" },
         { icon: "sync", title: "多端同步保护", text: "同步冲突时保留两份，你的笔迹不会被悄悄盖掉。" },
-        { icon: "repair", title: "损坏画板安全修复", text: "打不开的老画板可以另存修复副本，原文件不动。", new: true },
-        { icon: "trash", title: "附件健康检查", text: "清理没用到的图片，先进回收站，随时找回。", new: true },
-        { icon: "speed", title: "更快更稳", text: "大画板打开、缩放和保存都更流畅。", new: true }
+        { icon: "repair", title: "损坏画板安全修复", text: "打不开的老画板可以另存修复副本，原文件不动。" },
+        { icon: "trash", title: "附件健康检查", text: "清理没用到的图片，先进回收站，随时找回。" }
       ]
     }
   ],
