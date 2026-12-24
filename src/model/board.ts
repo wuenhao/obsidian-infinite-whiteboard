@@ -24,15 +24,20 @@ function finite(value: unknown, fallback: number): number {
 }
 
 function normalizePoint(value: unknown): Point | null {
-  if (!isRecord(value)) return null;
-  const x = finite(value.x, Number.NaN);
-  const y = finite(value.y, Number.NaN);
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const record = value as UnknownRecord;
+  const x = typeof record.x === "number" && Number.isFinite(record.x) ? record.x : Number.NaN;
+  const y = typeof record.y === "number" && Number.isFinite(record.y) ? record.y : Number.NaN;
   if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
+  const rawPressure = record.pressure;
+  const pressure = typeof rawPressure === "number" && Number.isFinite(rawPressure) ? rawPressure : 0.25;
+  const rawTime = record.time;
+  const time = typeof rawTime === "number" && Number.isFinite(rawTime) ? rawTime : 0;
   return {
     x,
     y,
-    pressure: Math.min(1, Math.max(0, finite(value.pressure, 0.25))),
-    time: finite(value.time, 0)
+    pressure: pressure > 1 ? 1 : pressure < 0 ? 0 : pressure,
+    time
   };
 }
 
@@ -49,9 +54,15 @@ function normalizeStroke(value: unknown): Stroke | null {
   const pressure = rawBrush.pressure === "off" || rawBrush.pressure === "soft" || rawBrush.pressure === "standard" || rawBrush.pressure === "strong"
     ? rawBrush.pressure
     : defaults.pressure;
-  const points = value.points.map(normalizePoint).filter((point): point is Point => point !== null);
-  if (points.length !== value.points.length) return null;
-  if (!points.length) return null;
+  const rawPoints = value.points;
+  const count = rawPoints.length;
+  if (count === 0) return null;
+  const points = new Array<Point>(count);
+  for (let i = 0; i < count; i++) {
+    const point = normalizePoint(rawPoints[i]);
+    if (!point) return null;
+    points[i] = point;
+  }
   const now = new Date().toISOString();
   return {
     id: typeof value.id === "string" && value.id ? value.id : makeId("stroke"),
@@ -120,35 +131,49 @@ export function makeId(prefix: string): string {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 9)}`;
 }
 
-export function parseBoard(raw: string): BoardData {
+export interface ParsedBoardResult {
+  board: BoardData;
+  sourceSchemaVersion: number;
+}
+
+export function parseBoardWithSourceVersion(raw: string): ParsedBoardResult {
   const source: unknown = JSON.parse(raw);
   if (!isRecord(source)) throw new Error("Board root must be an object");
+  const sourceSchemaVersion = typeof source.schemaVersion === "number" ? source.schemaVersion : 1;
   validateDocumentContract(source);
   const parsed = migrateBoard(source);
   const camera = isRecord(parsed.camera) ? parsed.camera : {};
   if (!Array.isArray(parsed.elements)) throw new Error("Board elements must be an array");
-  const elements = parsed.elements.map((value, index): BoardElement => {
+  const rawElements = parsed.elements;
+  const elements = new Array<BoardElement>(rawElements.length);
+  const ids = new Set<string>();
+  for (let index = 0; index < rawElements.length; index++) {
+    const value = rawElements[index];
     if (!isRecord(value)) throw new Error(`Invalid element at index ${index}`);
     const element = value.type === "stroke" ? normalizeStroke(value) : value.type === "image" ? normalizeImage(value) : null;
     if (!element) throw new Error(`Invalid element at index ${index}`);
-    return element;
-  });
-  const ids = new Set<string>();
-  for (const element of elements) {
     if (ids.has(element.id)) throw new Error(`Duplicate element id ${element.id}`);
     ids.add(element.id);
+    elements[index] = element;
   }
   const revision = normalizeBoardRevision(parsed.revision);
   if (!revision) throw new Error("Invalid board revision metadata");
   return {
-    schemaVersion: SCHEMA_VERSION,
-    updatedAt: typeof parsed.updatedAt === "string" ? parsed.updatedAt : new Date().toISOString(),
-    revision,
-    camera: {
-      x: finite(camera.x, 0),
-      y: finite(camera.y, 0),
-      zoom: Math.min(8, Math.max(0.1, finite(camera.zoom, 1)))
-    },
-    elements
+    sourceSchemaVersion,
+    board: {
+      schemaVersion: SCHEMA_VERSION,
+      updatedAt: typeof parsed.updatedAt === "string" ? parsed.updatedAt : new Date().toISOString(),
+      revision,
+      camera: {
+        x: finite(camera.x, 0),
+        y: finite(camera.y, 0),
+        zoom: Math.min(8, Math.max(0.1, finite(camera.zoom, 1)))
+      },
+      elements
+    }
   };
+}
+
+export function parseBoard(raw: string): BoardData {
+  return parseBoardWithSourceVersion(raw).board;
 }

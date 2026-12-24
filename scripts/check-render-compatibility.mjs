@@ -22,7 +22,7 @@ try {
   await page.evaluate(() => {
     class Host { constructor() { this.app = { vault: {} }; } }
     window.module = { exports: {} };
-    window.require = () => ({ Component: Host, FileView: Host, Modal: Host, Plugin: Host, TFile: Host, TFolder: Host, Platform: { isIosApp: false }, normalizePath: path => path });
+    window.require = () => ({ Component: Host, FileView: Host, Modal: Host, Plugin: Host, PluginSettingTab: Host, Setting: Host, TFile: Host, TFolder: Host, Platform: { isIosApp: false }, normalizePath: path => path });
   });
   async function pixels(source) {
     await page.addScriptTag({ content: source });

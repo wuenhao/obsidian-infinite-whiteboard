@@ -4,7 +4,14 @@ export type BrushKind = "ballpoint" | "pen" | "highlighter";
 export type PressureMode = "off" | "soft" | "standard" | "strong";
 export type EraserMode = "partial" | "stroke";
 export type SelectionMode = "lasso" | "rectangle";
+export type PaperPattern = "grid" | "dots" | "ruled" | "plain";
+export type PaperTone = "classic" | "warm" | "pure";
 export type Tool = BrushKind | "laser" | "eraser" | "select" | "hand";
+
+export interface PaperSettings {
+  pattern: PaperPattern;
+  tone: PaperTone;
+}
 
 export interface BrushConfig {
   kind: BrushKind;
@@ -29,6 +36,8 @@ export interface PluginSettings {
   laser: LaserConfig;
   eraser: { mode: EraserMode; size: number };
   selectionMode: SelectionMode;
+  paper: PaperSettings;
+  holdToShape: boolean;
   onboarding: {
     welcomeGuideVersion: number;
   };
@@ -44,6 +53,8 @@ export const DEFAULT_SETTINGS: PluginSettings = {
   laser: { color: "#ff3b30", opacity: 1, size: 5, holdMs: 2000, fadeMs: 500, glow: 12 },
   eraser: { mode: "partial", size: 28 },
   selectionMode: "lasso",
+  paper: { pattern: "grid", tone: "classic" },
+  holdToShape: true,
   onboarding: { welcomeGuideVersion: 0 }
 };
 

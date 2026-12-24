@@ -55,10 +55,10 @@ try {
     assert.notEqual(await page.evaluate(() => app.workspace.getActiveFile()?.path), path, "automatic creation must leave the active document alone");
     const settings = await page.evaluate(async () => {
       const plugin = app.plugins.plugins["infinite-board-dev"];
-      await plugin.creatingWelcome;
+      await (plugin.welcomeService?.creatingWelcome ?? plugin.creatingWelcome);
       return plugin.loadData();
     });
-    assert.equal(settings.onboarding.welcomeGuideVersion, 1);
+    assert.equal(settings.onboarding.welcomeGuideVersion, 2);
     if (checkWelcome === "upgrade") {
       for (const [key, value] of Object.entries(oldSettings)) assert.deepEqual(settings[key], value);
     }
@@ -71,7 +71,7 @@ try {
       return { schema: data.schemaVersion, ids: data.elements.map(item => item.id), imageCount: data.elements.filter(item => item.type === "image" && app.vault.getAbstractFileByPath(item.path)).length };
     }, path);
     assert.equal(guide.schema, 5);
-    assert.equal(guide.imageCount, 7);
+    assert.equal(guide.imageCount, 8);
     assert.ok(guide.ids.includes("guide-practice-check"));
     await page.waitForFunction(() => {
       const leaf = app.workspace.getLeavesOfType("infinite-board-view")[0];
@@ -101,7 +101,7 @@ try {
       const file = app.vault.getAbstractFileByPath(path);
       await app.commands.executeCommandById("infinite-board-dev:open-welcome-guide");
       const plugin = app.plugins.plugins["infinite-board-dev"];
-      await plugin.openingWelcome;
+      await (plugin.welcomeService?.openingWelcome ?? plugin.openingWelcome);
       return { raw: await app.vault.read(file), leaves: app.workspace.getLeavesOfType("infinite-board-view").filter(leaf => leaf.view.file === file).length };
     }, path);
     assert.equal(retained.raw, editedRaw);
@@ -252,7 +252,7 @@ try {
       const leaf = window.foundationView.leaf;
       await leaf.openFile(app.vault.getAbstractFileByPath("Large - 1500 strokes 100000 points 20 images.board"));
       window.foundationView = leaf.view;
-      window.foundationView.fitContent();
+      (window.foundationView.fitContent?.() ?? window.foundationView.viewport?.fitContent?.());
     });
     await page.waitForFunction(() => {
       const view = window.foundationView;

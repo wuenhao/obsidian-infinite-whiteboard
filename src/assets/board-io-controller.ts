@@ -1,0 +1,429 @@
+import { App, Notice, TFile, TFolder, normalizePath } from "obsidian";
+import { BoardData, BoardElement, PluginSettings, ScreenPoint } from "../model/types";
+import { makeId } from "../model/board";
+import { repairDamagedBoard } from "../model/board-repair";
+import { visitElement } from "../model/element-visitor";
+import { serializeBoard } from "../persistence/serialization";
+import { createBoardBundle } from "../persistence/board-bundle";
+import { BoardSession, BoardSessionToken } from "../persistence/board-session";
+import { InsertElementsCommand } from "../history/element-commands";
+import { Command } from "../history/command-history";
+import { looksLikeImage, readImageUrlDimensions } from "./image-assets";
+import { BoardAssetCoordinator } from "./board-asset-coordinator";
+import { boardHealthSnapshot, BoardHealthSnapshot } from "./board-health";
+import { ImageImportService } from "./image-import-service";
+import { ImageImportTask } from "./image-import-task";
+import { prepareImageRecovery } from "./image-recovery-service";
+import { buildSinglePagePdfFromJpeg, ExportOptions, planExportDimensions } from "../export/board-exporter";
+import { drawImageElement, drawStrokeElement } from "../rendering/canvas-painter";
+import { drawPaperBackground, paperBackgroundColor } from "../rendering/paper-background";
+import { bundleStorage, ExportBoardModal, ImageRecoveryModal } from "../ui/board-modals";
+
+const BOARD_EXTENSION = "board";
+
+export interface BoardIoHost {
+  readonly app: App;
+  readonly boardSession: BoardSession;
+  readonly boardAssets: BoardAssetCoordinator;
+  readonly imageImportTasks: Set<ImageImportTask>;
+  readonly imageRecoverySessions: Set<BoardSessionToken>;
+  readonly strokePathCache: Map<string, { pointCount: number; path: Path2D }>;
+  getFile(): TFile | null;
+  getData(): BoardData;
+  getSettings(): PluginSettings;
+  getCanvasSize(): { width: number; height: number };
+  getLastSavedContent(): string;
+  getDamagedRawContent(): string | null;
+  isEditingAllowed(): boolean;
+  isCanSave(): boolean;
+  isConflictDetected(): boolean;
+  isUnloadingSession(session: BoardSessionToken): boolean;
+  getSelectedIds(): ReadonlySet<string>;
+  getSelectedElements(): BoardElement[];
+  setSelected(ids: string[]): void;
+  setToolSelect(): void;
+  screenToWorld(point: ScreenPoint): ScreenPoint;
+  settleInputForCommand(): void;
+  cancelSelection(): void;
+  finishActiveInput(scheduleSave: boolean): void;
+  submitEdit(command: Command<BoardData>): boolean;
+  scheduleSave(): void;
+  saveNow(): Promise<string>;
+  scheduleRender(): void;
+}
+
+export class BoardIoController {
+  constructor(private readonly host: BoardIoHost) {}
+
+  currentBoardHealth(): BoardHealthSnapshot | null {
+    const file = this.host.getFile();
+    if (!file) return null;
+    const folderPath = normalizePath(`${file.parent?.path ?? ""}/${file.basename}.assets`);
+    const folder = this.host.app.vault.getAbstractFileByPath(folderPath);
+    const candidates = folder instanceof TFolder
+      ? folder.children.filter((child): child is TFile => child instanceof TFile && looksLikeImage(child.name)).map((child) => child.path)
+      : [];
+    const health = this.host.boardAssets.inspect(
+      this.host.getData().elements,
+      candidates,
+      (path) => this.host.app.vault.getAbstractFileByPath(path) instanceof TFile
+    );
+    return boardHealthSnapshot(file.stat.size, health);
+  }
+
+  async importImages(files: File[], placement?: ScreenPoint): Promise<void> {
+    if (!this.host.isEditingAllowed()) return;
+    const file = this.host.getFile();
+    if (!file || files.length === 0) return;
+    const session = this.host.boardSession.currentForFile(file);
+    if (!session) return;
+    const parent = file.parent?.path ?? "";
+    const folder = normalizePath(`${parent}/${file.basename}.assets`);
+    const importer = new ImageImportService({
+      ensureFolder: async (path) => {
+        if (!this.host.app.vault.getAbstractFileByPath(path)) await this.host.app.vault.createFolder(path);
+      },
+      writeBinary: async (path, contents) => { await this.host.app.vault.createBinary(path, contents); }
+    });
+    const center = placement ?? (() => {
+      const size = this.host.getCanvasSize();
+      return this.host.screenToWorld({ x: size.width / 2, y: size.height / 2 });
+    })();
+    const task = new ImageImportTask(this.host.boardSession, session, file, folder, center);
+    this.host.imageImportTasks.add(task);
+    let result;
+    try {
+      result = await importer.import({
+        files,
+        folderPath: task.folderPath,
+        placement: task.placement,
+        createId: makeId,
+        now: () => new Date().toISOString(),
+        shouldContinue: () => task.active && this.host.isEditingAllowed()
+      });
+    } catch (error) {
+      if (!task.active) {
+        this.notifyInterruptedImport(task, 0);
+        return;
+      }
+      console.error("Infinite Board: failed to create attachment folder", error);
+      new Notice("无法创建画布附件目录，图片未导入。", 5000);
+      return;
+    } finally {
+      this.host.imageImportTasks.delete(task);
+    }
+    if (!task.active || result.cancelled || !this.host.isEditingAllowed()) {
+      this.notifyInterruptedImport(task, result.writtenPaths.length);
+      return;
+    }
+    if (files.length > 1) new Notice(`正在导入 ${files.length} 张图片…`, 2500);
+    for (const failure of result.failures) console.error("Infinite Board: image import failed", failure.file.name, failure.error);
+    if (result.images.length > 0) {
+      this.host.settleInputForCommand();
+      const startIndex = this.host.getData().elements.length;
+      const command = new InsertElementsCommand(
+        result.images.map((element, index) => ({ index: startIndex + index, element })),
+        "导入图片"
+      );
+      if (!this.host.submitEdit(command)) return;
+      this.host.setSelected(result.images.map((image) => image.id));
+      for (const image of result.images) this.host.boardAssets.refresh(image.path);
+      this.host.setToolSelect();
+      this.host.scheduleSave();
+      this.host.scheduleRender();
+      new Notice(`已插入 ${result.images.length} 张图片${result.failures.length ? `，${result.failures.length} 张失败` : ""}。`, 4000);
+    } else {
+      new Notice("图片导入失败，请换用 PNG 或 JPEG 后重试。", 5000);
+    }
+  }
+
+  cancelImports(session?: BoardSessionToken): void {
+    for (const task of this.host.imageImportTasks) {
+      if (!session || task.session === session) task.cancel();
+    }
+  }
+
+  private notifyInterruptedImport(task: ImageImportTask, writtenCount: number): void {
+    if (writtenCount === 0) {
+      new Notice(`画板 ${task.file.path} 的图片导入已停止，未写入附件。`, 6000);
+      return;
+    }
+    const currentFolder = normalizePath(`${task.file.parent?.path ?? ""}/${task.file.basename}.assets`);
+    const recovery = currentFolder === task.folderPath
+      ? "可在原画板使用“检查并恢复当前画板图片”。"
+      : "画板可能已重命名，请保留旧附件目录并按路径查找。";
+    new Notice(`画板 ${task.file.path} 的导入已停止；${writtenCount} 个附件保留在 ${task.folderPath}。${recovery}`, 10000);
+  }
+
+  async inspectAndRecoverImages(): Promise<void> {
+    const file = this.host.getFile();
+    const session = file ? this.host.boardSession.currentForFile(file) : null;
+    if (!session) return;
+    const health = this.currentBoardHealth();
+    if (!health) return;
+    let strokes = 0;
+    let images = 0;
+    for (const element of this.host.getData().elements) {
+      if (element.type === "stroke") strokes += 1;
+      else if (element.type === "image") images += 1;
+    }
+    new ImageRecoveryModal(
+      this.host.app,
+      health,
+      () => void this.recoverImagePaths(health.unlinkedPaths, session),
+      async () => { await this.trashUnlinkedAttachments(health.unlinkedPaths, session); },
+      { strokes, images }
+    ).open();
+  }
+
+  private async trashUnlinkedAttachments(paths: readonly string[], session: BoardSessionToken): Promise<void> {
+    if (!this.host.boardSession.isCurrent(session)) return;
+    let trashed = 0;
+    for (const path of paths) {
+      const entry = this.host.app.vault.getAbstractFileByPath(path);
+      if (entry instanceof TFile) {
+        await this.host.app.vault.trash(entry, true);
+        trashed += 1;
+      }
+    }
+    new Notice(`已将 ${trashed} 个未关联附件移入系统回收站（可从回收站找回）。`, 5000);
+  }
+
+  async recoverImagePaths(paths: readonly string[], expectedSession?: BoardSessionToken): Promise<void> {
+    const file = this.host.getFile();
+    const session = expectedSession ?? (file ? this.host.boardSession.currentForFile(file) : null);
+    if (!paths.length || !session || !this.host.boardSession.isCurrent(session) || this.host.imageRecoverySessions.has(session)) return;
+    this.host.imageRecoverySessions.add(session);
+    try {
+      await this.recoverImagesInSession(paths, session);
+    } catch (error) {
+      console.error("Infinite Board: image recovery failed", error);
+      if (this.host.boardSession.isCurrent(session)) new Notice("图片恢复失败，原附件保持不变。", 5000);
+    } finally {
+      this.host.imageRecoverySessions.delete(session);
+    }
+  }
+
+  private async recoverImagesInSession(paths: readonly string[], session: BoardSessionToken): Promise<void> {
+    const active = (): boolean =>
+      this.host.boardSession.isCurrent(session) &&
+      !this.host.isUnloadingSession(session) &&
+      this.host.isCanSave() &&
+      !this.host.isConflictDetected();
+    if (!active()) return;
+    const size = this.host.getCanvasSize();
+    const center = this.host.screenToWorld({ x: size.width / 2, y: size.height / 2 });
+    const prepared = await prepareImageRecovery({
+      paths,
+      center,
+      active,
+      referenced: path => this.host.getData().elements.some(element => element.type === "image" && element.path === path),
+      dimensions: async path => {
+        const file = this.host.app.vault.getAbstractFileByPath(path);
+        return file instanceof TFile ? readImageUrlDimensions(this.host.app.vault.getResourcePath(file)) : null;
+      },
+      createId: () => makeId("image"),
+      now: () => new Date().toISOString()
+    });
+    if (prepared.cancelled || !active()) return;
+    const recovered = prepared.images;
+    if (prepared.failedPaths.length) new Notice(`有 ${prepared.failedPaths.length} 张图片未能恢复，原附件保持不变。`, 5000);
+    if (!recovered.length) {
+      new Notice("未找到可恢复的图片附件。", 3500);
+      return;
+    }
+    if (!active()) return;
+    this.host.settleInputForCommand();
+    const startIndex = this.host.getData().elements.length;
+    const command = new InsertElementsCommand(recovered.map((element, index) => ({ index: startIndex + index, element })), "恢复图片");
+    if (!this.host.submitEdit(command)) return;
+    this.host.setSelected(recovered.map((image) => image.id));
+    for (const image of recovered) this.host.boardAssets.load(image.path);
+    this.host.setToolSelect();
+    this.host.scheduleSave();
+    const saved = await this.host.saveNow();
+    if (!this.host.boardSession.isCurrent(session)) return;
+    this.host.scheduleRender();
+    new Notice(
+      saved === "saved" || saved === "clean"
+        ? `已恢复 ${recovered.length} 张图片，并保存到当前画板。`
+        : `已插入 ${recovered.length} 张恢复图片；尚未完成保存，请查看保存状态。`,
+      5000
+    );
+  }
+
+  openExportModal(): void {
+    if (!this.host.getFile()) return;
+    const hasSelection = this.host.getSelectedIds().size > 0;
+    new ExportBoardModal(
+      this.host.app,
+      hasSelection,
+      paperBackgroundColor(this.host.getSettings().paper),
+      (options) => this.exportBoard(options)
+    ).open();
+  }
+
+  private async exportBoard(options: ExportOptions): Promise<void> {
+    const file = this.host.getFile();
+    if (!file) return;
+    const sourceElements = options.scope === "selection" ? this.host.getSelectedElements() : this.host.getData().elements;
+    const plan = planExportDimensions(sourceElements, options.scale);
+    if (!plan) {
+      new Notice("当前范围没有可导出的内容。", 3500);
+      return;
+    }
+    const exportCanvas = document.createElement("canvas");
+    exportCanvas.width = plan.pixelWidth;
+    exportCanvas.height = plan.pixelHeight;
+    const ctx = exportCanvas.getContext("2d");
+    if (!ctx) throw new Error("无法创建导出画布");
+
+    const settings = this.host.getSettings();
+    const drawBackground = options.includeBackground || options.format === "pdf";
+    const tempImages = new Map<string, HTMLImageElement>();
+    const missingPaths = new Set<string>();
+    for (const element of sourceElements) {
+      if (element.type !== "image") continue;
+      const cached = this.host.boardAssets.get(element.path);
+      if (!cached || !cached.complete || cached.naturalWidth === 0) missingPaths.add(element.path);
+    }
+    if (missingPaths.size > 0) {
+      await Promise.all([...missingPaths].map(async (path) => {
+        const entry = this.host.app.vault.getAbstractFileByPath(path);
+        if (!(entry instanceof TFile)) return;
+        const img = await loadTemporaryImage(this.host.app.vault.getResourcePath(entry), 5000);
+        if (img) tempImages.set(path, img);
+      }));
+    }
+
+    let bytes: ArrayBuffer;
+    const exportFolder = "Infinite Board Exports";
+    const stamp = window.moment().format("YYYY-MM-DD HH-mm-ss");
+    const ext = options.format === "pdf" ? "pdf" : "png";
+    const targetPath = normalizePath(`${exportFolder}/${file.basename}-${stamp}.${ext}`);
+    try {
+      ctx.save();
+      ctx.scale(plan.effectiveScale, plan.effectiveScale);
+      if (drawBackground) {
+        drawPaperBackground(
+          ctx,
+          plan.cssWidth,
+          plan.cssHeight,
+          { x: -plan.bounds.minX, y: -plan.bounds.minY, zoom: 1 },
+          settings.paper
+        );
+      }
+      ctx.translate(-plan.bounds.minX, -plan.bounds.minY);
+      for (const element of sourceElements) {
+        visitElement(element, {
+          image: image => {
+            const img = tempImages.get(image.path) ?? this.host.boardAssets.get(image.path);
+            drawImageElement(ctx, image, img, img);
+          },
+          stroke: stroke => {
+            drawStrokeElement(ctx, stroke, settings, true, this.host.strokePathCache, null);
+          }
+        });
+      }
+      ctx.restore();
+
+      const existingFolder = this.host.app.vault.getAbstractFileByPath(exportFolder);
+      if (existingFolder && !(existingFolder instanceof TFolder)) throw new Error("导出目录被同名文件占用。");
+      if (!existingFolder) await this.host.app.vault.createFolder(exportFolder);
+
+      if (options.format === "png") {
+        const blob = await new Promise<Blob | null>(resolve => exportCanvas.toBlob(resolve, "image/png"));
+        if (!blob) throw new Error("PNG 编码失败");
+        bytes = await blob.arrayBuffer();
+      } else {
+        const blob = await new Promise<Blob | null>(resolve => exportCanvas.toBlob(resolve, "image/jpeg", 0.92));
+        if (!blob) throw new Error("PDF 图像编码失败");
+        const jpeg = new Uint8Array(await blob.arrayBuffer());
+        const pdf = buildSinglePagePdfFromJpeg(jpeg, plan.pixelWidth, plan.pixelHeight, plan.cssWidth, plan.cssHeight);
+        bytes = pdf.buffer.slice(pdf.byteOffset, pdf.byteOffset + pdf.byteLength) as ArrayBuffer;
+      }
+    } finally {
+      for (const img of tempImages.values()) {
+        img.onload = null;
+        img.onerror = null;
+        img.src = "";
+      }
+      tempImages.clear();
+      exportCanvas.width = 1;
+      exportCanvas.height = 1;
+    }
+
+    await this.host.app.vault.createBinary(targetPath, bytes);
+    new Notice(`已导出为：${targetPath}（${plan.pixelWidth}×${plan.pixelHeight}）`, 6000);
+  }
+
+  async createRepairCopyFromDamaged(): Promise<void> {
+    const file = this.host.getFile();
+    const rawDamaged = this.host.getDamagedRawContent();
+    if (!file || !rawDamaged) throw new Error("没有可修复的原文件数据。");
+    const repaired = repairDamagedBoard(rawDamaged);
+    if (!repaired) {
+      throw new Error("文件内容已严重损坏（非有效 JSON），请从备份或回收站恢复。");
+    }
+    const parent = file.parent?.path ?? "";
+    const stamp = window.moment().format("YYYY-MM-DD HH-mm-ss");
+    const path = normalizePath(`${parent}/${file.basename} (安全修复 ${stamp} ${makeId("fix")}).${BOARD_EXTENSION}`);
+    const raw = serializeBoard(repaired.board);
+    const created = await this.host.app.vault.create(path, raw);
+    if (await this.host.app.vault.read(created) !== raw) throw new Error("安全修复副本校验失败。");
+    const warningNote = repaired.warnings.length ? `（已修复/跳过 ${repaired.warnings.length} 项异常）` : "";
+    new Notice(`原文件未修改。已生成安全修复副本${warningNote}：${path}`, 9000);
+    await this.host.app.workspace.getLeaf("tab").openFile(created);
+  }
+
+  async createCompleteBackup(): Promise<void> {
+    const file = this.host.getFile();
+    if (!file) return;
+    const sourcePath = file.path;
+    const session = this.host.boardSession.currentForFile(file);
+    if (!session) return;
+    this.host.cancelSelection();
+    this.host.finishActiveInput(false);
+    const raw = this.host.isCanSave() || this.host.isConflictDetected()
+      ? serializeBoard(this.host.getData())
+      : this.host.getLastSavedContent();
+    if (!raw) { new Notice("源文件无法解析，请先保留原文件并使用恢复选项。", 6000); return; }
+    try {
+      const root = "Infinite Board Backups";
+      const entry = this.host.app.vault.getAbstractFileByPath(root);
+      if (entry && !(entry instanceof TFolder)) throw new Error("备份目录被同名文件占用。");
+      if (!entry) await this.host.app.vault.createFolder(root);
+      const folder = `${root}/${makeId("backup")}`;
+      const result = await createBoardBundle(bundleStorage(this.host.app), { folder, sourcePath, raw });
+      new Notice(
+        result.complete
+          ? `完整备份已验证：${folder}`
+          : `备份不完整，${result.missingPaths.length} 个图片附件未能复制：${folder}。请保留原件并重试。`,
+        10000
+      );
+    } catch (error) {
+      console.error("Infinite Board: complete backup failed", error);
+      new Notice("完整备份失败，原画板及附件保持不变。请检查空间与同步状态。", 8000);
+    }
+  }
+}
+
+function loadTemporaryImage(url: string, timeoutMs: number): Promise<HTMLImageElement | null> {
+  return new Promise((resolve) => {
+    const img = new Image();
+    let settled = false;
+    const finish = (result: HTMLImageElement | null): void => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      img.onload = null;
+      img.onerror = null;
+      if (!result) img.src = "";
+      resolve(result);
+    };
+    const timer = window.setTimeout(() => finish(null), timeoutMs);
+    img.onload = () => finish(img.naturalWidth > 0 ? img : null);
+    img.onerror = () => finish(null);
+    img.src = url;
+  });
+}

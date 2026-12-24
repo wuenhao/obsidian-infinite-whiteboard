@@ -1,0 +1,1787 @@
+import {
+  FileView,
+  Notice,
+  Platform,
+  TFile,
+  WorkspaceLeaf
+} from "obsidian";
+import { makeId } from "../model/board";
+import { visitElement } from "../model/element-visitor";
+import {
+  BoardData,
+  BoardElement,
+  BoardImage,
+  BrushConfig,
+  BrushKind,
+  PluginSettings,
+  Point,
+  ScreenPoint,
+  Stroke,
+  Tool
+} from "../model/types";
+import { ActiveStrokeCache } from "../rendering/active-stroke-cache";
+import {
+  drawEraserPreviewOverlay,
+  drawImageElement,
+  drawSelectionOverlay,
+  drawStrokeElement
+} from "../rendering/canvas-painter";
+import { drawPaperBackground, paperBackgroundColor } from "../rendering/paper-background";
+import { SceneRenderer } from "../rendering/scene-renderer";
+import { ElementSpatialIndex } from "../rendering/spatial-index";
+import { BoardHistory } from "../history/board-history";
+import { BoardEditCoordinator } from "../history/edit-coordinator";
+import { Command } from "../history/command-history";
+import { InsertElementsCommand } from "../history/element-commands";
+import { findStylusTouch, findTouch, IosInputMode, isStylusPointer, shouldRecoverMissingStylus, shouldRecoverPenPointerMove, usesCanvasPointerCapture, usesNativeStylusTouch } from "../platform/stylus";
+import { createIsolatedDrawingCanvas, InputHostSetupCallbacks, registerHostScribbleAndPenButtons, registerInputWindowEvents } from "../platform/input-host-setup";
+import { PhoneFingerController } from "../platform/phone-finger-controller";
+import { TrackedInputTool } from "../platform/input-tool-metrics";
+import { serializeBoard } from "../persistence/serialization";
+import { BoardSession, BoardSessionToken } from "../persistence/board-session";
+import { UnsavedBoardRecovery } from "../persistence/unsaved-recovery";
+import { SelectionController } from "../selection/controller";
+import { unionBounds } from "../selection/geometry";
+import { planToolTransition, ToolControllerRegistry, ToolInput } from "../tools/registry";
+import { LaserController } from "../tools/laser-controller";
+import { applyIncrementalIndexAndCacheDiff, eraseStrokeSamplesBatch, HoldToShapeScheduler } from "../tools/board-edit-helpers";
+import { sampleEraserPath } from "../tools/stroke-eraser";
+import { acceptsFileTransfer, imageFilesFromTransfer } from "../assets/image-assets";
+import { BoardAssetCoordinator } from "../assets/board-asset-coordinator";
+import { BoardIoController } from "../assets/board-io-controller";
+import { ImageImportTask } from "../assets/image-import-task";
+import { ColorSource, inferredColorSource, isColorTool } from "../ui/creative-toolbar";
+import { CreativeToolbarView } from "../ui/creative-toolbar-view";
+import { BrushSettingsPanel, isConfigurableTool } from "../ui/brush-settings-panel";
+import { BoardMenuPanel } from "../ui/board-menu-panel";
+import { CanvasPasteController } from "../ui/canvas-paste-controller";
+import { SelectionToolbarView } from "../ui/selection-toolbar-view";
+import { welcomeCoverCamera, WELCOME_BOARD_PATH } from "../onboarding/guide-board";
+import { Component } from "obsidian";
+import { handleBoardKeyDown } from "./board-keyboard-shortcuts";
+import { BoardSyncController, SaveState } from "./board-sync-controller";
+import { buildBoardUi } from "./board-ui-builder";
+import { BoardViewportController } from "./board-viewport-controller";
+import { InputDiagnosticsTracker } from "./input-diagnostics-tracker";
+import { SelectionActionsController } from "./selection-actions";
+
+export const VIEW_TYPE = "infinite-board-view";
+export const BOARD_EXTENSION = "board";
+
+export interface InfiniteBoardPluginHost {
+  readonly manifest: { readonly id: string; readonly version: string };
+  settings: PluginSettings;
+  readonly unsavedRecovery: UnsavedBoardRecovery;
+  saveSettings(): Promise<void>;
+  refreshOpenViews(): void;
+  openWelcomeGuide(): void;
+}
+
+export class InfiniteBoardView extends FileView {
+  private plugin: InfiniteBoardPluginHost;
+  private readonly recoveryOwnerId = makeId("view");
+  private readonly uiEvents = new Component();
+  private data: BoardData = {
+    schemaVersion: 5,
+    updatedAt: new Date().toISOString(),
+    revision: { documentId: makeId("doc"), revisionId: makeId("rev"), parentRevisionId: null, ancestors: [], generation: 0 },
+    camera: { x: 0, y: 0, zoom: 1 },
+    elements: []
+  };
+  private readonly boardSession = new BoardSession();
+  private readonly syncController: BoardSyncController;
+  private readonly diagnostics: InputDiagnosticsTracker;
+  private readonly viewport: BoardViewportController;
+  private readonly selectionActions: SelectionActionsController;
+  private readonly imageImportTasks = new Set<ImageImportTask>();
+  private unloadingSession: BoardSessionToken | null = null;
+  private readonly imageRecoverySessions = new Set<BoardSessionToken>();
+  private inputFrame: HTMLIFrameElement | null = null;
+  private canvas!: HTMLCanvasElement;
+  private context!: CanvasRenderingContext2D;
+  private toolbar!: HTMLElement;
+  private palette!: HTMLElement;
+  private toolbarUi: CreativeToolbarView | null = null;
+  private readonly pasteController: CanvasPasteController;
+  private brushPanel!: HTMLElement;
+  private brushPanelView: BrushSettingsPanel | null = null;
+  private boardMenuEl!: HTMLElement;
+  private boardMenuView: BoardMenuPanel | null = null;
+  private brushPanelColorOnly = false;
+  private readonly colorSources = new Map<BrushKind | "laser", ColorSource>();
+  private readonly selectionToolbarView: SelectionToolbarView;
+  private imageInput!: HTMLInputElement;
+  private diagnosticsEl!: HTMLElement;
+  private readonly headerActionEls: HTMLElement[] = [];
+  private resizeObserver?: ResizeObserver;
+  private frame = 0;
+  private presentationFrame = 0;
+  private presentationUntil = 0;
+  private tool: Tool;
+  private currentStroke: Stroke | null = null;
+  private readonly useIosTouchEvents = Platform.isIosApp;
+  private iosInputMode: IosInputMode = "pointer-capture";
+  private iosStylusTouchConfirmed = false;
+  private activeInputSource: "pointer" | "touch" | null = null;
+  private stylusTouchId: number | null = null;
+  private drawingPointer: number | null = null;
+  private activePointerStartedAt = 0;
+  private penPointer: number | null = null;
+  private stylusPointerIds = new Set<number>();
+  private touchPointers = new Map<number, ScreenPoint>();
+  private history = new BoardHistory();
+  private readonly edits = new BoardEditCoordinator(() => this.editingAllowed, this.history);
+  private readonly boardAssets: BoardAssetCoordinator;
+  private strokePathCache = new Map<string, { pointCount: number; path: Path2D }>();
+  private readonly activeStrokeCache = new ActiveStrokeCache();
+  private readonly holdShapeScheduler = new HoldToShapeScheduler();
+  private readonly sceneRenderer = new SceneRenderer();
+  private readonly laserController: LaserController;
+  private readonly toolControllers = new ToolControllerRegistry();
+  private laserFrame = 0;
+  private activeInputPersistent = true;
+  private lastEraserPoint: ScreenPoint | null = null;
+  private eraserPreview: ScreenPoint | null = null;
+  private readonly phoneFingerController: PhoneFingerController;
+  private readonly ioController: BoardIoController;
+  private selection = new SelectionController();
+  private spatialIndex = new ElementSpatialIndex();
+
+  // Compatibility accessors used by the frozen Pencil block and automated test harnesses.
+  private get editingAllowed(): boolean { return this.canSave && !this.conflictDetected && this.unloadingSession === null; }
+  private get canSave(): boolean { return this.syncController.canSave; }
+  private set canSave(value: boolean) { this.syncController.canSave = value; }
+  get saveState() { return this.syncController.state; }
+  private get saveFlights() { return this.syncController.flights; }
+  private get dirty(): boolean { return this.syncController.dirty; }
+  private get conflictDetected(): boolean { return this.syncController.conflictDetected; }
+  private get conflictRecovery() { return this.syncController.conflictRecovery; }
+  private get saveTimer(): number { return this.syncController.saveTimer; }
+  private set saveTimer(value: number) { this.syncController.saveTimer = value; }
+  get statusEl(): HTMLElement { return this.syncController.statusEl; }
+  private get elementClipboard(): BoardElement[] { return this.selectionActions.elementClipboard; }
+  private set elementClipboard(value: BoardElement[]) { this.selectionActions.elementClipboard = value; }
+  private get canvasPasteMenu(): HTMLElement { return this.pasteController.menu; }
+  get canvasPasteActions(): HTMLElement { return this.pasteController.actions; }
+  get canvasPasteTarget(): HTMLElement { return this.pasteController.target; }
+  private get canvasPasteProxy(): HTMLElement | null { return this.pasteController.proxy; }
+  private get phoneFingerDrawingPointer(): number | null { return this.phoneFingerController.drawingPointer; }
+  private get lastTouchCenter(): ScreenPoint | null { return this.viewport.lastTouchCenter; }
+  private set lastTouchCenter(value: ScreenPoint | null) { this.viewport.lastTouchCenter = value; }
+  private get inputToolMetrics() { return this.diagnostics.inputToolMetrics; }
+  private get activeDiagnosticTool(): TrackedInputTool | null { return this.diagnostics.activeDiagnosticTool; }
+  private set activeDiagnosticTool(value: TrackedInputTool | null) { this.diagnostics.activeDiagnosticTool = value; }
+  private get recentPointerEvents(): string[] { return this.diagnostics.recentPointerEvents; }
+  private get lastInputType(): string { return this.diagnostics.lastInputType; }
+  private set lastInputType(value: string) { this.diagnostics.lastInputType = value; }
+  private get pencilDetected(): boolean { return this.diagnostics.pencilDetected; }
+  private set pencilDetected(value: boolean) { this.diagnostics.pencilDetected = value; }
+  private get lastPressure(): number { return this.diagnostics.lastPressure; }
+  private set lastPressure(value: number) { this.diagnostics.lastPressure = value; }
+  private get penPointerStarts(): number { return this.diagnostics.penPointerStarts; }
+  private set penPointerStarts(value: number) { this.diagnostics.penPointerStarts = value; }
+  private get stylusTouchStarts(): number { return this.diagnostics.stylusTouchStarts; }
+  private set stylusTouchStarts(value: number) { this.diagnostics.stylusTouchStarts = value; }
+  private get stylusHandoffs(): number { return this.diagnostics.stylusHandoffs; }
+  private set stylusHandoffs(value: number) { this.diagnostics.stylusHandoffs = value; }
+  private get pointerFallbackStrokes(): number { return this.diagnostics.pointerFallbackStrokes; }
+  private set pointerFallbackStrokes(value: number) { this.diagnostics.pointerFallbackStrokes = value; }
+  private get orphanedStylusRecoveries(): number { return this.diagnostics.orphanedStylusRecoveries; }
+  private set orphanedStylusRecoveries(value: number) { this.diagnostics.orphanedStylusRecoveries = value; }
+  private get recoveredPointerStarts(): number { return this.diagnostics.recoveredPointerStarts; }
+  private set recoveredPointerStarts(value: number) { this.diagnostics.recoveredPointerStarts = value; }
+  private get presentationRecoveryFrames(): number { return this.diagnostics.presentationRecoveryFrames; }
+  private set presentationRecoveryFrames(value: number) { this.diagnostics.presentationRecoveryFrames = value; }
+
+  constructor(leaf: WorkspaceLeaf, plugin: InfiniteBoardPluginHost) {
+    super(leaf);
+    this.plugin = plugin;
+    this.tool = plugin.settings.activeTool;
+
+    this.boardAssets = new BoardAssetCoordinator({
+      resourceUrl: (path) => {
+        const file = this.app.vault.getAbstractFileByPath(path);
+        return file instanceof TFile ? this.app.vault.getResourcePath(file) : null;
+      },
+      onImageReady: () => {
+        this.invalidateSceneCache();
+        this.scheduleRender();
+      }
+    });
+
+    this.diagnostics = new InputDiagnosticsTracker({
+      app: this.app,
+      getManifestVersion: () => this.plugin.manifest.version,
+      getUseIosTouchEvents: () => this.useIosTouchEvents,
+      getIosInputMode: () => this.iosInputMode,
+      getIosStylusTouchConfirmed: () => this.iosStylusTouchConfirmed,
+      hasInputFrame: () => Boolean(this.inputFrame),
+      getCanvas: () => this.canvas,
+      getData: () => this.data,
+      getTouchPointerCount: () => this.touchPointers.size,
+      getActiveInputSource: () => this.activeInputSource,
+      getStylusTouchId: () => this.stylusTouchId,
+      getDrawingPointer: () => this.drawingPointer,
+      getPenPointer: () => this.penPointer,
+      getCurrentStroke: () => this.currentStroke,
+      getTool: () => this.tool,
+      isDirty: () => this.dirty,
+      isSaving: () => this.syncController.isSaving,
+      getSceneRenderer: () => this.sceneRenderer,
+      getHistory: () => this.history,
+      getBoardAssets: () => this.boardAssets,
+      getBoardHealth: () => this.ioController.currentBoardHealth(),
+      toggleIosInputMode: () => this.toggleIosInputMode()
+    });
+
+    this.syncController = new BoardSyncController({
+      app: this.app,
+      boardSession: this.boardSession,
+      unsavedRecovery: this.plugin.unsavedRecovery,
+      recoveryOwnerId: this.recoveryOwnerId,
+      statusTaps: this.diagnostics.statusTaps,
+      getFile: () => this.file,
+      getData: () => this.data,
+      setData: (next) => { this.data = next; },
+      isEditingAllowed: () => this.editingAllowed,
+      isInputActive: () => this.drawingPointer !== null || this.penPointer !== null,
+      rebuildSpatialIndex: () => this.rebuildSpatialIndex(),
+      clearSpatialIndex: () => this.spatialIndex.clear(),
+      clearHistory: () => this.history.clear(),
+      commitHistory: () => this.history.commit(this.data),
+      clearSelection: () => this.selection.clear(),
+      clearStrokePathCache: () => this.strokePathCache.clear(),
+      invalidateSceneCache: () => this.invalidateSceneCache(),
+      releaseBoardAssets: () => this.boardAssets.release(),
+      cancelSelection: () => this.cancelSelection(),
+      finishActiveInput: (save) => this.finishActiveInput(save),
+      cancelImageImports: (session) => this.cancelImageImports(session),
+      createRepairCopyFromDamaged: () => this.createRepairCopyFromDamaged(),
+      toggleDiagnostics: () => this.toggleDiagnostics(),
+      traceInput: (event, details) => this.traceInput(event, details),
+      recordSaveDuration: (durationMs) => {
+        this.diagnostics.lastSaveDuration = durationMs;
+        this.diagnostics.maxSaveDuration = Math.max(this.diagnostics.maxSaveDuration, durationMs);
+      },
+      scheduleDiagnostics: () => this.scheduleDiagnostics(),
+      scheduleRender: () => this.scheduleRender(),
+      onScheduleSave: (delay) => this.scheduleSave(delay),
+      onSetSaveState: (state, detail) => this.setSaveState(state, detail)
+    }, BOARD_EXTENSION);
+
+    this.viewport = new BoardViewportController({
+      getCanvas: () => this.canvas,
+      getData: () => this.data,
+      isEditingAllowed: () => this.editingAllowed,
+      markDirty: (inv) => this.markDirty(inv),
+      queueSave: () => this.queueSave(),
+      scheduleSave: (delay) => this.scheduleSave(delay),
+      invalidateSceneCache: () => this.invalidateSceneCache(),
+      scheduleRender: () => this.scheduleRender(),
+      scheduleDiagnostics: () => this.scheduleDiagnostics()
+    });
+
+    this.selectionActions = new SelectionActionsController({
+      app: this.app,
+      selection: this.selection,
+      spatialIndex: this.spatialIndex,
+      strokePathCache: this.strokePathCache,
+      getData: () => this.data,
+      getSelectionMode: () => this.plugin.settings.selectionMode,
+      isEditingAllowed: () => this.editingAllowed,
+      setActiveInputPersistent: (value) => { this.activeInputPersistent = value; },
+      screenToWorld: (point) => this.screenToWorld(point),
+      settleInputForCommand: () => this.settleInputForCommand(),
+      submitEdit: (cmd, alreadyApplied) => this.submitEdit(cmd, alreadyApplied),
+      invalidateSceneCache: () => this.invalidateSceneCache(),
+      scheduleSave: () => this.scheduleSave(),
+      scheduleRender: () => this.scheduleRender()
+    });
+
+    this.laserController = new LaserController(
+      () => this.plugin.settings.laser,
+      () => performance.now(),
+      () => {
+        if (this.laserFrame) window.cancelAnimationFrame(this.laserFrame);
+        this.laserFrame = 0;
+      }
+    );
+    this.toolControllers.register("laser", this.laserController);
+
+    this.pasteController = new CanvasPasteController({
+      getContentEl: () => this.contentEl,
+      getCanvas: () => this.canvas,
+      getInputFrame: () => this.inputFrame,
+      getUseIosTouchEvents: () => this.useIosTouchEvents,
+      isEditingAllowed: () => this.editingAllowed,
+      isPenActive: () => this.penPointer !== null,
+      getTouchCount: () => this.touchPointers.size,
+      eventPoint: (event) => this.eventPoint(event),
+      importImages: (files) => this.importImages(files),
+      traceInput: (event, details) => this.traceInput(event, details)
+    });
+
+    this.selectionToolbarView = new SelectionToolbarView({
+      duplicate: () => this.duplicateSelection(),
+      toggleImageEditMode: (mode) => this.selectionActions.toggleSelectedImageEditMode(mode),
+      toggleLock: () => this.selectionActions.toggleSelectionLock(),
+      openImage: () => void this.selectionActions.openSelectedImage(),
+      deleteSelection: () => this.deleteSelection(),
+      align: (alignment) => this.selectionActions.alignSelection(alignment),
+      distribute: (direction) => this.selectionActions.distributeSelection(direction),
+      gridArrange: () => this.selectionActions.gridArrangeSelection(),
+      getTool: () => this.tool,
+      getSelected: () => this.selectionActions.selectedElements(),
+      getBounds: () => this.selection.bounds(this.data.elements),
+      getCamera: () => this.data.camera,
+      getCanvasSize: () => ({ width: this.canvas.clientWidth, height: this.canvas.clientHeight }),
+      getEditMode: () => this.selection.editMode,
+      setImageEditMode: (mode) => this.selection.setImageEditMode(mode)
+    });
+
+    this.phoneFingerController = new PhoneFingerController({
+      isEditingAllowed: () => this.editingAllowed,
+      getTool: () => this.tool,
+      getCanvas: () => this.canvas,
+      getTouchPointerCount: () => this.touchPointers.size,
+      getDrawingPointer: () => this.drawingPointer,
+      setDrawingPointer: (id) => { this.drawingPointer = id; },
+      setActiveInputSource: (src) => { this.activeInputSource = src; },
+      setActivePointerStartedAt: (ts) => { this.activePointerStartedAt = ts; },
+      setActiveInputPersistent: (val) => { this.activeInputPersistent = val; },
+      isActiveInputPersistent: () => this.activeInputPersistent,
+      setEraserPreview: (pt) => { this.eraserPreview = pt; },
+      setLastEraserPoint: (pt) => { this.lastEraserPoint = pt; },
+      getCurrentStroke: () => this.currentStroke,
+      setCurrentStroke: (s) => { this.currentStroke = s; },
+      getData: () => this.data,
+      getSpatialIndex: () => this.spatialIndex,
+      deleteStrokePathCache: (id) => { this.strokePathCache.delete(id); },
+      clearSaveTimer: () => window.clearTimeout(this.saveTimer),
+      pushHistory: () => this.pushHistory(),
+      commitHistory: () => this.history.commit(this.data),
+      markDirty: (inv) => this.markDirty(inv),
+      invalidateSceneCache: () => this.invalidateSceneCache(),
+      scheduleRender: () => this.scheduleRender(),
+      eventPoint: (e) => this.eventPoint(e),
+      screenToWorld: (p) => this.screenToWorld(p),
+      makePoint: (w, e, fb) => this.makePoint(w, e, fb),
+      pointerSamples: (e) => this.pointerSamples(e),
+      recordToolStart: (t) => { this.activeDiagnosticTool = this.inputToolMetrics.recordStart(t, "pointer"); },
+      clearActiveDiagnosticTool: () => { this.activeDiagnosticTool = null; },
+      recordInput: (e, sc, it) => this.recordInput(e, sc, it),
+      createPersistentStroke: (p) => this.createPersistentStroke(p),
+      appendStrokeSamples: (s) => this.appendStrokeSamples(s),
+      createLaserStroke: (p) => this.createLaserStroke(p),
+      appendLaserPoint: (p) => this.appendLaserPoint(p),
+      finishLaserStroke: (p) => this.finishLaserStroke(p),
+      isLaserDrawing: () => this.laserController.isDrawing,
+      isSelectionActive: () => this.selection.activePointerId !== null,
+      startSelection: (pid, s, add) => this.startSelection(pid, s, add),
+      updateSelection: (w) => this.updateSelection(w),
+      finishSelection: (w) => this.finishSelection(w),
+      cancelSelection: () => this.cancelSelection(),
+      eraseAlongPath: (w) => this.eraseAlongPath(w),
+      finishActiveInput: (save) => this.finishActiveInput(save),
+      beginCanvasLongPress: (e) => this.beginCanvasLongPress(e),
+      updateCanvasLongPress: (e) => this.updateCanvasLongPress(e),
+      cancelCanvasLongPress: (pid) => this.cancelCanvasLongPress(pid)
+    });
+
+    this.ioController = new BoardIoController({
+      app: this.app,
+      boardSession: this.boardSession,
+      boardAssets: this.boardAssets,
+      imageImportTasks: this.imageImportTasks,
+      imageRecoverySessions: this.imageRecoverySessions,
+      strokePathCache: this.strokePathCache,
+      getFile: () => this.file,
+      getData: () => this.data,
+      getSettings: () => this.plugin.settings,
+      getCanvasSize: () => ({ width: this.canvas.clientWidth, height: this.canvas.clientHeight }),
+      getLastSavedContent: () => this.syncController.lastSavedContent,
+      getDamagedRawContent: () => this.syncController.damagedRawContent,
+      isEditingAllowed: () => this.editingAllowed,
+      isCanSave: () => this.canSave,
+      isConflictDetected: () => this.conflictDetected,
+      isUnloadingSession: (session) => this.unloadingSession === session,
+      getSelectedIds: () => this.selection.selectedIds,
+      getSelectedElements: () => this.selectionActions.selectedElements(),
+      setSelected: (ids) => this.selection.setSelected(ids),
+      setToolSelect: () => this.setTool("select"),
+      screenToWorld: (p) => this.screenToWorld(p),
+      settleInputForCommand: () => this.settleInputForCommand(),
+      cancelSelection: () => this.cancelSelection(),
+      finishActiveInput: (save) => this.finishActiveInput(save),
+      submitEdit: (cmd) => this.submitEdit(cmd),
+      scheduleSave: () => this.scheduleSave(),
+      saveNow: () => this.saveNow(),
+      scheduleRender: () => this.scheduleRender()
+    });
+  }
+
+  async onOpen(): Promise<void> {
+    await super.onOpen();
+    this.diagnostics.startHeartbeat((id) => this.registerInterval(id));
+    this.registerDomEvent(document, "visibilitychange", () => {
+      this.traceInput("visibility", document.visibilityState);
+      if (document.visibilityState === "hidden") {
+        this.finishInputForBackground();
+        void this.saveNow();
+      }
+    });
+    this.registerDomEvent(window, "pagehide", () => {
+      this.traceInput("pagehide", "window");
+      this.finishInputForBackground();
+      void this.saveNow();
+    });
+    this.registerDomEvent(window, "resize", () => this.resizeCanvas());
+    this.registerDomEvent(window, "orientationchange", () => {
+      window.setTimeout(() => this.resizeCanvas(), 120);
+    });
+    this.registerEvent(this.app.vault.on("modify", (file) => {
+      if (file instanceof TFile) {
+        void this.syncController.onExternalModify(file);
+        this.boardAssets.onVaultFile(file.path, this.data.elements);
+      }
+    }));
+    this.registerEvent(this.app.vault.on("create", (file) => {
+      if (file instanceof TFile) this.boardAssets.onVaultFile(file.path, this.data.elements);
+    }));
+    this.registerEvent(this.app.workspace.on("active-leaf-change", (leaf) => {
+      if (leaf !== this.leaf) this.cancelImageImports();
+    }));
+  }
+
+  getViewType(): string {
+    return VIEW_TYPE;
+  }
+
+  getDisplayText(): string {
+    return this.file?.basename ?? "无限画布";
+  }
+
+  getIcon(): string {
+    return "pen-tool";
+  }
+
+  private registerBoardTitleRename(): void {
+    this.syncController.registerBoardTitleRename(this.containerEl, this.uiEvents);
+  }
+
+  async onLoadFile(file: TFile): Promise<void> {
+    this.resetBoardSessionState();
+    const session = this.boardSession.begin(file);
+    try {
+      await super.onLoadFile(file);
+      if (!this.boardSession.isCurrent(session)) return;
+      this.conflictRecovery.clear();
+      this.viewport.resizeCameraPersistenceReady = false;
+      await this.syncController.loadDataFromFile(file, session);
+      if (!this.boardSession.isCurrent(session)) return;
+      this.buildUi();
+      if (file.path === WELCOME_BOARD_PATH && this.data.revision.generation === 0 && this.data.elements[0]?.id === "guide-cover" && this.canvas?.clientWidth) {
+        this.data.camera = welcomeCoverCamera(this.canvas.clientWidth);
+        this.scheduleRender();
+      }
+      this.registerBoardTitleRename();
+    } catch (error) {
+      this.boardSession.end(session);
+      throw error;
+    }
+  }
+
+  private resetBoardSessionState(): void {
+    this.uiEvents.unload();
+    this.toolControllers.reset();
+    this.cancelImageImports();
+    this.diagnostics.clearTimer();
+    this.holdShapeScheduler.clear();
+    this.viewport.reset(true);
+    this.selectionActions.resetSession();
+    for (const frame of [this.frame, this.presentationFrame]) {
+      if (frame) window.cancelAnimationFrame(frame);
+    }
+    this.frame = this.presentationFrame = 0;
+    this.presentationUntil = 0;
+    this.resizeObserver?.disconnect();
+    this.history.clear();
+    this.selection.clear();
+    this.strokePathCache.clear();
+    this.activeStrokeCache.clear();
+    this.boardAssets.release();
+    this.sceneRenderer.release();
+    this.clearLaserStrokes();
+    this.currentStroke = null;
+    this.drawingPointer = this.penPointer = this.stylusTouchId = null;
+    this.activeInputSource = null;
+    this.activeDiagnosticTool = null;
+    this.activePointerStartedAt = 0;
+    this.activeInputPersistent = true;
+    this.stylusPointerIds.clear();
+    this.touchPointers.clear();
+    this.lastEraserPoint = this.eraserPreview = null;
+    this.phoneFingerController.reset();
+    this.cancelCanvasLongPress();
+    this.releaseCanvasPasteProxy();
+    this.unloadingSession = null;
+    this.syncController.resetSession();
+  }
+
+  async onUnloadFile(file: TFile): Promise<void> {
+    const session = this.boardSession.currentForFile(file);
+    if (session) this.cancelImageImports(session);
+    if (session && this.boardSession.isCurrent(session)) {
+      this.unloadingSession = session;
+      this.finishInputForBackground();
+      try {
+        await this.saveFlights.wait(session);
+        if (this.boardSession.isCurrent(session)) {
+          await this.saveNow();
+          if (this.dirty) await this.syncController.createRecoveryCopy("关闭恢复");
+        }
+      } catch (error) {
+        this.plugin.unsavedRecovery.capture(`${this.recoveryOwnerId}:${session.id}`, file.path, serializeBoard(this.data));
+        this.unloadingSession = null;
+        this.setSaveState("error", "关闭前恢复副本创建失败");
+        new Notice("尚未安全保存，会话内容已保留在插件内存。若标签已关闭，请运行“恢复本次会话未保存画板”。请勿退出 Obsidian 或停用插件。", 15000);
+        throw error;
+      }
+    }
+    this.uiEvents.unload();
+    this.toolbarUi?.dispose();
+    this.toolbarUi = null;
+    this.brushPanelView?.dispose();
+    this.brushPanelView = null;
+    this.boardMenuView?.dispose();
+    this.boardMenuView = null;
+    this.syncController.clearTimers();
+    this.syncController.boardTitleEl = null;
+    this.syncController.damagedRawContent = null;
+    this.diagnostics.clearTimer();
+    this.holdShapeScheduler.clear();
+    this.viewport.reset(false);
+    this.selectionActions.resetSession();
+    this.resizeObserver?.disconnect();
+    if (this.frame) window.cancelAnimationFrame(this.frame);
+    if (this.presentationFrame) window.cancelAnimationFrame(this.presentationFrame);
+    this.frame = this.presentationFrame = 0;
+    this.strokePathCache.clear();
+    this.activeStrokeCache.clear();
+    this.touchPointers.clear();
+    this.sceneRenderer.release();
+    this.boardAssets.release();
+    this.cancelCanvasLongPress();
+    this.releaseCanvasPasteProxy();
+    this.clearHeaderActions();
+    this.toolControllers.reset();
+    try {
+      await super.onUnloadFile(file);
+    } finally {
+      this.boardSession.end(session);
+      if (this.unloadingSession === session) this.unloadingSession = null;
+    }
+  }
+
+  private buildUi(): void {
+    const refs = buildBoardUi({
+      contentEl: this.contentEl,
+      uiEvents: this.uiEvents,
+      settings: this.plugin.settings,
+      getTool: () => this.tool,
+      getZoom: () => this.data.camera.zoom,
+      isEditingAllowed: () => this.editingAllowed,
+      isPenActive: () => this.penPointer !== null,
+      isPhoneFingerActive: () => this.phoneFingerDrawingPointer !== null,
+      getTouchPointers: () => this.touchPointers,
+      getDrawingPointer: () => this.drawingPointer,
+      hasCanvasPasteProxy: () => Boolean(this.canvasPasteProxy),
+      isCanvasPasteMenuHidden: () => this.canvasPasteMenu.hidden,
+      hasInputFrame: () => Boolean(this.inputFrame),
+      usesCanvasPointerInput: () => this.usesCanvasPointerInput(),
+      isCanSave: () => this.canSave,
+      isDirty: () => this.dirty,
+      clearHeaderActions: () => this.clearHeaderActions(),
+      addHeaderAction: (icon, label, action) => this.addHeaderAction(icon, label, action),
+      disposePreviousUi: () => {
+        this.toolbarUi?.dispose();
+        this.brushPanelView?.dispose();
+        this.boardMenuView?.dispose();
+      },
+      toggleBoardMenu: () => this.toggleBoardMenu(),
+      hideBoardMenu: () => this.hideBoardMenu(),
+      fitContent: () => this.viewport.fitContent(),
+      openImagePicker: () => this.openImagePicker(),
+      undo: () => this.undo(),
+      redo: () => this.redo(),
+      setTool: (tool, persist) => this.setTool(tool, persist),
+      toggleBrushPanel: (colorOnly) => this.toggleBrushPanel(colorOnly),
+      setBrushPanelColorOnly: (val) => { this.brushPanelColorOnly = val; },
+      renderBrushPanel: () => this.renderBrushPanel(),
+      applyToolbarColor: (color, source) => this.applyToolbarColor(color, source),
+      colorSource: (tool, color) => this.colorSource(tool, color),
+      setMoreColor: (tool) => { this.colorSources.set(tool, "more"); },
+      updateToolButtons: () => this.updateToolButtons(),
+      saveSettings: () => { void this.plugin.saveSettings(); },
+      refreshOpenViews: () => this.plugin.refreshOpenViews(),
+      scheduleRender: () => this.scheduleRender(),
+      openExportModal: () => this.openExportModal(),
+      inspectAndRecoverImages: () => this.inspectAndRecoverImages(),
+      createCompleteBackup: () => this.createCompleteBackup(),
+      openWelcomeGuide: () => this.plugin.openWelcomeGuide(),
+      zoomByStep: (factor) => this.viewport.zoomByStep(factor),
+      handleSaveStatusClick: () => this.syncController.handleSaveStatusClick(),
+      openSaveRecovery: () => this.syncController.openSaveRecovery(),
+      buildDiagnosticsPanel: () => this.buildDiagnosticsPanel(),
+      buildSelectionToolbar: () => this.buildSelectionToolbar(),
+      buildCanvasPasteMenu: () => this.buildCanvasPasteMenu(),
+      registerHostScribbleGuard: () => this.registerHostScribbleGuard(),
+      createDrawingCanvas: () => this.createDrawingCanvas(),
+      importImages: (files) => this.importImages(files),
+      hideCanvasPasteMenu: () => this.hideCanvasPasteMenu(),
+      releaseCanvasPasteProxy: () => this.releaseCanvasPasteProxy(),
+      beginCanvasLongPress: (event) => this.beginCanvasLongPress(event),
+      updateCanvasLongPress: (event) => this.updateCanvasLongPress(event),
+      cancelCanvasLongPress: (pid) => this.cancelCanvasLongPress(pid),
+      finishCanvasLongPress: (event) => this.finishCanvasLongPress(event),
+      handleContextMenu: (event) => this.pasteController.handleContextMenu(event),
+      onPhoneFingerPointer: (event) => this.phoneFingerController.onPointer(event),
+      cancelPhoneFingerInput: () => this.phoneFingerController.cancel(),
+      updateTouchGesture: () => this.updateTouchGesture(),
+      resetTouchGesture: () => this.resetTouchGesture(),
+      clearEraserPreview: () => { this.eraserPreview = null; },
+      onCanvasPointerDown: (event) => this.onCanvasPointerDown(event),
+      onCanvasPointerMove: (event) => this.onCanvasPointerMove(event),
+      onCanvasPointerUp: (event, kind) => this.onCanvasPointerUp(event, kind),
+      onLostPointerCapture: (event) => this.onLostPointerCapture(event),
+      onWheel: (event) => this.viewport.onWheel(event),
+      registerInputDocumentDropTarget: (target) => this.registerInputDocumentDropTarget(target),
+      registerImageDropTarget: (target) => this.registerImageDropTarget(target),
+      onKeyDown: (event) => this.onKeyDown(event),
+      onPaste: (event) => this.pasteController.onPaste(event),
+      registerInputWindowEvents: () => this.registerInputWindowEvents(),
+      resizeCanvas: () => this.resizeCanvas(),
+      scheduleResizePersistenceReady: () => this.viewport.scheduleResizePersistenceReady(),
+      setSaveState: (state) => this.setSaveState(state),
+      updateDiagnostics: () => this.updateDiagnostics()
+    });
+    this.toolbarUi = refs.toolbarUi;
+    this.toolbar = refs.toolbar;
+    this.palette = refs.palette;
+    this.viewport.attachZoomPill(refs.zoomPillEl, refs.zoomLabelEl);
+    this.syncController.statusEl = refs.statusEl;
+    this.diagnosticsEl = refs.diagnosticsEl;
+    this.buildDiagnosticsPanel();
+    this.brushPanel = refs.brushPanel;
+    this.brushPanelView = refs.brushPanelView;
+    this.boardMenuEl = refs.boardMenuEl;
+    this.boardMenuView = refs.boardMenuView;
+    this.buildSelectionToolbar();
+    this.imageInput = refs.imageInput;
+    this.buildCanvasPasteMenu();
+    this.canvas = refs.canvas;
+    this.context = refs.context;
+    this.registerInputWindowEvents();
+    this.resizeObserver = refs.resizeObserver;
+    this.setTool(this.tool, false);
+    this.resizeCanvas();
+    this.viewport.scheduleResizePersistenceReady();
+    this.setSaveState(this.canSave ? (this.dirty ? "unsaved" : "saved") : "error");
+    this.updateDiagnostics();
+  }
+
+  private inputHostCallbacks(): InputHostSetupCallbacks {
+    return {
+      app: this.app,
+      pluginId: this.plugin.manifest.id,
+      contentEl: this.contentEl,
+      uiEvents: this.uiEvents,
+      useIosTouchEvents: this.useIosTouchEvents,
+      inputToolMetrics: this.inputToolMetrics,
+      getCanvas: () => this.canvas,
+      getPasteProxy: () => this.canvasPasteProxy,
+      getTool: () => this.tool,
+      isEditingAllowed: () => this.editingAllowed,
+      usesCanvasPointerInput: () => this.usesCanvasPointerInput(),
+      isCanvasInputEvent: (event) => this.isCanvasInputEvent(event),
+      pointInsideView: (x, y) => this.pointInsideView(x, y),
+      hasDrawingPointer: () => this.drawingPointer !== null,
+      getActiveInputSource: () => this.activeInputSource,
+      recordInputDocumentScroll: () => { this.diagnostics.inputDocumentScrolls += 1; },
+      recordHostDocumentScroll: () => { this.diagnostics.hostDocumentScrolls += 1; },
+      recordHostDocumentPenStart: () => { this.diagnostics.hostDocumentPenStarts += 1; },
+      recordScribbleTouchCancel: () => { this.diagnostics.scribbleTouchCancels += 1; },
+      recordStylusTouchFallbackStart: () => { this.diagnostics.stylusTouchFallbackStarts += 1; },
+      pointerDetails: (event) => this.pointerDetails(event),
+      traceInput: (event, details) => this.traceInput(event, details),
+      onPointerDown: (event) => this.onPointerDown(event),
+      onPointerMove: (event) => this.onPointerMove(event),
+      onPointerUp: (event, kind) => this.onPointerUp(event, kind),
+      onTouchStart: (event, fallback) => this.onTouchStart(event, fallback),
+      onTouchMove: (event, fallback) => this.onTouchMove(event, fallback),
+      onTouchEnd: (event, kind, fallback) => this.onTouchEnd(event, kind, fallback),
+      onInputFrameCreated: (frame) => { this.inputFrame = frame; }
+    };
+  }
+
+  private createDrawingCanvas(): HTMLCanvasElement {
+    return createIsolatedDrawingCanvas(
+      this.app,
+      this.contentEl,
+      this.plugin.manifest.id,
+      this.useIosTouchEvents,
+      (frame) => { this.inputFrame = frame; }
+    );
+  }
+
+  private registerInputWindowEvents(): void { registerInputWindowEvents(this.inputHostCallbacks()); }
+  private registerHostScribbleGuard(): void { registerHostScribbleAndPenButtons(this.inputHostCallbacks()); }
+
+  private pointInsideView(clientX: number, clientY: number): boolean {
+    const rect = this.contentEl.getBoundingClientRect();
+    return clientX >= rect.left && clientX <= rect.right && clientY >= rect.top && clientY <= rect.bottom;
+  }
+
+  private activeColorConfig(): BrushConfig | PluginSettings["laser"] | null {
+    if (this.tool === "laser") return this.plugin.settings.laser;
+    return isColorTool(this.tool) ? this.plugin.settings.brushes[this.tool] : null;
+  }
+
+  private colorSource(tool: BrushKind | "laser", color: string): ColorSource {
+    const current = this.colorSources.get(tool);
+    if (current) return current;
+    const inferred = inferredColorSource(color);
+    this.colorSources.set(tool, inferred);
+    return inferred;
+  }
+
+  private applyToolbarColor(color: string, source: ColorSource): void {
+    const config = this.activeColorConfig();
+    if (!config || !isColorTool(this.tool)) return;
+    config.color = color;
+    this.colorSources.set(this.tool, source);
+    if (source === "preset" && this.brushPanel && !this.brushPanel.hidden && this.brushPanelColorOnly) {
+      this.brushPanel.hidden = true;
+      this.brushPanelColorOnly = false;
+      this.brushPanelView?.dispose();
+    } else if (this.brushPanel && !this.brushPanel.hidden) {
+      this.renderBrushPanel();
+    }
+    this.updateToolButtons();
+    void this.plugin.saveSettings();
+    this.scheduleRender();
+  }
+
+  private addHeaderAction(icon: Parameters<FileView["addAction"]>[0], label: string, action: (event: MouseEvent) => void): void {
+    const button = this.addAction(icon, label, action);
+    button.addClass("infinite-board-header-action");
+    this.headerActionEls.push(button);
+  }
+
+  private clearHeaderActions(): void {
+    for (const button of this.headerActionEls) button.remove();
+    this.headerActionEls.length = 0;
+  }
+
+  private buildSelectionToolbar(): void { this.selectionToolbarView.build(this.contentEl, this.uiEvents); }
+  private buildCanvasPasteMenu(): void { this.pasteController.build(this.uiEvents); }
+  private beginCanvasLongPress(event: PointerEvent): void { this.pasteController.beginLongPress(event); }
+  private updateCanvasLongPress(event: PointerEvent): void { this.pasteController.updateLongPress(event); }
+  private cancelCanvasLongPress(pointerId?: number): void { this.pasteController.cancelLongPress(pointerId); }
+  private finishCanvasLongPress(event: PointerEvent): void { this.pasteController.finishLongPress(event); }
+  requestCanvasSystemPaste(clientX: number, clientY: number): void { this.pasteController.requestSystemPaste(clientX, clientY); }
+  private releaseCanvasPasteProxy(): void { this.pasteController.releaseProxy(); }
+  showCanvasPasteMenuAt(point: ScreenPoint): void { this.pasteController.showMenuAt(point); }
+  showNativePasteTarget(): void { this.pasteController.showNativeTarget(); }
+  private hideCanvasPasteMenu(): void { this.pasteController.hide(); }
+
+  private setSaveState(state: SaveState, detail?: string): void { this.syncController.setSaveState(state, detail); }
+  private toggleDiagnostics(): void { this.diagnostics.toggle(this.diagnosticsEl); }
+  private scheduleDiagnostics(): void { this.diagnostics.scheduleUpdate(); }
+  private buildDiagnosticsPanel(): void { this.diagnostics.buildPanel(this.diagnosticsEl, this.uiEvents); }
+  private updateDiagnostics(): void { this.diagnostics.update(); }
+  private traceInput(event: string, details: string): void { this.diagnostics.traceInput(event, details); }
+  private traceMove(event: string, details: string): void { this.diagnostics.traceMove(event, details); }
+  private pointerDetails(event: PointerEvent): string { return this.diagnostics.pointerDetails(event); }
+  private touchDetails(event: TouchEvent): string { return this.diagnostics.touchDetails(event); }
+  private traceNumber(value: number | undefined, digits: number): string { return this.diagnostics.traceNumber(value, digits); }
+  private recordPointerEvent(kind: string, event: PointerEvent): void { this.diagnostics.recordPointerEvent(kind, event); }
+  private recordInput(event: PointerEvent, sampleCount = 1, inputType?: string): void { this.diagnostics.recordInput(event, sampleCount, inputType); }
+  private updateTouchSampleRate(touch: Touch, timeStamp: number): void { this.diagnostics.updateTouchSampleRate(touch, timeStamp); }
+
+  private nativeStylusTouchEnabled(): boolean {
+    return usesNativeStylusTouch(this.useIosTouchEvents, this.iosInputMode);
+  }
+
+  private usesCanvasPointerInput(): boolean {
+    return !this.useIosTouchEvents || usesCanvasPointerCapture(this.useIosTouchEvents, this.iosInputMode);
+  }
+
+  private toggleIosInputMode(): void {
+    if (!this.useIosTouchEvents) return;
+    this.finishActiveInput(this.activeInputPersistent);
+    this.iosInputMode = this.iosInputMode === "pointer-capture" ? "native-touch" : "pointer-capture";
+    this.traceInput("input-mode", this.iosInputMode);
+    this.updateDiagnostics();
+    new Notice(`iPad 输入已切换为 ${this.iosInputMode === "pointer-capture" ? "Canvas Pointer Capture" : "原生 Touch（旧）"}。`, 3000);
+  }
+
+  private isCanvasInputEvent(event: Event): boolean {
+    if (!this.canvas?.isConnected) return false;
+    return event.composedPath().includes(this.canvas);
+  }
+
+  private setTool(tool: Tool, persist = true): void {
+    const previousTool = this.tool;
+    const transition = planToolTransition(previousTool, tool, this.drawingPointer !== null, this.activeInputPersistent);
+    if (transition.finishActiveInput) {
+      if (transition.cancelActiveSelection) this.cancelSelection();
+      this.finishActiveInput(transition.persistFinishedInput);
+    }
+    if (transition.clearSelection) {
+      this.cancelSelection();
+      this.selection.clear();
+    }
+    if (transition.clearEraserPreview) this.eraserPreview = null;
+    this.tool = tool;
+    if (previousTool !== tool) {
+      this.brushPanelColorOnly = false;
+      if (this.brushPanel) this.brushPanel.hidden = true;
+      this.brushPanelView?.dispose();
+    }
+    this.toolControllers.activate(tool);
+    this.updateToolButtons();
+    if (this.canvas) this.canvas.dataset.tool = tool;
+    if (persist) {
+      this.plugin.settings.activeTool = tool;
+      void this.plugin.saveSettings();
+    }
+    if (this.brushPanel && !this.brushPanel.hidden) this.renderBrushPanel();
+    this.scheduleRender();
+  }
+
+  private updateToolButtons(): void {
+    this.toolbar.querySelectorAll<HTMLElement>("[data-tool]").forEach((element) => {
+      const buttonTool = element.dataset.tool as Tool;
+      const active = buttonTool === this.tool;
+      element.toggleClass("is-active", active);
+      element.setAttribute("aria-pressed", active ? "true" : "false");
+      if (isColorTool(buttonTool)) {
+        const config = buttonTool === "laser" ? this.plugin.settings.laser : this.plugin.settings.brushes[buttonTool];
+        element.style.setProperty("--infinite-board-ink", config.color);
+      }
+    });
+    const colorConfig = this.activeColorConfig();
+    const source = isColorTool(this.tool) && colorConfig ? this.colorSource(this.tool, colorConfig.color) : null;
+    this.palette.toggleClass("is-disabled", !colorConfig);
+    this.palette.querySelectorAll<HTMLButtonElement>("[data-color]").forEach((button) => {
+      const active = source === "preset" && button.dataset.color?.toLowerCase() === colorConfig?.color.toLowerCase();
+      button.toggleClass("is-active", active);
+      button.setAttribute("aria-pressed", active ? "true" : "false");
+      button.disabled = !colorConfig;
+    });
+    const more = this.palette.querySelector<HTMLButtonElement>(".infinite-board-more-colors");
+    if (more) {
+      const active = source === "more";
+      more.toggleClass("is-active", active);
+      more.setAttribute("aria-pressed", active ? "true" : "false");
+      more.setAttribute("aria-expanded", !this.brushPanel.hidden && this.brushPanelColorOnly ? "true" : "false");
+      more.disabled = !colorConfig;
+      more.style.setProperty("--infinite-board-custom-color", colorConfig?.color ?? "#202022");
+    }
+  }
+
+  private toggleBoardMenu(): void {
+    if (!this.boardMenuEl) return;
+    if (!this.boardMenuEl.hidden) {
+      this.hideBoardMenu();
+      return;
+    }
+    this.brushPanel.hidden = true;
+    this.brushPanelColorOnly = false;
+    this.brushPanelView?.dispose();
+    this.updateToolButtons();
+    this.boardMenuEl.hidden = false;
+    this.boardMenuView?.render();
+  }
+
+  private hideBoardMenu(): void {
+    if (!this.boardMenuEl || this.boardMenuEl.hidden) return;
+    this.boardMenuEl.hidden = true;
+    this.boardMenuView?.dispose();
+  }
+
+  private toggleBrushPanel(colorOnly = false): void {
+    if (!isConfigurableTool(this.tool)) this.setTool("pen");
+    const closeExisting = !this.brushPanel.hidden && this.brushPanelColorOnly === colorOnly;
+    if (!closeExisting) this.hideBoardMenu();
+    this.brushPanelColorOnly = colorOnly;
+    this.brushPanel.hidden = closeExisting;
+    if (this.brushPanel.hidden) this.brushPanelView?.dispose();
+    else this.renderBrushPanel();
+    this.updateToolButtons();
+  }
+
+  private renderBrushPanel(): void {
+    this.brushPanelView?.render(this.tool, this.brushPanelColorOnly);
+  }
+
+  private resizeCanvas(): void { this.viewport.resizeCanvas(); }
+  private updateZoomPill(): void { this.viewport.updateZoomPill(); }
+  refreshPaperAppearance(): void { this.invalidateSceneCache(); this.scheduleRender(); }
+  private invalidateSceneCache(): void { this.sceneRenderer.invalidate(); }
+  private rebuildSpatialIndex(): void { this.spatialIndex.rebuild(this.data.elements); }
+
+  private scheduleRender(): void {
+    if (this.frame) return;
+    this.frame = window.requestAnimationFrame(() => {
+      this.frame = 0;
+      this.render();
+    });
+  }
+
+  private render(): void {
+    const dragSet = this.selectionActions.draggingSelectionActive ? this.selection.selectedIds : null;
+    const paper = this.plugin.settings.paper;
+    this.sceneRenderer.render({
+      canvas: this.canvas,
+      context: this.context,
+      camera: this.data.camera,
+      isCameraInteracting: this.viewport.cameraInteracting,
+      paperColor: paperBackgroundColor(paper),
+      drawBackground: (context, width, height) => {
+        drawPaperBackground(context, width, height, this.data.camera, paper);
+      },
+      drawStaticWorld: (context) => {
+        for (const element of this.visibleElements()) {
+          if (element.id === this.currentStroke?.id) continue;
+          if (dragSet?.has(element.id)) continue;
+          visitElement(element, {
+            image: (image) => this.drawImage(context, image),
+            stroke: (stroke) => this.drawStroke(context, stroke)
+          });
+        }
+      },
+      drawDynamicWorld: (context) => {
+        if (dragSet) {
+          for (const element of this.selectionActions.selectedElements()) {
+            visitElement(element, {
+              image: (image) => this.drawImage(context, image),
+              stroke: (stroke) => this.drawStroke(context, stroke)
+            });
+          }
+        }
+        if (this.currentStroke) this.drawStroke(context, this.currentStroke);
+        this.toolControllers.renderOverlays(context);
+        this.drawEraserPreview(context);
+        this.drawSelection(context);
+      }
+    });
+    this.selectionToolbarView.update();
+    this.updateZoomPill();
+  }
+
+  private visibleElements(): BoardElement[] {
+    const includeIds = new Set(this.selection.selectedIds);
+    if (this.currentStroke) includeIds.add(this.currentStroke.id);
+    const visible = this.spatialIndex.query(this.data.elements, this.viewport.viewportBounds(), includeIds);
+    this.boardAssets.updateVisible(visible);
+    return visible;
+  }
+
+  private drawStroke(ctx: CanvasRenderingContext2D, stroke: Stroke): void {
+    const isComplete = this.currentStroke?.id !== stroke.id;
+    const count = drawStrokeElement(
+      ctx,
+      stroke,
+      this.plugin.settings,
+      isComplete,
+      this.strokePathCache,
+      isComplete ? null : this.activeStrokeCache
+    );
+    if (count > 0) this.diagnostics.lastOutlinePointCount = count;
+  }
+
+  private drawImage(ctx: CanvasRenderingContext2D, item: BoardImage): void {
+    const image = this.boardAssets.get(item.path);
+    const renderSource = this.canvas
+      ? this.boardAssets.getRenderSource(item.path, item.width * this.data.camera.zoom, item.height * this.data.camera.zoom)
+      : undefined;
+    drawImageElement(ctx, item, image, renderSource);
+  }
+
+  private drawEraserPreview(ctx: CanvasRenderingContext2D): void {
+    if (this.tool !== "eraser" || !this.eraserPreview) return;
+    drawEraserPreviewOverlay(ctx, this.eraserPreview, this.plugin.settings.eraser.size, this.data.camera.zoom);
+  }
+
+  private drawSelection(ctx: CanvasRenderingContext2D): void {
+    if (this.tool !== "select") return;
+    drawSelectionOverlay(
+      ctx,
+      this.selectionActions.selectedElements(),
+      this.selection.bounds(this.data.elements),
+      this.selection.editMode,
+      this.selection.dragView,
+      this.data.camera.zoom
+    );
+  }
+
+  private createPersistentStroke(point: Point): Stroke {
+    this.activeStrokeCache.clear();
+    this.holdShapeScheduler.clear();
+    const kind: BrushKind = this.tool === "ballpoint" || this.tool === "highlighter" ? this.tool : "pen";
+    const brush = structuredClone(this.plugin.settings.brushes[kind]);
+    const stroke: Stroke = {
+      id: makeId("stroke"),
+      type: "stroke",
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+      tool: kind,
+      color: brush.color,
+      size: brush.size,
+      opacity: brush.opacity,
+      brush,
+      points: [point]
+    };
+    this.holdShapeScheduler.setAnchor(stroke.id, point);
+    return stroke;
+  }
+
+  private createLaserStroke(point: Point): void {
+    this.laserController.onInputStart(this.laserInput(point));
+    this.activeInputPersistent = false;
+    this.ensureLaserAnimation();
+  }
+
+  private appendLaserPoint(point: Point): void { this.laserController.onInputMove(this.laserInput(point)); }
+  private completeLaserStroke(): void {
+    if (!this.laserController.isDrawing) return;
+    this.laserController.complete();
+    this.ensureLaserAnimation();
+  }
+  private finishLaserStroke(point: Point): void {
+    this.laserController.onInputEnd(this.laserInput(point));
+    this.ensureLaserAnimation();
+  }
+
+  private laserInput(point: Point): ToolInput {
+    return {
+      pointerId: this.drawingPointer ?? -1,
+      point,
+      source: this.activeInputSource === "touch" ? "stylus-touch" : "pointer"
+    };
+  }
+
+  private ensureLaserAnimation(): void {
+    if (this.laserFrame || !this.laserController.hasStrokes) return;
+    const animate = () => {
+      this.laserFrame = 0;
+      this.laserController.pruneExpired();
+      this.scheduleRender();
+      if (this.laserController.hasStrokes) this.laserFrame = window.requestAnimationFrame(animate);
+    };
+    this.laserFrame = window.requestAnimationFrame(animate);
+  }
+
+  private clearLaserStrokes(): void {
+    if (this.laserFrame) window.cancelAnimationFrame(this.laserFrame);
+    this.laserFrame = 0;
+    this.laserController.clear();
+    this.scheduleRender();
+  }
+
+  private startSelection(pointerId: number, screen: ScreenPoint, additive: boolean): void { this.selectionActions.startSelection(pointerId, screen, additive); }
+  private updateSelection(point: ScreenPoint): void { this.selectionActions.updateSelection(point); }
+  private finishSelection(point: ScreenPoint): boolean { return this.selectionActions.finishSelection(point); }
+  selectionCandidates(point: ScreenPoint): readonly BoardElement[] { return this.selectionActions.selectionCandidates(point); }
+  private cancelSelection(): void { this.selectionActions.cancelSelection(); }
+  private deleteSelection(): void { this.selectionActions.deleteSelection(); }
+  private duplicateSelection(): void { this.selectionActions.duplicateSelection(); }
+  private pasteCopiedElements(): void { this.selectionActions.pasteCopiedElements(); }
+
+  private settleInputForCommand(): void {
+    if (this.selection.activePointerId !== null) this.cancelSelection();
+    if (this.drawingPointer !== null || this.penPointer !== null || this.stylusTouchId !== null) {
+      this.finishActiveInput(this.activeInputPersistent);
+    }
+    this.eraserPreview = null;
+  }
+
+  private finishInputForBackground(): void {
+    this.cancelSelection();
+    this.finishActiveInput(false);
+    this.eraserPreview = null;
+    this.clearLaserStrokes();
+  }
+
+  // ===== FROZEN APPLE PENCIL INPUT BLOCK (SHA-256 verified by scripts/check-release.mjs) =====
+  private onCanvasPointerDown(event: PointerEvent): void {
+    // Capture at the drawing surface, after the event has reached its target.
+    // This keeps the contact lifecycle local to the canvas and prevents a
+    // later move/up retarget from turning into an orphaned stroke.
+    if (!isStylusPointer(event)) event.preventDefault();
+    try {
+      this.canvas.setPointerCapture(event.pointerId);
+      this.traceInput("pointercapture-set", `id=${event.pointerId} type=${event.pointerType || "unknown"}`);
+    } catch (error) {
+      // Older WebViews can reject capture for a transient touch pointer. The
+      // normal target event path remains a safe fallback in that case.
+      this.traceInput("pointercapture-unavailable", `id=${event.pointerId} ${error instanceof Error ? error.name : "unknown"}`);
+    }
+    this.onPointerDown(event);
+  }
+
+  private onCanvasPointerUp(event: PointerEvent, kind: "up" | "cancel"): void {
+    if (event.pointerType !== "pen" && !this.stylusPointerIds.has(event.pointerId)) event.preventDefault();
+    this.onPointerUp(event, kind);
+  }
+
+  private onCanvasPointerMove(event: PointerEvent): void {
+    if (this.useIosTouchEvents && shouldRecoverPenPointerMove(
+      event,
+      this.drawingPointer !== null,
+      this.isCanvasInputEvent(event)
+    )) {
+      this.recoveredPointerStarts += 1;
+      this.inputToolMetrics.recordRecovery(this.tool, "pointer-move");
+      this.traceInput("pointerdown-recovered-from-move", this.pointerDetails(event));
+      try {
+        this.canvas.setPointerCapture(event.pointerId);
+      } catch (error) {
+        this.traceInput("recovery-capture-unavailable", `id=${event.pointerId} ${error instanceof Error ? error.name : "unknown"}`);
+      }
+      this.onPointerDown(event);
+    }
+    if (event.pointerType !== "pen" && !this.stylusPointerIds.has(event.pointerId)) event.preventDefault();
+    this.onPointerMove(event);
+  }
+
+  private onLostPointerCapture(event: PointerEvent): void {
+    this.traceInput("pointercapture-lost", this.pointerDetails(event));
+    if (this.drawingPointer !== event.pointerId) return;
+    // A capture loss without pointerup/cancel is a real lifecycle break. Do
+    // not leave it to the next Pencil contact to clean up the prior stroke.
+    this.finishActiveInput(this.activeInputPersistent);
+  }
+
+  private onPointerDown(event: PointerEvent): void {
+    this.traceInput("pointerdown", this.pointerDetails(event));
+    if (this.activeInputSource === "touch" && this.drawingPointer === event.pointerId) {
+      this.traceInput("pointerdown-late-after-touch-fallback", `id=${event.pointerId}`);
+      return;
+    }
+    if (this.useIosTouchEvents && event.pointerType === "pen") {
+      this.penPointerStarts += 1;
+      if (this.nativeStylusTouchEnabled() && this.iosStylusTouchConfirmed) {
+        this.traceInput("pointerdown-ignored", "native Stylus Touch is authoritative");
+        this.recordPointerEvent("ignored-down", event);
+        return;
+      }
+    }
+    // Excalidraw also leaves its mobile canvas unfocused. Desktop keeps focus
+    // for keyboard shortcuts and clipboard paste.
+    if (!this.useIosTouchEvents) this.canvas.focus({ preventScroll: true });
+    const screen = this.eventPoint(event);
+    if (this.tool === "eraser") this.eraserPreview = this.screenToWorld(screen);
+    const stylus = isStylusPointer(event);
+
+    if (event.pointerType === "touch" && !stylus) {
+      // iPadOS normally rejects the palm for us, but WKWebView may still emit
+      // touch pointers. Never let those move the camera while Pencil is down.
+      if (this.penPointer !== null) return;
+      this.recordPointerEvent("down", event);
+      this.recordInput(event);
+      this.touchPointers.set(event.pointerId, screen);
+      this.resetTouchGesture();
+      event.preventDefault();
+      return;
+    }
+
+    if (event.button !== 0 && !stylus) return;
+    window.clearTimeout(this.saveTimer);
+    if (this.drawingPointer !== null) this.finishActiveInput(false);
+    if (stylus) this.stylusPointerIds.add(event.pointerId);
+    this.recordPointerEvent("down", event);
+    this.recordInput(event, 1, stylus && event.pointerType !== "pen" ? "pen (touch兼容)" : undefined);
+    if (stylus) {
+      this.penPointer = event.pointerId;
+      this.touchPointers.clear();
+      this.resetTouchGesture();
+    }
+    if (this.tool === "hand" || event.button === 1 || event.button === 2) {
+      this.activeInputSource = "pointer";
+      this.drawingPointer = event.pointerId;
+      this.activePointerStartedAt = event.timeStamp;
+      this.lastTouchCenter = screen;
+      return;
+    }
+
+    this.activeInputSource = "pointer";
+    this.drawingPointer = event.pointerId;
+    this.activePointerStartedAt = event.timeStamp;
+    if (this.tool === "select") {
+      this.startSelection(event.pointerId, screen, event.shiftKey || event.ctrlKey || event.metaKey);
+      if (!stylus) event.preventDefault();
+      return;
+    } else if (this.tool === "eraser") {
+      this.activeInputPersistent = false;
+      this.lastEraserPoint = null;
+      this.pushHistory();
+      this.eraseAlongPath(this.screenToWorld(screen));
+    } else if (this.tool === "laser") {
+      this.activeDiagnosticTool = this.inputToolMetrics.recordStart(this.tool, "pointer");
+      const world = this.screenToWorld(screen);
+      this.createLaserStroke(this.makePoint(world, event));
+    } else {
+      this.activeDiagnosticTool = this.inputToolMetrics.recordStart(this.tool, "pointer");
+      this.activeInputPersistent = true;
+      this.markDirty(false);
+      const world = this.screenToWorld(screen);
+      this.currentStroke = this.createPersistentStroke(this.makePoint(world, event));
+      this.data.elements.push(this.currentStroke);
+      this.spatialIndex.upsert(this.currentStroke);
+    }
+    if (!stylus) event.preventDefault();
+    this.scheduleRender();
+  }
+
+  private onPointerMove(event: PointerEvent): void {
+    if (this.nativeStylusTouchEnabled() && this.iosStylusTouchConfirmed && event.pointerType === "pen") {
+      this.traceMove("pointermove-ignored", this.pointerDetails(event));
+      return;
+    }
+    if (this.useIosTouchEvents && event.pointerType === "pen") this.traceMove("pointermove", this.pointerDetails(event));
+    const screen = this.eventPoint(event);
+    if (this.tool === "eraser") {
+      this.eraserPreview = this.screenToWorld(screen);
+      this.scheduleRender();
+    }
+    const stylus = event.pointerType === "pen" || this.stylusPointerIds.has(event.pointerId);
+    if (event.pointerType === "touch" && !stylus) {
+      if (this.penPointer !== null) return;
+      if (!this.touchPointers.has(event.pointerId)) return;
+      this.recordInput(event);
+      this.touchPointers.set(event.pointerId, screen);
+      this.updateTouchGesture();
+      event.preventDefault();
+      return;
+    }
+
+    if (this.drawingPointer !== event.pointerId) return;
+    if (this.tool === "hand") {
+      this.recordInput(event);
+      if (this.lastTouchCenter) {
+        this.data.camera.x += screen.x - this.lastTouchCenter.x;
+        this.data.camera.y += screen.y - this.lastTouchCenter.y;
+      }
+      this.lastTouchCenter = screen;
+      this.markDirty();
+      this.scheduleRender();
+      return;
+    }
+
+    if (this.tool === "eraser") {
+      for (const sample of this.pointerSamples(event)) this.eraseAlongPath(this.screenToWorld(this.eventPoint(sample)));
+    } else if (this.tool === "select" && this.selection.activePointerId !== null) {
+      this.updateSelection(this.screenToWorld(screen));
+    } else if (this.tool === "laser" && this.laserController.isDrawing) {
+      const samples = this.pointerSamples(event);
+      this.recordInput(event, samples.length, stylus && event.pointerType !== "pen" ? "pen (touch兼容)" : undefined);
+      for (const sample of samples) {
+        this.appendLaserPoint(this.makePoint(this.screenToWorld(this.eventPoint(sample)), sample, 0.5));
+      }
+    } else if (this.currentStroke) {
+      const samples = this.pointerSamples(event);
+      this.recordInput(event, samples.length, stylus && event.pointerType !== "pen" ? "pen (touch兼容)" : undefined);
+      this.appendStrokeSamples(samples);
+    }
+    if (!stylus) event.preventDefault();
+    this.scheduleRender();
+  }
+
+  private onPointerUp(event: PointerEvent, kind = "up"): void {
+    this.traceInput(`pointer${kind}`, this.pointerDetails(event));
+    if (this.nativeStylusTouchEnabled() && this.iosStylusTouchConfirmed && event.pointerType === "pen") {
+      this.traceInput(`pointer${kind}-ignored`, "native Stylus Touch is authoritative");
+      return;
+    }
+    this.recordPointerEvent(kind, event);
+    const stylus = event.pointerType === "pen" || this.stylusPointerIds.has(event.pointerId);
+    if (event.pointerType === "touch" && !stylus) {
+      this.touchPointers.delete(event.pointerId);
+      this.resetTouchGesture();
+      this.scheduleSave(900);
+      return;
+    }
+    this.stylusPointerIds.delete(event.pointerId);
+    if (this.drawingPointer !== event.pointerId) return;
+    if (event.timeStamp < this.activePointerStartedAt) return;
+    if (this.tool === "select" && this.selection.activePointerId !== null) {
+      if (kind === "cancel") {
+        this.cancelSelection();
+        this.finishActiveInput(false);
+        return;
+      }
+      const changed = this.finishSelection(this.screenToWorld(this.eventPoint(event)));
+      this.finishActiveInput(changed);
+      return;
+    }
+    if (this.tool === "eraser" && kind !== "cancel") this.eraseAlongPath(this.screenToWorld(this.eventPoint(event)));
+    if (this.currentStroke) this.appendStrokeSamples([event]);
+    if (this.laserController.isDrawing) {
+      this.finishLaserStroke(this.makePoint(this.screenToWorld(this.eventPoint(event)), event, 0.5));
+    }
+    this.finishActiveInput(this.activeInputPersistent);
+  }
+
+  private finishActiveInput(scheduleSave: boolean): void {
+    const completedStroke = this.currentStroke;
+    const completedSource = this.activeInputSource;
+    const completedDiagnosticTool = this.activeDiagnosticTool;
+    const completedLaser = this.laserController.isDrawing;
+    if (this.selection.activePointerId !== null) this.cancelSelection();
+    if (this.laserController.isDrawing) this.completeLaserStroke();
+    this.drawingPointer = null;
+    this.penPointer = null;
+    this.stylusTouchId = null;
+    this.stylusPointerIds.clear();
+    this.activePointerStartedAt = 0;
+    this.activeInputSource = null;
+    this.currentStroke = null;
+    this.activeDiagnosticTool = null;
+    this.lastTouchCenter = null;
+    this.lastEraserPoint = null;
+    if (completedStroke) {
+      const index = this.data.elements.findIndex((element) => element.id === completedStroke.id);
+      if (index >= 0) {
+        this.history.recordApplied(new InsertElementsCommand([{ index, element: completedStroke }], "书写笔迹"));
+        this.spatialIndex.upsert(completedStroke);
+        if (this.useIosTouchEvents && this.iosStylusTouchConfirmed && completedSource === "pointer") {
+          this.pointerFallbackStrokes += 1;
+        }
+      }
+      if (this.useIosTouchEvents) this.keepPresentationActive(650);
+      this.invalidateSceneCache();
+    } else {
+      this.history.commit(this.data);
+    }
+    if (completedStroke || completedLaser) this.inputToolMetrics.recordCompletion(completedDiagnosticTool);
+    this.scheduleRender();
+    // iPad can spend noticeable main-thread time serializing and handing a
+    // growing board to the Vault. Require a real writing pause so that save
+    // work cannot repeatedly start between handwritten characters.
+    if (scheduleSave) this.scheduleSave(this.useIosTouchEvents ? 3000 : 900);
+    this.activeInputPersistent = true;
+    this.traceInput("input-finished", `source=${completedSource ?? "none"} savedLater=${scheduleSave ? 1 : 0}`);
+  }
+
+  private keepPresentationActive(durationMs: number): void {
+    this.presentationUntil = Math.max(this.presentationUntil, performance.now() + durationMs);
+    if (this.presentationFrame) return;
+    const tick = (): void => {
+      this.presentationFrame = 0;
+      if (performance.now() >= this.presentationUntil || document.visibilityState !== "visible") return;
+      this.presentationRecoveryFrames += 1;
+      this.scheduleRender();
+      this.presentationFrame = window.requestAnimationFrame(tick);
+    };
+    this.presentationFrame = window.requestAnimationFrame(tick);
+  }
+
+  private onTouchStart(event: TouchEvent, allowPointerFallback = false): void {
+    if (!this.nativeStylusTouchEnabled() && !allowPointerFallback) return;
+    this.traceInput("touchstart-raw", this.touchDetails(event));
+    // After WebKit has positively identified Pencil once, accept its narrow
+    // contact even when a new stroke's touchstart arrives before force does.
+    // Pointer events are already suppressed in this mode, so rejecting that
+    // zero-force start would otherwise drop the whole stroke.
+    const touch = findStylusTouch(event.changedTouches, this.iosStylusTouchConfirmed);
+    if (!touch) {
+      this.traceInput("touchstart-rejected", "no stylus candidate");
+      return;
+    }
+    this.stylusTouchStarts += 1;
+    this.traceInput("touchstart-accepted", `id=${touch.identifier} force=${this.traceNumber(touch.force, 3)}`);
+    this.iosStylusTouchConfirmed = true;
+    window.clearTimeout(this.saveTimer);
+    if (this.activeInputSource === "pointer" && this.penPointer !== null) {
+      this.stylusHandoffs += 1;
+      this.stylusTouchId = touch.identifier;
+      this.drawingPointer = touch.identifier;
+      this.penPointer = touch.identifier;
+      this.activeInputSource = "touch";
+      this.activePointerStartedAt = event.timeStamp;
+      this.lastInputType = "stylus touch";
+      this.pencilDetected = true;
+      this.lastPressure = touch.force;
+      this.selection.transferPointer(touch.identifier);
+      if (this.currentStroke) {
+        const world = this.screenToWorld(this.touchPoint(touch));
+        const previous = this.currentStroke.points[this.currentStroke.points.length - 1];
+        if (Math.hypot(world.x - previous.x, world.y - previous.y) > 0.05) {
+          this.currentStroke.points.push({ x: world.x, y: world.y, pressure: touch.force || previous.pressure, time: event.timeStamp });
+        }
+      } else if (this.laserController.isDrawing) {
+        const world = this.screenToWorld(this.touchPoint(touch));
+        this.appendLaserPoint({ x: world.x, y: world.y, pressure: touch.force || 0.5, time: event.timeStamp });
+      }
+      this.scheduleDiagnostics();
+      return;
+    }
+    if (this.drawingPointer !== null) this.finishActiveInput(false);
+    this.stylusTouchId = touch.identifier;
+    this.activeInputSource = "touch";
+    this.drawingPointer = touch.identifier;
+    this.penPointer = touch.identifier;
+    this.activePointerStartedAt = event.timeStamp;
+    this.lastInputType = "stylus touch";
+    this.pencilDetected = true;
+    this.lastPressure = touch.force;
+    this.recentPointerEvents.push(`down · stylus #${touch.identifier}`);
+    if (this.recentPointerEvents.length > 8) this.recentPointerEvents.shift();
+    const world = this.screenToWorld(this.touchPoint(touch));
+    if (this.tool === "eraser") this.eraserPreview = world;
+    if (this.tool === "select") {
+      this.startSelection(touch.identifier, this.touchPoint(touch), false);
+    } else if (this.tool === "eraser") {
+      this.activeInputPersistent = false;
+      this.lastEraserPoint = null;
+      this.pushHistory();
+      this.eraseAlongPath(world);
+    } else if (this.tool === "hand") {
+      this.activeInputPersistent = true;
+      this.lastTouchCenter = this.touchPoint(touch);
+    } else if (this.tool === "laser") {
+      this.activeDiagnosticTool = this.inputToolMetrics.recordStart(this.tool, "touch");
+      this.createLaserStroke({ x: world.x, y: world.y, pressure: touch.force > 0 ? touch.force : 0.5, time: event.timeStamp });
+    } else {
+      this.activeDiagnosticTool = this.inputToolMetrics.recordStart(this.tool, "touch");
+      this.activeInputPersistent = true;
+      this.markDirty(false);
+      this.currentStroke = this.createPersistentStroke({
+        x: world.x,
+        y: world.y,
+        pressure: touch.force > 0 ? touch.force : 0.25,
+        time: event.timeStamp
+      });
+      this.data.elements.push(this.currentStroke);
+      this.spatialIndex.upsert(this.currentStroke);
+    }
+    this.scheduleDiagnostics();
+    this.scheduleRender();
+  }
+
+  private onTouchMove(event: TouchEvent, allowPointerFallback = false): void {
+    if (!this.nativeStylusTouchEnabled() && !allowPointerFallback) return;
+    if (this.stylusTouchId === null) {
+      this.traceMove("touchmove-no-active", this.touchDetails(event));
+      return;
+    }
+    const touch = findTouch(event.touches, this.stylusTouchId);
+    if (!touch) {
+      this.traceInput("touchmove-orphan", this.touchDetails(event));
+      this.orphanedStylusRecoveries += 1;
+      this.finishActiveInput(this.activeInputPersistent);
+      this.scheduleDiagnostics();
+      return;
+    }
+    this.traceMove("touchmove", this.touchDetails(event));
+    const screen = this.touchPoint(touch);
+    if (this.tool === "eraser") this.eraserPreview = this.screenToWorld(screen);
+    this.updateTouchSampleRate(touch, event.timeStamp);
+    if (this.tool === "hand") {
+      if (this.lastTouchCenter) {
+        this.data.camera.x += screen.x - this.lastTouchCenter.x;
+        this.data.camera.y += screen.y - this.lastTouchCenter.y;
+      }
+      this.lastTouchCenter = screen;
+      this.markDirty();
+    } else if (this.tool === "select" && this.selection.activePointerId !== null) {
+      this.updateSelection(this.screenToWorld(screen));
+    } else if (this.tool === "eraser") {
+      this.eraseAlongPath(this.screenToWorld(screen));
+    } else if (this.tool === "laser" && this.laserController.isDrawing) {
+      const world = this.screenToWorld(screen);
+      this.appendLaserPoint({
+        x: world.x,
+        y: world.y,
+        pressure: touch.force > 0 ? touch.force : 0.5,
+        time: event.timeStamp
+      });
+    } else if (this.currentStroke) {
+      const world = this.screenToWorld(screen);
+      const previous = this.currentStroke.points[this.currentStroke.points.length - 1];
+      if (Math.hypot(world.x - previous.x, world.y - previous.y) > 0.12) {
+        this.currentStroke.points.push({
+          x: world.x,
+          y: world.y,
+          pressure: touch.force > 0 ? touch.force : previous.pressure,
+          time: event.timeStamp
+        });
+      }
+    }
+    this.scheduleDiagnostics();
+    this.scheduleRender();
+  }
+
+  private onTouchEnd(event: TouchEvent, kind: string, allowPointerFallback = false): void {
+    if (!this.nativeStylusTouchEnabled() && !allowPointerFallback) return;
+    if (this.stylusTouchId === null) {
+      this.traceInput(`touch${kind}-no-active`, this.touchDetails(event));
+      return;
+    }
+    this.traceInput(`touch${kind}-raw`, this.touchDetails(event));
+    const touch = findTouch(event.changedTouches, this.stylusTouchId);
+    if (!touch) {
+      if (shouldRecoverMissingStylus(event.touches, event.changedTouches, this.stylusTouchId)) {
+        this.traceInput(`touch${kind}-orphan`, "active identifier absent from all lists");
+        this.orphanedStylusRecoveries += 1;
+        this.finishActiveInput(this.activeInputPersistent);
+        this.scheduleDiagnostics();
+      }
+      return;
+    }
+    if (event.timeStamp < this.activePointerStartedAt) {
+      this.traceInput(`touch${kind}-late`, `started=${this.activePointerStartedAt.toFixed(1)}`);
+      return;
+    }
+    if (this.tool === "select" && this.selection.activePointerId !== null) {
+      if (kind === "cancel") {
+        this.cancelSelection();
+        this.stylusTouchId = null;
+        this.finishActiveInput(false);
+        return;
+      }
+      const changed = this.finishSelection(this.screenToWorld(this.touchPoint(touch)));
+      this.recentPointerEvents.push(`${kind} · stylus #${touch.identifier}`);
+      if (this.recentPointerEvents.length > 8) this.recentPointerEvents.shift();
+      this.stylusTouchId = null;
+      this.finishActiveInput(changed);
+      return;
+    } else if (this.tool === "eraser" && kind !== "cancel") {
+      this.eraseAlongPath(this.screenToWorld(this.touchPoint(touch)));
+    } else if (this.currentStroke) {
+      const world = this.screenToWorld(this.touchPoint(touch));
+      const previous = this.currentStroke.points[this.currentStroke.points.length - 1];
+      if (Math.hypot(world.x - previous.x, world.y - previous.y) > 0.05) {
+        this.currentStroke.points.push({ x: world.x, y: world.y, pressure: previous.pressure, time: event.timeStamp });
+      }
+    } else if (this.laserController.isDrawing) {
+      const world = this.screenToWorld(this.touchPoint(touch));
+      this.finishLaserStroke({ x: world.x, y: world.y, pressure: touch.force || 0.5, time: event.timeStamp });
+    }
+    this.recentPointerEvents.push(`${kind} · stylus #${touch.identifier}`);
+    if (this.recentPointerEvents.length > 8) this.recentPointerEvents.shift();
+    this.stylusTouchId = null;
+    this.eraserPreview = null;
+    this.finishActiveInput(this.activeInputPersistent);
+  }
+
+  private touchPoint(touch: Touch): ScreenPoint {
+    const rect = this.canvas.getBoundingClientRect();
+    return { x: touch.clientX - rect.left, y: touch.clientY - rect.top };
+  }
+  // ===== END FROZEN APPLE PENCIL INPUT BLOCK =====
+
+  private pointerSamples(event: PointerEvent): PointerEvent[] {
+    let samples: PointerEvent[] = [];
+    if (typeof event.getCoalescedEvents === "function") {
+      try {
+        samples = event.getCoalescedEvents();
+      } catch {
+        // Fall back to the current event when coalesced samples are unavailable.
+      }
+    }
+    const last = samples[samples.length - 1];
+    if (!last || last.timeStamp !== event.timeStamp || last.clientX !== event.clientX || last.clientY !== event.clientY) {
+      samples.push(event);
+    }
+    return samples.sort((a, b) => a.timeStamp - b.timeStamp);
+  }
+
+  private appendStrokeSamples(samples: PointerEvent[]): void {
+    const stroke = this.currentStroke;
+    if (!stroke) return;
+    let appended = false;
+    for (const sample of samples) {
+      const world = this.screenToWorld(this.eventPoint(sample));
+      const previous = stroke.points[stroke.points.length - 1];
+      if (!previous || Math.hypot(world.x - previous.x, world.y - previous.y) > 0.18) {
+        stroke.points.push(this.makePoint(world, sample, previous?.pressure ?? 0.25));
+        appended = true;
+      }
+    }
+    if (appended) {
+      this.holdShapeScheduler.schedule(
+        stroke,
+        this.data.camera.zoom,
+        () => this.plugin.settings.holdToShape,
+        (target) => this.currentStroke === target && (this.drawingPointer !== null || this.penPointer !== null || this.stylusTouchId !== null),
+        (target) => {
+          this.activeStrokeCache.invalidate(target.id);
+          this.strokePathCache.delete(target.id);
+          this.spatialIndex.upsert(target);
+          this.scheduleRender();
+        }
+      );
+    }
+  }
+
+  private resetTouchGesture(): void { this.viewport.resetTouchGesture(this.touchPointers); }
+  private updateTouchGesture(): void { this.viewport.updateTouchGesture(this.touchPointers); }
+
+  eraseAt(point: ScreenPoint): void {
+    if (!this.editingAllowed) return;
+    const radius = this.plugin.settings.eraser.size / 2 / this.data.camera.zoom;
+    this.eraseSamplesAt([point], radius);
+  }
+
+  private eraseAlongPath(point: ScreenPoint): void {
+    if (!this.editingAllowed) return;
+    const radius = this.plugin.settings.eraser.size / 2 / this.data.camera.zoom;
+    const samples = sampleEraserPath(this.lastEraserPoint, point, radius * 0.7);
+    this.lastEraserPoint = point;
+    if (!samples.length) return;
+    this.eraseSamplesAt(samples, radius);
+  }
+
+  private eraseSamplesAt(samples: readonly ScreenPoint[], radius: number): void {
+    const nextElements = eraseStrokeSamplesBatch(
+      this.data.elements,
+      samples,
+      radius,
+      this.plugin.settings.eraser.mode === "stroke",
+      this.spatialIndex,
+      this.strokePathCache,
+      () => makeId("stroke")
+    );
+    if (!nextElements) return;
+    this.data.elements = nextElements;
+    this.activeInputPersistent = true;
+    this.markDirty();
+    this.scheduleRender();
+  }
+
+  private pushHistory(): void { this.history.beginElements(this.data); }
+
+  private submitEdit(command: Command<BoardData>, alreadyApplied = false): boolean {
+    const next = this.edits.submit(this.data, command, alreadyApplied);
+    if (!next) return false;
+    this.acceptCommittedEdit(next);
+    return true;
+  }
+
+  private acceptCommittedEdit(next: BoardData): void {
+    const previous = this.data.elements;
+    this.data = next;
+    applyIncrementalIndexAndCacheDiff(previous, next.elements, this.spatialIndex, this.strokePathCache);
+    this.markDirty();
+  }
+
+  private undo(): void { this.replayEdit("undo"); }
+  private redo(): void { this.replayEdit("redo"); }
+
+  private replayEdit(direction: "undo" | "redo"): void {
+    if (!this.editingAllowed) return;
+    this.settleInputForCommand();
+    const next = this.edits[direction](this.data);
+    if (!next) return;
+    this.acceptCommittedEdit(next);
+    this.selection.clear();
+    this.scheduleSave();
+    this.scheduleRender();
+  }
+
+  private onKeyDown(event: KeyboardEvent): void {
+    handleBoardKeyDown(event, {
+      hasSelection: () => this.selection.selectedIds.size > 0,
+      hasClipboard: () => this.elementClipboard.length > 0,
+      isBoardMenuOpen: () => Boolean(this.boardMenuEl && !this.boardMenuEl.hidden),
+      hideBoardMenu: () => this.hideBoardMenu(),
+      undo: () => this.undo(),
+      redo: () => this.redo(),
+      duplicateSelection: () => this.duplicateSelection(),
+      copySelection: () => this.selectionActions.copySelection(),
+      pasteCopiedElements: () => this.pasteCopiedElements(),
+      deleteSelection: () => this.deleteSelection(),
+      clearSelection: () => {
+        this.cancelSelection();
+        this.selection.clear();
+        this.scheduleRender();
+      },
+      setTool: (tool) => this.setTool(tool)
+    });
+  }
+
+  private openImagePicker(): void {
+    this.imageInput.value = "";
+    try {
+      if (typeof this.imageInput.showPicker === "function") this.imageInput.showPicker();
+      else this.imageInput.click();
+    } catch {
+      this.imageInput.click();
+    }
+  }
+
+  private registerImageDropTarget(target: HTMLElement): void {
+    this.uiEvents.registerDomEvent(target, "dragover", (event) => this.acceptImageDrop(event));
+    this.uiEvents.registerDomEvent(target, "drop", (event) => this.receiveImageDrop(event));
+  }
+
+  private registerInputDocumentDropTarget(target: Document): void {
+    this.uiEvents.registerDomEvent(target, "dragover", (event) => this.acceptImageDrop(event), { capture: true });
+    this.uiEvents.registerDomEvent(target, "drop", (event) => {
+      this.receiveImageDrop(event);
+      if (event.defaultPrevented) event.stopPropagation();
+    }, { capture: true });
+  }
+
+  private acceptImageDrop(event: DragEvent): void {
+    if (!acceptsFileTransfer(event.dataTransfer)) return;
+    event.preventDefault();
+    if (event.dataTransfer) event.dataTransfer.dropEffect = "copy";
+  }
+
+  private receiveImageDrop(event: DragEvent): void {
+    if (!acceptsFileTransfer(event.dataTransfer)) return;
+    event.preventDefault();
+    const files = imageFilesFromTransfer(event.dataTransfer);
+    if (!files.length) {
+      new Notice("已收到外部文件，但系统未提供可导入的图片数据。请使用“插入图片”或长按粘贴。", 5000);
+      return;
+    }
+    void this.importImages(files, this.screenToWorld(this.eventPoint(event)));
+  }
+
+  private async importImages(files: File[], placement?: ScreenPoint): Promise<void> { await this.ioController.importImages(files, placement); }
+  private cancelImageImports(session?: BoardSessionToken): void { this.ioController.cancelImports(session); }
+  async inspectAndRecoverImages(): Promise<void> { await this.ioController.inspectAndRecoverImages(); }
+  async recoverImagePaths(paths: readonly string[], expectedSession?: BoardSessionToken): Promise<void> { await this.ioController.recoverImagePaths(paths, expectedSession); }
+  openExportModal(): void { this.ioController.openExportModal(); }
+  private async createRepairCopyFromDamaged(): Promise<void> { await this.ioController.createRepairCopyFromDamaged(); }
+  async createCompleteBackup(): Promise<void> { await this.ioController.createCompleteBackup(); }
+
+  contentBounds(): { minX: number; minY: number; maxX: number; maxY: number } | null {
+    return unionBounds(this.data.elements);
+  }
+
+  private queueSave(): void { this.syncController.queueSave(); }
+  private scheduleSave(delay = 1200): void { this.syncController.scheduleSave(delay); }
+  private markDirty(invalidateScene = true): void { this.syncController.markDirty(invalidateScene); }
+  private saveNow() { return this.syncController.saveNow(); }
+  checkExternalModify(file: TFile, session: BoardSessionToken) { return this.syncController.checkExternalModify(file, session); }
+  protectConflict(reason: string, session: BoardSessionToken, externalContent?: string) { return this.syncController.protectConflict(reason, session, externalContent); }
+
+  private eventPoint(event: MouseEvent | PointerEvent | WheelEvent): ScreenPoint { return this.viewport.eventPoint(event); }
+  private screenToWorld(point: ScreenPoint): ScreenPoint { return this.viewport.screenToWorld(point); }
+
+  private makePoint(point: ScreenPoint, event: PointerEvent, fallbackPressure = 0.25): Point {
+    return {
+      x: point.x,
+      y: point.y,
+      pressure: event.pressure > 0 ? event.pressure : fallbackPressure,
+      time: event.timeStamp
+    };
+  }
+}

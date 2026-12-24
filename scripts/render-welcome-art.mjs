@@ -28,6 +28,8 @@ const drawings = {
   trash: "M3 6h18 M8 6V3h8v3 M6 6l1 15h10l1-15 M10 10v7 M14 10v7",
   align: "M4 3v18 M8 5h11v4H8Z M8 14h7v4H8Z",
   distribute: "M3 5v14 M21 5v14 M7 7h3v10H7Z M14 7h3v10h-3Z",
+  mail: "M3 5h18v14H3Z M3 7l9 6 9-6",
+  spark: "M12 3l2.2 5.8L20 11l-5.8 2.2L12 19l-2.2-5.8L4 11l5.8-2.2Z",
   arrow: "M4 11q8 3 15 0 M13 5l7 6-7 7"
 };
 const icon = name => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${drawings[name]}" /></svg>`;
@@ -55,15 +57,17 @@ const pages = [
     </div>
     <aside>再点已选中的笔可打开设置，调粗细、透明度或压感。再点选择或橡皮，可切换操作方式。</aside>
     <footer>窄屏可以横滑笔具区 · ${icon("fold")} 收起或展开工具栏</footer>`, "blue"),
-  panel("controls", 440, `
-    <h2>顶部四个按钮</h2>
+  panel("controls", 490, `
+    <h2>顶部按钮与新功能</h2>
     <div class="tools compact">
       ${tool("undo", "撤销", "退回上一次编辑。")}
       ${tool("redo", "重做", "恢复刚撤销的编辑。")}
       ${tool("picture", "插入图片", "从设备选择图片。")}
       ${tool("fit", "适合内容", "拉远看整张白板。")}
+      ${tool("spark", "停顿拉直", "画线/框/圆收笔停 0.5 秒自动规整。")}
+      ${tool("copy", "高清导出", "PNG / PDF 支持 1×–3× 与仅选区。")}
     </div>
-    <footer>${icon("check")} “已保存”表示修改已写入画板文件。快速点五下可看输入诊断。</footer>`, "sage"),
+    <footer>${icon("check")} 左下角“已保存”连点五下导出诊断 · 命令面板可切换方格/点阵/横线/空白纸张</footer>`, "sage"),
   panel("selection", 550, `
     <h2>选中图片以后</h2>
     <div class="tools">
@@ -77,14 +81,21 @@ const pages = [
       ${tool("distribute", "等距分布", "多选后均匀排开。")}
     </div>
     <footer>${icon("fit")} 拖选框的角可缩放。</footer>`, "sage"),
-  panel("workflow", 510, `
+  panel("workflow", 520, `
     <h2>从一张截图开始</h2>
     <div class="steps">
       ${tool("picture", "插入或粘贴", "点顶部图片按钮。触屏可长按空白处尝试粘贴。")}
-      ${tool("pen", "在图上批注", "用钢笔写一句，用荧光笔划出关键词。")}
-      ${tool("zoom", "移到下一张", "触屏双指缩放，也可以用移动画布工具。")}
+      ${tool("pen", "在图上批注", "用钢笔写一句，收笔停顿自动拉直箭头或圆圈。")}
+      ${tool("distribute", "整理与导出", "多选图片支持网格式整理、对齐、分布与导出 PDF。")}
     </div>
-    <aside>命令面板提供新建画布、完整备份和恢复。支持 Mac、Windows、iPad、iPhone 和 Android。同步时请带上图片附件。</aside>`, "yellow"),
+    <aside>命令面板提供新建画布、纸张模板、导出 PNG/PDF、附件健康和完整备份恢复。同步时请带上 .assets 附件。</aside>`, "yellow"),
+  panel("feedback", 400, `
+    <h2>联系作者 & 反馈建议</h2>
+    <div class="steps">
+      ${tool("mail", "wuenhao@hotmail.com", "有想法、遇到卡顿或 Bug，随时发邮件告诉贤思齐。")}
+      ${tool("spark", "反馈小贴士", "画板左下角“已保存”连点 5 下可复制诊断日志，一起发我定位更快。")}
+    </div>
+    <footer>设置 → Infinite Whiteboard 可随时重开本指南、切换纸张或一键复制邮箱。</footer>`, "sage"),
   panel("practice", 240, `
     <h2>轮到你了</h2>
     <p class="deck">在下方写一句，圈出重点，再试一下撤销。</p>`, "blue")
@@ -111,7 +122,7 @@ footer{font-size:18px;color:#354e5d;margin-top:13px;border-top:1px dashed #a59c8
 
 const browser = await chromium.launch(process.env.UI_BROWSER === "chromium" ? {} : { channel: "chrome" });
 try {
-  const context = await browser.newContext({ viewport: { width: 600, height: 600 }, deviceScaleFactor: 2 });
+  const context = await browser.newContext({ viewport: { width: 600, height: 600 }, deviceScaleFactor: 1.5 });
   const page = await context.newPage();
   const art = [];
   for (const item of pages) {
@@ -122,7 +133,7 @@ try {
     });
     const overflow = await page.locator("article").evaluate(el => el.scrollHeight > el.clientHeight || el.scrollWidth > el.clientWidth);
     if (overflow) throw new Error(`Content overflows the ${item.id} card`);
-    const bytes = await page.locator("article").screenshot({ type: "jpeg", quality: 89 });
+    const bytes = await page.locator("article").screenshot({ type: "jpeg", quality: 74 });
     art.push({ id: item.id, width: 600, height: item.height, hash: createHash("sha256").update(bytes).digest("hex").slice(0, 16), base64: bytes.toString("base64") });
   }
   art.push({ id: "doodle", width: 240, height: 180, hash: createHash("sha256").update(illustration).digest("hex").slice(0, 16), base64: illustration.toString("base64") });

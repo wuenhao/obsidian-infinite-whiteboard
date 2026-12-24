@@ -1,0 +1,371 @@
+import { Component, FileView, Notice, Platform, setIcon } from "obsidian";
+import { PaperPattern, PaperTone, PluginSettings, ScreenPoint, Tool, BrushKind } from "../model/types";
+import { FEEDBACK_EMAIL } from "../onboarding/guide-board";
+import { ColorSource, isColorTool } from "../ui/creative-toolbar";
+import { createCreativeToolbar, CreativeToolbarView } from "../ui/creative-toolbar-view";
+import { BrushSettingsPanel, isConfigurableTool } from "../ui/brush-settings-panel";
+import { BoardMenuPanel } from "../ui/board-menu-panel";
+import { bindPhoneGestures } from "../ui/touch-controls";
+
+export interface BoardUiRefs {
+  toolbarUi: CreativeToolbarView;
+  toolbar: HTMLElement;
+  palette: HTMLElement;
+  zoomPillEl: HTMLElement;
+  zoomLabelEl: HTMLButtonElement;
+  statusEl: HTMLElement;
+  diagnosticsEl: HTMLElement;
+  brushPanel: HTMLElement;
+  brushPanelView: BrushSettingsPanel;
+  boardMenuEl: HTMLElement;
+  boardMenuView: BoardMenuPanel;
+  imageInput: HTMLInputElement;
+  canvas: HTMLCanvasElement;
+  context: CanvasRenderingContext2D;
+  resizeObserver: ResizeObserver;
+}
+
+export interface BoardUiHost {
+  readonly contentEl: HTMLElement;
+  readonly uiEvents: Component;
+  readonly settings: PluginSettings;
+  getTool(): Tool;
+  getZoom(): number;
+  isEditingAllowed(): boolean;
+  isPenActive(): boolean;
+  isPhoneFingerActive(): boolean;
+  getTouchPointers(): Map<number, ScreenPoint>;
+  getDrawingPointer(): number | null;
+  hasCanvasPasteProxy(): boolean;
+  isCanvasPasteMenuHidden(): boolean;
+  hasInputFrame(): boolean;
+  usesCanvasPointerInput(): boolean;
+  isCanSave(): boolean;
+  isDirty(): boolean;
+  clearHeaderActions(): void;
+  addHeaderAction(icon: Parameters<FileView["addAction"]>[0], label: string, action: (event: MouseEvent) => void): void;
+  disposePreviousUi(): void;
+  toggleBoardMenu(): void;
+  hideBoardMenu(): void;
+  fitContent(): void;
+  openImagePicker(): void;
+  undo(): void;
+  redo(): void;
+  setTool(tool: Tool, persist?: boolean): void;
+  toggleBrushPanel(colorOnly?: boolean): void;
+  setBrushPanelColorOnly(value: boolean): void;
+  renderBrushPanel(): void;
+  applyToolbarColor(color: string, source: ColorSource): void;
+  colorSource(tool: BrushKind | "laser", color: string): ColorSource;
+  setMoreColor(tool: BrushKind | "laser"): void;
+  updateToolButtons(): void;
+  saveSettings(): void;
+  refreshOpenViews(): void;
+  scheduleRender(): void;
+  openExportModal(): void;
+  inspectAndRecoverImages(): Promise<void>;
+  createCompleteBackup(): Promise<void>;
+  openWelcomeGuide(): void;
+  zoomByStep(factor: number): void;
+  handleSaveStatusClick(): void;
+  openSaveRecovery(): void;
+  buildDiagnosticsPanel(): void;
+  buildSelectionToolbar(): void;
+  buildCanvasPasteMenu(): void;
+  registerHostScribbleGuard(): void;
+  createDrawingCanvas(): HTMLCanvasElement;
+  importImages(files: File[]): Promise<void>;
+  hideCanvasPasteMenu(): void;
+  releaseCanvasPasteProxy(): void;
+  beginCanvasLongPress(event: PointerEvent): void;
+  updateCanvasLongPress(event: PointerEvent): void;
+  cancelCanvasLongPress(pointerId?: number): void;
+  finishCanvasLongPress(event: PointerEvent): void;
+  handleContextMenu(event: MouseEvent): void;
+  onPhoneFingerPointer(event: PointerEvent): void;
+  cancelPhoneFingerInput(): void;
+  updateTouchGesture(): void;
+  resetTouchGesture(): void;
+  clearEraserPreview(): void;
+  onCanvasPointerDown(event: PointerEvent): void;
+  onCanvasPointerMove(event: PointerEvent): void;
+  onCanvasPointerUp(event: PointerEvent, kind: "up" | "cancel"): void;
+  onLostPointerCapture(event: PointerEvent): void;
+  onWheel(event: WheelEvent): void;
+  registerInputDocumentDropTarget(target: Document): void;
+  registerImageDropTarget(target: HTMLElement): void;
+  onKeyDown(event: KeyboardEvent): void;
+  onPaste(event: ClipboardEvent): Promise<void>;
+  registerInputWindowEvents(): void;
+  resizeCanvas(): void;
+  scheduleResizePersistenceReady(): void;
+  setSaveState(state: "saved" | "unsaved" | "error"): void;
+  updateDiagnostics(): void;
+}
+
+export function buildBoardUi(host: BoardUiHost): BoardUiRefs {
+  host.uiEvents.unload();
+  host.uiEvents.load();
+  host.clearHeaderActions();
+  host.disposePreviousUi();
+  host.contentEl.empty();
+  host.contentEl.addClass("infinite-board-view");
+  host.contentEl.toggleClass("is-desktop", Platform.isDesktop);
+  host.contentEl.toggleClass("is-phone", Platform.isPhone);
+  host.contentEl.toggleClass("is-tablet", Platform.isTablet);
+
+  // Obsidian places newer ItemView actions to the visual left. Register in
+  // reverse order so the title bar reads left-to-right as requested.
+  // Diagnostics is hidden from the title bar; five rapid taps on the save
+  // status open it without consuming another header action slot.
+  host.addHeaderAction("sliders-horizontal", "画板与纸张", () => host.toggleBoardMenu());
+  host.addHeaderAction("maximize", "适合内容", () => host.fitContent());
+  host.addHeaderAction("image-plus", "插入图片", () => host.openImagePicker());
+  host.addHeaderAction("redo-2", "重做", () => host.redo());
+  host.addHeaderAction("undo-2", "撤销", () => host.undo());
+
+  let brushPanel!: HTMLElement;
+  let brushPanelView!: BrushSettingsPanel;
+  let boardMenuEl!: HTMLElement;
+  let boardMenuView!: BoardMenuPanel;
+
+  const toolbarUi = createCreativeToolbar(host.contentEl, {
+    selectTool: (tool) => {
+      if (host.getTool() === tool && isConfigurableTool(tool)) host.toggleBrushPanel(false);
+      else host.setTool(tool);
+    },
+    selectColor: (color) => host.applyToolbarColor(color, "preset"),
+    openMoreColors: () => {
+      if (!isColorTool(host.getTool())) return;
+      host.hideBoardMenu();
+      host.setBrushPanelColorOnly(true);
+      brushPanel.hidden = false;
+      host.renderBrushPanel();
+      host.updateToolButtons();
+    },
+    collapse: () => {
+      brushPanel.hidden = true;
+      brushPanelView.dispose();
+      host.updateToolButtons();
+    }
+  });
+
+  const zoomPillEl = host.contentEl.createDiv({
+    cls: "infinite-board-zoom-pill",
+    attr: { role: "group", "aria-label": "画布缩放" }
+  });
+  host.uiEvents.registerDomEvent(zoomPillEl, "pointerdown", (event) => event.stopPropagation());
+  host.uiEvents.registerDomEvent(zoomPillEl, "touchstart", (event) => event.stopPropagation(), { passive: true });
+  const zoomOutBtn = zoomPillEl.createEl("button", {
+    cls: "infinite-board-zoom-btn",
+    attr: { type: "button", "aria-label": "缩小画布", title: "缩小画布" }
+  });
+  setIcon(zoomOutBtn, "minus");
+  host.uiEvents.registerDomEvent(zoomOutBtn, "click", () => host.zoomByStep(1 / 1.25));
+  const zoomLabelEl = zoomPillEl.createEl("button", {
+    cls: "infinite-board-zoom-btn infinite-board-zoom-value",
+    attr: { type: "button", "aria-label": "适合内容", title: "点击适合内容" },
+    text: `${Math.round(host.getZoom() * 100)}%`
+  });
+  host.uiEvents.registerDomEvent(zoomLabelEl, "click", () => host.fitContent());
+  const zoomInBtn = zoomPillEl.createEl("button", {
+    cls: "infinite-board-zoom-btn",
+    attr: { type: "button", "aria-label": "放大画布", title: "放大画布" }
+  });
+  setIcon(zoomInBtn, "plus");
+  host.uiEvents.registerDomEvent(zoomInBtn, "click", () => host.zoomByStep(1.25));
+
+  const statusEl = host.contentEl.createDiv({ cls: "infinite-board-save-status" });
+  statusEl.setAttribute("role", "button");
+  statusEl.setAttribute("tabindex", "0");
+  statusEl.setAttribute("aria-label", "保存状态；连续快速点击五次打开输入诊断");
+  host.uiEvents.registerDomEvent(statusEl, "click", () => host.handleSaveStatusClick());
+  host.uiEvents.registerDomEvent(statusEl, "keydown", (event) => {
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      host.openSaveRecovery();
+    }
+  });
+
+  const diagnosticsEl = host.contentEl.createDiv({ cls: "infinite-board-diagnostics" });
+  diagnosticsEl.hidden = true;
+
+  brushPanel = host.contentEl.createDiv({ cls: "infinite-board-brush-panel" });
+  brushPanel.hidden = true;
+  brushPanelView = new BrushSettingsPanel(brushPanel, host.settings, {
+    close: () => {
+      brushPanel.hidden = true;
+      host.setBrushPanelColorOnly(false);
+      brushPanelView.dispose();
+      host.updateToolButtons();
+    },
+    updateButtons: () => host.updateToolButtons(),
+    saveSettings: () => host.saveSettings(),
+    scheduleRender: () => host.scheduleRender(),
+    colorSource: (tool, color) => host.colorSource(tool, color),
+    setMoreColor: (tool) => host.setMoreColor(tool)
+  });
+
+  boardMenuEl = host.contentEl.createDiv({
+    cls: "infinite-board-canvas-menu",
+    attr: { role: "dialog", "aria-label": "画板与纸张" }
+  });
+  boardMenuEl.hidden = true;
+  boardMenuView = new BoardMenuPanel(boardMenuEl, host.settings, {
+    close: () => host.hideBoardMenu(),
+    setPaperPattern: (pattern: PaperPattern) => {
+      host.settings.paper.pattern = pattern;
+      host.saveSettings();
+      host.refreshOpenViews();
+      boardMenuView.render();
+    },
+    setPaperTone: (tone: PaperTone) => {
+      host.settings.paper.tone = tone;
+      host.saveSettings();
+      host.refreshOpenViews();
+      boardMenuView.render();
+    },
+    toggleHoldToShape: () => {
+      host.settings.holdToShape = !host.settings.holdToShape;
+      host.saveSettings();
+      boardMenuView.render();
+    },
+    openExport: () => {
+      host.hideBoardMenu();
+      host.openExportModal();
+    },
+    openHealth: () => {
+      host.hideBoardMenu();
+      void host.inspectAndRecoverImages();
+    },
+    createBackup: () => {
+      host.hideBoardMenu();
+      void host.createCompleteBackup();
+    },
+    openWelcomeGuide: () => {
+      host.hideBoardMenu();
+      host.openWelcomeGuide();
+    },
+    copyFeedbackEmail: () => {
+      void navigator.clipboard?.writeText(FEEDBACK_EMAIL).then(
+        () => new Notice(`已复制反馈邮箱：${FEEDBACK_EMAIL}`, 2800),
+        () => new Notice(`请手动复制反馈邮箱：${FEEDBACK_EMAIL}`, 4000)
+      );
+    }
+  });
+  host.uiEvents.registerDomEvent(host.contentEl, "pointerdown", (event) => {
+    if (!boardMenuEl.hidden && event.target instanceof Node && !boardMenuEl.contains(event.target)) {
+      const target = event.target instanceof Element ? event.target.closest(".infinite-board-header-action") : null;
+      if (!target) host.hideBoardMenu();
+    }
+  });
+
+  const imageInput = host.contentEl.createEl("input", {
+    cls: "infinite-board-file-input",
+    attr: { type: "file", accept: "image/*", multiple: "", "aria-label": "选择图片" }
+  });
+  host.uiEvents.registerDomEvent(imageInput, "change", () => {
+    const files = Array.from(imageInput.files ?? []);
+    imageInput.value = "";
+    if (files.length) void host.importImages(files);
+  });
+
+  host.registerHostScribbleGuard();
+  const canvas = host.createDrawingCanvas();
+  const dismissSettings = (): void => {
+    if (!host.isCanvasPasteMenuHidden()) host.hideCanvasPasteMenu();
+    if (boardMenuEl && !boardMenuEl.hidden) host.hideBoardMenu();
+    if (brushPanel.hidden) return;
+    brushPanel.hidden = true;
+    host.setBrushPanelColorOnly(false);
+    brushPanelView.dispose();
+    host.updateToolButtons();
+  };
+  host.uiEvents.registerDomEvent(canvas, "pointerdown", dismissSettings, { capture: true, passive: true });
+  host.uiEvents.registerDomEvent(canvas, "touchstart", dismissSettings, { passive: true });
+  if (Platform.isPhone) {
+    host.uiEvents.register(bindPhoneGestures(canvas, (points, moving) => {
+      if (!host.isEditingAllowed()) return;
+      if (points.length >= 2) host.cancelCanvasLongPress();
+      if (host.isPenActive()) return;
+      if (host.isPhoneFingerActive()) {
+        if (points.length < 2) return;
+        host.cancelPhoneFingerInput();
+      }
+      const touchPointers = host.getTouchPointers();
+      const sameContacts = points.length === touchPointers.size && points.every((point) => touchPointers.has(point.id));
+      touchPointers.clear();
+      for (const point of points) touchPointers.set(point.id, { x: point.x, y: point.y });
+      if (moving && sameContacts) host.updateTouchGesture();
+      else host.resetTouchGesture();
+    }, (event) => {
+      host.onPhoneFingerPointer(event);
+    }));
+  }
+  const context = canvas.getContext("2d", { alpha: false });
+  if (!context) throw new Error("Canvas 2D is unavailable");
+
+  host.uiEvents.registerDomEvent(canvas, "pointerleave", () => {
+    if (host.getDrawingPointer() === null) {
+      host.clearEraserPreview();
+      host.scheduleRender();
+    }
+  });
+  host.uiEvents.registerDomEvent(canvas, "pointerdown", (event) => {
+    if (!host.isEditingAllowed()) return;
+    if (host.hasCanvasPasteProxy()) host.releaseCanvasPasteProxy();
+    host.beginCanvasLongPress(event);
+    if (host.usesCanvasPointerInput()) host.onCanvasPointerDown(event);
+  }, { passive: false });
+  host.uiEvents.registerDomEvent(canvas, "pointermove", (event) => {
+    if (!host.isEditingAllowed()) return;
+    host.updateCanvasLongPress(event);
+    if (host.usesCanvasPointerInput()) host.onCanvasPointerMove(event);
+  }, { passive: false });
+  host.uiEvents.registerDomEvent(canvas, "pointerup", (event) => {
+    if (!host.isEditingAllowed()) return;
+    host.finishCanvasLongPress(event);
+    if (host.usesCanvasPointerInput()) host.onCanvasPointerUp(event, "up");
+  }, { passive: false });
+  host.uiEvents.registerDomEvent(canvas, "pointercancel", (event) => {
+    if (!host.isEditingAllowed()) return;
+    host.cancelCanvasLongPress(event.pointerId);
+    if (host.usesCanvasPointerInput()) host.onCanvasPointerUp(event, "cancel");
+  }, { passive: false });
+  host.uiEvents.registerDomEvent(canvas, "lostpointercapture", (event) => {
+    if (host.usesCanvasPointerInput()) host.onLostPointerCapture(event);
+  });
+  host.uiEvents.registerDomEvent(canvas, "wheel", (event) => host.onWheel(event), { passive: false });
+  if (host.hasInputFrame()) {
+    host.registerInputDocumentDropTarget(canvas.ownerDocument);
+    host.registerImageDropTarget(host.contentEl);
+  } else {
+    host.registerImageDropTarget(canvas);
+  }
+  host.uiEvents.registerDomEvent(canvas, "contextmenu", (event) => {
+    host.handleContextMenu(event);
+  });
+  host.uiEvents.registerDomEvent(canvas, "keydown", (event) => host.onKeyDown(event));
+  host.uiEvents.registerDomEvent(canvas, "paste", (event) => void host.onPaste(event));
+
+  const resizeObserver = new ResizeObserver(() => host.resizeCanvas());
+  resizeObserver.observe(host.contentEl);
+
+  return {
+    toolbarUi,
+    toolbar: toolbarUi.toolbar,
+    palette: toolbarUi.palette,
+    zoomPillEl,
+    zoomLabelEl,
+    statusEl,
+    diagnosticsEl,
+    brushPanel,
+    brushPanelView,
+    boardMenuEl,
+    boardMenuView,
+    imageInput,
+    canvas,
+    context,
+    resizeObserver
+  };
+}

@@ -1,0 +1,59 @@
+import { Tool } from "../model/types";
+
+export interface BoardShortcutActions {
+  hasSelection(): boolean;
+  hasClipboard(): boolean;
+  isBoardMenuOpen(): boolean;
+  hideBoardMenu(): void;
+  undo(): void;
+  redo(): void;
+  duplicateSelection(): void;
+  copySelection(): void;
+  pasteCopiedElements(): void;
+  deleteSelection(): void;
+  clearSelection(): void;
+  setTool(tool: Tool): void;
+}
+
+const TOOL_KEY_MAP: Record<string, Tool> = {
+  "1": "select",
+  "2": "hand",
+  "3": "ballpoint",
+  "4": "pen",
+  "5": "highlighter",
+  "6": "laser",
+  "7": "eraser"
+};
+
+export function handleBoardKeyDown(event: KeyboardEvent, actions: BoardShortcutActions): void {
+  const command = event.ctrlKey || event.metaKey;
+  const key = event.key.toLowerCase();
+  if (command && key === "z") {
+    event.preventDefault();
+    event.shiftKey ? actions.redo() : actions.undo();
+  } else if (command && key === "y") {
+    event.preventDefault();
+    actions.redo();
+  } else if (command && key === "d" && actions.hasSelection()) {
+    event.preventDefault();
+    actions.duplicateSelection();
+  } else if (command && key === "c" && actions.hasSelection()) {
+    event.preventDefault();
+    actions.copySelection();
+  } else if (command && key === "v" && actions.hasClipboard()) {
+    event.preventDefault();
+    actions.pasteCopiedElements();
+  } else if ((event.key === "Delete" || event.key === "Backspace") && actions.hasSelection()) {
+    event.preventDefault();
+    actions.deleteSelection();
+  } else if (event.key === "Escape") {
+    if (actions.isBoardMenuOpen()) {
+      actions.hideBoardMenu();
+      return;
+    }
+    actions.clearSelection();
+  } else {
+    const tool = TOOL_KEY_MAP[event.key];
+    if (tool) actions.setTool(tool);
+  }
+}

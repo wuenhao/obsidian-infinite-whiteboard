@@ -1,6 +1,56 @@
 import { BoardData, BoardElement } from "../model/types";
 import { visitElement } from "../model/element-visitor";
 
+interface CachedStrokeEntry {
+  kind: "stroke";
+  json: string;
+  id: string;
+  createdAt: string;
+  updatedAt: string;
+  locked: boolean | undefined;
+  tool: string;
+  color: string;
+  size: number;
+  opacity: number | undefined;
+  brushKind: string | undefined;
+  brushColor: string | undefined;
+  brushSize: number | undefined;
+  brushOpacity: number | undefined;
+  brushPressure: string | undefined;
+  pointCount: number;
+  firstX: number;
+  firstY: number;
+  firstP: number;
+  firstT: number;
+  lastX: number;
+  lastY: number;
+  lastP: number;
+  lastT: number;
+}
+
+interface CachedImageEntry {
+  kind: "image";
+  json: string;
+  id: string;
+  createdAt: string;
+  updatedAt: string;
+  locked: boolean | undefined;
+  path: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  rotation: number;
+  cropX: number;
+  cropY: number;
+  cropW: number;
+  cropH: number;
+}
+
+type CachedElementEntry = CachedStrokeEntry | CachedImageEntry;
+
+const serializedElementCache = new WeakMap<BoardElement, CachedElementEntry>();
+
 function persistentElement(element: BoardElement): BoardElement {
   const base = {
     id: element.id,
@@ -22,36 +72,145 @@ function persistentElement(element: BoardElement): BoardElement {
       crop: { ...element.crop }
     }),
     stroke: element => ({
-    ...base,
-    type: "stroke",
-    tool: element.tool,
-    color: element.color,
-    size: element.size,
-    opacity: element.opacity,
-    brush: element.brush ? {
-      kind: element.brush.kind, color: element.brush.color, size: element.brush.size,
-      opacity: element.brush.opacity, pressure: element.brush.pressure
-    } : undefined,
-    points: element.points.map(point => ({ x: point.x, y: point.y, pressure: point.pressure, time: point.time }))
+      ...base,
+      type: "stroke",
+      tool: element.tool,
+      color: element.color,
+      size: element.size,
+      opacity: element.opacity,
+      brush: element.brush ? {
+        kind: element.brush.kind, color: element.brush.color, size: element.brush.size,
+        opacity: element.brush.opacity, pressure: element.brush.pressure
+      } : undefined,
+      points: element.points.map(point => ({ x: point.x, y: point.y, pressure: point.pressure, time: point.time }))
     })
   });
 }
 
+function serializeElementCached(element: BoardElement): string {
+  const cached = serializedElementCache.get(element);
+  if (element.type === "stroke") {
+    const pts = element.points;
+    const len = pts.length;
+    const first = len > 0 ? pts[0] : undefined;
+    const last = len > 0 ? pts[len - 1] : undefined;
+    const b = element.brush;
+    if (
+      cached &&
+      cached.kind === "stroke" &&
+      cached.id === element.id &&
+      cached.createdAt === element.createdAt &&
+      cached.updatedAt === element.updatedAt &&
+      cached.locked === element.locked &&
+      cached.tool === element.tool &&
+      cached.color === element.color &&
+      cached.size === element.size &&
+      cached.opacity === element.opacity &&
+      cached.brushKind === b?.kind &&
+      cached.brushColor === b?.color &&
+      cached.brushSize === b?.size &&
+      cached.brushOpacity === b?.opacity &&
+      cached.brushPressure === b?.pressure &&
+      cached.pointCount === len &&
+      cached.firstX === (first?.x ?? Number.NaN) &&
+      cached.firstY === (first?.y ?? Number.NaN) &&
+      cached.firstP === (first?.pressure ?? Number.NaN) &&
+      cached.firstT === (first?.time ?? Number.NaN) &&
+      cached.lastX === (last?.x ?? Number.NaN) &&
+      cached.lastY === (last?.y ?? Number.NaN) &&
+      cached.lastP === (last?.pressure ?? Number.NaN) &&
+      cached.lastT === (last?.time ?? Number.NaN)
+    ) {
+      return cached.json;
+    }
+    const json = JSON.stringify(persistentElement(element));
+    serializedElementCache.set(element, {
+      kind: "stroke",
+      json,
+      id: element.id,
+      createdAt: element.createdAt,
+      updatedAt: element.updatedAt,
+      locked: element.locked,
+      tool: element.tool,
+      color: element.color,
+      size: element.size,
+      opacity: element.opacity,
+      brushKind: b?.kind,
+      brushColor: b?.color,
+      brushSize: b?.size,
+      brushOpacity: b?.opacity,
+      brushPressure: b?.pressure,
+      pointCount: len,
+      firstX: first?.x ?? Number.NaN,
+      firstY: first?.y ?? Number.NaN,
+      firstP: first?.pressure ?? Number.NaN,
+      firstT: first?.time ?? Number.NaN,
+      lastX: last?.x ?? Number.NaN,
+      lastY: last?.y ?? Number.NaN,
+      lastP: last?.pressure ?? Number.NaN,
+      lastT: last?.time ?? Number.NaN
+    });
+    return json;
+  }
+
+  const c = element.crop;
+  if (
+    cached &&
+    cached.kind === "image" &&
+    cached.id === element.id &&
+    cached.createdAt === element.createdAt &&
+    cached.updatedAt === element.updatedAt &&
+    cached.locked === element.locked &&
+    cached.path === element.path &&
+    cached.x === element.x &&
+    cached.y === element.y &&
+    cached.width === element.width &&
+    cached.height === element.height &&
+    cached.rotation === element.rotation &&
+    cached.cropX === c.x &&
+    cached.cropY === c.y &&
+    cached.cropW === c.width &&
+    cached.cropH === c.height
+  ) {
+    return cached.json;
+  }
+  const json = JSON.stringify(persistentElement(element));
+  serializedElementCache.set(element, {
+    kind: "image",
+    json,
+    id: element.id,
+    createdAt: element.createdAt,
+    updatedAt: element.updatedAt,
+    locked: element.locked,
+    path: element.path,
+    x: element.x,
+    y: element.y,
+    width: element.width,
+    height: element.height,
+    rotation: element.rotation,
+    cropX: c.x,
+    cropY: c.y,
+    cropW: c.width,
+    cropH: c.height
+  });
+  return json;
+}
+
 export function serializeBoard(board: BoardData): string {
-  const persistent: BoardData = {
-    schemaVersion: board.schemaVersion,
-    updatedAt: board.updatedAt,
-    revision: {
-      documentId: board.revision.documentId,
-      revisionId: board.revision.revisionId,
-      parentRevisionId: board.revision.parentRevisionId,
-      ancestors: [...board.revision.ancestors],
-      generation: board.revision.generation
-    },
-    camera: { x: board.camera.x, y: board.camera.y, zoom: board.camera.zoom },
-    elements: board.elements.map(persistentElement)
+  const revision = {
+    documentId: board.revision.documentId,
+    revisionId: board.revision.revisionId,
+    parentRevisionId: board.revision.parentRevisionId,
+    ancestors: [...board.revision.ancestors],
+    generation: board.revision.generation
   };
-  return JSON.stringify(persistent);
+  const camera = { x: board.camera.x, y: board.camera.y, zoom: board.camera.zoom };
+  const elements = board.elements;
+  const fragments = new Array<string>(elements.length);
+  for (let i = 0; i < elements.length; i++) {
+    fragments[i] = serializeElementCached(elements[i]);
+  }
+  return `{"schemaVersion":${JSON.stringify(board.schemaVersion)},"updatedAt":${JSON.stringify(board.updatedAt)},"revision":${JSON.stringify(revision)},"camera":${JSON.stringify(camera)},"elements":[${fragments.join(",")}]}`;
 }
 
 export function isExternalContent(current: string, lastSaved: string, pendingWrite: string): boolean {

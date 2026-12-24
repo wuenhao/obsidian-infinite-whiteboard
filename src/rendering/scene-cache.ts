@@ -3,6 +3,8 @@ import { Camera } from "../model/types";
 export interface SceneCacheResult {
   canvas: HTMLCanvasElement;
   reused: boolean;
+  cachedCamera: Camera | null;
+  transformed: boolean;
 }
 
 export function sceneCacheKey(width: number, height: number, camera: Camera): string {
@@ -17,24 +19,47 @@ export class SceneCache {
   private canvas: HTMLCanvasElement | null = null;
   private valid = false;
   private key = "";
+  private cachedCamera: Camera | null = null;
+  private cachedWidth = 0;
+  private cachedHeight = 0;
 
-  resolve(source: HTMLCanvasElement, camera: Camera, build: (context: CanvasRenderingContext2D) => void): SceneCacheResult {
+  resolve(
+    source: HTMLCanvasElement,
+    camera: Camera,
+    build: (context: CanvasRenderingContext2D) => void,
+    allowTransformFallback = false
+  ): SceneCacheResult {
     const nextKey = sceneCacheKey(source.width, source.height, camera);
     if (!this.canvas) this.canvas = source.ownerDocument.createElement("canvas");
     if (this.canvas.width !== source.width || this.canvas.height !== source.height) {
       this.canvas.width = source.width;
       this.canvas.height = source.height;
       this.valid = false;
+      this.cachedCamera = null;
     }
-    if (canReuseSceneCache(this.valid, this.key, nextKey)) return { canvas: this.canvas, reused: true };
+    if (canReuseSceneCache(this.valid, this.key, nextKey)) {
+      return { canvas: this.canvas, reused: true, cachedCamera: this.cachedCamera, transformed: false };
+    }
+    if (
+      allowTransformFallback &&
+      this.valid &&
+      this.cachedCamera &&
+      this.cachedWidth === source.width &&
+      this.cachedHeight === source.height
+    ) {
+      return { canvas: this.canvas, reused: true, cachedCamera: this.cachedCamera, transformed: true };
+    }
 
     this.valid = false;
     const context = this.canvas.getContext("2d");
-    if (!context) return { canvas: this.canvas, reused: false };
+    if (!context) return { canvas: this.canvas, reused: false, cachedCamera: null, transformed: false };
     build(context);
     this.valid = true;
     this.key = nextKey;
-    return { canvas: this.canvas, reused: false };
+    this.cachedCamera = { x: camera.x, y: camera.y, zoom: camera.zoom };
+    this.cachedWidth = source.width;
+    this.cachedHeight = source.height;
+    return { canvas: this.canvas, reused: false, cachedCamera: this.cachedCamera, transformed: false };
   }
 
   invalidate(): void {
@@ -49,5 +74,8 @@ export class SceneCache {
     this.canvas = null;
     this.valid = false;
     this.key = "";
+    this.cachedCamera = null;
+    this.cachedWidth = 0;
+    this.cachedHeight = 0;
   }
 }

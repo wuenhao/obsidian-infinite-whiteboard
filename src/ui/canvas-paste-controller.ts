@@ -1,0 +1,309 @@
+import { Component, Notice, Platform, setIcon } from "obsidian";
+import { ScreenPoint } from "../model/types";
+import { extensionForImageMime } from "../assets/image-assets";
+import { isStylusPointer } from "../platform/stylus";
+import { pasteMenuPointFromClient, pasteMenuPosition, useSystemPasteTarget } from "./canvas-paste-position";
+
+export interface CanvasPasteHost {
+  getContentEl(): HTMLElement;
+  getCanvas(): HTMLCanvasElement;
+  getInputFrame(): HTMLIFrameElement | null;
+  getUseIosTouchEvents(): boolean;
+  isEditingAllowed(): boolean;
+  isPenActive(): boolean;
+  getTouchCount(): number;
+  eventPoint(event: PointerEvent): ScreenPoint;
+  importImages(files: File[]): Promise<void>;
+  traceInput(event: string, details: string): void;
+}
+
+export class CanvasPasteController {
+  menu!: HTMLElement;
+  actions!: HTMLElement;
+  target!: HTMLElement;
+  proxy: HTMLElement | null = null;
+  private proxyTimer = 0;
+  private point: ScreenPoint = { x: 0, y: 0 };
+  private longPress: { pointerId: number; x: number; y: number; clientX: number; clientY: number; timer: number; ready: boolean } | null = null;
+  private ignoreContextMenuUntil = 0;
+
+  constructor(private readonly host: CanvasPasteHost) {}
+
+  build(uiEvents: Component): void {
+    const contentEl = this.host.getContentEl();
+    this.menu = contentEl.createDiv({ cls: "infinite-board-canvas-paste-menu", attr: { "aria-label": "画布粘贴" } });
+    this.menu.hidden = true;
+    this.actions = this.menu.createDiv({ cls: "infinite-board-canvas-paste-actions", attr: { role: "group", "aria-label": "画布粘贴操作" } });
+    const paste = this.actions.createEl("button", {
+      cls: "infinite-board-canvas-paste-action",
+      attr: { type: "button" }
+    });
+    setIcon(paste.createSpan({ cls: "infinite-board-canvas-paste-icon" }), "clipboard-paste");
+    paste.createSpan({ text: "粘贴图片" });
+    this.target = this.actions.createDiv({
+      cls: "infinite-board-canvas-paste-target",
+      attr: { contenteditable: "true", role: "textbox", "aria-label": "粘贴图片；长按可打开系统粘贴", "data-placeholder": "粘贴图片", tabindex: "0", inputmode: "none" }
+    });
+    this.target.hidden = true;
+    const cancel = this.actions.createEl("button", {
+      cls: "infinite-board-canvas-paste-dismiss",
+      attr: { type: "button", "aria-label": "关闭粘贴浮条", title: "关闭" }
+    });
+    setIcon(cancel, "x");
+    uiEvents.registerDomEvent(this.target, "paste", (event) => void this.onPaste(event));
+    uiEvents.registerDomEvent(this.target, "input", () => {
+      if (this.target.textContent) this.target.setText("");
+    });
+    uiEvents.registerDomEvent(this.target, "click", () => {
+      if (useSystemPasteTarget(Platform.isIosApp, Platform.isTablet)) this.requestSystemPasteFromToolbarGesture();
+    });
+    uiEvents.registerDomEvent(this.menu, "touchstart", (event) => event.stopPropagation(), { passive: true });
+    uiEvents.registerDomEvent(paste, "click", () => {
+      if (useSystemPasteTarget(Platform.isIosApp, Platform.isTablet)) {
+        this.requestSystemPasteFromToolbarGesture();
+        return;
+      }
+      this.hide();
+      void this.importFromClipboard();
+    });
+    uiEvents.registerDomEvent(cancel, "click", () => this.hide());
+    uiEvents.registerDomEvent(contentEl, "pointerdown", (event) => {
+      if (!this.menu.hidden && event.target instanceof Node && !this.menu.contains(event.target)) this.hide();
+    });
+  }
+
+  beginLongPress(event: PointerEvent): void {
+    if (event.pointerType !== "touch" || isStylusPointer(event) || this.host.isPenActive()) return;
+    if (useSystemPasteTarget(Platform.isIosApp, Platform.isTablet) && this.host.getTouchCount() > 0) {
+      this.cancelLongPress();
+      return;
+    }
+    this.cancelLongPress();
+    const point = this.host.eventPoint(event);
+    const directSystemPaste = useSystemPasteTarget(Platform.isIosApp, Platform.isTablet);
+    const timer = window.setTimeout(() => {
+      const press = this.longPress;
+      if (!press || press.pointerId !== event.pointerId) return;
+      if (directSystemPaste) {
+        if (this.host.getTouchCount() > 1) {
+          this.cancelLongPress(event.pointerId);
+          return;
+        }
+        press.ready = true;
+        return;
+      }
+      this.longPress = null;
+      this.showMenu(event.clientX, event.clientY);
+    }, 560);
+    this.longPress = { pointerId: event.pointerId, x: point.x, y: point.y, clientX: event.clientX, clientY: event.clientY, timer, ready: false };
+  }
+
+  updateLongPress(event: PointerEvent): void {
+    const press = this.longPress;
+    if (!press || press.pointerId !== event.pointerId) return;
+    const point = this.host.eventPoint(event);
+    if (Math.hypot(point.x - press.x, point.y - press.y) > 10) this.cancelLongPress(event.pointerId);
+  }
+
+  cancelLongPress(pointerId?: number): void {
+    const press = this.longPress;
+    if (!press || (pointerId !== undefined && press.pointerId !== pointerId)) return;
+    window.clearTimeout(press.timer);
+    this.longPress = null;
+  }
+
+  finishLongPress(event: PointerEvent): void {
+    const press = this.longPress;
+    if (!press || press.pointerId !== event.pointerId) return;
+    const requestSystemPaste = press.ready && useSystemPasteTarget(Platform.isIosApp, Platform.isTablet);
+    this.cancelLongPress(event.pointerId);
+    if (!requestSystemPaste) return;
+    this.requestSystemPaste(press.clientX, press.clientY);
+  }
+
+  requestSystemPaste(clientX: number, clientY: number): void {
+    this.point = this.pastePointFromClient(clientX, clientY);
+    this.ignoreContextMenuUntil = performance.now() + 750;
+    const canvas = this.host.getCanvas();
+    const doc = canvas.ownerDocument;
+    this.releaseProxy();
+    const proxy = doc.createElement("div");
+    proxy.contentEditable = "true";
+    proxy.setAttribute("inputmode", "none");
+    const left = Math.max(0, Math.min(canvas.clientWidth - 44, clientX - 22));
+    const top = Math.max(0, Math.min(canvas.clientHeight - 44, clientY - 22));
+    proxy.className = "infinite-board-paste-proxy";
+    proxy.style.setProperty("--infinite-board-paste-left", `${left}px`);
+    proxy.style.setProperty("--infinite-board-paste-top", `${top}px`);
+    doc.body.appendChild(proxy);
+    this.proxy = proxy;
+    let pasteReceived = false;
+    proxy.addEventListener("paste", (event) => {
+      pasteReceived = true;
+      void this.onPaste(event);
+    });
+    proxy.focus({ preventScroll: true });
+    let accepted = false;
+    try {
+      accepted = doc.execCommand("paste");
+    } catch (error) {
+      this.host.traceInput("paste-command-error", error instanceof Error ? error.name : "unknown");
+    }
+    this.host.traceInput("paste-command", accepted ? "accepted" : "rejected");
+    if (!accepted && !pasteReceived) {
+      this.releaseProxy();
+      this.showNativeTarget();
+      return;
+    }
+    if (this.proxy === proxy) this.proxyTimer = window.setTimeout(() => {
+      if (this.proxy === proxy) this.host.traceInput("paste-command-timeout", "no-paste-event-after-15s");
+      this.releaseProxy();
+    }, 15000);
+  }
+
+  releaseProxy(): void {
+    window.clearTimeout(this.proxyTimer);
+    this.proxyTimer = 0;
+    this.proxy?.remove();
+    this.proxy = null;
+  }
+
+  pastePointFromClient(clientX: number, clientY: number): ScreenPoint {
+    const rect = this.host.getContentEl().getBoundingClientRect();
+    const frame = this.host.getInputFrame()?.getBoundingClientRect();
+    return pasteMenuPointFromClient(
+      { x: clientX, y: clientY }, { x: rect.left, y: rect.top },
+      frame ? { x: frame.left, y: frame.top } : undefined
+    );
+  }
+
+  showMenu(clientX: number, clientY: number): void {
+    this.showMenuAt(this.pastePointFromClient(clientX, clientY));
+  }
+
+  showMenuAt(point: ScreenPoint): void {
+    this.point = point;
+    this.actions.hidden = false;
+    this.actions.querySelector(".infinite-board-canvas-paste-action")?.removeAttribute("hidden");
+    this.target.hidden = true;
+    this.menu.hidden = false;
+    this.position();
+  }
+
+  position(): void {
+    const contentEl = this.host.getContentEl();
+    const position = pasteMenuPosition(
+      this.point,
+      { width: this.menu.offsetWidth, height: this.menu.offsetHeight },
+      { width: contentEl.clientWidth, height: contentEl.clientHeight }
+    );
+    this.menu.style.left = `${position.x}px`;
+    this.menu.style.top = `${position.y}px`;
+  }
+
+  handleContextMenu(event: MouseEvent): void {
+    event.preventDefault();
+    if ((event as PointerEvent).pointerType === "pen") return;
+    if (useSystemPasteTarget(Platform.isIosApp, Platform.isTablet)) {
+      const press = this.longPress;
+      if (press) {
+        if (this.host.getTouchCount() > 1) {
+          this.cancelLongPress(press.pointerId);
+          return;
+        }
+        this.cancelLongPress(press.pointerId);
+        this.requestSystemPaste(press.clientX, press.clientY);
+        return;
+      }
+      if (performance.now() < this.ignoreContextMenuUntil) return;
+    }
+    this.cancelLongPress();
+    if (Platform.isIosApp && !this.menu.hidden) return;
+    this.showMenu(event.clientX, event.clientY);
+  }
+
+  hide(): void {
+    if (this.menu) this.menu.hidden = true;
+  }
+
+  requestSystemPasteFromToolbarGesture(): void {
+    this.showNativeTarget();
+    this.target.focus({ preventScroll: true });
+    let accepted = false;
+    try {
+      accepted = this.host.getContentEl().ownerDocument.execCommand("paste");
+    } catch (error) {
+      this.host.traceInput("paste-command-error", error instanceof Error ? error.name : "unknown");
+    }
+    this.host.traceInput("paste-command", `toolbar-click-${accepted ? "accepted" : "rejected"}`);
+  }
+
+  showNativeTarget(): void {
+    this.actions.hidden = false;
+    this.actions.querySelector(".infinite-board-canvas-paste-action")?.setAttribute("hidden", "");
+    this.target.hidden = false;
+    this.menu.hidden = false;
+    this.position();
+    if (!this.host.getUseIosTouchEvents()) this.target.focus({ preventScroll: true });
+  }
+
+  async importFromClipboard(): Promise<void> {
+    if (!this.host.isEditingAllowed()) return;
+    const clipboard = navigator.clipboard as Clipboard & { read?: () => Promise<ClipboardItem[]> };
+    if (!clipboard?.read) {
+      this.showNativeTarget();
+      return;
+    }
+    try {
+      const items = await clipboard.read();
+      const files: File[] = [];
+      for (const item of items) {
+        for (const type of item.types.filter((value) => value.startsWith("image/"))) {
+          const blob = await item.getType(type);
+          files.push(new File([blob], `clipboard-${Date.now()}.${extensionForImageMime(type)}`, { type }));
+        }
+      }
+      if (!files.length) {
+        new Notice("剪贴板中没有可用的图片。", 3500);
+        return;
+      }
+      await this.host.importImages(files);
+    } catch (error) {
+      this.host.traceInput("clipboard-read-denied", error instanceof Error ? error.name : "unknown");
+      this.showNativeTarget();
+    }
+  }
+
+  async onPaste(event: ClipboardEvent): Promise<void> {
+    if (!this.host.isEditingAllowed()) { event.preventDefault(); return; }
+    const pastedIntoToolbar = event.target === this.target;
+    if (pastedIntoToolbar) {
+      event.preventDefault();
+      this.hide();
+      this.target.blur();
+    }
+    const data = event.clipboardData;
+    const candidates = [
+      ...Array.from(data?.files ?? []),
+      ...Array.from(data?.items ?? []).map((item) => item.kind === "file" ? item.getAsFile() : null).filter((file): file is File => file !== null)
+    ];
+    const unique = new Map<string, File>();
+    for (const file of candidates) {
+      if (file.type.startsWith("image/")) unique.set(`${file.name}:${file.size}:${file.type}`, file);
+    }
+    const files = [...unique.values()];
+    if (event.target === this.proxy) this.host.traceInput("paste-event", `images=${files.length}`);
+    if (!files.length) {
+      if (pastedIntoToolbar || event.target === this.proxy) {
+        event.preventDefault();
+        new Notice("剪贴板中没有可粘贴的图片。", 3500);
+      }
+      if (event.target === this.proxy) this.releaseProxy();
+      return;
+    }
+    event.preventDefault();
+    if (event.target === this.proxy) this.releaseProxy();
+    await this.host.importImages(files);
+    this.hide();
+  }
+}

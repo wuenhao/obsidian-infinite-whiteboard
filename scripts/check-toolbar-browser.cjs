@@ -62,7 +62,13 @@ const output = fs.mkdtempSync(path.join(os.tmpdir(), 'infinite-board-ui-'));
         }
         window.module = { exports: {} };
         window.require = () => ({
-          Component: Host, FileView: Host, Modal: Host, Plugin: Host, Notice: Host, TFile: Host, TFolder: Host,
+          Component: Host, FileView: Host, Modal: Host, Plugin: Host, PluginSettingTab: Host, Setting: class {
+            setName() { return this; }
+            setDesc() { return this; }
+            addDropdown() { return this; }
+            addToggle() { return this; }
+            addButton() { return this; }
+          }, Notice: Host, TFile: Host, TFolder: Host,
           Platform: { isDesktop: mode === 'desktop', isTablet: mode === 'tablet', isPhone: mode === 'phone', isIosApp: mode !== 'desktop' },
           normalizePath: p => p,
           setIcon(el, name) {
@@ -73,7 +79,7 @@ const output = fs.mkdtempSync(path.join(os.tmpdir(), 'infinite-board-ui-'));
       }, { mode, css: read('styles.css') });
       await page.addScriptTag({ content: read('main.js') + '\nwindow.ViewUnderTest=InfiniteBoardView;window.SettingsUnderTest=DEFAULT_SETTINGS;' });
       await page.evaluate(baseline => {
-        const view = new window.ViewUnderTest({}, { manifest: { id: 'infinite-board-dev' }, settings: structuredClone(window.SettingsUnderTest), saveSettings: async () => {} });
+        const view = new window.ViewUnderTest({}, { manifest: { id: 'infinite-board-dev' }, settings: structuredClone(window.SettingsUnderTest), saveSettings: async () => {}, refreshOpenViews: () => {} });
         const stubMethods = ['buildDiagnosticsPanel','buildSelectionToolbar','buildPastePanel','scheduleRender','scheduleDiagnostics','cancelSelection','resizeCanvas','updateDiagnostics','setSaveState','markDirty','traceInput'];
         if (baseline) stubMethods.push('buildCanvasPasteMenu');
         for (const name of stubMethods) view[name] = () => {};
@@ -108,6 +114,7 @@ const output = fs.mkdtempSync(path.join(os.tmpdir(), 'infinite-board-ui-'));
           'infinite-board-canvas-paste-action', 'infinite-board-canvas-paste-target', 'infinite-board-canvas-paste-dismiss'
         ]);
         assert.equal(await page.evaluate(() => window.headerActionLabels.includes('输入诊断')), false, 'diagnostics title action is hidden');
+        assert.equal(await page.evaluate(() => window.headerActionLabels.includes('画板与纸张')), true, 'board and paper menu action is exposed in the top bar');
         const menu = await page.locator('.infinite-board-canvas-paste-menu').boundingBox();
         assert.ok(menu.x >= 0 && menu.x + menu.width <= 1024 && menu.y >= 0 && menu.y + menu.height <= 820);
         assert.equal(await page.locator('.infinite-board-paste-panel').count(), 0, 'no second paste overlay');
@@ -119,6 +126,29 @@ const output = fs.mkdtempSync(path.join(os.tmpdir(), 'infinite-board-ui-'));
         assert.equal(await actions.isVisible(), true);
         assert.equal(await page.locator('.infinite-board-canvas-paste-menu').count(), 1);
         await page.evaluate(() => window.ui.hideCanvasPasteMenu());
+        await page.evaluate(() => window.ui.toggleBoardMenu());
+        const boardMenu = page.locator('.infinite-board-canvas-menu');
+        assert.equal(await boardMenu.isVisible(), true, 'board and paper menu opens');
+        const menuBox = await boardMenu.boundingBox();
+        assert.ok(menuBox && menuBox.width <= 340 && menuBox.x >= 0 && menuBox.x + menuBox.width <= 1024 && menuBox.y >= 0 && menuBox.y + menuBox.height <= 820, 'board menu stays compact and fits viewport');
+        const zoomPill = page.locator('.infinite-board-zoom-pill');
+        assert.equal(await zoomPill.isVisible(), true, 'Freeform zoom pill is visible');
+        const zoomBox = await zoomPill.boundingBox();
+        const dockBox = await page.locator('.infinite-board-toolbar').boundingBox();
+        const overlapsDock = zoomBox.x < dockBox.x + dockBox.width && zoomBox.x + zoomBox.width > dockBox.x && zoomBox.y < dockBox.y + dockBox.height && zoomBox.y + zoomBox.height > dockBox.y;
+        assert.equal(overlapsDock, false, 'zoom pill never overlaps bottom stationery dock');
+        const beforeZoom = await page.evaluate(() => window.ui.data.camera.zoom);
+        await zoomPill.locator('button[aria-label="放大画布"]').click();
+        assert.ok((await page.evaluate(() => window.ui.data.camera.zoom)) > beforeZoom, 'zoom pill + button zooms in');
+        await page.evaluate(() => { window.ui.data.camera.zoom = 1; window.ui.updateZoomPill(); });
+        await page.locator('[data-paper-pattern="dots"]').click();
+        await page.locator('[data-paper-tone="warm"]').click();
+        assert.deepEqual(await page.evaluate(() => window.ui.plugin.settings.paper), { pattern: 'dots', tone: 'warm' }, 'paper pattern and tone update immediately from the canvas menu');
+        await page.screenshot({ path: path.join(output, `${mode}-board-menu.png`) });
+        if (mode === 'desktop') await page.locator('canvas.infinite-board-canvas').click({ position: { x: 30, y: 30 } });
+        else await page.frameLocator('.infinite-board-input-frame').locator('canvas').tap({ position: { x: 30, y: 30 } });
+        assert.equal(await boardMenu.isVisible(), false, 'tapping canvas dismisses board menu');
+        await page.evaluate(() => { window.ui.plugin.settings.paper = { pattern: 'grid', tone: 'classic' }; });
         await page.evaluate(() => {
           for (let index = 0; index < 4; index += 1) window.statusUnderTest.click();
         });
@@ -282,7 +312,7 @@ const output = fs.mkdtempSync(path.join(os.tmpdir(), 'infinite-board-ui-'));
         console.log(`${mode}: finger and pen slider drag passed`);
         await cdp.detach();
       }
-      await page.locator('.infinite-board-panel-close').click();
+      await page.locator('.infinite-board-brush-panel .infinite-board-panel-close').click();
       if (!baseline) {
         for (const tool of ['pen','ballpoint','laser','eraser','select']) {
           await page.locator(`button[data-tool="${tool}"]`).click();
@@ -315,7 +345,7 @@ const output = fs.mkdtempSync(path.join(os.tmpdir(), 'infinite-board-ui-'));
           await more.click();
           const panel = await page.locator('.infinite-board-brush-panel').boundingBox();
           assert.ok(panel.x >= 0 && panel.x + panel.width <= width);
-          await page.locator('.infinite-board-panel-close').click();
+          await page.locator('.infinite-board-brush-panel .infinite-board-panel-close').click();
         }
       }
       if (!baseline) {

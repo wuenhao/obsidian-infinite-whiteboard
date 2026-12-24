@@ -6,6 +6,8 @@ export interface SceneRenderFrame {
   canvas: HTMLCanvasElement;
   context: CanvasRenderingContext2D;
   camera: Camera;
+  isCameraInteracting?: boolean;
+  paperColor?: string;
   drawBackground: (context: CanvasRenderingContext2D, width: number, height: number) => void;
   drawStaticWorld: (context: CanvasRenderingContext2D) => void;
   drawDynamicWorld: (context: CanvasRenderingContext2D) => void;
@@ -28,7 +30,7 @@ export class SceneRenderer {
       context.scale(frame.camera.zoom, frame.camera.zoom);
       frame.drawStaticWorld(context);
       context.restore();
-    });
+    }, Boolean(frame.isCameraInteracting));
     const cacheDuration = performance.now() - cacheStartedAt;
     if (scene.reused) this.metrics.recordCacheHit();
     else this.metrics.recordCacheBuild(cacheDuration);
@@ -38,7 +40,16 @@ export class SceneRenderer {
     context.setTransform(1, 0, 0, 1, 0, 0);
     context.globalAlpha = 1;
     context.globalCompositeOperation = "source-over";
-    context.drawImage(scene.canvas, 0, 0);
+    if (scene.transformed && scene.cachedCamera) {
+      context.fillStyle = frame.paperColor ?? "#f7f7f5";
+      context.fillRect(0, 0, frame.canvas.width, frame.canvas.height);
+      const scale = frame.camera.zoom / scene.cachedCamera.zoom;
+      const tx = (frame.camera.x - scene.cachedCamera.x * scale) * ratio;
+      const ty = (frame.camera.y - scene.cachedCamera.y * scale) * ratio;
+      context.drawImage(scene.canvas, tx, ty, scene.canvas.width * scale, scene.canvas.height * scale);
+    } else {
+      context.drawImage(scene.canvas, 0, 0);
+    }
     context.restore();
     context.setTransform(ratio, 0, 0, ratio, 0, 0);
     context.save();

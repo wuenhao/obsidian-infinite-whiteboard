@@ -104,12 +104,26 @@ export function eraseStrokeAt(
 
   if (!removed) return { changed: false, fragments: [stroke] };
   const updatedAt = new Date().toISOString();
+  const baseBrush = stroke.brush ? {
+    kind: stroke.brush.kind,
+    color: stroke.brush.color,
+    size: stroke.brush.size,
+    opacity: stroke.brush.opacity,
+    pressure: stroke.brush.pressure
+  } : undefined;
   return {
     changed: true,
     fragments: pointFragments.map((points, index) => ({
-      ...structuredClone(stroke),
       id: index === 0 ? stroke.id : makeFragmentId(),
+      type: "stroke",
+      createdAt: stroke.createdAt,
       updatedAt,
+      locked: stroke.locked,
+      tool: stroke.tool,
+      color: stroke.color,
+      size: stroke.size,
+      opacity: stroke.opacity,
+      brush: baseBrush ? { ...baseBrush } : undefined,
       points
     }))
   };

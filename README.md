@@ -65,9 +65,11 @@ npm run dev
 
 架构说明见 [ARCHITECTURE.md](./ARCHITECTURE.md)，完整版本记录见 [CHANGELOG.md](./CHANGELOG.md)，社区发布流程见 [docs/COMMUNITY_SUBMISSION.md](./docs/COMMUNITY_SUBMISSION.md)。
 
-## 作者
+## 作者与反馈
 
-贤思齐
+贤思齐 · 邮箱：[wuenhao@hotmail.com](mailto:wuenhao@hotmail.com)
+
+使用中有任何建议、Bug 或功能想法，欢迎直接发送邮件联系。反馈问题时可在画板左下角“已保存”状态连续点击 5 下打开并复制输入诊断日志。
 
 ## 许可证
 

@@ -44,7 +44,13 @@ export const context = {
   require(id) {
     assert.equal(id, "obsidian");
     return {
-      Component: ComponentStub, FileView: FileViewStub, Modal: class {}, Plugin: class {}, Notice: class {
+      Component: ComponentStub, FileView: FileViewStub, Modal: class {}, Plugin: class {}, PluginSettingTab: class {}, Setting: class {
+        setName() { return this; }
+        setDesc() { return this; }
+        addDropdown() { return this; }
+        addToggle() { return this; }
+        addButton() { return this; }
+      }, Notice: class {
         constructor(message) { notices.push(message); }
       },
       TFile: TestFile, TFolder: TestFolder, Platform: { isIosApp: false },

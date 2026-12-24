@@ -7,16 +7,87 @@ const pointKeys = new Set(["x", "y", "pressure", "time"]);
 const cameraKeys = new Set(["x", "y", "zoom"]);
 const cropKeys = new Set(["x", "y", "width", "height"]);
 const revisionKeys = new Set(["documentId", "revisionId", "parentRevisionId", "ancestors", "generation"]);
+const hasOwn = Object.prototype.hasOwnProperty;
 
 function record(value: unknown): value is RecordValue { return !!value && typeof value === "object" && !Array.isArray(value); }
 function keys(value: RecordValue, allowed: Set<string>, label: string): void {
-  for (const key of Object.keys(value)) if (!allowed.has(key)) throw new Error(`Unknown persistent field ${label}.${key}`);
+  for (const key in value) {
+    if (hasOwn.call(value, key) && !allowed.has(key)) throw new Error(`Unknown persistent field ${label}.${key}`);
+  }
 }
-function numbers(value: RecordValue, names: readonly string[], label: string): void {
-  for (const name of names) if (value[name] !== undefined && (typeof value[name] !== "number" || !Number.isFinite(value[name]))) throw new Error(`Invalid numeric field ${label}.${name}`);
+function checkFinite(value: unknown, label: string, name: string): void {
+  if (value !== undefined && (typeof value !== "number" || !Number.isFinite(value))) throw new Error(`Invalid numeric field ${label}.${name}`);
 }
-function strings(value: RecordValue, names: readonly string[], label: string): void {
-  for (const name of names) if (value[name] !== undefined && typeof value[name] !== "string") throw new Error(`Invalid text field ${label}.${name}`);
+function checkString(value: unknown, label: string, name: string): void {
+  if (value !== undefined && typeof value !== "string") throw new Error(`Invalid text field ${label}.${name}`);
+}
+
+function validatePointFast(point: unknown): void {
+  if (!point || typeof point !== "object" || Array.isArray(point)) throw new Error("Invalid point");
+  const p = point as RecordValue;
+  for (const key in p) {
+    if (key !== "x" && key !== "y" && key !== "pressure" && key !== "time") {
+      if (hasOwn.call(p, key) && !pointKeys.has(key)) throw new Error(`Unknown persistent field point.${key}`);
+    }
+  }
+  const x = p.x;
+  if (x !== undefined && (typeof x !== "number" || !Number.isFinite(x))) throw new Error("Invalid numeric field point.x");
+  const y = p.y;
+  if (y !== undefined && (typeof y !== "number" || !Number.isFinite(y))) throw new Error("Invalid numeric field point.y");
+  const pressure = p.pressure;
+  if (pressure !== undefined && (typeof pressure !== "number" || !Number.isFinite(pressure))) throw new Error("Invalid numeric field point.pressure");
+  const time = p.time;
+  if (time !== undefined && (typeof time !== "number" || !Number.isFinite(time))) throw new Error("Invalid numeric field point.time");
+}
+
+function validateElementList(list: unknown, version: unknown): void {
+  if (!Array.isArray(list)) return;
+  const requireId = typeof version === "number" && version >= 3;
+  for (let i = 0; i < list.length; i++) {
+    const element = list[i];
+    if (!record(element)) throw new Error("Invalid persistent element");
+    if (element.type !== "stroke" && element.type !== "image") throw new Error("Unknown persistent element type");
+    keys(element, element.type === "stroke" ? strokeKeys : imageKeys, "element");
+    checkString(element.id, "element", "id");
+    checkString(element.createdAt, "element", "createdAt");
+    checkString(element.updatedAt, "element", "updatedAt");
+    if (requireId && (typeof element.id !== "string" || !element.id)) throw new Error("Missing stable element ID");
+    if (element.locked !== undefined && typeof element.locked !== "boolean") throw new Error("Invalid element lock");
+    if (element.type === "image") {
+      checkFinite(element.x, "image", "x");
+      checkFinite(element.y, "image", "y");
+      checkFinite(element.width, "image", "width");
+      checkFinite(element.height, "image", "height");
+      checkFinite(element.rotation, "image", "rotation");
+      if (element.crop !== undefined) {
+        if (!record(element.crop)) throw new Error("Invalid crop");
+        keys(element.crop, cropKeys, "crop");
+        checkFinite(element.crop.x, "crop", "x");
+        checkFinite(element.crop.y, "crop", "y");
+        checkFinite(element.crop.width, "crop", "width");
+        checkFinite(element.crop.height, "crop", "height");
+      }
+    } else {
+      checkFinite(element.size, "stroke", "size");
+      checkFinite(element.opacity, "stroke", "opacity");
+      checkString(element.color, "stroke", "color");
+      if (element.brush !== undefined) {
+        if (!record(element.brush)) throw new Error("Invalid brush");
+        keys(element.brush, brushKeys, "brush");
+        checkFinite(element.brush.size, "brush", "size");
+        checkFinite(element.brush.opacity, "brush", "opacity");
+        checkString(element.brush.color, "brush", "color");
+        if (element.brush.kind !== undefined && element.brush.kind !== element.tool) throw new Error("Inconsistent brush kind");
+        const pressure = element.brush.pressure;
+        if (pressure !== undefined && pressure !== "off" && pressure !== "soft" && pressure !== "standard" && pressure !== "strong") {
+          throw new Error("Invalid pressure mode");
+        }
+      }
+      const points = element.points;
+      if (!Array.isArray(points)) throw new Error("Invalid points");
+      for (let j = 0; j < points.length; j++) validatePointFast(points[j]);
+    }
+  }
 }
 
 /** Reject unrecognized persistent semantics instead of stripping them on save. */
@@ -25,49 +96,25 @@ export function validateDocumentContract(source: RecordValue): void {
   const version = source.schemaVersion ?? 1;
   if (typeof version === "number" && version >= 3 && (source.strokes !== undefined || source.images !== undefined)) throw new Error("Legacy collections in current document");
   if (typeof version === "number" && version < 3 && (source.elements !== undefined || source.revision !== undefined)) throw new Error("Unsupported fields in legacy document");
-  strings(source, ["updatedAt"], "board");
+  checkString(source.updatedAt, "board", "updatedAt");
   if (source.camera !== undefined) {
     if (!record(source.camera)) throw new Error("Invalid camera");
-    keys(source.camera, cameraKeys, "camera"); numbers(source.camera, ["x", "y", "zoom"], "camera");
+    keys(source.camera, cameraKeys, "camera");
+    checkFinite(source.camera.x, "camera", "x");
+    checkFinite(source.camera.y, "camera", "y");
+    checkFinite(source.camera.zoom, "camera", "zoom");
   }
   if (record(source.revision)) {
     keys(source.revision, revisionKeys, "revision");
-    strings(source.revision, ["documentId", "revisionId"], "revision");
+    checkString(source.revision.documentId, "revision", "documentId");
+    checkString(source.revision.revisionId, "revision", "revisionId");
     const revision = source.revision;
     if (revision.parentRevisionId !== null && typeof revision.parentRevisionId !== "string") throw new Error("Invalid revision parent");
     if (!Array.isArray(revision.ancestors) || revision.ancestors.length > 32 || revision.ancestors.some(id => typeof id !== "string" || !id)) throw new Error("Invalid revision ancestors");
     if (new Set(revision.ancestors).size !== revision.ancestors.length) throw new Error("Duplicate revision ancestors");
     if (typeof revision.generation !== "number" || !Number.isSafeInteger(revision.generation) || revision.generation < 0) throw new Error("Invalid revision generation");
   }
-  for (const list of [source.elements, source.strokes, source.images]) {
-    if (!Array.isArray(list)) continue;
-    for (const element of list) {
-      if (!record(element)) throw new Error("Invalid persistent element");
-      if (element.type !== "stroke" && element.type !== "image") throw new Error("Unknown persistent element type");
-      keys(element, element.type === "stroke" ? strokeKeys : imageKeys, "element");
-      strings(element, ["id", "createdAt", "updatedAt"], "element");
-      if (typeof version === "number" && version >= 3 && (typeof element.id !== "string" || !element.id)) throw new Error("Missing stable element ID");
-      if (element.locked !== undefined && typeof element.locked !== "boolean") throw new Error("Invalid element lock");
-      if (element.type === "image") {
-        numbers(element, ["x", "y", "width", "height", "rotation"], "image");
-        if (element.crop !== undefined) {
-          if (!record(element.crop)) throw new Error("Invalid crop");
-          keys(element.crop, cropKeys, "crop"); numbers(element.crop, ["x", "y", "width", "height"], "crop");
-        }
-      } else {
-        numbers(element, ["size", "opacity"], "stroke"); strings(element, ["color"], "stroke");
-        if (element.brush !== undefined) {
-          if (!record(element.brush)) throw new Error("Invalid brush");
-          keys(element.brush, brushKeys, "brush"); numbers(element.brush, ["size", "opacity"], "brush"); strings(element.brush, ["color"], "brush");
-          if (element.brush.kind !== undefined && element.brush.kind !== element.tool) throw new Error("Inconsistent brush kind");
-          if (element.brush.pressure !== undefined && !["off", "soft", "standard", "strong"].includes(String(element.brush.pressure))) throw new Error("Invalid pressure mode");
-        }
-        if (!Array.isArray(element.points)) throw new Error("Invalid points");
-        for (const point of element.points) {
-          if (!record(point)) throw new Error("Invalid point");
-          keys(point, pointKeys, "point"); numbers(point, ["x", "y", "pressure", "time"], "point");
-        }
-      }
-    }
-  }
+  validateElementList(source.elements, version);
+  validateElementList(source.strokes, version);
+  validateElementList(source.images, version);
 }

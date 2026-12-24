@@ -1,0 +1,225 @@
+import { App, Component, normalizePath } from "obsidian";
+import { Tool } from "../model/types";
+import { isStylusOnlyTouchList, shouldStartStylusTouchFallback } from "./stylus";
+import { InputToolMetrics } from "./input-tool-metrics";
+import { formatTouchDetails, formatTraceTarget } from "../ui/diagnostics-panel";
+
+export interface InputHostSetupCallbacks {
+  readonly app: App;
+  readonly pluginId: string;
+  readonly contentEl: HTMLElement;
+  readonly uiEvents: Component;
+  readonly useIosTouchEvents: boolean;
+  readonly inputToolMetrics: InputToolMetrics;
+  getCanvas(): HTMLCanvasElement;
+  getPasteProxy(): HTMLElement | null;
+  getTool(): Tool;
+  isEditingAllowed(): boolean;
+  usesCanvasPointerInput(): boolean;
+  isCanvasInputEvent(event: Event): boolean;
+  pointInsideView(clientX: number, clientY: number): boolean;
+  hasDrawingPointer(): boolean;
+  getActiveInputSource(): "pointer" | "touch" | null;
+  recordInputDocumentScroll(): void;
+  recordHostDocumentScroll(): void;
+  recordHostDocumentPenStart(): void;
+  recordScribbleTouchCancel(): void;
+  recordStylusTouchFallbackStart(): void;
+  pointerDetails(event: PointerEvent): string;
+  traceInput(event: string, details: string): void;
+  onPointerDown(event: PointerEvent): void;
+  onPointerMove(event: PointerEvent): void;
+  onPointerUp(event: PointerEvent, kind?: string): void;
+  onTouchStart(event: TouchEvent, allowPointerFallback?: boolean): void;
+  onTouchMove(event: TouchEvent, allowPointerFallback?: boolean): void;
+  onTouchEnd(event: TouchEvent, kind: string, allowPointerFallback?: boolean): void;
+  onInputFrameCreated(frame: HTMLIFrameElement): void;
+}
+
+export function createIsolatedDrawingCanvas(
+  app: App,
+  contentEl: HTMLElement,
+  pluginId: string,
+  useIosTouchEvents: boolean,
+  onInputFrameCreated: (frame: HTMLIFrameElement) => void
+): HTMLCanvasElement {
+  if (!useIosTouchEvents) {
+    return contentEl.createEl("canvas", {
+      cls: "infinite-board-canvas",
+      attr: { tabindex: "0", "aria-label": "无限画布" }
+    });
+  }
+
+  const frame = contentEl.createEl("iframe", {
+    cls: "infinite-board-input-frame",
+    attr: { title: "无限画布输入层", tabindex: "-1" }
+  });
+  const frameDocument = frame.contentDocument;
+  if (!frameDocument) throw new Error("iPad input document is unavailable");
+
+  const stylesheetPath = normalizePath(`${app.vault.configDir}/plugins/${pluginId}/styles.css`);
+  const inputMarkup = new DOMParser().parseFromString(
+    [
+      "<!doctype html>",
+      '<html class="infinite-board-input-document">',
+      "<head>",
+      '<link rel="stylesheet" data-infinite-board-stylesheet>',
+      "</head>",
+      '<body class="infinite-board-input-body">',
+      '<canvas class="infinite-board-canvas" aria-label="无限画布"></canvas>',
+      "</body>",
+      "</html>"
+    ].join(""),
+    "text/html"
+  );
+  const stylesheet = inputMarkup.querySelector<HTMLLinkElement>("link[data-infinite-board-stylesheet]");
+  if (!stylesheet) throw new Error("iPad input stylesheet template is unavailable");
+  stylesheet.href = app.vault.adapter.getResourcePath(stylesheetPath);
+  frameDocument.replaceChild(
+    frameDocument.adoptNode(inputMarkup.documentElement),
+    frameDocument.documentElement
+  );
+  const canvas = frameDocument.querySelector<HTMLCanvasElement>("canvas.infinite-board-canvas");
+  if (!canvas) throw new Error("iPad input canvas is unavailable");
+  onInputFrameCreated(frame);
+  return canvas;
+}
+
+export function registerScribbleGuard(
+  target: Document | HTMLElement,
+  scope: "input" | "host",
+  host: InputHostSetupCallbacks
+): void {
+  if (!host.useIosTouchEvents) return;
+  const guard = (event: TouchEvent): void => {
+    if (!isStylusOnlyTouchList(event.changedTouches)) return;
+    event.preventDefault();
+    host.recordScribbleTouchCancel();
+    if (scope === "input" && host.isEditingAllowed() && host.usesCanvasPointerInput()) {
+      if (event.type === "touchstart" && shouldStartStylusTouchFallback(true, host.hasDrawingPointer(), true)) {
+        host.recordStylusTouchFallbackStart();
+        host.inputToolMetrics.recordRecovery(host.getTool(), "stylus-touch-fallback");
+        host.traceInput("stylus-touch-fallback-start", formatTouchDetails(event));
+        host.onTouchStart(event, true);
+      } else if (host.getActiveInputSource() === "touch" && event.type === "touchmove") {
+        host.onTouchMove(event, true);
+      } else if (host.getActiveInputSource() === "touch" && event.type === "touchend") {
+        host.onTouchEnd(event, "end", true);
+      }
+    }
+    if (event.type !== "touchmove") {
+      host.traceInput("scribble-touch-cancelled", `${scope} ${event.type} ${formatTouchDetails(event)}`);
+    }
+  };
+  for (const type of ["touchstart", "touchmove", "touchend"] as const) {
+    if (target.nodeType === Node.DOCUMENT_NODE) {
+      host.uiEvents.registerDomEvent(target as Document, type, guard, { capture: true, passive: false });
+    } else {
+      host.uiEvents.registerDomEvent(target as HTMLElement, type, guard, { capture: true, passive: false });
+    }
+  }
+}
+
+export function registerInputWindowEvents(host: InputHostSetupCallbacks): void {
+  const canvas = host.getCanvas();
+  const inputWindow = canvas.ownerDocument.defaultView;
+  if (!inputWindow) throw new Error("Drawing input window is unavailable");
+  const inputDocument = canvas.ownerDocument;
+  registerScribbleGuard(inputDocument, "input", host);
+  host.uiEvents.registerDomEvent(inputDocument, "selectstart", (event) => {
+    if (host.getPasteProxy()?.contains(event.target as Node)) return;
+    event.preventDefault();
+    host.traceInput("selectstart-blocked", `target=${formatTraceTarget(event.target)}`);
+  }, { capture: true, passive: false });
+  host.uiEvents.registerDomEvent(inputDocument, "scroll", (event) => {
+    host.recordInputDocumentScroll();
+    host.traceInput("input-scroll", `target=${formatTraceTarget(event.target)}`);
+  }, { capture: true, passive: true });
+  if (inputDocument !== document) {
+    host.uiEvents.registerDomEvent(document, "pointerdown", (event) => {
+      if (event.pointerType !== "pen" || !host.pointInsideView(event.clientX, event.clientY)) return;
+      host.recordHostDocumentPenStart();
+      host.traceInput("host-pointerdown", host.pointerDetails(event));
+    }, { capture: true, passive: true });
+    host.uiEvents.registerDomEvent(document, "scroll", (event) => {
+      host.recordHostDocumentScroll();
+      host.traceInput("host-scroll", `target=${formatTraceTarget(event.target)}`);
+    }, { capture: true, passive: true });
+  }
+  host.uiEvents.registerDomEvent(inputWindow, "pointerdown", (event) => {
+    if (!host.isEditingAllowed() || host.usesCanvasPointerInput()) return;
+    if (host.isCanvasInputEvent(event)) host.onPointerDown(event);
+  }, { capture: true, passive: false });
+  host.uiEvents.registerDomEvent(inputWindow, "touchstart", (event) => {
+    if (!host.isEditingAllowed() || host.usesCanvasPointerInput()) return;
+    if (host.isCanvasInputEvent(event)) host.onTouchStart(event);
+  }, { capture: true, passive: false });
+  host.uiEvents.registerDomEvent(inputWindow, "pointermove", (event) => {
+    if (!host.isEditingAllowed() || host.usesCanvasPointerInput()) return;
+    host.onPointerMove(event);
+  }, { capture: true, passive: false });
+  host.uiEvents.registerDomEvent(inputWindow, "pointerup", (event) => {
+    if (!host.isEditingAllowed() || host.usesCanvasPointerInput()) return;
+    host.onPointerUp(event);
+  }, { capture: true, passive: false });
+  host.uiEvents.registerDomEvent(inputWindow, "pointercancel", (event) => {
+    if (!host.isEditingAllowed() || host.usesCanvasPointerInput()) return;
+    host.onPointerUp(event, "cancel");
+  }, { capture: true, passive: false });
+  host.uiEvents.registerDomEvent(inputWindow, "touchmove", (event) => {
+    if (!host.isEditingAllowed() || host.usesCanvasPointerInput()) return;
+    host.onTouchMove(event);
+  }, { capture: true, passive: false });
+  host.uiEvents.registerDomEvent(inputWindow, "touchend", (event) => {
+    if (!host.isEditingAllowed() || host.usesCanvasPointerInput()) return;
+    host.onTouchEnd(event, "end");
+  }, { capture: true, passive: false });
+  host.uiEvents.registerDomEvent(inputWindow, "touchcancel", (event) => {
+    if (!host.isEditingAllowed() || host.usesCanvasPointerInput()) return;
+    host.onTouchEnd(event, "cancel");
+  }, { capture: true, passive: false });
+}
+
+export function registerHostScribbleAndPenButtons(host: InputHostSetupCallbacks): void {
+  if (!host.useIosTouchEvents) return;
+  const contentEl = host.contentEl;
+  registerScribbleGuard(contentEl, "host", host);
+  let penButtonPress: { pointerId: number; button: HTMLButtonElement } | null = null;
+  let lastPenActivatedButton: HTMLButtonElement | null = null;
+  let suppressPenClickUntil = 0;
+  let dispatchingPenButtonClick = false;
+  const closestButton = (target: EventTarget | null): HTMLButtonElement | null => {
+    if (!target || typeof (target as Element).closest !== "function") return null;
+    const button = (target as Element).closest("button");
+    return button instanceof HTMLButtonElement && contentEl.contains(button) ? button : null;
+  };
+  host.uiEvents.registerDomEvent(contentEl, "pointerdown", (event) => {
+    if (event.pointerType !== "pen") return;
+    const button = closestButton(event.target);
+    penButtonPress = button ? { pointerId: event.pointerId, button } : null;
+  }, { capture: true, passive: true });
+  host.uiEvents.registerDomEvent(contentEl, "pointerup", (event) => {
+    const press = penButtonPress;
+    if (!press || event.pointerId !== press.pointerId) return;
+    penButtonPress = null;
+    const hit = press.button.ownerDocument.elementFromPoint(event.clientX, event.clientY);
+    if (!hit || !press.button.contains(hit)) return;
+    lastPenActivatedButton = press.button;
+    suppressPenClickUntil = performance.now() + 700;
+    dispatchingPenButtonClick = true;
+    press.button.click();
+    dispatchingPenButtonClick = false;
+    host.traceInput("pen-button-activated", formatTraceTarget(press.button));
+  }, { capture: true, passive: true });
+  host.uiEvents.registerDomEvent(contentEl, "pointercancel", (event) => {
+    if (penButtonPress?.pointerId === event.pointerId) penButtonPress = null;
+  }, { capture: true, passive: true });
+  host.uiEvents.registerDomEvent(contentEl, "click", (event) => {
+    if (dispatchingPenButtonClick || !event.isTrusted || performance.now() >= suppressPenClickUntil) return;
+    const button = closestButton(event.target);
+    if (!button || button !== lastPenActivatedButton) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    lastPenActivatedButton = null;
+  }, { capture: true, passive: false });
+}

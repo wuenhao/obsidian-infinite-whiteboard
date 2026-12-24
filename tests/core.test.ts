@@ -1,5 +1,10 @@
 import assert from "node:assert/strict";
-import { cloneBoard, emptyBoard, parseBoard } from "../src/model/board";
+import { cloneBoard, emptyBoard, parseBoard, parseBoardWithSourceVersion } from "../src/model/board";
+import { repairDamagedBoard } from "../src/model/board-repair";
+import { recognizeHoldShape } from "../src/tools/hold-to-shape";
+import { arrangeElementsInGrid } from "../src/selection/grid-arrange";
+import { buildSinglePagePdfFromJpeg, planExportDimensions } from "../src/export/board-exporter";
+import { nextPaperPattern } from "../src/rendering/paper-background";
 import { SCHEMA_VERSION } from "../src/model/types";
 import { mergeSettings } from "../src/plugin/settings";
 import { pressureScale, smoothCenterline, stabilizePressure } from "../src/rendering/stroke-geometry";
@@ -1771,4 +1776,135 @@ test("spatial index safely handles an element spanning thousands of cells", () =
   const index = new ElementSpatialIndex(10);
   index.rebuild([huge]);
   assert.equal(index.query([huge], { minX: 0, minY: 0, maxX: 10, maxY: 10 })[0]?.id, "huge");
+});
+
+test("repairDamagedBoard rescues valid data from malformed legacy JSON and returns null on garbage", () => {
+  assert.equal(repairDamagedBoard("not json at all"), null);
+  assert.equal(repairDamagedBoard("[]"), null);
+  const damaged = JSON.stringify({
+    schemaVersion: 5,
+    camera: { x: 12, y: 34, zoom: 1.5 },
+    extraUnknown: true,
+    elements: [
+      {
+        id: "s1", type: "stroke", tool: "pen", color: "#111111", size: 3, opacity: 1,
+        points: [{ x: 0, y: 0, pressure: 0.5, time: 0 }, { x: "bad", y: 5, pressure: 0.5, time: 10 }, { x: 20, y: 10, pressure: 0.6, time: 20 }]
+      },
+      { id: "s1", type: "image", path: "Boards/ok.png", x: 10, y: 10, width: 100, height: 80, rotation: 0, crop: { x: 0, y: 0, width: 1, height: 1 } },
+      { id: "bad-img", type: "image", path: "../escape.png", x: 0, y: 0, width: 10, height: 10 }
+    ]
+  });
+  const repaired = repairDamagedBoard(damaged);
+  assert.ok(repaired);
+  assert.equal(repaired.board.elements.length, 2);
+  const stroke = repaired.board.elements[0] as Stroke;
+  assert.equal(stroke.points.length, 2);
+  assert.notEqual(repaired.board.elements[0].id, repaired.board.elements[1].id);
+  assert.ok(repaired.warnings.length >= 3);
+  const roundTrip = parseBoard(serializeBoard(repaired.board));
+  assert.equal(roundTrip.elements.length, 2);
+});
+
+test("parseBoardWithSourceVersion returns original schema version in one pass and serializeBoard cache stays exact", () => {
+  const legacy = JSON.stringify({
+    schemaVersion: 2,
+    camera: { x: 1, y: 2, zoom: 1 },
+    strokes: [{ id: "s1", type: "stroke", tool: "pen", color: "#123456", size: 3, points: [{ x: 0, y: 0, pressure: 0.5, time: 0 }, { x: 10, y: 10, pressure: 0.6, time: 10 }] }],
+    images: []
+  });
+  const result = parseBoardWithSourceVersion(legacy);
+  assert.equal(result.sourceSchemaVersion, 2);
+  assert.equal(result.board.schemaVersion, SCHEMA_VERSION);
+
+  const first = serializeBoard(result.board);
+  const second = serializeBoard(result.board);
+  assert.equal(second, first);
+
+  const stroke = result.board.elements[0] as Stroke;
+  stroke.color = "#abcdef";
+  if (stroke.brush) stroke.brush.color = "#abcdef";
+  const mutated = serializeBoard(result.board);
+  assert.ok(mutated.includes("#abcdef"));
+  assert.ok(!mutated.includes("#123456"));
+  assert.equal(JSON.stringify(parseBoard(mutated)), serializeBoard(parseBoard(mutated)));
+});
+
+test("recognizeHoldShape snaps lines, circles, rectangles and rejects casual scribbles", () => {
+  const line = Array.from({ length: 12 }, (_, i) => ({ x: i * 15, y: Math.sin(i) * 1.2, pressure: 0.5, time: i * 10 }));
+  assert.equal(recognizeHoldShape(line)?.kind, "line");
+
+  const circle = Array.from({ length: 32 }, (_, i) => {
+    const a = (Math.PI * 2 * i) / 31;
+    return { x: 100 + Math.cos(a) * 60, y: 100 + Math.sin(a) * 60, pressure: 0.4, time: i * 10 };
+  });
+  assert.equal(recognizeHoldShape(circle)?.kind, "ellipse");
+
+  const rect: Array<{ x: number; y: number; pressure: number; time: number }> = [];
+  const corners = [[0, 0], [160, 0], [160, 100], [0, 100], [0, 0]];
+  for (let side = 0; side < 4; side++) {
+    const [x1, y1] = corners[side];
+    const [x2, y2] = corners[side + 1];
+    for (let s = 0; s < 6; s++) {
+      const t = s / 6;
+      rect.push({ x: x1 + (x2 - x1) * t, y: y1 + (y2 - y1) * t, pressure: 0.5, time: rect.length * 8 });
+    }
+  }
+  rect.push({ x: 0, y: 0, pressure: 0.5, time: rect.length * 8 });
+  assert.equal(recognizeHoldShape(rect)?.kind, "rectangle");
+
+  const scribble = Array.from({ length: 24 }, (_, i) => ({ x: i * 8, y: (i % 2 === 0 ? -25 : 25), pressure: 0.5, time: i * 10 }));
+  assert.equal(recognizeHoldShape(scribble), null);
+});
+
+test("arrangeElementsInGrid lays out unlocked selected items cleanly and supports undo", () => {
+  const elements = [
+    { ...imageElement("a", 10), y: 10 },
+    { ...imageElement("b", 40), y: 20 },
+    { ...imageElement("c", 20), y: 80 },
+    { ...imageElement("d", 50), y: 90 }
+  ];
+  const selected = new Set(["a", "b", "c", "d"]);
+  const result = arrangeElementsInGrid(elements, selected, { gap: 24 });
+  assert.ok(result);
+  assert.equal(result.before.length, 4);
+  assert.equal(result.after.length, 4);
+  const first = result.after[0] as BoardImage;
+  const second = result.after[1] as BoardImage;
+  const third = result.after[2] as BoardImage;
+  assert.equal(first.x, 10);
+  assert.equal(first.y, 10);
+  assert.equal(second.x, 10 + first.width + 24);
+  assert.equal(second.y, 10);
+  assert.equal(third.x, 10);
+  assert.equal(third.y, 10 + first.height + 24);
+
+  const lockedOnly = [{ ...imageElement("l1", 0), locked: true }, { ...imageElement("l2", 50), locked: true }];
+  assert.equal(arrangeElementsInGrid(lockedOnly, new Set(["l1", "l2"])), null);
+});
+
+test("export planner clamps oversized canvases and PDF builder outputs valid PDF 1.4 structure", () => {
+  const huge = { ...imageElement("h", 0), width: 10000, height: 5000 };
+  const plan = planExportDimensions([huge], 3);
+  assert.ok(plan);
+  assert.ok(plan.pixelWidth <= 8192);
+  assert.ok(plan.pixelHeight <= 8192);
+
+  const fakeJpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0xff, 0xd9]);
+  const pdf = buildSinglePagePdfFromJpeg(fakeJpeg, 200, 100, 200, 100);
+  const text = new TextDecoder().decode(pdf);
+  assert.ok(text.startsWith("%PDF-1.4\n"));
+  assert.ok(text.includes("/DCTDecode"));
+  assert.ok(text.includes("xref\n0 6\n"));
+  assert.ok(text.trimEnd().endsWith("%%EOF"));
+});
+
+test("paper settings merge safely and cycle deterministically", () => {
+  const merged = mergeSettings({ paper: { pattern: "invalid" as never, tone: "warm" }, holdToShape: false });
+  assert.equal(merged.paper.pattern, "grid");
+  assert.equal(merged.paper.tone, "warm");
+  assert.equal(merged.holdToShape, false);
+  assert.equal(nextPaperPattern("grid"), "dots");
+  assert.equal(nextPaperPattern("dots"), "ruled");
+  assert.equal(nextPaperPattern("ruled"), "plain");
+  assert.equal(nextPaperPattern("plain"), "grid");
 });

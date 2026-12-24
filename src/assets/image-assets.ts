@@ -129,6 +129,7 @@ export function readImageUrlDimensions(url: string, fallback = { width: 800, hei
 /** Owns decoded browser images without retaining duplicate resources. */
 export class ImageAssetCache {
   private readonly images = new Map<string, HTMLImageElement>();
+  private readonly mipmaps = new Map<string, { tier: number; canvas: HTMLCanvasElement }>();
   private readonly estimatedBytes = new Map<string, number>();
   private readonly retryAttempts = new Map<string, number>();
   private readonly retryTimers = new Map<string, number>();
@@ -178,6 +179,38 @@ export class ImageAssetCache {
     return image;
   }
 
+  /**
+   * Returns a downscaled cached canvas when the source image is much larger
+   * than its on-screen draw size, cutting GPU upload and memory bandwidth on mobile.
+   * Never alters the Vault source file; zooming in automatically returns the full image.
+   */
+  getRenderSource(path: string, screenWidthPx: number, screenHeightPx: number): CanvasImageSource | undefined {
+    const image = this.get(path);
+    if (!image?.complete || !image.naturalWidth || !image.naturalHeight) return image;
+    const needed = Math.max(screenWidthPx, screenHeightPx);
+    const naturalMax = Math.max(image.naturalWidth, image.naturalHeight);
+    if (needed <= 0 || naturalMax <= needed * 2.2) return image;
+    const tier = needed <= 512 ? 512 : needed <= 1024 ? 1024 : 0;
+    if (!tier || naturalMax <= tier * 1.35) return image;
+
+    const cached = this.mipmaps.get(path);
+    if (cached && cached.tier === tier) return cached.canvas;
+
+    const doc = image.ownerDocument;
+    if (!doc) return image;
+    const scale = tier / naturalMax;
+    const width = Math.max(1, Math.round(image.naturalWidth * scale));
+    const height = Math.max(1, Math.round(image.naturalHeight * scale));
+    const canvas = doc.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return image;
+    ctx.drawImage(image, 0, 0, width, height);
+    this.mipmaps.set(path, { tier, canvas });
+    return canvas;
+  }
+
   load(path: string): void {
     if (this.images.has(path) || this.retryTimers.has(path)) return;
     const resourceUrl = this.adapter.resourceUrl(path);
@@ -216,6 +249,12 @@ export class ImageAssetCache {
       image.onload = null;
       image.onerror = null;
       image.src = "";
+    }
+    const mipmap = this.mipmaps.get(path);
+    if (mipmap) {
+      mipmap.canvas.width = 1;
+      mipmap.canvas.height = 1;
+      this.mipmaps.delete(path);
     }
     this.images.delete(path);
     this.decodedBytes -= this.estimatedBytes.get(path) ?? 0;

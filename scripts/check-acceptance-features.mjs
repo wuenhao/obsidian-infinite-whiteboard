@@ -1,0 +1,523 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import esbuild from "esbuild";
+import { chromium, webkit } from "playwright";
+
+const root = process.cwd();
+const read = (name) => fs.readFileSync(path.join(root, name), "utf8");
+
+function loadObsidianCss() {
+  const archive = fs.readFileSync(process.env.OBSIDIAN_ASAR || "/Applications/Obsidian.app/Contents/Resources/obsidian.asar");
+  const header = JSON.parse(archive.subarray(16, 16 + archive.readUInt32LE(12)));
+  const entry = header.files["app.css"];
+  const start = 8 + archive.readUInt32LE(4) + Number(entry.offset);
+  return archive.subarray(start, start + entry.size).toString();
+}
+
+const hostCSS = loadObsidianCss();
+const mainJs = read("main.js");
+const stylesCss = read("styles.css");
+
+// Bundle helper exports for SettingTab smoke test + repair check
+const helperBundle = await esbuild.build({
+  stdin: {
+    contents: `
+      export { InfiniteBoardSettingTab } from './src/plugin/settings-tab';
+      export { DEFAULT_SETTINGS } from './src/model/types';
+      export { recognizeHoldShape } from './src/tools/hold-to-shape';
+      export { repairDamagedBoard } from './src/model/board-repair';
+      export { parseBoard } from './src/model/board';
+      export { drawPaperBackground } from './src/rendering/paper-background';
+    `,
+    resolveDir: root
+  },
+  bundle: true,
+  platform: "browser",
+  format: "cjs",
+  external: ["obsidian"],
+  write: false,
+  logLevel: "silent"
+});
+const helperJs = helperBundle.outputFiles[0].text;
+
+// Helper: test Obsidian DOM polyfills injected into Playwright page
+const domPolyfills = `
+  const proto = HTMLElement.prototype;
+  if (!proto.empty) proto.empty = function () { this.replaceChildren(); };
+  if (!proto.setText) proto.setText = function (text) { this.textContent = text; };
+  if (!proto.addClass) proto.addClass = function (name) { this.classList.add(name); };
+  if (!proto.removeClass) proto.removeClass = function (name) { this.classList.remove(name); };
+  if (!proto.toggleClass) proto.toggleClass = function (name, on) { this.classList.toggle(name, on); };
+  if (!proto.createEl) proto.createEl = function (tag, options = {}) {
+    const el = document.createElement(tag);
+    if (options.cls) el.className = options.cls;
+    if (options.text) el.textContent = options.text;
+    for (const [key, value] of Object.entries(options.attr || {})) el.setAttribute(key, value);
+    this.append(el); return el;
+  };
+  if (!proto.createDiv) proto.createDiv = function (options) { return this.createEl('div', options); };
+  if (!proto.createSpan) proto.createSpan = function (options) { return this.createEl('span', options); };
+`;
+
+const browserEngineName = process.env.UI_BROWSER === "webkit" ? "webkit" : "chromium";
+const engine = browserEngineName === "webkit" ? webkit : chromium;
+const launchOpts = engine === chromium && process.env.UI_BROWSER !== "chromium"
+  ? { channel: "chrome", headless: true }
+  : { headless: true };
+const label = browserEngineName === "webkit" ? "WebKit" : (process.env.UI_BROWSER === "chromium" ? "Chromium" : "Chrome");
+
+const browser = await engine.launch(launchOpts);
+try {
+  // ===== 1. Feature E2E in Browser (Paper, Hold-to-Shape, Export, Grid Arrange, Safe Trash, Repair, SettingTab) =====
+  const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1 });
+  const page = await context.newPage();
+  const pageErrors = [];
+  page.on("pageerror", (err) => pageErrors.push(err.message));
+
+  await page.setContent('<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><body><div class="infinite-board-view"></div></body>');
+  await page.addStyleTag({ content: hostCSS });
+  await page.addStyleTag({ content: stylesCss });
+  await page.evaluate(({ polyfills }) => {
+    eval(polyfills);
+    document.body.className = "theme-light";
+    window.notices = [];
+    class TestFile {
+      constructor(path) {
+        this.path = path;
+        this.name = path.split("/").pop();
+        this.basename = this.name.replace(/\.[^.]+$/, "");
+        this.parent = { path: path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "" };
+        this.stat = { size: 128 };
+      }
+    }
+    class TestFolder {
+      constructor(path, children = []) { this.path = path; this.children = children; }
+    }
+    class Host {
+      constructor(leafOrApp) {
+        this.leaf = leafOrApp;
+        this.app = leafOrApp?.app ?? leafOrApp ?? { vault: {}, workspace: {} };
+        this.contentEl = document.querySelector(".infinite-board-view");
+        this.containerEl = this.contentEl;
+        this.cleanups = [];
+      }
+      registerDomEvent(el, type, fn, options) { el.addEventListener(type, fn, options); this.register(() => el.removeEventListener(type, fn, options)); }
+      register(fn) { this.cleanups.push(fn); }
+      load() {}
+      unload() { for (const cleanup of this.cleanups.splice(0)) cleanup(); }
+      addAction(_icon, label) {
+        const button = document.createElement("button");
+        button.title = label;
+        button.className = "clickable-icon";
+        return button;
+      }
+      async onLoadFile(file) { this.file = file; }
+      async onUnloadFile(file) { if (this.file === file) this.file = null; }
+      registerInterval() {}
+      registerEvent() {}
+    }
+    class SettingStub {
+      constructor(containerEl) {
+        this.el = containerEl.createDiv({ cls: "setting-item" });
+        this.name = ""; this.desc = "";
+      }
+      setName(name) { this.name = name; this.el.createSpan({ text: name }); return this; }
+      setDesc(desc) { this.desc = desc; this.el.createSpan({ text: String(desc) }); return this; }
+      setHeading() { this.el.addClass("setting-item-heading"); return this; }
+      addDropdown(cb) {
+        const ctrl = { addOption() { return ctrl; }, setValue() { return ctrl; }, onChange() { return ctrl; } };
+        cb(ctrl); return this;
+      }
+      addToggle(cb) {
+        const ctrl = { setValue() { return ctrl; }, onChange() { return ctrl; } };
+        cb(ctrl); return this;
+      }
+      addButton(cb) {
+        const ctrl = { setButtonText(t) { this.el?.createSpan({ text: t }); return ctrl; }, setCta() { return ctrl; }, onClick() { return ctrl; } };
+        cb(ctrl); return this;
+      }
+    }
+    window.TestFile = TestFile;
+    window.TestFolder = TestFolder;
+    let stampTick = 0;
+    window.moment = () => ({ format: () => `2026-12-24 15-00-${String(stampTick++).padStart(2, "0")}` });
+    window.module = { exports: {} };
+    window.require = () => ({
+      Component: Host,
+      FileView: Host,
+      Modal: class {
+        constructor(app) { this.app = app; this.contentEl = document.createElement("div"); }
+        open() { this.onOpen?.(); }
+        close() { this.onClose?.(); }
+      },
+      Plugin: Host,
+      PluginSettingTab: Host,
+      Setting: SettingStub,
+      Notice: class { constructor(message) { window.notices.push(String(message)); } },
+      TFile: TestFile,
+      TFolder: TestFolder,
+      Platform: { isDesktop: true, isTablet: false, isPhone: false, isIosApp: false },
+      normalizePath: (p) => p.replace(/^\/+/, "").replace(/\/+/g, "/"),
+      setIcon(el, name) { el.innerHTML = `<svg data-icon="${name}" viewBox="0 0 24 24"></svg>`; }
+    });
+  }, { polyfills: domPolyfills });
+
+  await page.addScriptTag({ content: mainJs + "\nwindow.ViewUnderTest = InfiniteBoardView; window.SettingsUnderTest = DEFAULT_SETTINGS;" });
+  await page.evaluate((code) => {
+    const saved = window.module.exports;
+    const mod = { exports: {} };
+    const fn = new Function("module", "exports", "require", code);
+    fn(mod, mod.exports, window.require);
+    window.Helpers = mod.exports;
+    window.module.exports = saved;
+  }, helperJs);
+
+  // 1a. Paper Backgrounds: 4 patterns x 3 tones render distinct pixels & menu clicks save settings
+  const paperResult = await page.evaluate(() => {
+    const patterns = ["grid", "dots", "ruled", "plain"];
+    const tones = ["classic", "warm", "pure"];
+    const canvas = document.createElement("canvas");
+    canvas.width = 240; canvas.height = 180;
+    const ctx = canvas.getContext("2d");
+    const samples = {};
+    for (const pattern of patterns) {
+      for (const tone of tones) {
+        window.Helpers.drawPaperBackground(ctx, 240, 180, { x: 0, y: 0, zoom: 1 }, { pattern, tone });
+        samples[`${pattern}:${tone}`] = canvas.toDataURL();
+      }
+    }
+    const classicPatternSet = new Set(patterns.map((p) => samples[`${p}:classic`]));
+    const gridToneSet = new Set(tones.map((t) => samples[`grid:${t}`]));
+    return { classicPatternCount: classicPatternSet.size, gridToneCount: gridToneSet.size };
+  });
+  assert.equal(paperResult.classicPatternCount, 4, "all 4 paper patterns must render distinct pixels");
+  assert.equal(paperResult.gridToneCount, 3, "all 3 paper tones must render distinct pixels");
+
+  // Setup mock vault + plugin + view for interactive feature checks
+  const featureResult = await page.evaluate(async () => {
+    const files = new Map();
+    const binaries = new Map();
+    const folders = new Set(["Infinite Boards", "Boards", "Boards/Demo.assets"]);
+    const trashed = [];
+    const deleted = [];
+    let savedSettingsCount = 0;
+
+    const validStroke = (id, x, y) => ({
+      id, type: "stroke", tool: "pen", color: "#111111", size: 3, opacity: 1,
+      brush: { kind: "pen", color: "#111111", size: 3, opacity: 1, pressure: "off" },
+      points: [{ x, y, pressure: 0.5, time: 0 }, { x: x + 60, y: y + 4, pressure: 0.5, time: 10 }, { x: x + 120, y: y, pressure: 0.5, time: 20 }]
+    });
+
+    const boardFile = new window.TestFile("Boards/Demo.board");
+    const unlinkedAsset = new window.TestFile("Boards/Demo.assets/orphan.png");
+    const initialBoard = {
+      schemaVersion: 5,
+      updatedAt: "2026-12-24T00:00:00.000Z",
+      revision: { documentId: "doc-e2e", revisionId: "rev-0", parentRevisionId: null, ancestors: [], generation: 0 },
+      camera: { x: 0, y: 0, zoom: 1 },
+      elements: [
+        validStroke("s1", 20, 20),
+        validStroke("s2", 250, 30),
+        validStroke("s3", 50, 200),
+        validStroke("s4", 300, 220)
+      ]
+    };
+    files.set(boardFile.path, JSON.stringify(initialBoard));
+    binaries.set(unlinkedAsset.path, new Uint8Array([1, 2, 3, 4]).buffer);
+
+    const vault = {
+      configDir: ".obsidian",
+      async read(file) { return files.get(file.path) ?? ""; },
+      async create(path, content) {
+        const f = new window.TestFile(path);
+        files.set(path, content);
+        return f;
+      },
+      async createBinary(path, buffer) {
+        const f = new window.TestFile(path);
+        binaries.set(path, buffer);
+        return f;
+      },
+      async createFolder(path) { folders.add(path); },
+      async process(file, update) {
+        const next = update(files.get(file.path) ?? "");
+        files.set(file.path, next);
+        return next;
+      },
+      async trash(file, system) { trashed.push({ path: file.path, system }); binaries.delete(file.path); },
+      async delete(file) { deleted.push(file.path); },
+      getAbstractFileByPath(path) {
+        if (path === boardFile.path) return boardFile;
+        if (path === unlinkedAsset.path && binaries.has(path)) return unlinkedAsset;
+        if (files.has(path)) return new window.TestFile(path);
+        if (path === "Boards/Demo.assets") return new window.TestFolder(path, binaries.has(unlinkedAsset.path) ? [unlinkedAsset] : []);
+        if (folders.has(path)) return new window.TestFolder(path);
+        return null;
+      },
+      getResourcePath: (file) => `app://local/${file.path}`,
+      on: () => ({})
+    };
+    const workspace = {
+      on: () => ({}),
+      getLeaf: () => ({ openFile: async () => {} })
+    };
+    const app = { vault, workspace, fileManager: { renameFile: async () => {} } };
+    const settings = structuredClone(window.SettingsUnderTest);
+    const plugin = {
+      manifest: { id: "infinite-board-dev", version: "0.4.84" },
+      settings,
+      unsavedRecovery: { list: () => [], complete: () => {}, capture: () => {}, size: 0 },
+      saveSettings: async () => { savedSettingsCount += 1; },
+      refreshOpenViews: () => { view.refreshPaperAppearance(); },
+      openWelcomeGuide: () => {}
+    };
+    const view = new window.ViewUnderTest({ app }, plugin);
+    view.app = app;
+    await view.onLoadFile(boardFile);
+
+    // 1b. Paper tile & tone chip interaction inside BoardMenuPanel
+    view.toggleBoardMenu();
+    document.querySelector('[data-paper-pattern="dots"]')?.click();
+    document.querySelector('[data-paper-tone="warm"]')?.click();
+    const paperAfterClick = { ...plugin.settings.paper, savedSettingsCount };
+    view.hideBoardMenu();
+
+    // 2. Hold-to-Shape E2E (line snap via real scheduler + 1-step undo)
+    plugin.settings.holdToShape = true;
+    const beforeShapeCount = view.data.elements.length;
+    const linePoints = Array.from({ length: 12 }, (_, i) => ({ x: 100 + i * 18, y: 400 + Math.sin(i) * 1.2, pressure: 0.5, time: i * 16 }));
+    const snappedLine = window.Helpers.recognizeHoldShape(linePoints);
+    const shapeStroke = view.createPersistentStroke(linePoints[0]);
+    shapeStroke.points = [...linePoints];
+    view.data.elements.push(shapeStroke);
+    view.currentStroke = shapeStroke;
+    view.drawingPointer = 42;
+    view.holdShapeScheduler.schedule(
+      shapeStroke, 1, () => true, (t) => view.currentStroke === t,
+      () => { view.activeStrokeCache.invalidate(shapeStroke.id); }
+    );
+    await new Promise((r) => setTimeout(r, 620));
+    const heldPointCount = shapeStroke.points.length;
+    const heldMatchesSnapped = snappedLine !== null && JSON.stringify(shapeStroke.points.map((p) => [p.x, p.y])) === JSON.stringify(snappedLine.points.map((p) => [p.x, p.y]));
+    view.finishActiveInput(false);
+    const afterShapePush = view.data.elements.length;
+    view.undo();
+    const afterShapeUndo = view.data.elements.length;
+
+    // Also test ellipse & rectangle recognition
+    const rectPts = [
+      { x: 0, y: 0, pressure: 0.5, time: 0 }, { x: 50, y: 0, pressure: 0.5, time: 10 },
+      { x: 100, y: 0, pressure: 0.5, time: 20 }, { x: 100, y: 40, pressure: 0.5, time: 30 },
+      { x: 100, y: 80, pressure: 0.5, time: 40 }, { x: 50, y: 80, pressure: 0.5, time: 50 },
+      { x: 0, y: 80, pressure: 0.5, time: 60 }, { x: 0, y: 40, pressure: 0.5, time: 70 },
+      { x: 0, y: 2, pressure: 0.5, time: 80 }
+    ];
+    const ellipsePts = Array.from({ length: 24 }, (_, i) => {
+      const a = (i / 23) * Math.PI * 2;
+      return { x: 100 + Math.cos(a) * 60, y: 100 + Math.sin(a) * 40, pressure: 0.5, time: i * 15 };
+    });
+    const rectRecognized = window.Helpers.recognizeHoldShape(rectPts)?.kind ?? null;
+    const ellipseRecognized = window.Helpers.recognizeHoldShape(ellipsePts)?.kind ?? null;
+
+    // 3. PNG & PDF Export E2E (using real browser HTMLCanvasElement.toBlob)
+    await view.ioController.exportBoard({ format: "png", scope: "all", scale: 1, includeBackground: true, backgroundColor: "#f7f7f5" });
+    await view.ioController.exportBoard({ format: "png", scope: "all", scale: 1, includeBackground: false, backgroundColor: "#f7f7f5" });
+    await view.ioController.exportBoard({ format: "pdf", scope: "all", scale: 1, includeBackground: true, backgroundColor: "#f7f7f5" });
+    const exportedEntries = [...binaries.entries()].filter(([k]) => k.startsWith("Infinite Board Exports/"));
+    const pngBuffers = exportedEntries
+      .filter(([k]) => k.endsWith(".png"))
+      .map(([, buf]) => new Uint8Array(buf));
+    const pngChecks = pngBuffers.map((u) => u[0] === 0x89 && u[1] === 0x50 && u[2] === 0x4e && u[3] === 0x47);
+    const pngBgDiffers = pngBuffers.length === 2 && (pngBuffers[0].length !== pngBuffers[1].length || pngBuffers[0].some((b, i) => b !== pngBuffers[1][i]));
+    const pdfEntry = exportedEntries.find(([k]) => k.endsWith(".pdf"));
+    const pdfText = pdfEntry ? new TextDecoder("latin1").decode(new Uint8Array(pdfEntry[1])) : "";
+    const pdfOk = pdfText.startsWith("%PDF-1.4") && pdfText.trimEnd().endsWith("%%EOF");
+
+    // 4a. Grid Arrange + Undo
+    const beforeGrid = view.data.elements.map((e) => ({ id: e.id, x: e.points[0].x, y: e.points[0].y }));
+    view.selection.setSelected(["s1", "s2", "s3", "s4"]);
+    view.selectionActions.gridArrangeSelection();
+    const afterGrid = view.data.elements.map((e) => ({ id: e.id, x: e.points[0].x, y: e.points[0].y }));
+    view.undo();
+    const afterGridUndo = view.data.elements.map((e) => ({ id: e.id, x: e.points[0].x, y: e.points[0].y }));
+
+    // 4b. Safe Attachment Trash (never vault.delete)
+    const session = view.boardSession.currentForFile(boardFile);
+    await view.ioController.trashUnlinkedAttachments([unlinkedAsset.path], session);
+
+    // 5. Damaged Board Safe Repair (original bytes untouched)
+    const damagedFile = new window.TestFile("Boards/Damaged.board");
+    const damagedRaw = JSON.stringify({
+      schemaVersion: 5,
+      camera: { x: 0, y: 0, zoom: 1 },
+      elements: [validStroke("good-1", 10, 10), { id: "bad", type: "stroke", points: "corrupt" }]
+    });
+    files.set(damagedFile.path, damagedRaw);
+    await view.onLoadFile(damagedFile);
+    const damagedCanSave = view.canSave;
+    await view.createRepairCopyFromDamaged();
+    const repairEntry = [...files.entries()].find(([k]) => k.includes("安全修复") && k.endsWith(".board"));
+    const repairedParsed = repairEntry ? window.Helpers.parseBoard(repairEntry[1]) : null;
+    const originalUnchanged = files.get(damagedFile.path) === damagedRaw;
+
+    // 6. PluginSettingTab smoke test
+    const tab = new window.Helpers.InfiniteBoardSettingTab(app, plugin);
+    tab.containerEl = document.createElement("div");
+    tab.display();
+    const tabText = tab.containerEl.textContent || "";
+
+    return {
+      paperAfterClick,
+      snappedLineKind: snappedLine?.kind ?? null,
+      heldPointCount,
+      heldMatchesSnapped,
+      beforeShapeCount,
+      afterShapePush,
+      afterShapeUndo,
+      rectRecognized,
+      ellipseRecognized,
+      exportedCount: exportedEntries.length,
+      pngChecks,
+      pngBgDiffers,
+      pdfOk,
+      gridChanged: JSON.stringify(beforeGrid) !== JSON.stringify(afterGrid),
+      gridUndoRestored: JSON.stringify(beforeGrid) === JSON.stringify(afterGridUndo),
+      trashed,
+      deletedCount: deleted.length,
+      damagedCanSave,
+      repairedElementCount: repairedParsed?.elements.length ?? 0,
+      repairedSchema: repairedParsed?.schemaVersion ?? 0,
+      originalUnchanged,
+      settingTabHasEmail: tabText.includes("wuenhao@hotmail.com"),
+      settingTabHasPaper: tabText.includes("纸张"),
+      settingTabHasShape: tabText.includes("停顿")
+    };
+  });
+
+  assert.equal(featureResult.paperAfterClick.pattern, "dots");
+  assert.equal(featureResult.paperAfterClick.tone, "warm");
+  assert.ok(featureResult.paperAfterClick.savedSettingsCount >= 2);
+  assert.equal(featureResult.snappedLineKind, "line");
+  assert.ok(featureResult.heldPointCount >= 2 && featureResult.heldMatchesSnapped, "Hold-to-Shape must snap stroke to recognized collinear line after 520ms");
+  assert.equal(featureResult.afterShapePush, featureResult.beforeShapeCount + 1);
+  assert.equal(featureResult.afterShapeUndo, featureResult.beforeShapeCount);
+  assert.equal(featureResult.rectRecognized, "rectangle");
+  assert.equal(featureResult.ellipseRecognized, "ellipse");
+  assert.equal(featureResult.exportedCount, 3);
+  assert.deepEqual(featureResult.pngChecks, [true, true], "PNG exports must have valid PNG magic bytes");
+  assert.equal(featureResult.pngBgDiffers, true, "PNG export with paper background must differ from transparent PNG");
+  assert.equal(featureResult.pdfOk, true, "PDF export must have valid PDF 1.4 header and %%EOF trailer");
+  assert.equal(featureResult.gridChanged, true, "Grid arrange must move selected elements");
+  assert.equal(featureResult.gridUndoRestored, true, "Undo must restore positions before grid arrange");
+  assert.equal(featureResult.trashed.length, 1);
+  assert.equal(featureResult.trashed[0].system, true, "Unlinked attachments must go to system recycle bin");
+  assert.equal(featureResult.deletedCount, 0, "Unlinked cleanup must never call vault.delete");
+  assert.equal(featureResult.damagedCanSave, false, "Damaged board must open read-only");
+  assert.equal(featureResult.repairedSchema, 5);
+  assert.equal(featureResult.repairedElementCount, 1);
+  assert.equal(featureResult.originalUnchanged, true, "Original damaged file must remain byte-for-byte untouched");
+  assert.equal(featureResult.settingTabHasEmail, true);
+  assert.equal(featureResult.settingTabHasPaper, true);
+  assert.equal(featureResult.settingTabHasShape, true);
+  assert.deepEqual(pageErrors, [], `Feature E2E page errors: ${pageErrors.join("; ")}`);
+  await context.close();
+
+  // 2. Light & Dark Mode HMI Integrity across Desktop / Tablet / Phone
+  const viewports = [
+    { mode: "desktop", width: 1280, height: 800 },
+    { mode: "tablet", width: 1024, height: 820 },
+    { mode: "phone", width: 390, height: 844 }
+  ];
+  for (const theme of ["theme-light", "theme-dark"]) {
+    for (const vp of viewports) {
+      const vpCtx = await browser.newContext({
+        viewport: { width: vp.width, height: vp.height },
+        hasTouch: vp.mode !== "desktop",
+        isMobile: vp.mode !== "desktop",
+        deviceScaleFactor: 1
+      });
+      const vpPage = await vpCtx.newPage();
+      const errs = [];
+      vpPage.on("pageerror", (e) => errs.push(e.message));
+      await vpPage.setContent('<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><body><div class="infinite-board-view"></div></body>');
+      await vpPage.addStyleTag({ content: hostCSS });
+      await vpPage.addStyleTag({ content: stylesCss });
+      await vpPage.addStyleTag({ content: "html,body{margin:0;width:100%;height:100%}.infinite-board-view{height:100%}" });
+      await vpPage.evaluate(({ mode, theme, polyfills }) => {
+        eval(polyfills);
+        document.body.className = `${theme} ${mode === "desktop" ? "" : "is-mobile"} is-${mode}`;
+        class Host {
+          constructor(leafOrApp) {
+            this.leaf = leafOrApp;
+            this.app = leafOrApp?.app ?? { vault: { configDir: ".obsidian", adapter: { getResourcePath: () => "" }, getAbstractFileByPath: () => null } };
+            this.contentEl = document.querySelector(".infinite-board-view");
+            this.cleanups = [];
+          }
+          registerDomEvent(el, type, fn, options) { el.addEventListener(type, fn, options); this.register(() => el.removeEventListener(type, fn, options)); }
+          register(fn) { this.cleanups.push(fn); }
+          load() {}
+          unload() { for (const cleanup of this.cleanups.splice(0)) cleanup(); }
+          addAction() { return document.createElement("button"); }
+        }
+        window.module = { exports: {} };
+        window.require = () => ({
+          Component: Host, FileView: Host, Modal: Host, Plugin: Host, PluginSettingTab: Host, Setting: class {}, Notice: Host, TFile: Host, TFolder: Host,
+          Platform: { isDesktop: mode === "desktop", isTablet: mode === "tablet", isPhone: mode === "phone", isIosApp: mode !== "desktop" },
+          normalizePath: (p) => p,
+          setIcon(el, name) { el.innerHTML = `<svg data-icon="${name}" viewBox="0 0 24 24"></svg>`; }
+        });
+      }, { mode: vp.mode, theme, polyfills: domPolyfills });
+      await vpPage.addScriptTag({ content: mainJs + "\nwindow.ViewUnderTest = InfiniteBoardView; window.SettingsUnderTest = DEFAULT_SETTINGS;" });
+      const check = await vpPage.evaluate(() => {
+        const view = new window.ViewUnderTest({}, {
+          manifest: { id: "infinite-board-dev", version: "0.4.84" },
+          settings: structuredClone(window.SettingsUnderTest),
+          saveSettings: async () => {},
+          refreshOpenViews: () => {},
+          openWelcomeGuide: () => {},
+          unsavedRecovery: { list: () => [], complete: () => {}, capture: () => {}, size: 0 }
+        });
+        view.buildUi();
+        view.toggleBoardMenu();
+        const inViewport = (selector) => {
+          const el = document.querySelector(selector);
+          if (!el) return { found: false };
+          const r = el.getBoundingClientRect();
+          return {
+            found: true,
+            width: r.width,
+            height: r.height,
+            inside: r.width > 0 && r.height > 0 && r.left >= -2 && r.top >= -2 && r.right <= window.innerWidth + 2 && r.bottom <= window.innerHeight + 2
+          };
+        };
+        const zoomBefore = document.querySelector(".infinite-board-zoom-value")?.textContent;
+        document.querySelector('[aria-label="放大画布"]')?.click();
+        view.updateZoomPill();
+        const zoomAfter = document.querySelector(".infinite-board-zoom-value")?.textContent;
+        return {
+          menu: inViewport(".infinite-board-canvas-menu"),
+          zoom: inViewport(".infinite-board-zoom-pill"),
+          status: inViewport(".infinite-board-save-status"),
+          toolbar: inViewport(".infinite-board-toolbar"),
+          menuText: document.querySelector(".infinite-board-canvas-menu")?.textContent ?? "",
+          zoomBefore,
+          zoomAfter
+        };
+      });
+      assert.deepEqual(errs, [], `${theme}/${vp.mode} page errors: ${errs.join("; ")}`);
+      assert.ok(check.menu.found && check.menu.inside, `${theme}/${vp.mode} BoardMenuPanel clipped or missing: ${JSON.stringify(check.menu)}`);
+      assert.ok(check.zoom.found && check.zoom.inside, `${theme}/${vp.mode} ZoomPill clipped or missing: ${JSON.stringify(check.zoom)}`);
+      assert.ok(check.status.found && check.status.inside, `${theme}/${vp.mode} SaveStatus clipped or missing: ${JSON.stringify(check.status)}`);
+      assert.ok(check.toolbar.found && check.toolbar.width > 0, `${theme}/${vp.mode} CreativeToolbar missing`);
+      assert.ok(check.menuText.includes("wuenhao@hotmail.com"), `${theme}/${vp.mode} feedback email missing in BoardMenuPanel`);
+      assert.notEqual(check.zoomAfter, check.zoomBefore, `${theme}/${vp.mode} ZoomPill zoom-in must update label`);
+      await vpCtx.close();
+    }
+  }
+
+  console.log(`✓ ${label} feature E2E & HMI acceptance passed (paper 4×3, hold-to-shape, PNG/PDF export, grid arrange, safe trash, repair copy, SettingTab, light/dark × 3 form factors)`);
+} finally {
+  await browser.close();
+}

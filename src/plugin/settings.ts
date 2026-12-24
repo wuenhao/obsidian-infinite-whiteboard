@@ -1,9 +1,11 @@
-import { BrushConfig, BrushKind, DEFAULT_SETTINGS, EraserMode, LaserConfig, PluginSettings, PressureMode, SelectionMode, Tool } from "../model/types";
+import { BrushConfig, BrushKind, DEFAULT_SETTINGS, EraserMode, LaserConfig, PaperPattern, PaperTone, PluginSettings, PressureMode, SelectionMode, Tool } from "../model/types";
 
 const TOOLS: Tool[] = ["ballpoint", "pen", "highlighter", "laser", "eraser", "select", "hand"];
 const PRESSURE_MODES: PressureMode[] = ["off", "soft", "standard", "strong"];
 const ERASER_MODES: EraserMode[] = ["partial", "stroke"];
 const SELECTION_MODES: SelectionMode[] = ["lasso", "rectangle"];
+const PAPER_PATTERNS: PaperPattern[] = ["grid", "dots", "ruled", "plain"];
+const PAPER_TONES: PaperTone[] = ["classic", "warm", "pure"];
 
 function numberInRange(value: unknown, fallback: number, minimum: number, maximum: number): number {
   return typeof value === "number" && Number.isFinite(value) ? Math.min(maximum, Math.max(minimum, value)) : fallback;
@@ -53,6 +55,11 @@ export function mergeSettings(loaded: Partial<PluginSettings> | null): PluginSet
       size: numberInRange(loaded?.eraser?.size, DEFAULT_SETTINGS.eraser.size, 12, 96)
     },
     selectionMode: loaded?.selectionMode && SELECTION_MODES.includes(loaded.selectionMode) ? loaded.selectionMode : DEFAULT_SETTINGS.selectionMode,
+    paper: {
+      pattern: loaded?.paper?.pattern && PAPER_PATTERNS.includes(loaded.paper.pattern) ? loaded.paper.pattern : DEFAULT_SETTINGS.paper.pattern,
+      tone: loaded?.paper?.tone && PAPER_TONES.includes(loaded.paper.tone) ? loaded.paper.tone : DEFAULT_SETTINGS.paper.tone
+    },
+    holdToShape: typeof loaded?.holdToShape === "boolean" ? loaded.holdToShape : DEFAULT_SETTINGS.holdToShape,
     onboarding: {
       welcomeGuideVersion: numberInRange(
         loaded?.onboarding?.welcomeGuideVersion,
