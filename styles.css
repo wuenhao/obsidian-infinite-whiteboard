@@ -1063,22 +1063,6 @@ body .infinite-board-view .infinite-board-diagnostics-actions button[hidden] {
   }
 }
 
-body.infinite-board-mobile-focus .mobile-navbar {
-  display: none !important;
-}
-
-body.infinite-board-mobile-focus .infinite-board-view {
-  --infinite-board-host-bottom: 0px;
-  --infinite-board-bottom-edge: calc(var(--infinite-board-host-bottom) + max(18px, env(safe-area-inset-bottom)));
-}
-
-body.infinite-board-mobile-focus .infinite-board-toolbar {
-  padding: 5px 7px;
-  border-radius: 18px;
-  background: var(--infinite-board-panel-solid);
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.12);
-}
-
 .infinite-board-view.is-tablet .infinite-board-toolbar,
 .infinite-board-view.is-tablet .infinite-board-utility-toolbar {
   gap: 6px;
@@ -1099,11 +1083,7 @@ body.infinite-board-mobile-focus .infinite-board-toolbar {
   height: 27px;
 }
 
-/* Phone content already starts below iOS system chrome. Place the save chip
-   below the board's top controls instead of applying a second safe-area inset. */
-.infinite-board-view.is-phone .infinite-board-save-status {
-  top: 64px;
-}
+/* Phone content top/bottom safe spacing is unified in the phone section below. */
 
 /* Keep mobile chrome on inexpensive layers while the canvas is repainting. */
 .infinite-board-view:is(.is-phone, .is-tablet) {
@@ -1542,7 +1522,6 @@ body .infinite-board-view .infinite-board-toolbar .infinite-board-navigation-too
 /* Reset legacy phone positioning after the responsive toolbar rules above.
    The dock remains centered and single-line at every host-pane width. */
 .infinite-board-toolbar,
-body.infinite-board-mobile-focus .infinite-board-toolbar,
 .infinite-board-view.is-tablet .infinite-board-toolbar {
   left:50%;
   right:auto;
@@ -1567,7 +1546,6 @@ body.infinite-board-mobile-focus .infinite-board-toolbar,
 }
 
 @container (max-width:600px) {
-  body.infinite-board-mobile-focus .infinite-board-toolbar,
   .infinite-board-view.is-tablet .infinite-board-toolbar {
     gap:6px;
     padding:0 10px;
@@ -1576,7 +1554,6 @@ body.infinite-board-mobile-focus .infinite-board-toolbar,
 
 @container (max-width:410px) {
   .infinite-board-toolbar,
-  body.infinite-board-mobile-focus .infinite-board-toolbar,
   .infinite-board-view.is-tablet .infinite-board-toolbar {
     gap:4px;
     padding:0 8px;
@@ -1586,7 +1563,6 @@ body.infinite-board-mobile-focus .infinite-board-toolbar,
 
 @container (max-width:350px) {
   .infinite-board-toolbar,
-  body.infinite-board-mobile-focus .infinite-board-toolbar,
   .infinite-board-view.is-tablet .infinite-board-toolbar {
     gap:2px;
     padding:0 4px;
@@ -1594,7 +1570,6 @@ body.infinite-board-mobile-focus .infinite-board-toolbar,
 }
 
 .infinite-board-toolbar.is-collapsed,
-body.infinite-board-mobile-focus .infinite-board-toolbar.is-collapsed,
 .infinite-board-view.is-desktop .infinite-board-toolbar.is-collapsed,
 .infinite-board-view.is-tablet .infinite-board-toolbar.is-collapsed {
   width:46px;
@@ -1900,26 +1875,56 @@ body .infinite-board-view.is-dark-canvas button.infinite-board-style-swatch[data
   background: var(--freeform-fill);
 }
 .infinite-board-view.is-dark-canvas {
+  --freeform-blue: #0a84ff;
+  --freeform-blue-soft: rgba(10, 132, 255, 0.22);
+  --freeform-green: #30d158;
+  --freeform-amber: #ffd60a;
+  --freeform-red: #ff453a;
+  --freeform-sheet-bg: rgba(34, 34, 38, 0.88);
+  --freeform-sheet-solid: #232327;
+  --freeform-card-bg: rgba(48, 48, 52, 0.96);
+  --freeform-sep: rgba(255, 255, 255, 0.11);
+  --freeform-pill-bg: rgba(42, 42, 46, 0.88);
+  --freeform-pill-solid: #2c2c30;
+  --freeform-label: #f2f2f7;
+  --freeform-secondary: #a1a1a6;
+  --freeform-tertiary: #636366;
+  --freeform-fill: rgba(120, 120, 128, 0.26);
+  --freeform-hover: rgba(255, 255, 255, 0.08);
+  --freeform-rim: inset 0 0.5px 0 rgba(255, 255, 255, 0.14);
+  --freeform-card-shadow: 0 1px 2px rgba(0, 0, 0, 0.24), 0 0 0 0.5px rgba(255, 255, 255, 0.075);
   --freeform-pill-shadow: 0 2px 6px rgba(0, 0, 0, 0.28), 0 10px 26px rgba(0, 0, 0, 0.44), 0 0 0 0.5px rgba(255, 255, 255, 0.14);
   --freeform-shadow: 0 4px 10px rgba(0, 0, 0, 0.28), 0 18px 44px rgba(0, 0, 0, 0.52), 0 0 0 0.5px rgba(255, 255, 255, 0.14);
+  --infinite-board-panel-solid: #26262a;
 }
 .theme-dark .infinite-board-view .infinite-board-toolbar .infinite-board-navigation-tool,
-.theme-dark .infinite-board-view .infinite-board-toolbar .infinite-board-toolbar-toggle {
+.theme-dark .infinite-board-view .infinite-board-toolbar .infinite-board-toolbar-toggle,
+.infinite-board-view.is-dark-canvas .infinite-board-toolbar .infinite-board-navigation-tool,
+.infinite-board-view.is-dark-canvas .infinite-board-toolbar .infinite-board-toolbar-toggle {
   background:#37373d;
   color:#c7c7d0;
 }
-.theme-dark .infinite-board-view .infinite-board-toolbar .infinite-board-navigation-tool.is-active {
+.theme-dark .infinite-board-view .infinite-board-toolbar .infinite-board-navigation-tool.is-active,
+body .infinite-board-view.is-dark-canvas .infinite-board-toolbar .infinite-board-navigation-tool.is-active {
   background: var(--freeform-blue, #0a84ff);
   color: #ffffff;
   box-shadow: 0 1px 4px rgba(10, 132, 255, 0.36);
 }
-.infinite-board-view.is-phone .infinite-board-save-status { top:94px; }
-body .infinite-board-view.is-phone .infinite-board-toolbar {
-  transform:translateX(-50%) scale(.88);
-  transform-origin:center bottom;
+.infinite-board-view.is-dark-canvas .infinite-board-toolbar {
+  background: #26262a;
+  box-shadow: var(--freeform-pill-shadow);
 }
-.infinite-board-view.is-phone .infinite-board-brush-panel {
-  bottom:calc(var(--infinite-board-host-bottom) + max(116px,calc(env(safe-area-inset-bottom) + 108px)));
+.infinite-board-view.is-dark-canvas .infinite-board-toolbar .infinite-board-toolbar-divider {
+  background: rgba(255, 255, 255, 0.14);
+}
+.infinite-board-view.is-dark-canvas .infinite-board-swatch-fill {
+  outline: 1px solid rgba(255, 255, 255, 0.26);
+  outline-offset: -1px;
+}
+.infinite-board-view.is-dark-canvas:is(.is-phone, .is-tablet) .infinite-board-save-status,
+.infinite-board-view.is-dark-canvas:is(.is-phone, .is-tablet) .infinite-board-diagnostics {
+  background: var(--freeform-pill-solid);
+  color: var(--freeform-secondary);
 }
 
 /* =====================================================================
@@ -4513,4 +4518,95 @@ body .infinite-board-view.is-desktop.is-win:not(.is-ui-standard) button.infinite
   .infinite-board-view .infinite-board-shape-bar:not(.is-collapsed) .infinite-board-shape-bar-head {
     flex-direction: row;
   }
+}
+
+/* =====================================================================
+ * Phone / Obsidian Mobile 1.12 Floating Navbar Coexistence & Hygiene
+ * Strictly scoped to .is-phone so Mac, iPad, and Windows stay untouched.
+ * ===================================================================== */
+.infinite-board-insert-shapes-card {
+  margin-top: 10px;
+}
+
+.infinite-board-phone-paper-card {
+  margin-bottom: 10px;
+}
+
+.is-mobile .infinite-board-view.is-phone,
+.infinite-board-view.is-phone {
+  --infinite-board-phone-top: 94px;
+  --infinite-board-host-bottom: calc(var(--mobile-navbar-height, 56px) + max(env(safe-area-inset-bottom, 0px), 16px));
+  --infinite-board-bottom-edge: calc(var(--infinite-board-host-bottom) + 14px);
+}
+
+.is-phone.is-floating-nav .infinite-board-view.is-phone,
+.is-phone.auto-full-screen .infinite-board-view.is-phone {
+  --infinite-board-phone-top: calc(var(--safe-area-inset-top, 0px) + var(--view-header-height, 44px) + 8px);
+  --infinite-board-host-bottom: calc(max(0px, var(--safe-area-inset-bottom, 0px) - var(--keyboard-height, 0px)) + var(--navbar-height, 56px));
+  --infinite-board-bottom-edge: calc(var(--infinite-board-host-bottom) + 14px);
+}
+
+.infinite-board-view.is-phone .infinite-board-zoom-pill {
+  top: var(--infinite-board-phone-top);
+  left: 12px;
+  right: auto;
+  bottom: auto;
+  height: 34px;
+}
+
+body .infinite-board-view.is-phone button.infinite-board-minimap-toggle {
+  top: var(--infinite-board-phone-top);
+  right: 12px;
+  bottom: auto;
+  width: 34px;
+  min-width: 34px;
+  max-width: 34px;
+  height: 34px;
+  min-height: 34px;
+  max-height: 34px;
+}
+
+.infinite-board-view.is-phone .infinite-board-save-status {
+  top: var(--infinite-board-phone-top);
+  right: 54px;
+  left: auto;
+  height: 34px;
+  padding: 0 10px;
+  font-size: 12px;
+  box-sizing: border-box;
+}
+
+.infinite-board-view.is-phone .infinite-board-minimap {
+  top: calc(var(--infinite-board-phone-top) + 42px);
+  right: 12px;
+  bottom: auto;
+}
+
+body .infinite-board-view.is-phone .infinite-board-toolbar:not(.is-collapsed) {
+  bottom: var(--infinite-board-bottom-edge);
+  transform: translateX(-50%) scale(0.84);
+  transform-origin: center bottom;
+  max-width: calc((100% - 20px) / 0.84);
+}
+
+body .infinite-board-view.is-phone .infinite-board-toolbar.is-collapsed {
+  bottom: var(--infinite-board-bottom-edge);
+  transform: translateX(-50%);
+}
+
+.infinite-board-view.is-phone .infinite-board-brush-panel,
+.infinite-board-view.is-phone .infinite-board-diagnostics {
+  bottom: calc(var(--infinite-board-bottom-edge) + 92px);
+  max-height: calc(100% - var(--infinite-board-phone-top) - var(--infinite-board-bottom-edge) - 136px);
+}
+
+.infinite-board-view.is-phone .infinite-board-canvas-menu {
+  top: calc(var(--infinite-board-phone-top) + 42px);
+  right: 12px;
+  width: min(328px, calc(100% - 24px));
+  max-height: calc(100% - var(--infinite-board-phone-top) - var(--infinite-board-bottom-edge) - 56px);
+}
+
+.infinite-board-view.is-phone .infinite-board-shape-bar.is-dock-top {
+  top: calc(var(--infinite-board-phone-top) + 44px);
 }

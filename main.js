@@ -13531,6 +13531,20 @@ var BoardMenuPanel = class {
     });
     (0, import_obsidian19.setIcon)(close, "x");
     close.addEventListener("click", () => this.actions.close(), { signal });
+    if (this.actions.openPaper) {
+      const openPaper = this.actions.openPaper;
+      const paperCard = this.container.createDiv({ cls: "infinite-board-freeform-card infinite-board-phone-paper-card" });
+      const paperBtn = paperCard.createEl("button", {
+        cls: "infinite-board-freeform-row",
+        attr: { type: "button", "aria-label": t("header.paper"), "data-action": "open-paper" }
+      });
+      const paperIcon = paperBtn.createSpan({ cls: "infinite-board-freeform-icon", attr: { "aria-hidden": "true" } });
+      (0, import_obsidian19.setIcon)(paperIcon, "sticky-note");
+      paperBtn.createSpan({ cls: "infinite-board-freeform-row-title infinite-board-freeform-grow", text: t("header.paper") });
+      const paperChevron = paperBtn.createSpan({ cls: "infinite-board-freeform-chevron", attr: { "aria-hidden": "true" } });
+      (0, import_obsidian19.setIcon)(paperChevron, "chevron-right");
+      paperBtn.addEventListener("click", () => openPaper(), { signal });
+    }
     this.container.createDiv({ cls: "infinite-board-freeform-section-label", text: t("boardMenu.assistSection") });
     const assistCard = this.container.createDiv({ cls: "infinite-board-freeform-card" });
     const shapeOn = this.settings.holdToShape;
@@ -13888,6 +13902,20 @@ var InsertMenuPanel = class {
     (0, import_obsidian21.setIcon)(miniPhoto, "image-plus");
     imgBtn.createSpan({ cls: "infinite-board-bento-label", text: t("insert.image") });
     imgBtn.addEventListener("click", () => this.actions.insertImage(), { signal });
+    if (this.actions.openShapes) {
+      const openShapes = this.actions.openShapes;
+      const shapesCard = this.container.createDiv({ cls: "infinite-board-freeform-card infinite-board-insert-shapes-card" });
+      const shapesBtn = shapesCard.createEl("button", {
+        cls: "infinite-board-freeform-row",
+        attr: { type: "button", "aria-label": t("shapes.barAria"), "data-insert": "shapes" }
+      });
+      const shapesIcon = shapesBtn.createSpan({ cls: "infinite-board-freeform-icon", attr: { "aria-hidden": "true" } });
+      (0, import_obsidian21.setIcon)(shapesIcon, "shapes");
+      shapesBtn.createSpan({ cls: "infinite-board-freeform-row-title infinite-board-freeform-grow", text: t("shapes.barAria") });
+      const shapesChevron = shapesBtn.createSpan({ cls: "infinite-board-freeform-chevron", attr: { "aria-hidden": "true" } });
+      (0, import_obsidian21.setIcon)(shapesChevron, "chevron-right");
+      shapesBtn.addEventListener("click", () => openShapes(), { signal });
+    }
   }
 };
 
@@ -14393,8 +14421,10 @@ function buildBoardUi(host) {
   host.contentEl.toggleClass("is-ui-compact", activeScale === "compact");
   host.contentEl.toggleClass("is-ui-standard", activeScale === "standard");
   host.addHeaderAction("settings", t("header.settings"), () => host.toggleBoardMenu(), "settings");
-  host.addHeaderAction("sticky-note", t("header.paper"), () => host.togglePaperMenu(), "paper");
-  host.addHeaderAction("shapes", t("header.shapes"), () => host.toggleShapeBar(), "shapes");
+  if (!import_obsidian23.Platform.isPhone) {
+    host.addHeaderAction("sticky-note", t("header.paper"), () => host.togglePaperMenu(), "paper");
+    host.addHeaderAction("shapes", t("header.shapes"), () => host.toggleShapeBar(), "shapes");
+  }
   host.addHeaderAction("plus", t("header.insert"), () => host.toggleInsertMenu(), "insert");
   host.addHeaderAction("redo-2", t("header.redo"), () => host.redo(), "redo");
   host.addHeaderAction("undo-2", t("header.undo"), () => host.undo(), "undo");
@@ -14505,6 +14535,12 @@ function buildBoardUi(host) {
   boardMenuEl.hidden = true;
   boardMenuView = new BoardMenuPanel(boardMenuEl, host.settings, {
     close: () => host.hideBoardMenu(),
+    ...import_obsidian23.Platform.isPhone ? {
+      openPaper: () => {
+        host.hideBoardMenu();
+        host.togglePaperMenu();
+      }
+    } : {},
     toggleHoldToShape: () => {
       host.settings.holdToShape = !host.settings.holdToShape;
       host.saveSettings();
@@ -14599,7 +14635,13 @@ function buildBoardUi(host) {
     insertImage: () => {
       host.hideInsertMenu();
       host.openImagePicker();
-    }
+    },
+    ...import_obsidian23.Platform.isPhone ? {
+      openShapes: () => {
+        host.hideInsertMenu();
+        host.toggleShapeBar();
+      }
+    } : {}
   });
   const shapeBarEl = host.contentEl.createDiv({
     cls: "infinite-board-shape-bar is-dock-left",
@@ -19263,11 +19305,6 @@ var InfiniteBoardPlugin = class extends import_obsidian27.Plugin {
     }
     this.registerView(VIEW_TYPE, (leaf) => new InfiniteBoardView(leaf, this));
     this.registerExtensions([BOARD_EXTENSION2], VIEW_TYPE);
-    const syncMobileFocus = (leaf) => {
-      const active = import_obsidian27.Platform.isPhone && (leaf == null ? void 0 : leaf.view.getViewType()) === VIEW_TYPE;
-      document.body.classList.toggle("infinite-board-mobile-focus", active);
-    };
-    this.registerEvent(this.app.workspace.on("active-leaf-change", syncMobileFocus));
     this.registerEvent(this.app.workspace.on("css-change", () => this.refreshOpenViews()));
     this.registerEvent(this.app.workspace.on("file-menu", (menu, file) => {
       if (file instanceof import_obsidian27.TFolder) {
@@ -19283,7 +19320,6 @@ var InfiniteBoardPlugin = class extends import_obsidian27.Plugin {
         });
       }
     }));
-    this.app.workspace.onLayoutReady(() => syncMobileFocus(this.app.workspace.activeLeaf));
     this.addRibbonIcon("pen-tool", t("app.ribbonNewBoard"), () => void this.createBoard());
     registerPluginCommands(this, () => this.app.workspace.getActiveViewOfType(InfiniteBoardView));
     registerBoardEmbedProcessor(this, () => this.settings);
@@ -19303,7 +19339,6 @@ var InfiniteBoardPlugin = class extends import_obsidian27.Plugin {
     if (this.unsavedRecovery.size) {
       new import_obsidian27.Notice(t("app.unloadUnsaved"), 15e3);
     }
-    document.body.classList.remove("infinite-board-mobile-focus");
   }
   async saveUnsavedSnapshot(snapshot) {
     await saveEmergencyUnsavedSnapshot(this.app, this.unsavedRecovery, snapshot);

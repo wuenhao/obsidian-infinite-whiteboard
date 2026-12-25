@@ -162,8 +162,10 @@ export function buildBoardUi(host: BoardUiHost): BoardUiRefs {
   // Diagnostics is hidden from the title bar; open via BoardMenuPanel or five
   // rapid taps on the save status without consuming another header action slot.
   host.addHeaderAction("settings", t("header.settings"), () => host.toggleBoardMenu(), "settings");
-  host.addHeaderAction("sticky-note", t("header.paper"), () => host.togglePaperMenu(), "paper");
-  host.addHeaderAction("shapes", t("header.shapes"), () => host.toggleShapeBar(), "shapes");
+  if (!Platform.isPhone) {
+    host.addHeaderAction("sticky-note", t("header.paper"), () => host.togglePaperMenu(), "paper");
+    host.addHeaderAction("shapes", t("header.shapes"), () => host.toggleShapeBar(), "shapes");
+  }
   host.addHeaderAction("plus", t("header.insert"), () => host.toggleInsertMenu(), "insert");
   host.addHeaderAction("redo-2", t("header.redo"), () => host.redo(), "redo");
   host.addHeaderAction("undo-2", t("header.undo"), () => host.undo(), "undo");
@@ -282,6 +284,14 @@ export function buildBoardUi(host: BoardUiHost): BoardUiRefs {
   boardMenuEl.hidden = true;
   boardMenuView = new BoardMenuPanel(boardMenuEl, host.settings, {
     close: () => host.hideBoardMenu(),
+    ...(Platform.isPhone
+      ? {
+          openPaper: () => {
+            host.hideBoardMenu();
+            host.togglePaperMenu();
+          }
+        }
+      : {}),
     toggleHoldToShape: () => {
       host.settings.holdToShape = !host.settings.holdToShape;
       host.saveSettings();
@@ -375,7 +385,15 @@ export function buildBoardUi(host: BoardUiHost): BoardUiRefs {
     insertImage: () => {
       host.hideInsertMenu();
       host.openImagePicker();
-    }
+    },
+    ...(Platform.isPhone
+      ? {
+          openShapes: () => {
+            host.hideInsertMenu();
+            host.toggleShapeBar();
+          }
+        }
+      : {})
   });
 
   const shapeBarEl = host.contentEl.createDiv({

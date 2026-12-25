@@ -1,5 +1,5 @@
 import * as obsidian from "obsidian";
-import { Notice, Platform, Plugin, TFile, TFolder, WorkspaceLeaf, normalizePath } from "obsidian";
+import { Notice, Plugin, TFile, TFolder, normalizePath } from "obsidian";
 import { setActiveLanguage, setHostLocaleReader, t } from "./src/i18n";
 import { emptyBoard } from "./src/model/board";
 import { DEFAULT_SETTINGS, LanguageSetting, PluginSettings } from "./src/model/types";
@@ -34,11 +34,6 @@ export default class InfiniteBoardPlugin extends Plugin {
     }
     this.registerView(VIEW_TYPE, (leaf) => new InfiniteBoardView(leaf, this));
     this.registerExtensions([BOARD_EXTENSION], VIEW_TYPE);
-    const syncMobileFocus = (leaf: WorkspaceLeaf | null): void => {
-      const active = Platform.isPhone && leaf?.view.getViewType() === VIEW_TYPE;
-      document.body.classList.toggle("infinite-board-mobile-focus", active);
-    };
-    this.registerEvent(this.app.workspace.on("active-leaf-change", syncMobileFocus));
     this.registerEvent(this.app.workspace.on("css-change", () => this.refreshOpenViews()));
     this.registerEvent(this.app.workspace.on("file-menu", (menu, file) => {
       if (file instanceof TFolder) {
@@ -57,8 +52,6 @@ export default class InfiniteBoardPlugin extends Plugin {
         });
       }
     }));
-    this.app.workspace.onLayoutReady(() => syncMobileFocus(this.app.workspace.activeLeaf));
-
     this.addRibbonIcon("pen-tool", t("app.ribbonNewBoard"), () => void this.createBoard());
     registerPluginCommands(this, () => this.app.workspace.getActiveViewOfType(InfiniteBoardView));
     registerBoardEmbedProcessor(this, () => this.settings);
@@ -79,7 +72,6 @@ export default class InfiniteBoardPlugin extends Plugin {
     if (this.unsavedRecovery.size) {
       new Notice(t("app.unloadUnsaved"), 15000);
     }
-    document.body.classList.remove("infinite-board-mobile-focus");
   }
 
   async saveUnsavedSnapshot(snapshot: UnsavedBoardSnapshot): Promise<void> {

@@ -137,7 +137,18 @@ const output = fs.mkdtempSync(path.join(os.tmpdir(), 'infinite-board-ui-'));
           'infinite-board-canvas-paste-action', 'infinite-board-canvas-paste-target', 'infinite-board-canvas-paste-dismiss'
         ]);
         assert.equal(await page.evaluate(() => window.headerActionLabels.includes('输入诊断')), false, 'diagnostics title action is hidden');
-        assert.equal(await page.evaluate(() => window.headerActionLabels.includes('纸张与背景')), true, 'paper and background action is exposed in the top bar');
+        if (mode === 'phone') {
+          const labels = await page.evaluate(() => window.headerActionLabels);
+          assert.equal(labels.length, 4, `phone top bar must show 4 plugin icons, got: ${JSON.stringify(labels)}`);
+          for (const reqLabel of ['撤销', '重做', '插入元素', '画板设置']) {
+            assert.equal(labels.includes(reqLabel), true, `phone top bar must include ${reqLabel}`);
+          }
+          assert.equal(labels.includes('纸张与背景'), false, 'paper and background moves into BoardMenuPanel on phone');
+          assert.equal(labels.includes('图形工具条'), false, 'shapes moves into InsertMenuPanel on phone');
+        } else {
+          assert.equal(await page.evaluate(() => window.headerActionLabels.includes('纸张与背景')), true, 'paper and background action is exposed in the top bar');
+          assert.equal(await page.evaluate(() => window.headerActionLabels.includes('图形工具条')), true, 'shapes action is exposed in the top bar');
+        }
         assert.equal(await page.evaluate(() => window.headerActionLabels.includes('画板设置')), true, 'board settings menu action is exposed in the top bar');
         assert.equal(await page.evaluate(() => window.headerActionLabels.includes('适合内容')), false, 'fit-to-screen moved from top bar to bottom-right cluster');
         const menu = await page.locator('.infinite-board-canvas-paste-menu').boundingBox();
@@ -156,11 +167,26 @@ const output = fs.mkdtempSync(path.join(os.tmpdir(), 'infinite-board-ui-'));
         assert.equal(await insertMenu.isVisible(), true, 'insert menu opens');
         const insertBox = await insertMenu.boundingBox();
         assert.ok(insertBox && insertBox.width <= 340 && insertBox.x >= 0 && insertBox.x + insertBox.width <= 1024 && insertBox.y >= 0 && insertBox.y + insertBox.height <= 820, 'insert menu stays compact and fits viewport');
-        await page.evaluate(() => window.ui.hideInsertMenu());
+        if (mode === 'phone') {
+          const shapesEntry = insertMenu.locator('[data-insert="shapes"]');
+          assert.equal(await shapesEntry.isVisible(), true, 'phone insert menu exposes shape palette entry');
+          await shapesEntry.click();
+          assert.equal(await page.locator('.infinite-board-shape-bar').isVisible(), true, 'clicking shape palette entry opens shape bar on phone');
+          await page.evaluate(() => window.ui.hideShapeBar());
+        } else {
+          await page.evaluate(() => window.ui.hideInsertMenu());
+        }
         assert.equal(await insertMenu.isVisible(), false, 'insert menu closes');
         await page.evaluate(() => window.ui.toggleBoardMenu());
         const boardMenu = page.locator('.infinite-board-canvas-menu[aria-label="画板设置"]');
         assert.equal(await boardMenu.isVisible(), true, 'board settings menu opens');
+        if (mode === 'phone') {
+          const paperEntry = boardMenu.locator('[data-action="open-paper"]');
+          assert.equal(await paperEntry.isVisible(), true, 'phone board menu exposes paper and background entry');
+          await paperEntry.click();
+          assert.equal(await page.locator('.infinite-board-paper-menu').isVisible(), true, 'clicking paper entry opens paper menu on phone');
+          await page.evaluate(() => { window.ui.hidePaperMenu(); window.ui.toggleBoardMenu(); });
+        }
         const menuBox = await boardMenu.boundingBox();
         assert.ok(menuBox && menuBox.width <= 340 && menuBox.x >= 0 && menuBox.x + menuBox.width <= 1024 && menuBox.y >= 0 && menuBox.y + menuBox.height <= 820, 'board menu stays compact and fits viewport');
         const zoomPill = page.locator('.infinite-board-zoom-pill');
@@ -347,7 +373,25 @@ const output = fs.mkdtempSync(path.join(os.tmpdir(), 'infinite-board-ui-'));
           return part.getBoundingClientRect().top - part.closest('.infinite-board-stationery-object').getBoundingClientRect().top;
         }));
         assert.ok(Math.max(...stationeryTops)-Math.min(...stationeryTops)<.1,'inactive stationery tops must align');
-        if (mode === 'phone') assert.equal(await page.locator('.infinite-board-save-status').evaluate(el=>getComputedStyle(el).top),'94px');
+        if (mode === 'phone') {
+          assert.equal(await page.locator('.infinite-board-save-status').evaluate(el=>getComputedStyle(el).top),'94px');
+          const phoneBoxes = await page.evaluate(() => {
+            const box = sel => { const r = document.querySelector(sel).getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height, right: r.right, bottom: r.bottom }; };
+            return {
+              zoom: box('.infinite-board-zoom-pill'),
+              status: box('.infinite-board-save-status'),
+              minimap: box('.infinite-board-minimap-toggle'),
+              toolbar: box('.infinite-board-toolbar'),
+              vh: window.innerHeight
+            };
+          });
+          const overlaps = (a, b) => a.x < b.right && a.right > b.x && a.y < b.bottom && a.bottom > b.y;
+          assert.equal(overlaps(phoneBoxes.zoom, phoneBoxes.status), false, `phone zoom pill overlaps save status: ${JSON.stringify(phoneBoxes)}`);
+          assert.equal(overlaps(phoneBoxes.status, phoneBoxes.minimap), false, `phone save status overlaps minimap toggle: ${JSON.stringify(phoneBoxes)}`);
+          assert.equal(overlaps(phoneBoxes.zoom, phoneBoxes.minimap), false, `phone zoom pill overlaps minimap toggle: ${JSON.stringify(phoneBoxes)}`);
+          assert.ok(phoneBoxes.status.right <= phoneBoxes.minimap.x - 6, `phone save status must sit left of minimap with >=6px gap: ${JSON.stringify(phoneBoxes)}`);
+          assert.ok(phoneBoxes.toolbar.bottom <= phoneBoxes.vh - 78, `phone toolbar must clear 78px Obsidian floating bottom navbar: ${JSON.stringify(phoneBoxes)}`);
+        }
         assert.ok(await page.locator('.infinite-board-brush-panel').evaluate(el => el.getBoundingClientRect().width <= 289));
         for (const slider of await page.locator('.infinite-board-range').all()) assert.ok(await slider.evaluate(el => el.clientWidth / el.parentElement.clientWidth > .98));
         const size = page.getByRole('slider', { name: '粗细', exact: true });
@@ -413,7 +457,7 @@ const output = fs.mkdtempSync(path.join(os.tmpdir(), 'infinite-board-ui-'));
           assert.ok(measurements.dock[2] >= 0 && measurements.dock[3] <= width);
           assert.equal(measurements.circles.length, 6);
           for (const r of measurements.circles) assert.ok(Math.abs(r[0]-r[1]) < .01);
-          for (const r of measurements.controls) for (const side of r.slice(0,2)) assert.ok(Math.abs(side-44*(mode === 'phone' ? .88 : 1)) < .01);
+          for (const r of measurements.controls) for (const side of r.slice(0,2)) assert.ok(Math.abs(side-44*(mode === 'phone' ? .84 : 1)) < .01);
           if (width <= 390) assert.ok(measurements.rail[1] > measurements.rail[0] * 2);
         }
         await page.screenshot({ path:path.join(output, `${mode}-${width}.png`) });

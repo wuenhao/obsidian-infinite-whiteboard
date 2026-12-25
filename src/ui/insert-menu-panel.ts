@@ -7,6 +7,7 @@ export interface InsertMenuPanelActions {
   insertText(variant: TextVariant): void;
   insertNoteCard(): void;
   insertImage(): void;
+  openShapes?: () => void;
 }
 
 /**
@@ -93,5 +94,20 @@ export class InsertMenuPanel {
     setIcon(miniPhoto, "image-plus");
     imgBtn.createSpan({ cls: "infinite-board-bento-label", text: t("insert.image") });
     imgBtn.addEventListener("click", () => this.actions.insertImage(), { signal });
+
+    if (this.actions.openShapes) {
+      const openShapes = this.actions.openShapes;
+      const shapesCard = this.container.createDiv({ cls: "infinite-board-freeform-card infinite-board-insert-shapes-card" });
+      const shapesBtn = shapesCard.createEl("button", {
+        cls: "infinite-board-freeform-row",
+        attr: { type: "button", "aria-label": t("shapes.barAria"), "data-insert": "shapes" }
+      });
+      const shapesIcon = shapesBtn.createSpan({ cls: "infinite-board-freeform-icon", attr: { "aria-hidden": "true" } });
+      setIcon(shapesIcon, "shapes");
+      shapesBtn.createSpan({ cls: "infinite-board-freeform-row-title infinite-board-freeform-grow", text: t("shapes.barAria") });
+      const shapesChevron = shapesBtn.createSpan({ cls: "infinite-board-freeform-chevron", attr: { "aria-hidden": "true" } });
+      setIcon(shapesChevron, "chevron-right");
+      shapesBtn.addEventListener("click", () => openShapes(), { signal });
+    }
   }
 }

@@ -1457,9 +1457,32 @@ try {
 
         const minimapBtn = document.querySelector(".infinite-board-minimap-toggle");
         const minimapRect = { width: minimapBtn?.offsetWidth ?? 0, height: minimapBtn?.offsetHeight ?? 0 };
-        const minimapBox = minimapBtn?.getBoundingClientRect() ?? { left: 0, right: 0, bottom: 0, height: 0 };
-        const zoomBox = document.querySelector(".infinite-board-zoom-pill")?.getBoundingClientRect() ?? { left: 0, right: 0, bottom: 0, height: 0 };
-        const toolbarBox = document.querySelector(".infinite-board-toolbar")?.getBoundingClientRect() ?? { left: 0, right: 0, bottom: 0, height: 0 };
+        const minimapBox = minimapBtn?.getBoundingClientRect() ?? { left: 0, right: 0, top: 0, bottom: 0, height: 0 };
+        const zoomBox = document.querySelector(".infinite-board-zoom-pill")?.getBoundingClientRect() ?? { left: 0, right: 0, top: 0, bottom: 0, height: 0 };
+        const statusBox = document.querySelector(".infinite-board-save-status")?.getBoundingClientRect() ?? { left: 0, right: 0, top: 0, bottom: 0, height: 0 };
+        const toolbarBox = document.querySelector(".infinite-board-toolbar")?.getBoundingClientRect() ?? { left: 0, right: 0, top: 0, bottom: 0, height: 0 };
+        const lum = (el) => {
+          const m = el ? getComputedStyle(el).backgroundColor.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/) : null;
+          if (!m) return -1;
+          return 0.2126 * Number(m[1]) + 0.7152 * Number(m[2]) + 0.0722 * Number(m[3]);
+        };
+        const lightChromeLum = {
+          zoom: lum(document.querySelector(".infinite-board-zoom-pill")),
+          status: lum(document.querySelector(".infinite-board-save-status")),
+          toolbar: lum(document.querySelector(".infinite-board-toolbar"))
+        };
+        const savedPaper = structuredClone(view.plugin.settings.paper);
+        view.plugin.settings.paper.followObsidianTheme = false;
+        view.plugin.settings.paper.tone = "dark";
+        view.refreshPaperAppearance();
+        const darkCanvasActive = view.contentEl.classList.contains("is-dark-canvas");
+        const darkChromeLum = {
+          zoom: lum(document.querySelector(".infinite-board-zoom-pill")),
+          status: lum(document.querySelector(".infinite-board-save-status")),
+          toolbar: lum(document.querySelector(".infinite-board-toolbar"))
+        };
+        view.plugin.settings.paper = savedPaper;
+        view.refreshPaperAppearance();
         const minimapSvg = minimapBtn?.querySelector("svg")?.getBoundingClientRect() ?? { width: 0, height: 0 };
         const zoomSvgs = [...document.querySelectorAll(".infinite-board-zoom-btn svg")].map((svg) => {
           const r = svg.getBoundingClientRect();
@@ -1676,9 +1699,20 @@ try {
             toolbarBottom: toolbarBox.bottom,
             zoomLeft: zoomBox.left,
             zoomRight: zoomBox.right,
+            zoomTop: zoomBox.top,
             zoomBottom: zoomBox.bottom,
+            statusLeft: statusBox.left,
+            statusRight: statusBox.right,
+            statusTop: statusBox.top,
+            statusBottom: statusBox.bottom,
             minimapLeft: minimapBox.left,
+            minimapTop: minimapBox.top,
             minimapBottom: minimapBox.bottom
+          },
+          darkCanvasChrome: {
+            darkCanvasActive,
+            lightChromeLum,
+            darkChromeLum
           },
           zoomSvgs,
           quickBtns,
@@ -1759,6 +1793,21 @@ try {
         assert.ok(bl.zoomLeft > bl.toolbarRight, `${theme}/${vp.mode} zoom pill must sit to the right of bottom toolbar: ${JSON.stringify(bl)}`);
         const gap = bl.minimapLeft - bl.zoomRight;
         assert.ok(gap >= 6 && gap <= 12, `${theme}/${vp.mode} zoom pill must sit next to minimap with ~8px gap: gap=${gap} ${JSON.stringify(bl)}`);
+      }
+      if (vp.mode === "phone") {
+        const bl = check.bottomLayout;
+        assert.ok(Math.abs(bl.statusTop - bl.minimapTop) <= 2, `${theme}/phone save-status & minimap must align on same top row: ${JSON.stringify(bl)}`);
+        assert.ok(bl.statusRight <= bl.minimapLeft - 4, `${theme}/phone save-status must sit left of minimap with >=4px gap: ${JSON.stringify(bl)}`);
+        assert.ok(bl.zoomRight < bl.statusLeft, `${theme}/phone zoom pill must not overlap save-status: ${JSON.stringify(bl)}`);
+        assert.ok(bl.toolbarBottom <= vp.height - 78, `${theme}/phone toolbar must clear 78px Obsidian floating bottom navbar: ${JSON.stringify(bl)}`);
+        if (theme === "theme-light") {
+          const dc = check.darkCanvasChrome;
+          assert.equal(dc.darkCanvasActive, true, "charcoal paper in theme-light must activate is-dark-canvas");
+          for (const key of ["zoom", "status", "toolbar"]) {
+            assert.ok(dc.lightChromeLum[key] > 200, `theme-light light paper ${key} should stay bright, got ${JSON.stringify(dc.lightChromeLum)}`);
+            assert.ok(dc.darkChromeLum[key] >= 0 && dc.darkChromeLum[key] < 90, `theme-light dark paper ${key} should switch to dark chrome, got ${JSON.stringify(dc.darkChromeLum)}`);
+          }
+        }
       }
       for (const s of check.zoomSvgs) {
         assert.ok(s.w >= 10 && s.h >= 10, `${theme}/${vp.mode} zoom icon crushed: ${JSON.stringify(s)}`);

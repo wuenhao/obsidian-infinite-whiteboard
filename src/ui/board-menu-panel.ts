@@ -5,6 +5,7 @@ import { FEEDBACK_EMAIL } from "../onboarding/guide-board";
 
 export interface BoardMenuPanelActions {
   close(): void;
+  openPaper?: () => void;
   toggleHoldToShape(): void;
   setUiScale(scale: UiScale): void;
   setLanguage(language: LanguageSetting): void;
@@ -56,6 +57,21 @@ export class BoardMenuPanel {
     });
     setIcon(close, "x");
     close.addEventListener("click", () => this.actions.close(), { signal });
+
+    if (this.actions.openPaper) {
+      const openPaper = this.actions.openPaper;
+      const paperCard = this.container.createDiv({ cls: "infinite-board-freeform-card infinite-board-phone-paper-card" });
+      const paperBtn = paperCard.createEl("button", {
+        cls: "infinite-board-freeform-row",
+        attr: { type: "button", "aria-label": t("header.paper"), "data-action": "open-paper" }
+      });
+      const paperIcon = paperBtn.createSpan({ cls: "infinite-board-freeform-icon", attr: { "aria-hidden": "true" } });
+      setIcon(paperIcon, "sticky-note");
+      paperBtn.createSpan({ cls: "infinite-board-freeform-row-title infinite-board-freeform-grow", text: t("header.paper") });
+      const paperChevron = paperBtn.createSpan({ cls: "infinite-board-freeform-chevron", attr: { "aria-hidden": "true" } });
+      setIcon(paperChevron, "chevron-right");
+      paperBtn.addEventListener("click", () => openPaper(), { signal });
+    }
 
     // Group 1: Writing Assistance (iOS Switch)
     this.container.createDiv({ cls: "infinite-board-freeform-section-label", text: t("boardMenu.assistSection") });
