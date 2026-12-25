@@ -1651,14 +1651,52 @@ function drawEraserPreviewOverlay(ctx, eraserPreview, eraserSize, zoom) {
   ctx.stroke();
   ctx.restore();
 }
-function drawSelectionOverlay(ctx, selected, bounds, editMode, dragView, zoom, editingElementId = null, guides = []) {
+function drawSelectionOverlay(ctx, selected, bounds, editMode, dragView, zoom, editingElementId = null, guides = [], selectedOrthoPolyline = null, connectStartBounds = null) {
   ctx.save();
   ctx.strokeStyle = "#007aff";
   ctx.fillStyle = "#ffffff";
   ctx.lineWidth = 1.5 / zoom;
   ctx.setLineDash([]);
   const hideForEditor = editingElementId !== null && selected.length === 1 && selected[0].id === editingElementId;
-  if (bounds && !hideForEditor) {
+  if (connectStartBounds) {
+    const pad = 5 / zoom;
+    const x = connectStartBounds.minX - pad;
+    const y = connectStartBounds.minY - pad;
+    const w = connectStartBounds.maxX - connectStartBounds.minX + pad * 2;
+    const h = connectStartBounds.maxY - connectStartBounds.minY + pad * 2;
+    ctx.save();
+    ctx.strokeStyle = "rgba(0, 122, 255, 0.28)";
+    ctx.lineWidth = 7 / zoom;
+    ctx.strokeRect(x, y, w, h);
+    ctx.strokeStyle = "#007aff";
+    ctx.lineWidth = 2.2 / zoom;
+    ctx.strokeRect(x, y, w, h);
+    ctx.restore();
+  }
+  if (selectedOrthoPolyline && selectedOrthoPolyline.length >= 2 && selected.length === 1 && !hideForEditor) {
+    ctx.save();
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    ctx.strokeStyle = "rgba(0, 122, 255, 0.24)";
+    ctx.lineWidth = 8 / zoom;
+    ctx.beginPath();
+    ctx.moveTo(selectedOrthoPolyline[0].x, selectedOrthoPolyline[0].y);
+    for (let i = 1; i < selectedOrthoPolyline.length; i += 1) {
+      ctx.lineTo(selectedOrthoPolyline[i].x, selectedOrthoPolyline[i].y);
+    }
+    ctx.stroke();
+    ctx.lineWidth = 1.75 / zoom;
+    ctx.strokeStyle = "#007aff";
+    ctx.fillStyle = "#ffffff";
+    const endpoints = [selectedOrthoPolyline[0], selectedOrthoPolyline[selectedOrthoPolyline.length - 1]];
+    for (const pt of endpoints) {
+      ctx.beginPath();
+      ctx.arc(pt.x, pt.y, 5.5 / zoom, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
+    ctx.restore();
+  } else if (bounds && !hideForEditor) {
     const editableImage = selected.length === 1 && selected[0].type === "image" && !selected[0].locked ? selected[0] : null;
     const rotatableBox = selected.length === 1 && isBoxElement(selected[0]) && !selected[0].locked ? selected[0] : null;
     const activeEditMode = editMode === "crop" && editableImage ? "crop" : editMode === "rotate" && rotatableBox ? "rotate" : null;
@@ -1716,17 +1754,26 @@ function drawSelectionOverlay(ctx, selected, bounds, editMode, dragView, zoom, e
   if (guides.length > 0) {
     ctx.save();
     ctx.strokeStyle = "#007aff";
-    ctx.lineWidth = 0.75 / zoom;
+    ctx.lineWidth = 1 / zoom;
     ctx.setLineDash([]);
-    ctx.globalAlpha = 0.9;
+    ctx.globalAlpha = 0.92;
+    const tick = 4 / zoom;
     for (const guide of guides) {
       ctx.beginPath();
       if (guide.axis === "x") {
         ctx.moveTo(guide.value, guide.start);
         ctx.lineTo(guide.value, guide.end);
+        ctx.moveTo(guide.value - tick, guide.start);
+        ctx.lineTo(guide.value + tick, guide.start);
+        ctx.moveTo(guide.value - tick, guide.end);
+        ctx.lineTo(guide.value + tick, guide.end);
       } else {
         ctx.moveTo(guide.start, guide.value);
         ctx.lineTo(guide.end, guide.value);
+        ctx.moveTo(guide.start, guide.value - tick);
+        ctx.lineTo(guide.start, guide.value + tick);
+        ctx.moveTo(guide.end, guide.value - tick);
+        ctx.lineTo(guide.end, guide.value + tick);
       }
       ctx.stroke();
     }
@@ -7303,6 +7350,7 @@ var TextEditorOverlay = class {
     this.textarea = null;
     this.controller = null;
     this.activeElement = null;
+    this.anchorWorld = null;
     this.composing = false;
     this.closed = false;
   }
@@ -7313,18 +7361,20 @@ var TextEditorOverlay = class {
     var _a, _b;
     return (_b = (_a = this.activeElement) == null ? void 0 : _a.id) != null ? _b : null;
   }
-  open(element, camera) {
+  open(element, camera, anchorWorld = null) {
     var _a, _b, _c, _d, _e;
     if (this.activeElement && this.activeElement.id !== element.id) {
       this.commitAndClose();
     } else if (((_a = this.activeElement) == null ? void 0 : _a.id) === element.id) {
-      this.reposition(camera);
+      this.anchorWorld = anchorWorld;
+      this.reposition(camera, anchorWorld);
       (_b = this.textarea) == null ? void 0 : _b.focus();
       return;
     }
     this.closed = false;
     this.composing = false;
     this.activeElement = element;
+    this.anchorWorld = anchorWorld;
     const controller = new AbortController();
     this.controller = controller;
     const signal = controller.signal;
@@ -7385,14 +7435,16 @@ var TextEditorOverlay = class {
       }
     }, 0);
   }
-  reposition(camera) {
+  reposition(camera, anchorWorld = this.anchorWorld) {
     var _a, _b;
     const el = this.activeElement;
     const wrapper = this.wrapper;
     if (!el || !wrapper) return;
     const isLineLike = el.type === "shape" && (el.kind === "line" || el.kind === "arrow");
-    const cx = camera.x + (el.x + el.width / 2) * camera.zoom;
-    const cy = camera.y + (el.y + el.height / 2) * camera.zoom;
+    const worldCx = anchorWorld ? anchorWorld.x : el.x + el.width / 2;
+    const worldCy = anchorWorld ? anchorWorld.y : el.y + el.height / 2;
+    const cx = camera.x + worldCx * camera.zoom;
+    const cy = camera.y + worldCy * camera.zoom;
     const w = isLineLike ? Math.max(160, Math.min(280, el.width * camera.zoom)) : Math.max(110, el.width * camera.zoom);
     const h = isLineLike ? 46 : Math.max(60, el.height * camera.zoom);
     const fontSize = el.type === "text" ? Math.max(11, Math.min(96, el.fontSize * camera.zoom)) : Math.max(12, 14 * camera.zoom);
@@ -7432,6 +7484,7 @@ var TextEditorOverlay = class {
     this.closed = true;
     this.composing = false;
     this.activeElement = null;
+    this.anchorWorld = null;
     (_a = this.controller) == null ? void 0 : _a.abort();
     this.controller = null;
     this.textarea = null;
@@ -8186,6 +8239,13 @@ var SelectionToolbarView = class {
     this.lineStyleButtons = /* @__PURE__ */ new Map();
     this.styleOpen = false;
     this.lastSelectionSig = "";
+    this.lastLayoutSig = "";
+    this.lastToolbarPosKey = "";
+    this.lastPopoverPosKey = "";
+    this.cachedToolbarW = 0;
+    this.cachedToolbarH = 0;
+    this.cachedPopW = 0;
+    this.cachedPopH = 0;
     this.buttons = /* @__PURE__ */ new Map();
     this.inkSwatches = /* @__PURE__ */ new Map();
     this.fillSwatches = /* @__PURE__ */ new Map();
@@ -8344,7 +8404,7 @@ var SelectionToolbarView = class {
     this.el = toolbar;
   }
   update() {
-    var _a, _b;
+    var _a, _b, _c;
     const toolbar = this.el;
     if (!toolbar) return;
     const editingText = Boolean((_b = (_a = this.callbacks).isTextEditing) == null ? void 0 : _b.call(_a));
@@ -8372,7 +8432,10 @@ var SelectionToolbarView = class {
     if (!hasStylable) this.styleOpen = false;
     toolbar.hidden = selected.length === 0;
     if (selected.length === 0) {
-      if (this.stylePopover) this.stylePopover.hidden = true;
+      if (this.stylePopover && !this.stylePopover.hidden) this.stylePopover.hidden = true;
+      this.lastLayoutSig = "";
+      this.lastToolbarPosKey = "";
+      this.lastPopoverPosKey = "";
       return;
     }
     const visibleGroups = /* @__PURE__ */ new Set();
@@ -8458,17 +8521,27 @@ var SelectionToolbarView = class {
     if (!bounds) return;
     const camera = this.callbacks.getCamera();
     const canvasSize = this.callbacks.getCanvasSize();
+    const layoutSig = `${sig}|${this.styleOpen ? 1 : 0}|${hasFillable ? 1 : 0}|${(_c = this.callbacks.getEditMode()) != null ? _c : ""}|${selected.filter((el) => el.type === "shape").length}`;
+    const needMeasure = layoutSig !== this.lastLayoutSig || this.cachedToolbarW === 0;
+    if (needMeasure) {
+      this.cachedToolbarW = toolbar.offsetWidth;
+      this.cachedToolbarH = Math.max(46, toolbar.offsetHeight || 50);
+    }
     const screenX = camera.x + (bounds.minX + bounds.maxX) / 2 * camera.zoom;
     const screenY = camera.y + bounds.minY * camera.zoom;
-    const halfWidth = Math.max(24, toolbar.offsetWidth / 2);
-    const toolbarLeft = Math.max(halfWidth + 8, Math.min(canvasSize.width - halfWidth - 8, screenX));
+    const halfWidth = Math.max(24, this.cachedToolbarW / 2);
+    const toolbarLeft = Math.round(Math.max(halfWidth + 8, Math.min(canvasSize.width - halfWidth - 8, screenX)) * 2) / 2;
     const bottomReserve = import_obsidian15.Platform.isMobile && window.matchMedia("(max-width: 700px)").matches ? 124 : 76;
-    const toolbarHeight = Math.max(46, toolbar.offsetHeight || 50);
+    const toolbarHeight = this.cachedToolbarH;
     const hasQuickAddAbove = singleBox && selected[0].type !== "image" && !selected[0].locked && !isLineLikeShape(selected[0]) && !this.callbacks.getEditMode();
     const selectionToolbarOffset = toolbarHeight + (hasQuickAddAbove ? 46 : 18);
-    const toolbarTop = Math.max(12, Math.min(canvasSize.height - bottomReserve, screenY - selectionToolbarOffset));
-    toolbar.style.left = `${toolbarLeft}px`;
-    toolbar.style.top = `${toolbarTop}px`;
+    const toolbarTop = Math.round(Math.max(12, Math.min(canvasSize.height - bottomReserve, screenY - selectionToolbarOffset)) * 2) / 2;
+    const tbPosKey = `${toolbarLeft},${toolbarTop}`;
+    if (tbPosKey !== this.lastToolbarPosKey) {
+      this.lastToolbarPosKey = tbPosKey;
+      toolbar.style.left = `${toolbarLeft}px`;
+      toolbar.style.top = `${toolbarTop}px`;
+    }
     const popover = this.stylePopover;
     if (!popover) return;
     const showPopover = hasStylable && this.styleOpen;
@@ -8517,17 +8590,26 @@ var SelectionToolbarView = class {
       }
     }
     const hasExtra = shapes.length > 0;
-    const popW = Math.max(280, popover.offsetWidth || 304);
     const fallbackH = 52 + (hasFillable ? 40 : 0) + (hasExtra ? 40 : 0);
-    const popH = Math.max(fallbackH - 4, popover.offsetHeight || fallbackH);
-    const popLeft = Math.max(8, Math.min(canvasSize.width - popW - 8, toolbarLeft - popW / 2));
+    if (needMeasure || this.cachedPopW === 0) {
+      this.cachedPopW = Math.max(280, popover.offsetWidth || 304);
+      this.cachedPopH = Math.max(fallbackH - 4, popover.offsetHeight || fallbackH);
+      this.lastLayoutSig = layoutSig;
+    }
+    const popW = this.cachedPopW;
+    const popH = this.cachedPopH;
+    const popLeft = Math.round(Math.max(8, Math.min(canvasSize.width - popW - 8, toolbarLeft - popW / 2)) * 2) / 2;
     const aboveTop = toolbarTop - popH - 8;
     const belowTop = toolbarTop + toolbarHeight + 8;
     const elementBottom = camera.y + bounds.maxY * camera.zoom;
     const belowCardTop = elementBottom + 12;
-    const popTop = aboveTop >= 8 ? aboveTop : belowCardTop + popH <= canvasSize.height - 104 ? belowCardTop : Math.max(8, Math.min(canvasSize.height - popH - 8, belowTop));
-    popover.style.setProperty("--ib-style-x", `${popLeft}px`);
-    popover.style.setProperty("--ib-style-y", `${popTop}px`);
+    const popTop = Math.round((aboveTop >= 8 ? aboveTop : belowCardTop + popH <= canvasSize.height - 104 ? belowCardTop : Math.max(8, Math.min(canvasSize.height - popH - 8, belowTop))) * 2) / 2;
+    const popPosKey = `${popLeft},${popTop}`;
+    if (popPosKey !== this.lastPopoverPosKey) {
+      this.lastPopoverPosKey = popPosKey;
+      popover.style.setProperty("--ib-style-x", `${popLeft}px`);
+      popover.style.setProperty("--ib-style-y", `${popTop}px`);
+    }
   }
 };
 
@@ -8566,6 +8648,7 @@ var QuickAddHandlesView = class {
     this.layer = null;
     this.buttons = /* @__PURE__ */ new Map();
     this.controller = null;
+    this.lastCoordsKey = "";
   }
   build() {
     this.dispose();
@@ -8591,21 +8674,30 @@ var QuickAddHandlesView = class {
     this.layer = layer;
   }
   update() {
+    var _a, _b;
     const layer = this.layer;
     if (!layer) return;
-    const bounds = this.host.getTargetBounds();
-    if (!bounds) {
+    if ((_b = (_a = this.host).isCameraInteracting) == null ? void 0 : _b.call(_a)) {
       if (!layer.hidden) layer.hidden = true;
       return;
     }
-    layer.hidden = false;
+    const bounds = this.host.getTargetBounds();
+    if (!bounds) {
+      if (!layer.hidden) layer.hidden = true;
+      this.lastCoordsKey = "";
+      return;
+    }
+    if (layer.hidden) layer.hidden = false;
     const camera = this.host.getCamera();
-    const centerX = camera.x + (bounds.minX + bounds.maxX) / 2 * camera.zoom;
-    const centerY = camera.y + (bounds.minY + bounds.maxY) / 2 * camera.zoom;
-    const minX = camera.x + bounds.minX * camera.zoom;
-    const maxX = camera.x + bounds.maxX * camera.zoom;
-    const minY = camera.y + bounds.minY * camera.zoom;
-    const maxY = camera.y + bounds.maxY * camera.zoom;
+    const centerX = Math.round((camera.x + (bounds.minX + bounds.maxX) / 2 * camera.zoom) * 2) / 2;
+    const centerY = Math.round((camera.y + (bounds.minY + bounds.maxY) / 2 * camera.zoom) * 2) / 2;
+    const minX = Math.round((camera.x + bounds.minX * camera.zoom) * 2) / 2;
+    const maxX = Math.round((camera.x + bounds.maxX * camera.zoom) * 2) / 2;
+    const minY = Math.round((camera.y + bounds.minY * camera.zoom) * 2) / 2;
+    const maxY = Math.round((camera.y + bounds.maxY * camera.zoom) * 2) / 2;
+    const key = `${minX},${minY},${maxX},${maxY}`;
+    if (key === this.lastCoordsKey) return;
+    this.lastCoordsKey = key;
     this.place("top", centerX, minY - HANDLE_OFFSET);
     this.place("right", maxX + HANDLE_OFFSET, centerY);
     this.place("bottom", centerX, maxY + HANDLE_OFFSET);
@@ -8618,6 +8710,7 @@ var QuickAddHandlesView = class {
     (_b = this.layer) == null ? void 0 : _b.remove();
     this.layer = null;
     this.buttons.clear();
+    this.lastCoordsKey = "";
   }
   place(direction, x, y) {
     const button = this.buttons.get(direction);
@@ -11259,11 +11352,15 @@ var SelectionActionsController = class {
     this.elementClipboard = [];
     this.pasteSequence = 0;
     this.draggingSelectionActive = false;
+    this.draggingConnectedIds = /* @__PURE__ */ new Set();
     /** Transient magnetic alignment lines; never persisted. */
     this.alignmentGuides = [];
     this.connectModeActive = false;
     this.connectModeStartId = null;
     this.connectorDragOriginals = /* @__PURE__ */ new Map();
+  }
+  get connectStartId() {
+    return this.connectModeActive ? this.connectModeStartId : null;
   }
   selectedElements() {
     return this.host.selection.selected(this.host.getData().elements);
@@ -11305,12 +11402,17 @@ var SelectionActionsController = class {
       this.draggingSelectionActive = true;
       for (const id of this.host.selection.selectedIds) this.host.strokePathCache.delete(id);
       const synced = syncConnectedShapes(data.elements, this.host.selection.selectedIds);
+      let newlyConnected = false;
       for (const orig of synced.before) {
         if (!this.connectorDragOriginals.has(orig.id)) this.connectorDragOriginals.set(orig.id, orig);
+        if (!this.draggingConnectedIds.has(orig.id)) {
+          this.draggingConnectedIds.add(orig.id);
+          newlyConnected = true;
+        }
       }
       for (const conn of synced.after) this.host.spatialIndex.upsert(conn);
       for (const element of this.host.selection.selected(data.elements)) this.host.spatialIndex.upsert(element);
-      if (justPromoted) this.host.invalidateSceneCache();
+      if (justPromoted || newlyConnected) this.host.invalidateSceneCache();
     }
     this.host.scheduleRender();
   }
@@ -11318,6 +11420,7 @@ var SelectionActionsController = class {
     const data = this.host.getData();
     const wasDragging = this.draggingSelectionActive;
     this.draggingSelectionActive = false;
+    this.draggingConnectedIds.clear();
     const target = wasDragging ? this.snapMovePoint(point, data) : point;
     this.alignmentGuides = [];
     const edit = this.host.selection.finish(data.elements, target, data.camera.zoom, this.selectionCandidates(point));
@@ -11362,6 +11465,7 @@ var SelectionActionsController = class {
     const affectedIds = new Set(this.host.selection.selectedIds);
     const wasDragging = this.draggingSelectionActive;
     this.draggingSelectionActive = false;
+    this.draggingConnectedIds.clear();
     this.alignmentGuides = [];
     if (this.host.selection.cancel(data.elements)) {
       for (const id of affectedIds) this.host.strokePathCache.delete(id);
@@ -11762,6 +11866,7 @@ var SelectionActionsController = class {
     return plan.node;
   }
   snapMovePoint(point, data) {
+    var _a, _b, _c;
     const drag = this.host.selection.dragView;
     const start = this.host.selection.dragStart;
     const originals = this.host.selection.dragOriginalBounds();
@@ -11778,13 +11883,26 @@ var SelectionActionsController = class {
       maxY: originals.maxY + dy
     };
     const threshold = 6 / data.camera.zoom;
-    const padding = threshold * 2 + 8;
-    const candidates = this.host.spatialIndex.query(data.elements, {
-      minX: moving.minX - padding,
-      minY: moving.minY - padding,
-      maxX: moving.maxX + padding,
-      maxY: moving.maxY + padding
-    });
+    const queryBounds = (_c = (_b = (_a = this.host).getViewportBounds) == null ? void 0 : _b.call(_a)) != null ? _c : {
+      minX: moving.minX - 600,
+      minY: moving.minY - 600,
+      maxX: moving.maxX + 600,
+      maxY: moving.maxY + 600
+    };
+    const rawCandidates = this.host.spatialIndex.query(data.elements, queryBounds);
+    const movingCx = (moving.minX + moving.maxX) / 2;
+    const movingCy = (moving.minY + moving.maxY) / 2;
+    const boxCandidates = rawCandidates.filter(
+      (element) => element.type !== "stroke" && !isLineLikeShape(element) && !this.host.selection.selectedIds.has(element.id) && !this.draggingConnectedIds.has(element.id)
+    );
+    let candidates = boxCandidates;
+    if (boxCandidates.length > 64) {
+      candidates = boxCandidates.map((element) => {
+        const cx = isBoxElement(element) ? element.x + element.width / 2 : movingCx;
+        const cy = isBoxElement(element) ? element.y + element.height / 2 : movingCy;
+        return { element, dist: Math.hypot(cx - movingCx, cy - movingCy) };
+      }).sort((a, b) => a.dist - b.dist).slice(0, 64).map((entry) => entry.element);
+    }
     const snap = computeAlignmentGuides(moving, candidates, this.host.selection.selectedIds, threshold);
     this.alignmentGuides = snap.guides;
     return { x: point.x + snap.dx, y: point.y + snap.dy };
@@ -11859,6 +11977,7 @@ var SelectionActionsController = class {
   }
   resetSession() {
     this.draggingSelectionActive = false;
+    this.draggingConnectedIds.clear();
     this.alignmentGuides = [];
     this.connectorDragOriginals.clear();
     this.connectModeActive = false;
@@ -11905,6 +12024,7 @@ var InfiniteBoardView = class extends import_obsidian23.FileView {
     this.shapeBarCollapsed = false;
     this.quickAddView = null;
     this.orthoCache = null;
+    this.elementLookupCache = null;
     this.textEditorOverlay = null;
     this.minimapView = null;
     this.brushPanelColorOnly = false;
@@ -12046,6 +12166,7 @@ var InfiniteBoardView = class extends import_obsidian23.FileView {
         var _a, _b, _c, _d;
         return { width: (_b = (_a = this.canvas) == null ? void 0 : _a.clientWidth) != null ? _b : 0, height: (_d = (_c = this.canvas) == null ? void 0 : _c.clientHeight) != null ? _d : 0 };
       },
+      getViewportBounds: () => this.canvas ? this.viewport.viewportBounds() : null,
       setToolSelect: () => this.setTool("select"),
       openTextEditor: (el) => this.openTextEditorFor(el),
       invalidateNotePreview: (path) => this.notePreviews.invalidate(path),
@@ -12060,8 +12181,9 @@ var InfiniteBoardView = class extends import_obsidian23.FileView {
       scheduleSave: () => this.scheduleSave(),
       scheduleRender: () => this.scheduleRender(),
       onConnectModeChanged: (active) => {
-        var _a;
+        var _a, _b;
         (_a = this.shapeBarView) == null ? void 0 : _a.setConnectModeActive(active);
+        (_b = this.contentEl) == null ? void 0 : _b.classList.toggle("is-connect-mode", active);
       }
     });
     this.laserController = new LaserController(
@@ -12429,7 +12551,7 @@ var InfiniteBoardView = class extends import_obsidian23.FileView {
     }
   }
   resetBoardSessionState() {
-    var _a, _b, _c, _d, _e, _f;
+    var _a, _b, _c, _d, _e, _f, _g;
     this.uiEvents.unload();
     this.toolControllers.reset();
     this.cancelImageImports();
@@ -12443,14 +12565,17 @@ var InfiniteBoardView = class extends import_obsidian23.FileView {
     (_c = this.minimapView) == null ? void 0 : _c.dispose();
     this.viewport.reset(true);
     this.selectionActions.resetSession();
+    this.orthoCache = null;
+    this.elementLookupCache = null;
     (_d = this.shapeBarView) == null ? void 0 : _d.setConnectModeActive(false);
-    (_e = this.quickAddView) == null ? void 0 : _e.update();
+    (_e = this.contentEl) == null ? void 0 : _e.classList.remove("is-connect-mode");
+    (_f = this.quickAddView) == null ? void 0 : _f.update();
     for (const frame of [this.frame, this.presentationFrame]) {
       if (frame) window.cancelAnimationFrame(frame);
     }
     this.frame = this.presentationFrame = 0;
     this.presentationUntil = 0;
-    (_f = this.resizeObserver) == null ? void 0 : _f.disconnect();
+    (_g = this.resizeObserver) == null ? void 0 : _g.disconnect();
     this.history.clear();
     this.selection.clear();
     this.strokePathCache.clear();
@@ -12474,7 +12599,7 @@ var InfiniteBoardView = class extends import_obsidian23.FileView {
     this.syncController.resetSession();
   }
   async onUnloadFile(file) {
-    var _a, _b, _c, _d, _e, _f, _g, _h, _i, _j;
+    var _a, _b, _c, _d, _e, _f, _g, _h, _i, _j, _k;
     const session = this.boardSession.currentForFile(file);
     if (session) this.cancelImageImports(session);
     if (session && this.boardSession.isCurrent(session)) {
@@ -12516,9 +12641,12 @@ var InfiniteBoardView = class extends import_obsidian23.FileView {
     this.holdShapeScheduler.clear();
     this.viewport.reset(false);
     this.selectionActions.resetSession();
+    this.orthoCache = null;
+    this.elementLookupCache = null;
     (_h = this.shapeBarView) == null ? void 0 : _h.setConnectModeActive(false);
-    (_i = this.quickAddView) == null ? void 0 : _i.update();
-    (_j = this.resizeObserver) == null ? void 0 : _j.disconnect();
+    (_i = this.contentEl) == null ? void 0 : _i.classList.remove("is-connect-mode");
+    (_j = this.quickAddView) == null ? void 0 : _j.update();
+    (_k = this.resizeObserver) == null ? void 0 : _k.disconnect();
     if (this.frame) window.cancelAnimationFrame(this.frame);
     if (this.presentationFrame) window.cancelAnimationFrame(this.presentationFrame);
     this.frame = this.presentationFrame = 0;
@@ -12712,6 +12840,7 @@ var InfiniteBoardView = class extends import_obsidian23.FileView {
     this.quickAddView = new QuickAddHandlesView(this.contentEl, {
       getCamera: () => this.data.camera,
       getTargetBounds: () => this.quickAddTargetBounds(),
+      isCameraInteracting: () => this.viewport.cameraInteracting,
       quickAdd: (direction) => {
         this.selectionActions.quickAddConnectedNode(direction);
       }
@@ -13062,7 +13191,11 @@ var InfiniteBoardView = class extends import_obsidian23.FileView {
     if (!this.textEditorOverlay || element.locked) return;
     this.hideInsertMenu();
     this.hideBoardMenu();
-    this.textEditorOverlay.open(element, this.data.camera);
+    const anchor = element.type === "shape" && isLineLikeShape(element) ? (() => {
+      const pts = this.orthoPointsFor(element);
+      return pts && pts.length >= 2 ? polylineMidpoint(pts) : null;
+    })() : null;
+    this.textEditorOverlay.open(element, this.data.camera, anchor);
   }
   onCanvasDoubleClick(event) {
     if (!this.editingAllowed) return;
@@ -13091,9 +13224,23 @@ var InfiniteBoardView = class extends import_obsidian23.FileView {
       }
     }
   }
+  elementLookup() {
+    if (!this.elementLookupCache) {
+      const map = /* @__PURE__ */ new Map();
+      for (const el of this.data.elements) map.set(el.id, el);
+      this.elementLookupCache = map;
+    }
+    return this.elementLookupCache;
+  }
   orthoPointsFor(shape) {
     var _a;
     if (shape.routing !== "orthogonal" || !shape.startElementId || !shape.endElementId) return null;
+    if (this.selectionActions.draggingSelectionActive && this.selectionActions.draggingConnectedIds.has(shape.id)) {
+      const lookup = this.elementLookup();
+      const startEl = lookup.get(shape.startElementId);
+      const endEl = lookup.get(shape.endElementId);
+      return startEl && endEl ? computeOrthogonalConnectorPoints(startEl, endEl) : null;
+    }
     if (!this.orthoCache) this.orthoCache = orthogonalConnectorPolylines(this.data.elements);
     return (_a = this.orthoCache.get(shape.id)) != null ? _a : null;
   }
@@ -13180,9 +13327,13 @@ var InfiniteBoardView = class extends import_obsidian23.FileView {
     this.scheduleRender();
   }
   invalidateSceneCache() {
+    this.orthoCache = null;
+    this.elementLookupCache = null;
     this.sceneRenderer.invalidate();
   }
   rebuildSpatialIndex() {
+    this.orthoCache = null;
+    this.elementLookupCache = null;
     this.spatialIndex.rebuild(this.data.elements);
   }
   scheduleRender() {
@@ -13194,8 +13345,8 @@ var InfiniteBoardView = class extends import_obsidian23.FileView {
   }
   render() {
     var _a, _b, _c;
-    this.orthoCache = null;
     const dragSet = this.selectionActions.draggingSelectionActive ? this.selection.selectedIds : null;
+    const connectedDragIds = this.selectionActions.draggingSelectionActive && this.selectionActions.draggingConnectedIds.size > 0 ? this.selectionActions.draggingConnectedIds : null;
     const paper = this.plugin.settings.paper;
     this.sceneRenderer.render({
       canvas: this.canvas,
@@ -13212,6 +13363,7 @@ var InfiniteBoardView = class extends import_obsidian23.FileView {
         for (const element of this.visibleElements()) {
           if (element.id === ((_c2 = this.currentStroke) == null ? void 0 : _c2.id)) continue;
           if (dragSet == null ? void 0 : dragSet.has(element.id)) continue;
+          if (connectedDragIds == null ? void 0 : connectedDragIds.has(element.id)) continue;
           visitElement(element, {
             image: (image) => this.drawImage(context, image),
             stroke: (stroke) => this.drawStroke(context, stroke),
@@ -13233,6 +13385,15 @@ var InfiniteBoardView = class extends import_obsidian23.FileView {
               note: (note) => this.drawNoteCard(context, note),
               shape: (shape) => drawShapeElement(context, shape, editingId === shape.id, this.orthoPointsFor(shape))
             });
+          }
+        }
+        if (connectedDragIds) {
+          const lookup = this.elementLookup();
+          for (const id of connectedDragIds) {
+            if (dragSet == null ? void 0 : dragSet.has(id)) continue;
+            const element = lookup.get(id);
+            if (!element || element.type !== "shape") continue;
+            drawShapeElement(context, element, editingId === element.id, this.orthoPointsFor(element));
           }
         }
         if (this.currentStroke) this.drawStroke(context, this.currentStroke);
@@ -13283,15 +13444,22 @@ var InfiniteBoardView = class extends import_obsidian23.FileView {
   drawSelection(ctx) {
     var _a, _b;
     if (this.tool !== "select") return;
+    const selected = this.selectionActions.selectedElements();
+    const selectedOrtho = selected.length === 1 && selected[0].type === "shape" && selected[0].routing === "orthogonal" ? this.orthoPointsFor(selected[0]) : null;
+    const connectStartId = this.selectionActions.connectStartId;
+    const connectStartEl = connectStartId ? this.elementLookup().get(connectStartId) : void 0;
+    const connectStartBounds = connectStartEl ? elementBounds(connectStartEl) : null;
     drawSelectionOverlay(
       ctx,
-      this.selectionActions.selectedElements(),
+      selected,
       this.selection.bounds(this.data.elements),
       this.selection.editMode,
       this.selection.dragView,
       this.data.camera.zoom,
       (_b = (_a = this.textEditorOverlay) == null ? void 0 : _a.activeElementId()) != null ? _b : null,
-      this.selectionActions.alignmentGuides
+      this.selectionActions.alignmentGuides,
+      selectedOrtho,
+      connectStartBounds
     );
   }
   createPersistentStroke(point) {

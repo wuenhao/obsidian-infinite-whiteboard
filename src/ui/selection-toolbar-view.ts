@@ -114,6 +114,13 @@ export class SelectionToolbarView {
   private readonly lineStyleButtons = new Map<string, HTMLButtonElement>();
   private styleOpen = false;
   private lastSelectionSig = "";
+  private lastLayoutSig = "";
+  private lastToolbarPosKey = "";
+  private lastPopoverPosKey = "";
+  private cachedToolbarW = 0;
+  private cachedToolbarH = 0;
+  private cachedPopW = 0;
+  private cachedPopH = 0;
   private readonly buttons = new Map<string, HTMLButtonElement>();
   private readonly inkSwatches = new Map<string, HTMLButtonElement>();
   private readonly fillSwatches = new Map<string, HTMLButtonElement>();
@@ -321,7 +328,10 @@ export class SelectionToolbarView {
 
     toolbar.hidden = selected.length === 0;
     if (selected.length === 0) {
-      if (this.stylePopover) this.stylePopover.hidden = true;
+      if (this.stylePopover && !this.stylePopover.hidden) this.stylePopover.hidden = true;
+      this.lastLayoutSig = "";
+      this.lastToolbarPosKey = "";
+      this.lastPopoverPosKey = "";
       return;
     }
 
@@ -422,17 +432,27 @@ export class SelectionToolbarView {
     if (!bounds) return;
     const camera = this.callbacks.getCamera();
     const canvasSize = this.callbacks.getCanvasSize();
+    const layoutSig = `${sig}|${this.styleOpen ? 1 : 0}|${hasFillable ? 1 : 0}|${this.callbacks.getEditMode() ?? ""}|${selected.filter((el) => el.type === "shape").length}`;
+    const needMeasure = layoutSig !== this.lastLayoutSig || this.cachedToolbarW === 0;
+    if (needMeasure) {
+      this.cachedToolbarW = toolbar.offsetWidth;
+      this.cachedToolbarH = Math.max(46, toolbar.offsetHeight || 50);
+    }
     const screenX = camera.x + (bounds.minX + bounds.maxX) / 2 * camera.zoom;
     const screenY = camera.y + bounds.minY * camera.zoom;
-    const halfWidth = Math.max(24, toolbar.offsetWidth / 2);
-    const toolbarLeft = Math.max(halfWidth + 8, Math.min(canvasSize.width - halfWidth - 8, screenX));
+    const halfWidth = Math.max(24, this.cachedToolbarW / 2);
+    const toolbarLeft = Math.round(Math.max(halfWidth + 8, Math.min(canvasSize.width - halfWidth - 8, screenX)) * 2) / 2;
     const bottomReserve = Platform.isMobile && window.matchMedia("(max-width: 700px)").matches ? 124 : 76;
-    const toolbarHeight = Math.max(46, toolbar.offsetHeight || 50);
+    const toolbarHeight = this.cachedToolbarH;
     const hasQuickAddAbove = singleBox && selected[0].type !== "image" && !selected[0].locked && !isLineLikeShape(selected[0]) && !this.callbacks.getEditMode();
     const selectionToolbarOffset = toolbarHeight + (hasQuickAddAbove ? 46 : 18);
-    const toolbarTop = Math.max(12, Math.min(canvasSize.height - bottomReserve, screenY - selectionToolbarOffset));
-    toolbar.style.left = `${toolbarLeft}px`;
-    toolbar.style.top = `${toolbarTop}px`;
+    const toolbarTop = Math.round(Math.max(12, Math.min(canvasSize.height - bottomReserve, screenY - selectionToolbarOffset)) * 2) / 2;
+    const tbPosKey = `${toolbarLeft},${toolbarTop}`;
+    if (tbPosKey !== this.lastToolbarPosKey) {
+      this.lastToolbarPosKey = tbPosKey;
+      toolbar.style.left = `${toolbarLeft}px`;
+      toolbar.style.top = `${toolbarTop}px`;
+    }
 
     // Update & position sibling style popover cleanly without clipping.
     const popover = this.stylePopover;
@@ -480,22 +500,31 @@ export class SelectionToolbarView {
     }
 
     const hasExtra = shapes.length > 0;
-    const popW = Math.max(280, popover.offsetWidth || 304);
     const fallbackH = 52 + (hasFillable ? 40 : 0) + (hasExtra ? 40 : 0);
-    const popH = Math.max(fallbackH - 4, popover.offsetHeight || fallbackH);
-    const popLeft = Math.max(8, Math.min(canvasSize.width - popW - 8, toolbarLeft - popW / 2));
+    if (needMeasure || this.cachedPopW === 0) {
+      this.cachedPopW = Math.max(280, popover.offsetWidth || 304);
+      this.cachedPopH = Math.max(fallbackH - 4, popover.offsetHeight || fallbackH);
+      this.lastLayoutSig = layoutSig;
+    }
+    const popW = this.cachedPopW;
+    const popH = this.cachedPopH;
+    const popLeft = Math.round(Math.max(8, Math.min(canvasSize.width - popW - 8, toolbarLeft - popW / 2)) * 2) / 2;
     // Prefer placing the format popover just above the selection toolbar so it
     // never covers the selected card's body text; fall back below when near top.
     const aboveTop = toolbarTop - popH - 8;
     const belowTop = toolbarTop + toolbarHeight + 8;
     const elementBottom = camera.y + bounds.maxY * camera.zoom;
     const belowCardTop = elementBottom + 12;
-    const popTop = aboveTop >= 8
+    const popTop = Math.round((aboveTop >= 8
       ? aboveTop
       : belowCardTop + popH <= canvasSize.height - 104
         ? belowCardTop
-        : Math.max(8, Math.min(canvasSize.height - popH - 8, belowTop));
-    popover.style.setProperty("--ib-style-x", `${popLeft}px`);
-    popover.style.setProperty("--ib-style-y", `${popTop}px`);
+        : Math.max(8, Math.min(canvasSize.height - popH - 8, belowTop))) * 2) / 2;
+    const popPosKey = `${popLeft},${popTop}`;
+    if (popPosKey !== this.lastPopoverPosKey) {
+      this.lastPopoverPosKey = popPosKey;
+      popover.style.setProperty("--ib-style-x", `${popLeft}px`);
+      popover.style.setProperty("--ib-style-y", `${popTop}px`);
+    }
   }
 }

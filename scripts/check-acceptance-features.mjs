@@ -163,7 +163,7 @@ try {
       TFolder: TestFolder,
       Platform: { isDesktop: true, isTablet: false, isPhone: false, isIosApp: false },
       normalizePath: (p) => p.replace(/^\/+/, "").replace(/\/+/g, "/"),
-      setIcon(el, name) { el.innerHTML = `<svg data-icon="${name}" viewBox="0 0 24 24"></svg>`; }
+      setIcon(el, name) { el.innerHTML = `<svg data-icon="${name}" class="svg-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="8"></circle></svg>`; }
     });
   }, { polyfills: domPolyfills });
 
@@ -711,7 +711,7 @@ try {
           Component: Host, FileView: Host, Modal: Host, FuzzySuggestModal: Host, Plugin: Host, PluginSettingTab: Host, Setting: class {}, Notice: Host, TFile: Host, TFolder: Host,
           Platform: { isDesktop: mode === "desktop", isTablet: mode === "tablet", isPhone: mode === "phone", isIosApp: mode !== "desktop" },
           normalizePath: (p) => p,
-          setIcon(el, name) { el.innerHTML = `<svg data-icon="${name}" viewBox="0 0 24 24"></svg>`; }
+          setIcon(el, name) { el.innerHTML = `<svg data-icon="${name}" class="svg-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="8"></circle></svg>`; }
         });
       }, { mode: vp.mode, theme, polyfills: domPolyfills });
       await vpPage.addScriptTag({ content: mainJs + "\nwindow.ViewUnderTest = InfiniteBoardView; window.SettingsUnderTest = DEFAULT_SETTINGS;" });
@@ -737,18 +737,80 @@ try {
             inside: r.width > 0 && r.height > 0 && r.left >= -2 && r.top >= -2 && r.right <= window.innerWidth + 2 && r.bottom <= window.innerHeight + 2
           };
         };
+        const menu = inViewport(".infinite-board-canvas-menu");
+        const menuText = document.querySelector(".infinite-board-canvas-menu")?.textContent ?? "";
         const zoomBefore = document.querySelector(".infinite-board-zoom-value")?.textContent;
         document.querySelector('[aria-label="放大画布"]')?.click();
         view.updateZoomPill();
         const zoomAfter = document.querySelector(".infinite-board-zoom-value")?.textContent;
+
+        // Open shape bar + select a node + open style popover to verify Obsidian app.css
+        // tablet/phone button padding rules never crush icons to 0px or squash circles.
+        view.hideBoardMenu();
+        view.toggleShapeBar();
+        const shapeCtrls = [...document.querySelectorAll(".infinite-board-shape-bar-control")].map((btn) => {
+          const svg = btn.querySelector("svg");
+          const sr = svg ? svg.getBoundingClientRect() : { width: 0, height: 0 };
+          return { w: btn.offsetWidth, h: btn.offsetHeight, sw: sr.width, sh: sr.height };
+        });
+        view.toggleShapeBarCollapsed();
+        const collapsedBtn = document.querySelector(".infinite-board-shape-bar.is-collapsed [data-shape-bar-collapse]");
+        const collapsedRect = { width: collapsedBtn?.offsetWidth ?? 0, height: collapsedBtn?.offsetHeight ?? 0 };
+        const collapsedSvg = collapsedBtn?.querySelector("svg")?.getBoundingClientRect() ?? { width: 0, height: 0 };
+        view.toggleShapeBarCollapsed();
+        view.hideShapeBar();
+
+        const minimapBtn = document.querySelector(".infinite-board-minimap-toggle");
+        const minimapRect = { width: minimapBtn?.offsetWidth ?? 0, height: minimapBtn?.offsetHeight ?? 0 };
+        const minimapSvg = minimapBtn?.querySelector("svg")?.getBoundingClientRect() ?? { width: 0, height: 0 };
+        const zoomSvgs = [...document.querySelectorAll(".infinite-board-zoom-btn svg")].map((svg) => {
+          const r = svg.getBoundingClientRect();
+          return { w: r.width, h: r.height };
+        });
+
+        const now = "2026-12-25T00:00:00.000Z";
+        view.data.elements.push({
+          id: "hmi-rect",
+          type: "shape",
+          kind: "rectangle",
+          x: 200,
+          y: 200,
+          width: 160,
+          height: 100,
+          rotation: 0,
+          strokeColor: "#007aff",
+          fillColor: "#e8f2ff",
+          strokeWidth: 2.5,
+          createdAt: now,
+          updatedAt: now
+        });
+        view.setTool("select");
+        view.viewport.reset(true);
+        view.selection.setSelected(["hmi-rect"]);
+        view.selectionToolbarView.styleOpen = true;
+        view.selectionToolbarView.update();
+        view.quickAddView?.update();
+        const quickBtns = [...document.querySelectorAll(".infinite-board-quick-add")].map((btn) => {
+          const sr = btn.querySelector("svg")?.getBoundingClientRect() ?? { width: 0, height: 0 };
+          return { w: btn.offsetWidth, h: btn.offsetHeight, sw: sr.width, sh: sr.height };
+        });
+        const swatches = [...document.querySelectorAll(".infinite-board-style-swatch")].map((btn) => ({
+          w: btn.offsetWidth, h: btn.offsetHeight
+        }));
         return {
-          menu: inViewport(".infinite-board-canvas-menu"),
+          menu,
           zoom: inViewport(".infinite-board-zoom-pill"),
           status: inViewport(".infinite-board-save-status"),
           toolbar: inViewport(".infinite-board-toolbar"),
-          menuText: document.querySelector(".infinite-board-canvas-menu")?.textContent ?? "",
+          menuText,
           zoomBefore,
-          zoomAfter
+          zoomAfter,
+          shapeCtrls,
+          collapsed: { w: collapsedRect.width, h: collapsedRect.height, sw: collapsedSvg.width, sh: collapsedSvg.height },
+          minimap: { w: minimapRect.width, h: minimapRect.height, sw: minimapSvg.width, sh: minimapSvg.height },
+          zoomSvgs,
+          quickBtns,
+          swatches
         };
       });
       assert.deepEqual(errs, [], `${theme}/${vp.mode} page errors: ${errs.join("; ")}`);
@@ -758,6 +820,23 @@ try {
       assert.ok(check.toolbar.found && check.toolbar.width > 0, `${theme}/${vp.mode} CreativeToolbar missing`);
       assert.ok(check.menuText.includes("wuenhao@hotmail.com"), `${theme}/${vp.mode} feedback email missing in BoardMenuPanel`);
       assert.notEqual(check.zoomAfter, check.zoomBefore, `${theme}/${vp.mode} ZoomPill zoom-in must update label`);
+      assert.equal(check.shapeCtrls.length, 3, `${theme}/${vp.mode} must render 3 shape bar control buttons`);
+      for (const c of check.shapeCtrls) {
+        assert.ok(c.w >= 26 && c.h >= 26 && c.sw >= 12 && c.sh >= 12, `${theme}/${vp.mode} shape bar control icon crushed: ${JSON.stringify(c)}`);
+      }
+      assert.ok(check.collapsed.w >= 38 && check.collapsed.h >= 38 && check.collapsed.sw >= 14 && check.collapsed.sh >= 14, `${theme}/${vp.mode} collapsed shape bar icon crushed: ${JSON.stringify(check.collapsed)}`);
+      assert.ok(check.minimap.w >= 32 && Math.abs(check.minimap.w - check.minimap.h) <= 2 && check.minimap.sw >= 14 && check.minimap.sh >= 14, `${theme}/${vp.mode} minimap toggle distorted or icon crushed: ${JSON.stringify(check.minimap)}`);
+      for (const s of check.zoomSvgs) {
+        assert.ok(s.w >= 10 && s.h >= 10, `${theme}/${vp.mode} zoom icon crushed: ${JSON.stringify(s)}`);
+      }
+      assert.equal(check.quickBtns.length, 4, `${theme}/${vp.mode} must render 4 quick-add handles`);
+      for (const q of check.quickBtns) {
+        assert.ok(q.w >= 24 && q.w <= 30 && Math.abs(q.w - q.h) <= 2 && q.sw >= 10 && q.sh >= 10, `${theme}/${vp.mode} quick-add handle distorted or icon crushed: ${JSON.stringify(q)}`);
+      }
+      assert.ok(check.swatches.length >= 6, `${theme}/${vp.mode} must render style swatches`);
+      for (const sw of check.swatches) {
+        assert.ok(sw.w >= 20 && sw.w <= 26 && Math.abs(sw.w - sw.h) <= 2, `${theme}/${vp.mode} style swatch squashed into oval: ${JSON.stringify(sw)}`);
+      }
       await vpCtx.close();
     }
   }

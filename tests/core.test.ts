@@ -2345,3 +2345,17 @@ test("computeOrthogonalConnectorPoints deduplicates aligned nodes and Esc priori
   handleBoardKeyDown(esc, makeActions({ selected: false, shapeBar: true }));
   assert.deepEqual(calls, ["hideShapeBar"]);
 });
+
+test("computeAlignmentGuides snaps flowchart nodes spaced across the viewport", () => {
+  const now = "2026-12-24T00:00:00.000Z";
+  const anchor: BoardText = {
+    id: "anchor", type: "text", createdAt: now, updatedAt: now,
+    x: 100, y: 100, width: 160, height: 100, rotation: 0,
+    text: "Anchor", fontSize: 16, color: "#1c1c1e", variant: "text"
+  };
+  // Separated by 260px horizontally, but top edge is within 4px of anchor.y (100).
+  const moving = { minX: 520, minY: 104, maxX: 680, maxY: 204 };
+  const snap = computeAlignmentGuides(moving, [anchor], new Set(), 6);
+  assert.equal(snap.dy, -4);
+  assert.ok(snap.guides.some((guide) => guide.axis === "y" && Math.abs(guide.value - 100) < 0.01));
+});

@@ -154,7 +154,9 @@ export function drawSelectionOverlay(
   dragView: { kind: string; lasso: readonly ScreenPoint[] } | null,
   zoom: number,
   editingElementId: string | null = null,
-  guides: readonly AlignmentGuide[] = []
+  guides: readonly AlignmentGuide[] = [],
+  selectedOrthoPolyline: readonly ScreenPoint[] | null = null,
+  connectStartBounds: { minX: number; minY: number; maxX: number; maxY: number } | null = null
 ): void {
   ctx.save();
   ctx.strokeStyle = "#007aff";
@@ -162,7 +164,45 @@ export function drawSelectionOverlay(
   ctx.lineWidth = 1.5 / zoom;
   ctx.setLineDash([]);
   const hideForEditor = editingElementId !== null && selected.length === 1 && selected[0].id === editingElementId;
-  if (bounds && !hideForEditor) {
+  if (connectStartBounds) {
+    const pad = 5 / zoom;
+    const x = connectStartBounds.minX - pad;
+    const y = connectStartBounds.minY - pad;
+    const w = connectStartBounds.maxX - connectStartBounds.minX + pad * 2;
+    const h = connectStartBounds.maxY - connectStartBounds.minY + pad * 2;
+    ctx.save();
+    ctx.strokeStyle = "rgba(0, 122, 255, 0.28)";
+    ctx.lineWidth = 7 / zoom;
+    ctx.strokeRect(x, y, w, h);
+    ctx.strokeStyle = "#007aff";
+    ctx.lineWidth = 2.2 / zoom;
+    ctx.strokeRect(x, y, w, h);
+    ctx.restore();
+  }
+  if (selectedOrthoPolyline && selectedOrthoPolyline.length >= 2 && selected.length === 1 && !hideForEditor) {
+    ctx.save();
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    ctx.strokeStyle = "rgba(0, 122, 255, 0.24)";
+    ctx.lineWidth = 8 / zoom;
+    ctx.beginPath();
+    ctx.moveTo(selectedOrthoPolyline[0].x, selectedOrthoPolyline[0].y);
+    for (let i = 1; i < selectedOrthoPolyline.length; i += 1) {
+      ctx.lineTo(selectedOrthoPolyline[i].x, selectedOrthoPolyline[i].y);
+    }
+    ctx.stroke();
+    ctx.lineWidth = 1.75 / zoom;
+    ctx.strokeStyle = "#007aff";
+    ctx.fillStyle = "#ffffff";
+    const endpoints = [selectedOrthoPolyline[0], selectedOrthoPolyline[selectedOrthoPolyline.length - 1]];
+    for (const pt of endpoints) {
+      ctx.beginPath();
+      ctx.arc(pt.x, pt.y, 5.5 / zoom, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
+    ctx.restore();
+  } else if (bounds && !hideForEditor) {
     const editableImage = selected.length === 1 && selected[0].type === "image" && !selected[0].locked ? selected[0] : null;
     const rotatableBox = selected.length === 1 && isBoxElement(selected[0]) && !selected[0].locked ? selected[0] : null;
     const activeEditMode = editMode === "crop" && editableImage ? "crop" : editMode === "rotate" && rotatableBox ? "rotate" : null;
@@ -222,17 +262,26 @@ export function drawSelectionOverlay(
   if (guides.length > 0) {
     ctx.save();
     ctx.strokeStyle = "#007aff";
-    ctx.lineWidth = 0.75 / zoom;
+    ctx.lineWidth = 1 / zoom;
     ctx.setLineDash([]);
-    ctx.globalAlpha = 0.9;
+    ctx.globalAlpha = 0.92;
+    const tick = 4 / zoom;
     for (const guide of guides) {
       ctx.beginPath();
       if (guide.axis === "x") {
         ctx.moveTo(guide.value, guide.start);
         ctx.lineTo(guide.value, guide.end);
+        ctx.moveTo(guide.value - tick, guide.start);
+        ctx.lineTo(guide.value + tick, guide.start);
+        ctx.moveTo(guide.value - tick, guide.end);
+        ctx.lineTo(guide.value + tick, guide.end);
       } else {
         ctx.moveTo(guide.start, guide.value);
         ctx.lineTo(guide.end, guide.value);
+        ctx.moveTo(guide.start, guide.value - tick);
+        ctx.lineTo(guide.start, guide.value + tick);
+        ctx.moveTo(guide.end, guide.value - tick);
+        ctx.lineTo(guide.end, guide.value + tick);
       }
       ctx.stroke();
     }

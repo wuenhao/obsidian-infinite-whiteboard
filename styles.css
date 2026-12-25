@@ -1783,9 +1783,21 @@ body .infinite-board-view.is-phone .infinite-board-toolbar {
   box-shadow: var(--freeform-pill-shadow);
 }
 
-.infinite-board-view .infinite-board-selection-action {
+body .infinite-board-view button.infinite-board-selection-action {
+  box-sizing: border-box;
+  padding: 0;
+  margin: 0;
   box-shadow: none;
   color: var(--freeform-label);
+  transition: background-color 120ms ease, color 120ms ease, transform 110ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+body .infinite-board-view button.infinite-board-selection-action > svg {
+  flex: 0 0 auto;
+}
+
+body .infinite-board-view button.infinite-board-selection-action:active {
+  transform: scale(0.92);
 }
 
 .infinite-board-view .infinite-board-selection-action:hover {
@@ -1812,7 +1824,8 @@ body .infinite-board-view.is-phone .infinite-board-toolbar {
   -webkit-user-select: none;
 }
 
-.infinite-board-view .infinite-board-zoom-btn {
+body .infinite-board-view button.infinite-board-zoom-btn {
+  box-sizing: border-box;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1828,15 +1841,17 @@ body .infinite-board-view.is-phone .infinite-board-toolbar {
   font-size: 12px;
   font-weight: 500;
   cursor: pointer;
+  transition: background-color 120ms ease, transform 110ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-.infinite-board-zoom-btn:hover {
-  background: var(--freeform-hover);
+body .infinite-board-view button.infinite-board-zoom-btn:active {
+  transform: scale(0.92);
 }
 
-.infinite-board-zoom-btn svg {
+body .infinite-board-view button.infinite-board-zoom-btn > svg {
   width: 15px;
   height: 15px;
+  flex: 0 0 auto;
 }
 
 .infinite-board-zoom-value {
@@ -2256,11 +2271,14 @@ body .infinite-board-view.is-phone .infinite-board-toolbar {
   gap: 6px;
 }
 
-.infinite-board-view .infinite-board-style-swatch {
+body .infinite-board-view button.infinite-board-style-swatch {
+  box-sizing: border-box;
   appearance: none;
   flex: 0 0 22px;
   width: 22px;
+  max-width: 22px;
   height: 22px;
+  max-height: 22px;
   min-width: 22px;
   min-height: 22px;
   margin: 0;
@@ -2270,14 +2288,18 @@ body .infinite-board-view.is-phone .infinite-board-toolbar {
   background-color: var(--swatch-color, #1c1c1e);
   box-shadow: none !important;
   cursor: pointer;
-  transition: transform 0.12s ease, box-shadow 0.12s ease;
+  transition: transform 0.12s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.12s ease;
 }
 
-.infinite-board-view .infinite-board-style-swatch:hover {
+body .infinite-board-view button.infinite-board-style-swatch:hover {
   transform: scale(1.08);
 }
 
-.infinite-board-view .infinite-board-style-swatch.is-active {
+body .infinite-board-view button.infinite-board-style-swatch:active {
+  transform: scale(0.92);
+}
+
+body .infinite-board-view button.infinite-board-style-swatch.is-active {
   box-shadow: 0 0 0 2px var(--freeform-card-bg, #ffffff), 0 0 0 4px var(--freeform-blue, #007aff) !important;
 }
 
@@ -2292,11 +2314,14 @@ body .infinite-board-view.is-phone .infinite-board-toolbar {
   border: 1px solid var(--freeform-sep, rgba(60, 60, 67, 0.14));
 }
 
-.infinite-board-view .infinite-board-style-size-btn {
+body .infinite-board-view button.infinite-board-style-size-btn {
+  box-sizing: border-box;
   appearance: none;
   width: 24px;
   min-width: 24px;
+  max-width: 24px;
   height: 22px;
+  min-height: 22px;
   margin: 0;
   padding: 0;
   border: 0;
@@ -2308,9 +2333,14 @@ body .infinite-board-view.is-phone .infinite-board-toolbar {
   line-height: 1;
   box-shadow: none !important;
   cursor: pointer;
+  transition: background-color 120ms ease, transform 110ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-.infinite-board-view .infinite-board-style-size-btn:hover {
+body .infinite-board-view button.infinite-board-style-size-btn:active {
+  transform: scale(0.90);
+}
+
+body .infinite-board-view button.infinite-board-style-size-btn:hover {
   background: var(--freeform-hover, rgba(0, 0, 0, 0.06));
 }
 
@@ -2330,13 +2360,15 @@ body .infinite-board-view.is-phone .infinite-board-toolbar {
   gap: 6px;
 }
 
-.infinite-board-preset-chip,
-.infinite-board-preset-add {
+body .infinite-board-view button.infinite-board-preset-chip,
+body .infinite-board-view button.infinite-board-preset-add {
+  box-sizing: border-box;
   appearance: none;
   display: inline-flex;
   align-items: center;
   gap: 5px;
   height: 28px;
+  min-height: 28px;
   padding: 0 8px;
   border-radius: 999px;
   border: 1px solid var(--freeform-sep, rgba(60, 60, 67, 0.16));
@@ -2347,7 +2379,7 @@ body .infinite-board-view.is-phone .infinite-board-toolbar {
   cursor: pointer;
 }
 
-.infinite-board-preset-add {
+body .infinite-board-view button.infinite-board-preset-add {
   color: var(--freeform-blue, #007aff);
   font-weight: 600;
 }
@@ -2379,7 +2411,8 @@ body .infinite-board-view.is-phone .infinite-board-toolbar {
 }
 
 /* ===== Phase 2A: Minimap & Bookmarks ===== */
-.infinite-board-view .infinite-board-minimap-toggle {
+body .infinite-board-view button.infinite-board-minimap-toggle {
+  box-sizing: border-box;
   appearance: none;
   position: absolute;
   z-index: 5;
@@ -2389,7 +2422,11 @@ body .infinite-board-view.is-phone .infinite-board-toolbar {
   align-items: center;
   justify-content: center;
   width: 40px;
+  min-width: 40px;
+  max-width: 40px;
   height: 40px;
+  min-height: 40px;
+  max-height: 40px;
   padding: 0;
   border-radius: 50%;
   border: 1px solid var(--freeform-sep, rgba(60, 60, 67, 0.16));
@@ -2399,34 +2436,48 @@ body .infinite-board-view.is-phone .infinite-board-toolbar {
   backdrop-filter: blur(20px);
   -webkit-backdrop-filter: blur(20px);
   cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease, transform 110ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-.infinite-board-view .infinite-board-minimap-toggle.is-active {
+body .infinite-board-view button.infinite-board-minimap-toggle:active {
+  transform: scale(0.92);
+}
+
+body .infinite-board-view button.infinite-board-minimap-toggle.is-active {
   color: #ffffff;
   background: var(--freeform-blue, #007aff);
   border-color: transparent;
 }
 
-.infinite-board-view .infinite-board-minimap-toggle svg {
+body .infinite-board-view button.infinite-board-minimap-toggle > svg {
   width: 18px;
   height: 18px;
+  flex: 0 0 auto;
 }
 
-.infinite-board-view.is-phone .infinite-board-minimap-toggle {
+body .infinite-board-view.is-phone button.infinite-board-minimap-toggle {
   top: 94px;
   right: 12px;
   bottom: auto;
   width: 34px;
+  min-width: 34px;
+  max-width: 34px;
   height: 34px;
+  min-height: 34px;
+  max-height: 34px;
 }
 
 @container (max-width: 720px) {
-  .infinite-board-view:not(.is-phone) .infinite-board-minimap-toggle {
+  body .infinite-board-view:not(.is-phone) button.infinite-board-minimap-toggle {
     top: max(10px, calc(env(safe-area-inset-top) + 10px));
     right: 12px;
     bottom: auto;
     width: 34px;
+    min-width: 34px;
+    max-width: 34px;
     height: 34px;
+    min-height: 34px;
+    max-height: 34px;
   }
 }
 
@@ -2474,31 +2525,38 @@ body .infinite-board-view.is-phone .infinite-board-toolbar {
   gap: 4px;
 }
 
-.infinite-board-minimap-add,
-.infinite-board-minimap-close {
+body .infinite-board-view button.infinite-board-minimap-add,
+body .infinite-board-view button.infinite-board-minimap-close {
+  box-sizing: border-box;
   appearance: none;
   border: none;
   background: transparent;
   color: var(--freeform-blue, #007aff);
   font-size: 11px;
   font-weight: 600;
-  padding: 2px 5px;
+  height: auto;
+  min-height: 22px;
+  padding: 2px 6px;
   border-radius: 6px;
   box-shadow: none !important;
   cursor: pointer;
 }
 
-.infinite-board-minimap-close {
+body .infinite-board-view button.infinite-board-minimap-close {
   color: inherit;
   opacity: 0.65;
   display: inline-flex;
   align-items: center;
+  justify-content: center;
+  width: 22px;
+  min-width: 22px;
   padding: 2px;
 }
 
-.infinite-board-minimap-close svg {
+body .infinite-board-view button.infinite-board-minimap-close > svg {
   width: 14px;
   height: 14px;
+  flex: 0 0 auto;
 }
 
 .infinite-board-minimap-canvas {
@@ -2522,12 +2580,14 @@ body .infinite-board-view.is-phone .infinite-board-toolbar {
   display: none;
 }
 
-.infinite-board-bookmark-chip {
+body .infinite-board-view button.infinite-board-bookmark-chip {
+  box-sizing: border-box;
   appearance: none;
   display: inline-flex;
   align-items: center;
   gap: 4px;
   height: 22px;
+  min-height: 22px;
   padding: 0 7px;
   border-radius: 999px;
   border: 1px solid var(--freeform-sep, rgba(60, 60, 67, 0.14));
@@ -2766,63 +2826,6 @@ body .infinite-board-view.is-phone .infinite-board-toolbar {
   color: var(--freeform-label);
 }
 
-.infinite-board-insert-shapes-card {
-  padding: 6px;
-}
-
-.infinite-board-insert-shapes {
-  display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 5px;
-}
-
-.infinite-board-view .infinite-board-canvas-menu .infinite-board-insert-shape-btn {
-  appearance: none;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  height: auto;
-  min-height: 52px;
-  width: 100%;
-  padding: 8px 2px 7px;
-  border-radius: 10px;
-  background: transparent;
-  color: var(--freeform-label);
-  cursor: pointer;
-}
-
-.infinite-board-view .infinite-board-canvas-menu .infinite-board-insert-shape-btn:hover {
-  background: rgba(0, 122, 255, 0.12);
-  color: var(--freeform-blue, #007aff);
-}
-
-.infinite-board-insert-shape-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  height: 22px;
-}
-
-.infinite-board-insert-shape-icon svg {
-  width: 20px;
-  height: 20px;
-}
-
-.infinite-board-insert-shape-label {
-  font-size: 10.5px;
-  font-weight: 500;
-}
-
-.infinite-board-insert-tip {
-  margin-top: 8px;
-  padding: 0 4px;
-  text-align: center;
-  font-size: 11px;
-  color: var(--freeform-secondary, rgba(60, 60, 67, 0.56));
-}
-
 .infinite-board-style-row {
   display: flex;
   align-items: center;
@@ -2896,13 +2899,8 @@ body .infinite-board-view.is-phone .infinite-board-toolbar {
   text-align: center;
 }
 
-.infinite-board-view .infinite-board-minimap-add,
-.infinite-board-view .infinite-board-minimap-close {
-  height: auto;
-  min-height: 22px;
-}
-
-.infinite-board-view .infinite-board-text-editor-done {
+body .infinite-board-view button.infinite-board-text-editor-done {
+  box-sizing: border-box;
   appearance: none;
   position: absolute;
   right: 0;
@@ -2919,10 +2917,15 @@ body .infinite-board-view.is-phone .infinite-board-toolbar {
   font-weight: 600;
   box-shadow: 0 4px 14px rgba(0, 122, 255, 0.34) !important;
   cursor: pointer;
+  transition: transform 110ms cubic-bezier(0.22, 1, 0.36, 1), filter 120ms ease;
 }
 
-.infinite-board-view .infinite-board-text-editor-done:hover {
+body .infinite-board-view button.infinite-board-text-editor-done:hover {
   filter: brightness(1.06);
+}
+
+body .infinite-board-view button.infinite-board-text-editor-done:active {
+  transform: scale(0.94);
 }
 
 .theme-dark .infinite-board-mini-note {
@@ -2948,9 +2951,67 @@ body .infinite-board-view.is-phone .infinite-board-toolbar {
 }
 
 /* =====================================================================
+ * GPU 轻量动效（仅 transform / opacity，严禁过渡 width/height/left/top）
+ * ===================================================================== */
+@keyframes ib-panel-enter {
+  from {
+    opacity: 0;
+    transform: scale(0.95);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes ib-shape-bar-enter-y {
+  from {
+    opacity: 0;
+    transform: translateY(-50%) scale(0.94);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(-50%) scale(1);
+  }
+}
+
+@keyframes ib-shape-bar-enter-x {
+  from {
+    opacity: 0;
+    transform: translateX(-50%) scale(0.94);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(-50%) scale(1);
+  }
+}
+
+@keyframes ib-connect-pulse {
+  0%, 100% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--freeform-blue) 48%, transparent);
+  }
+  50% {
+    box-shadow: 0 0 0 5px color-mix(in srgb, var(--freeform-blue) 0%, transparent);
+  }
+}
+
+.infinite-board-view .infinite-board-style-popover:not([hidden]),
+.infinite-board-view .infinite-board-canvas-menu:not([hidden]),
+.infinite-board-view .infinite-board-minimap:not([hidden]) {
+  animation: ib-panel-enter 160ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.infinite-board-view.is-connect-mode canvas {
+  cursor: crosshair;
+}
+
+/* =====================================================================
  * 图形工具条：独立可停靠（左 / 上 / 右）、可收起、可关闭
+ * 所有按钮使用 body .infinite-board-view button.<class> (0,2,2)+ 特异度，
+ * 彻底压过 Obsidian iPad 的 .is-tablet button:not(.clickable-icon) (0,2,1)。
  * ===================================================================== */
 .infinite-board-view .infinite-board-shape-bar {
+  box-sizing: border-box;
   position: absolute;
   z-index: 12;
   display: flex;
@@ -2981,6 +3042,11 @@ body .infinite-board-view.is-phone .infinite-board-toolbar {
   transform: translateY(-50%);
 }
 
+.infinite-board-view .infinite-board-shape-bar.is-dock-left:not([hidden]),
+.infinite-board-view .infinite-board-shape-bar.is-dock-right:not([hidden]) {
+  animation: ib-shape-bar-enter-y 170ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
 .infinite-board-view .infinite-board-shape-bar.is-dock-top {
   top: 12px;
   left: 50%;
@@ -2991,6 +3057,10 @@ body .infinite-board-view.is-phone .infinite-board-toolbar {
   overflow-x: auto;
   overflow-y: visible;
   padding: 5px 7px;
+}
+
+.infinite-board-view .infinite-board-shape-bar.is-dock-top:not([hidden]) {
+  animation: ib-shape-bar-enter-x 170ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .infinite-board-view .infinite-board-shape-bar.is-dock-right {
@@ -3005,6 +3075,15 @@ body .infinite-board-view.is-phone .infinite-board-toolbar {
   justify-content: center;
   gap: 2px;
   flex-shrink: 0;
+  padding-bottom: 5px;
+  border-bottom: 1px solid var(--freeform-sep);
+}
+
+.infinite-board-view .infinite-board-shape-bar.is-dock-top .infinite-board-shape-bar-head {
+  padding-bottom: 0;
+  padding-right: 6px;
+  border-bottom: 0;
+  border-right: 1px solid var(--freeform-sep);
 }
 
 .infinite-board-shape-bar-body {
@@ -3034,15 +3113,18 @@ body .infinite-board-view.is-phone .infinite-board-toolbar {
   align-items: center;
 }
 
-.infinite-board-view .infinite-board-shape-bar-item {
+body .infinite-board-view button.infinite-board-shape-bar-item {
+  box-sizing: border-box;
   appearance: none;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   width: 36px;
   min-width: 36px;
+  max-width: 36px;
   height: 36px;
   min-height: 36px;
+  max-height: 36px;
   margin: 0;
   padding: 0;
   border: 0;
@@ -3051,17 +3133,21 @@ body .infinite-board-view.is-phone .infinite-board-toolbar {
   box-shadow: none !important;
   color: inherit;
   cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease, transform 110ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-.infinite-board-view .infinite-board-shape-bar-control {
+body .infinite-board-view button.infinite-board-shape-bar-control {
+  box-sizing: border-box;
   appearance: none;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   width: 28px;
   min-width: 28px;
+  max-width: 28px;
   height: 28px;
   min-height: 28px;
+  max-height: 28px;
   margin: 0;
   padding: 0;
   border: 0;
@@ -3070,41 +3156,68 @@ body .infinite-board-view.is-phone .infinite-board-toolbar {
   box-shadow: none !important;
   color: var(--freeform-secondary);
   cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease, transform 110ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-.infinite-board-view .infinite-board-shape-bar-connect {
+body .infinite-board-view button.infinite-board-shape-bar-control > svg {
+  width: 16px;
+  height: 16px;
+  flex: 0 0 auto;
+  pointer-events: none;
+}
+
+body .infinite-board-view button.infinite-board-shape-bar-connect {
   width: 100%;
   min-width: 36px;
+  max-width: none;
   height: 34px;
   min-height: 34px;
+  max-height: 34px;
+  padding: 0;
   border: 1px solid var(--freeform-sep);
   border-radius: 10px;
   background: var(--freeform-card-bg);
 }
 
-.infinite-board-view .infinite-board-shape-bar.is-dock-top .infinite-board-shape-bar-connect {
+body .infinite-board-view .infinite-board-shape-bar.is-dock-top button.infinite-board-shape-bar-connect {
   width: 36px;
+  max-width: 36px;
   height: 36px;
   min-height: 36px;
+  max-height: 36px;
 }
 
-.infinite-board-view .infinite-board-shape-bar-item:hover,
-.infinite-board-view .infinite-board-shape-bar-control:hover {
+body .infinite-board-view button.infinite-board-shape-bar-item:hover,
+body .infinite-board-view button.infinite-board-shape-bar-control:hover {
   background: var(--freeform-hover);
   color: var(--freeform-label);
 }
 
-.infinite-board-view .infinite-board-shape-bar-item.is-active {
+body .infinite-board-view button.infinite-board-shape-bar-item:active,
+body .infinite-board-view button.infinite-board-shape-bar-control:active {
+  transform: scale(0.91);
+}
+
+body .infinite-board-view button.infinite-board-shape-bar-item.is-active {
   color: #ffffff;
   border-color: transparent;
   background: var(--freeform-blue);
+}
+
+body .infinite-board-view button.infinite-board-shape-bar-connect.is-active {
+  animation: ib-connect-pulse 1.5s ease-in-out infinite;
 }
 
 .infinite-board-shape-bar-icon {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  flex: 0 0 auto;
   pointer-events: none;
+}
+
+.infinite-board-shape-bar-icon > svg {
+  flex: 0 0 auto;
 }
 
 .infinite-board-view .infinite-board-shape-bar.is-collapsed {
@@ -3119,13 +3232,27 @@ body .infinite-board-view.is-phone .infinite-board-toolbar {
   overflow: hidden;
 }
 
-.infinite-board-view .infinite-board-shape-bar.is-collapsed .infinite-board-shape-bar-control {
+.infinite-board-view .infinite-board-shape-bar.is-collapsed .infinite-board-shape-bar-head {
+  padding: 0;
+  border: 0;
+}
+
+body .infinite-board-view .infinite-board-shape-bar.is-collapsed button.infinite-board-shape-bar-control {
   width: 40px;
   min-width: 40px;
+  max-width: 40px;
   height: 40px;
   min-height: 40px;
+  max-height: 40px;
+  padding: 0;
   border-radius: 999px;
   color: var(--freeform-blue);
+}
+
+body .infinite-board-view .infinite-board-shape-bar.is-collapsed button.infinite-board-shape-bar-control > svg {
+  width: 18px;
+  height: 18px;
+  flex: 0 0 auto;
 }
 
 .infinite-board-view .infinite-board-shape-bar.is-collapsed .infinite-board-shape-bar-body,
@@ -3136,7 +3263,7 @@ body .infinite-board-view.is-phone .infinite-board-toolbar {
 
 /* 窄屏 / 手机：自动变成上部居中的横向单行胶囊 */
 @container (max-width: 720px) {
-  .infinite-board-view .infinite-board-shape-bar {
+  .infinite-board-view .infinite-board-shape-bar:not(.is-collapsed) {
     top: 12px;
     left: 50%;
     right: auto;
@@ -3148,21 +3275,32 @@ body .infinite-board-view.is-phone .infinite-board-toolbar {
     overflow-y: visible;
     padding: 5px 7px;
   }
+  .infinite-board-view .infinite-board-shape-bar:not(.is-collapsed):not([hidden]) {
+    animation: ib-shape-bar-enter-x 170ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+  .infinite-board-view .infinite-board-shape-bar .infinite-board-shape-bar-head {
+    padding-bottom: 0;
+    padding-right: 6px;
+    border-bottom: 0;
+    border-right: 1px solid var(--freeform-sep);
+  }
   .infinite-board-view .infinite-board-shape-bar .infinite-board-shape-bar-body,
   .infinite-board-view .infinite-board-shape-bar .infinite-board-shape-bar-group {
     display: flex;
     flex-direction: row;
     align-items: center;
   }
-  .infinite-board-view .infinite-board-shape-bar .infinite-board-shape-bar-connect {
+  body .infinite-board-view .infinite-board-shape-bar button.infinite-board-shape-bar-connect {
     width: 36px;
+    max-width: 36px;
     height: 36px;
     min-height: 36px;
+    max-height: 36px;
   }
 }
 
 @media (max-width: 720px) {
-  .infinite-board-view .infinite-board-shape-bar {
+  .infinite-board-view .infinite-board-shape-bar:not(.is-collapsed) {
     top: 12px;
     left: 50%;
     right: auto;
@@ -3174,21 +3312,32 @@ body .infinite-board-view.is-phone .infinite-board-toolbar {
     overflow-y: visible;
     padding: 5px 7px;
   }
+  .infinite-board-view .infinite-board-shape-bar:not(.is-collapsed):not([hidden]) {
+    animation: ib-shape-bar-enter-x 170ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+  .infinite-board-view .infinite-board-shape-bar .infinite-board-shape-bar-head {
+    padding-bottom: 0;
+    padding-right: 6px;
+    border-bottom: 0;
+    border-right: 1px solid var(--freeform-sep);
+  }
   .infinite-board-view .infinite-board-shape-bar .infinite-board-shape-bar-body,
   .infinite-board-view .infinite-board-shape-bar .infinite-board-shape-bar-group {
     display: flex;
     flex-direction: row;
     align-items: center;
   }
-  .infinite-board-view .infinite-board-shape-bar .infinite-board-shape-bar-connect {
+  body .infinite-board-view .infinite-board-shape-bar button.infinite-board-shape-bar-connect {
     width: 36px;
+    max-width: 36px;
     height: 36px;
     min-height: 36px;
+    max-height: 36px;
   }
 }
 
 /* =====================================================================
- * 四向 + 快捷延伸手柄
+ * 四向 + 快捷延伸手柄（GPU translate3d 定位，避免 pan/zoom 触发布局）
  * ===================================================================== */
 .infinite-board-view .infinite-board-quick-add-layer {
   position: absolute;
@@ -3201,19 +3350,23 @@ body .infinite-board-view.is-phone .infinite-board-toolbar {
   display: none !important;
 }
 
-.infinite-board-view .infinite-board-quick-add {
+body .infinite-board-view button.infinite-board-quick-add {
+  box-sizing: border-box;
   appearance: none;
   position: absolute;
-  left: var(--ib-quick-x, 0px);
-  top: var(--ib-quick-y, 0px);
-  transform: translate(-50%, -50%);
+  left: 0;
+  top: 0;
+  transform: translate3d(var(--ib-quick-x, 0px), var(--ib-quick-y, 0px), 0) translate(-50%, -50%);
+  will-change: transform;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   width: 26px;
   min-width: 26px;
-  height: auto;
+  max-width: 26px;
+  height: 26px;
   min-height: 26px;
+  max-height: 26px;
   margin: 0;
   padding: 0;
   border: 1px solid color-mix(in srgb, var(--freeform-blue) 45%, var(--freeform-sep));
@@ -3223,11 +3376,28 @@ body .infinite-board-view.is-phone .infinite-board-toolbar {
   color: var(--freeform-blue);
   pointer-events: auto;
   cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease, box-shadow 120ms ease;
 }
 
-.infinite-board-view .infinite-board-quick-add:hover {
+body .infinite-board-view button.infinite-board-quick-add > svg {
+  width: 14px;
+  height: 14px;
+  flex: 0 0 auto;
+  pointer-events: none;
+  transition: transform 120ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+body .infinite-board-view button.infinite-board-quick-add:hover {
   background: var(--freeform-blue);
   color: #ffffff;
+}
+
+body .infinite-board-view button.infinite-board-quick-add:hover > svg {
+  transform: scale(1.16);
+}
+
+body .infinite-board-view button.infinite-board-quick-add:active > svg {
+  transform: scale(0.86);
 }
 
 /* =====================================================================
@@ -3249,7 +3419,8 @@ body .infinite-board-view.is-phone .infinite-board-toolbar {
   gap: 4px;
 }
 
-.infinite-board-view .infinite-board-style-chip {
+body .infinite-board-view button.infinite-board-style-chip {
+  box-sizing: border-box;
   appearance: none;
   height: auto;
   min-height: 26px;
@@ -3263,13 +3434,18 @@ body .infinite-board-view.is-phone .infinite-board-toolbar {
   line-height: 1.2;
   box-shadow: none !important;
   cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease, transform 110ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-.infinite-board-view .infinite-board-style-chip:hover {
+body .infinite-board-view button.infinite-board-style-chip:hover {
   background: var(--freeform-hover);
 }
 
-.infinite-board-view .infinite-board-style-chip.is-active {
+body .infinite-board-view button.infinite-board-style-chip:active {
+  transform: scale(0.93);
+}
+
+body .infinite-board-view button.infinite-board-style-chip.is-active {
   color: #ffffff;
   border-color: transparent;
   background: var(--freeform-blue);
@@ -3288,4 +3464,27 @@ body .infinite-board-view.is-phone .infinite-board-toolbar {
 
 .infinite-board-view:is(.is-phone, .is-tablet) .infinite-board-quick-add {
   background: var(--freeform-pill-solid);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .infinite-board-view .infinite-board-style-popover:not([hidden]),
+  .infinite-board-view .infinite-board-canvas-menu:not([hidden]),
+  .infinite-board-view .infinite-board-minimap:not([hidden]),
+  .infinite-board-view .infinite-board-shape-bar:not([hidden]),
+  body .infinite-board-view button.infinite-board-shape-bar-connect.is-active {
+    animation: none !important;
+  }
+  body .infinite-board-view button.infinite-board-selection-action,
+  body .infinite-board-view button.infinite-board-zoom-btn,
+  body .infinite-board-view button.infinite-board-style-swatch,
+  body .infinite-board-view button.infinite-board-style-size-btn,
+  body .infinite-board-view button.infinite-board-minimap-toggle,
+  body .infinite-board-view button.infinite-board-text-editor-done,
+  body .infinite-board-view button.infinite-board-shape-bar-item,
+  body .infinite-board-view button.infinite-board-shape-bar-control,
+  body .infinite-board-view button.infinite-board-quick-add,
+  body .infinite-board-view button.infinite-board-quick-add > svg,
+  body .infinite-board-view button.infinite-board-style-chip {
+    transition: none !important;
+  }
 }

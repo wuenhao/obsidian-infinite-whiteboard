@@ -1,4 +1,4 @@
-import { BoardShape, BoardText, Camera } from "../model/types";
+import { BoardShape, BoardText, Camera, ScreenPoint } from "../model/types";
 
 export type EditableTextElement = BoardText | BoardShape;
 
@@ -18,6 +18,7 @@ export class TextEditorOverlay {
   private textarea: HTMLTextAreaElement | null = null;
   private controller: AbortController | null = null;
   private activeElement: EditableTextElement | null = null;
+  private anchorWorld: ScreenPoint | null = null;
   private composing = false;
   private closed = false;
 
@@ -34,11 +35,12 @@ export class TextEditorOverlay {
     return this.activeElement?.id ?? null;
   }
 
-  open(element: EditableTextElement, camera: Camera): void {
+  open(element: EditableTextElement, camera: Camera, anchorWorld: ScreenPoint | null = null): void {
     if (this.activeElement && this.activeElement.id !== element.id) {
       this.commitAndClose();
     } else if (this.activeElement?.id === element.id) {
-      this.reposition(camera);
+      this.anchorWorld = anchorWorld;
+      this.reposition(camera, anchorWorld);
       this.textarea?.focus();
       return;
     }
@@ -46,6 +48,7 @@ export class TextEditorOverlay {
     this.closed = false;
     this.composing = false;
     this.activeElement = element;
+    this.anchorWorld = anchorWorld;
     const controller = new AbortController();
     this.controller = controller;
     const signal = controller.signal;
@@ -113,13 +116,15 @@ export class TextEditorOverlay {
     }, 0);
   }
 
-  reposition(camera: Camera): void {
+  reposition(camera: Camera, anchorWorld: ScreenPoint | null = this.anchorWorld): void {
     const el = this.activeElement;
     const wrapper = this.wrapper;
     if (!el || !wrapper) return;
     const isLineLike = el.type === "shape" && (el.kind === "line" || el.kind === "arrow");
-    const cx = camera.x + (el.x + el.width / 2) * camera.zoom;
-    const cy = camera.y + (el.y + el.height / 2) * camera.zoom;
+    const worldCx = anchorWorld ? anchorWorld.x : el.x + el.width / 2;
+    const worldCy = anchorWorld ? anchorWorld.y : el.y + el.height / 2;
+    const cx = camera.x + worldCx * camera.zoom;
+    const cy = camera.y + worldCy * camera.zoom;
     const w = isLineLike ? Math.max(160, Math.min(280, el.width * camera.zoom)) : Math.max(110, el.width * camera.zoom);
     const h = isLineLike ? 46 : Math.max(60, el.height * camera.zoom);
     const fontSize = el.type === "text" ? Math.max(11, Math.min(96, el.fontSize * camera.zoom)) : Math.max(12, 14 * camera.zoom);
@@ -163,6 +168,7 @@ export class TextEditorOverlay {
     this.closed = true;
     this.composing = false;
     this.activeElement = null;
+    this.anchorWorld = null;
     this.controller?.abort();
     this.controller = null;
     this.textarea = null;

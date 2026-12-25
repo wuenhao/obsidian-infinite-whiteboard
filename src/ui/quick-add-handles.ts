@@ -5,6 +5,7 @@ import { Bounds } from "../selection/geometry";
 export interface QuickAddHandlesHost {
   getCamera(): Camera;
   getTargetBounds(): Bounds | null;
+  isCameraInteracting?(): boolean;
   quickAdd(direction: QuickAddDirection): void;
 }
 
@@ -46,6 +47,7 @@ export class QuickAddHandlesView {
   private layer: HTMLElement | null = null;
   private readonly buttons = new Map<QuickAddDirection, HTMLButtonElement>();
   private controller: AbortController | null = null;
+  private lastCoordsKey = "";
 
   constructor(
     private readonly parent: HTMLElement,
@@ -80,19 +82,27 @@ export class QuickAddHandlesView {
   update(): void {
     const layer = this.layer;
     if (!layer) return;
-    const bounds = this.host.getTargetBounds();
-    if (!bounds) {
+    if (this.host.isCameraInteracting?.()) {
       if (!layer.hidden) layer.hidden = true;
       return;
     }
-    layer.hidden = false;
+    const bounds = this.host.getTargetBounds();
+    if (!bounds) {
+      if (!layer.hidden) layer.hidden = true;
+      this.lastCoordsKey = "";
+      return;
+    }
+    if (layer.hidden) layer.hidden = false;
     const camera = this.host.getCamera();
-    const centerX = camera.x + ((bounds.minX + bounds.maxX) / 2) * camera.zoom;
-    const centerY = camera.y + ((bounds.minY + bounds.maxY) / 2) * camera.zoom;
-    const minX = camera.x + bounds.minX * camera.zoom;
-    const maxX = camera.x + bounds.maxX * camera.zoom;
-    const minY = camera.y + bounds.minY * camera.zoom;
-    const maxY = camera.y + bounds.maxY * camera.zoom;
+    const centerX = Math.round((camera.x + ((bounds.minX + bounds.maxX) / 2) * camera.zoom) * 2) / 2;
+    const centerY = Math.round((camera.y + ((bounds.minY + bounds.maxY) / 2) * camera.zoom) * 2) / 2;
+    const minX = Math.round((camera.x + bounds.minX * camera.zoom) * 2) / 2;
+    const maxX = Math.round((camera.x + bounds.maxX * camera.zoom) * 2) / 2;
+    const minY = Math.round((camera.y + bounds.minY * camera.zoom) * 2) / 2;
+    const maxY = Math.round((camera.y + bounds.maxY * camera.zoom) * 2) / 2;
+    const key = `${minX},${minY},${maxX},${maxY}`;
+    if (key === this.lastCoordsKey) return;
+    this.lastCoordsKey = key;
     this.place("top", centerX, minY - HANDLE_OFFSET);
     this.place("right", maxX + HANDLE_OFFSET, centerY);
     this.place("bottom", centerX, maxY + HANDLE_OFFSET);
@@ -105,6 +115,7 @@ export class QuickAddHandlesView {
     this.layer?.remove();
     this.layer = null;
     this.buttons.clear();
+    this.lastCoordsKey = "";
   }
 
   private place(direction: QuickAddDirection, x: number, y: number): void {

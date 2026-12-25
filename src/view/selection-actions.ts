@@ -5,7 +5,7 @@ import { Command } from "../history/command-history";
 import { DeleteElementsCommand, InsertElementsCommand, ReorderElementsCommand, UpdateElementsCommand } from "../history/element-commands";
 import { ElementSpatialIndex } from "../rendering/spatial-index";
 import { ImageEditMode, SelectionController } from "../selection/controller";
-import { hitTestElement, isBoxElement, isLineLikeShape, pointBounds, syncConnectedShapes, translateElement } from "../selection/geometry";
+import { Bounds, hitTestElement, isBoxElement, isLineLikeShape, pointBounds, syncConnectedShapes, translateElement } from "../selection/geometry";
 import { AlignmentGuide, computeAlignmentGuides } from "../selection/alignment-guides";
 import { createConnectorElement, createShapeElement, flipConnectorDirection, planQuickAdd, QuickAddDirection } from "../selection/flowchart";
 import { arrangeElementsInGrid } from "../selection/grid-arrange";
@@ -32,6 +32,7 @@ export interface SelectionActionsHost {
   saveSettings(): void;
   copySelectionAsImage(): Promise<void>;
   getCanvasSize(): { width: number; height: number };
+  getViewportBounds?(): Bounds | null;
   setToolSelect(): void;
   openTextEditor?(element: BoardText | BoardShape): void;
   invalidateNotePreview?(path: string): void;
@@ -50,11 +51,16 @@ export class SelectionActionsController {
   elementClipboard: BoardElement[] = [];
   pasteSequence = 0;
   draggingSelectionActive = false;
+  draggingConnectedIds = new Set<string>();
   /** Transient magnetic alignment lines; never persisted. */
   alignmentGuides: AlignmentGuide[] = [];
   connectModeActive = false;
   private connectModeStartId: string | null = null;
   private connectorDragOriginals = new Map<string, BoardShape>();
+
+  get connectStartId(): string | null {
+    return this.connectModeActive ? this.connectModeStartId : null;
+  }
 
   constructor(private readonly host: SelectionActionsHost) {}
 
@@ -100,12 +106,17 @@ export class SelectionActionsController {
       this.draggingSelectionActive = true;
       for (const id of this.host.selection.selectedIds) this.host.strokePathCache.delete(id);
       const synced = syncConnectedShapes(data.elements, this.host.selection.selectedIds);
+      let newlyConnected = false;
       for (const orig of synced.before) {
         if (!this.connectorDragOriginals.has(orig.id)) this.connectorDragOriginals.set(orig.id, orig);
+        if (!this.draggingConnectedIds.has(orig.id)) {
+          this.draggingConnectedIds.add(orig.id);
+          newlyConnected = true;
+        }
       }
       for (const conn of synced.after) this.host.spatialIndex.upsert(conn);
       for (const element of this.host.selection.selected(data.elements)) this.host.spatialIndex.upsert(element);
-      if (justPromoted) this.host.invalidateSceneCache();
+      if (justPromoted || newlyConnected) this.host.invalidateSceneCache();
     }
     this.host.scheduleRender();
   }
@@ -114,6 +125,7 @@ export class SelectionActionsController {
     const data = this.host.getData();
     const wasDragging = this.draggingSelectionActive;
     this.draggingSelectionActive = false;
+    this.draggingConnectedIds.clear();
     const target = wasDragging ? this.snapMovePoint(point, data) : point;
     this.alignmentGuides = [];
     const edit = this.host.selection.finish(data.elements, target, data.camera.zoom, this.selectionCandidates(point));
@@ -160,6 +172,7 @@ export class SelectionActionsController {
     const affectedIds = new Set(this.host.selection.selectedIds);
     const wasDragging = this.draggingSelectionActive;
     this.draggingSelectionActive = false;
+    this.draggingConnectedIds.clear();
     this.alignmentGuides = [];
     if (this.host.selection.cancel(data.elements)) {
       for (const id of affectedIds) this.host.strokePathCache.delete(id);
@@ -601,13 +614,33 @@ export class SelectionActionsController {
       maxY: originals.maxY + dy
     };
     const threshold = 6 / data.camera.zoom;
-    const padding = threshold * 2 + 8;
-    const candidates = this.host.spatialIndex.query(data.elements, {
-      minX: moving.minX - padding,
-      minY: moving.minY - padding,
-      maxX: moving.maxX + padding,
-      maxY: moving.maxY + padding
-    });
+    const queryBounds = this.host.getViewportBounds?.() ?? {
+      minX: moving.minX - 600,
+      minY: moving.minY - 600,
+      maxX: moving.maxX + 600,
+      maxY: moving.maxY + 600
+    };
+    const rawCandidates = this.host.spatialIndex.query(data.elements, queryBounds);
+    const movingCx = (moving.minX + moving.maxX) / 2;
+    const movingCy = (moving.minY + moving.maxY) / 2;
+    const boxCandidates = rawCandidates.filter((element) =>
+      element.type !== "stroke"
+      && !isLineLikeShape(element)
+      && !this.host.selection.selectedIds.has(element.id)
+      && !this.draggingConnectedIds.has(element.id)
+    );
+    let candidates = boxCandidates;
+    if (boxCandidates.length > 64) {
+      candidates = boxCandidates
+        .map((element) => {
+          const cx = isBoxElement(element) ? element.x + element.width / 2 : movingCx;
+          const cy = isBoxElement(element) ? element.y + element.height / 2 : movingCy;
+          return { element, dist: Math.hypot(cx - movingCx, cy - movingCy) };
+        })
+        .sort((a, b) => a.dist - b.dist)
+        .slice(0, 64)
+        .map((entry) => entry.element);
+    }
     const snap = computeAlignmentGuides(moving, candidates, this.host.selection.selectedIds, threshold);
     this.alignmentGuides = snap.guides;
     return { x: point.x + snap.dx, y: point.y + snap.dy };
@@ -688,6 +721,7 @@ export class SelectionActionsController {
 
   resetSession(): void {
     this.draggingSelectionActive = false;
+    this.draggingConnectedIds.clear();
     this.alignmentGuides = [];
     this.connectorDragOriginals.clear();
     this.connectModeActive = false;

@@ -49,7 +49,7 @@ import { serializeBoard } from "../persistence/serialization";
 import { BoardSession, BoardSessionToken } from "../persistence/board-session";
 import { UnsavedBoardRecovery } from "../persistence/unsaved-recovery";
 import { SelectionController } from "../selection/controller";
-import { Bounds, elementBounds, hitTestElement, isBoxElement, isLineLikeShape, orthogonalConnectorPolylines, unionBounds } from "../selection/geometry";
+import { Bounds, computeOrthogonalConnectorPoints, elementBounds, hitTestElement, isBoxElement, isLineLikeShape, orthogonalConnectorPolylines, polylineMidpoint, unionBounds } from "../selection/geometry";
 import { planToolTransition, ToolControllerRegistry, ToolInput } from "../tools/registry";
 import { LaserController } from "../tools/laser-controller";
 import { applyIncrementalIndexAndCacheDiff, eraseStrokeSamplesBatch, HoldToShapeScheduler } from "../tools/board-edit-helpers";
@@ -129,6 +129,7 @@ export class InfiniteBoardView extends FileView {
   private shapeBarCollapsed = false;
   private quickAddView: QuickAddHandlesView | null = null;
   private orthoCache: Map<string, ScreenPoint[]> | null = null;
+  private elementLookupCache: Map<string, BoardElement> | null = null;
   private textEditorOverlay: TextEditorOverlay | null = null;
   private readonly notePreviews: NotePreviewCache;
   private minimapView: BoardMinimapView | null = null;
@@ -328,6 +329,7 @@ export class InfiniteBoardView extends FileView {
       saveSettings: () => { void this.plugin.saveSettings(); },
       copySelectionAsImage: () => this.ioController.copySelectionAsImage("selection"),
       getCanvasSize: () => ({ width: this.canvas?.clientWidth ?? 0, height: this.canvas?.clientHeight ?? 0 }),
+      getViewportBounds: () => this.canvas ? this.viewport.viewportBounds() : null,
       setToolSelect: () => this.setTool("select"),
       openTextEditor: (el) => this.openTextEditorFor(el),
       invalidateNotePreview: (path) => this.notePreviews.invalidate(path),
@@ -339,7 +341,10 @@ export class InfiniteBoardView extends FileView {
       invalidateSceneCache: () => this.invalidateSceneCache(),
       scheduleSave: () => this.scheduleSave(),
       scheduleRender: () => this.scheduleRender(),
-      onConnectModeChanged: (active) => { this.shapeBarView?.setConnectModeActive(active); }
+      onConnectModeChanged: (active) => {
+        this.shapeBarView?.setConnectModeActive(active);
+        this.contentEl?.classList.toggle("is-connect-mode", active);
+      }
     });
 
     this.laserController = new LaserController(
@@ -571,7 +576,10 @@ export class InfiniteBoardView extends FileView {
     this.minimapView?.dispose();
     this.viewport.reset(true);
     this.selectionActions.resetSession();
+    this.orthoCache = null;
+    this.elementLookupCache = null;
     this.shapeBarView?.setConnectModeActive(false);
+    this.contentEl?.classList.remove("is-connect-mode");
     this.quickAddView?.update();
     for (const frame of [this.frame, this.presentationFrame]) {
       if (frame) window.cancelAnimationFrame(frame);
@@ -644,7 +652,10 @@ export class InfiniteBoardView extends FileView {
     this.holdShapeScheduler.clear();
     this.viewport.reset(false);
     this.selectionActions.resetSession();
+    this.orthoCache = null;
+    this.elementLookupCache = null;
     this.shapeBarView?.setConnectModeActive(false);
+    this.contentEl?.classList.remove("is-connect-mode");
     this.quickAddView?.update();
     this.resizeObserver?.disconnect();
     if (this.frame) window.cancelAnimationFrame(this.frame);
@@ -817,6 +828,7 @@ export class InfiniteBoardView extends FileView {
     this.quickAddView = new QuickAddHandlesView(this.contentEl, {
       getCamera: () => this.data.camera,
       getTargetBounds: () => this.quickAddTargetBounds(),
+      isCameraInteracting: () => this.viewport.cameraInteracting,
       quickAdd: (direction) => { this.selectionActions.quickAddConnectedNode(direction); }
     });
     this.quickAddView.build();
@@ -1116,7 +1128,13 @@ export class InfiniteBoardView extends FileView {
     if (!this.textEditorOverlay || element.locked) return;
     this.hideInsertMenu();
     this.hideBoardMenu();
-    this.textEditorOverlay.open(element, this.data.camera);
+    const anchor = element.type === "shape" && isLineLikeShape(element)
+      ? (() => {
+        const pts = this.orthoPointsFor(element);
+        return pts && pts.length >= 2 ? polylineMidpoint(pts) : null;
+      })()
+      : null;
+    this.textEditorOverlay.open(element, this.data.camera, anchor);
   }
 
   private onCanvasDoubleClick(event: MouseEvent): void {
@@ -1147,8 +1165,23 @@ export class InfiniteBoardView extends FileView {
     }
   }
 
+  private elementLookup(): Map<string, BoardElement> {
+    if (!this.elementLookupCache) {
+      const map = new Map<string, BoardElement>();
+      for (const el of this.data.elements) map.set(el.id, el);
+      this.elementLookupCache = map;
+    }
+    return this.elementLookupCache;
+  }
+
   private orthoPointsFor(shape: BoardShape): ScreenPoint[] | null {
     if (shape.routing !== "orthogonal" || !shape.startElementId || !shape.endElementId) return null;
+    if (this.selectionActions.draggingSelectionActive && this.selectionActions.draggingConnectedIds.has(shape.id)) {
+      const lookup = this.elementLookup();
+      const startEl = lookup.get(shape.startElementId);
+      const endEl = lookup.get(shape.endElementId);
+      return startEl && endEl ? computeOrthogonalConnectorPoints(startEl, endEl) : null;
+    }
     if (!this.orthoCache) this.orthoCache = orthogonalConnectorPolylines(this.data.elements);
     return this.orthoCache.get(shape.id) ?? null;
   }
@@ -1233,8 +1266,16 @@ export class InfiniteBoardView extends FileView {
   private resizeCanvas(): void { this.viewport.resizeCanvas(); }
   private updateZoomPill(): void { this.viewport.updateZoomPill(); }
   refreshPaperAppearance(): void { this.invalidateSceneCache(); this.scheduleRender(); }
-  private invalidateSceneCache(): void { this.sceneRenderer.invalidate(); }
-  private rebuildSpatialIndex(): void { this.spatialIndex.rebuild(this.data.elements); }
+  private invalidateSceneCache(): void {
+    this.orthoCache = null;
+    this.elementLookupCache = null;
+    this.sceneRenderer.invalidate();
+  }
+  private rebuildSpatialIndex(): void {
+    this.orthoCache = null;
+    this.elementLookupCache = null;
+    this.spatialIndex.rebuild(this.data.elements);
+  }
 
   private scheduleRender(): void {
     if (this.frame) return;
@@ -1245,8 +1286,10 @@ export class InfiniteBoardView extends FileView {
   }
 
   private render(): void {
-    this.orthoCache = null;
     const dragSet = this.selectionActions.draggingSelectionActive ? this.selection.selectedIds : null;
+    const connectedDragIds = this.selectionActions.draggingSelectionActive && this.selectionActions.draggingConnectedIds.size > 0
+      ? this.selectionActions.draggingConnectedIds
+      : null;
     const paper = this.plugin.settings.paper;
     this.sceneRenderer.render({
       canvas: this.canvas,
@@ -1262,6 +1305,7 @@ export class InfiniteBoardView extends FileView {
         for (const element of this.visibleElements()) {
           if (element.id === this.currentStroke?.id) continue;
           if (dragSet?.has(element.id)) continue;
+          if (connectedDragIds?.has(element.id)) continue;
           visitElement(element, {
             image: (image) => this.drawImage(context, image),
             stroke: (stroke) => this.drawStroke(context, stroke),
@@ -1282,6 +1326,15 @@ export class InfiniteBoardView extends FileView {
               note: (note) => this.drawNoteCard(context, note),
               shape: (shape) => drawShapeElement(context, shape, editingId === shape.id, this.orthoPointsFor(shape))
             });
+          }
+        }
+        if (connectedDragIds) {
+          const lookup = this.elementLookup();
+          for (const id of connectedDragIds) {
+            if (dragSet?.has(id)) continue;
+            const element = lookup.get(id);
+            if (!element || element.type !== "shape") continue;
+            drawShapeElement(context, element, editingId === element.id, this.orthoPointsFor(element));
           }
         }
         if (this.currentStroke) this.drawStroke(context, this.currentStroke);
@@ -1338,15 +1391,24 @@ export class InfiniteBoardView extends FileView {
 
   private drawSelection(ctx: CanvasRenderingContext2D): void {
     if (this.tool !== "select") return;
+    const selected = this.selectionActions.selectedElements();
+    const selectedOrtho = selected.length === 1 && selected[0].type === "shape" && selected[0].routing === "orthogonal"
+      ? this.orthoPointsFor(selected[0])
+      : null;
+    const connectStartId = this.selectionActions.connectStartId;
+    const connectStartEl = connectStartId ? this.elementLookup().get(connectStartId) : undefined;
+    const connectStartBounds = connectStartEl ? elementBounds(connectStartEl) : null;
     drawSelectionOverlay(
       ctx,
-      this.selectionActions.selectedElements(),
+      selected,
       this.selection.bounds(this.data.elements),
       this.selection.editMode,
       this.selection.dragView,
       this.data.camera.zoom,
       this.textEditorOverlay?.activeElementId() ?? null,
-      this.selectionActions.alignmentGuides
+      this.selectionActions.alignmentGuides,
+      selectedOrtho,
+      connectStartBounds
     );
   }
 
