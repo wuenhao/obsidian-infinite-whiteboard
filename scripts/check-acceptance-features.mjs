@@ -942,6 +942,12 @@ try {
       && document.querySelector(".infinite-board-arrange-popover .infinite-board-freeform-card")
       && document.querySelector(".infinite-board-more-popover .infinite-board-freeform-card")
     );
+    const moreCardInnerBg = getComputedStyle(document.querySelector(".infinite-board-more-popover .infinite-board-more-card")).backgroundColor;
+    const moreColorsBtn = document.querySelector(".infinite-board-toolbar-swatch.infinite-board-more-colors");
+    const moreColorsWasActive = moreColorsBtn?.classList.contains("is-active") ?? false;
+    moreColorsBtn?.classList.add("is-active");
+    const moreColorsActiveShadow = moreColorsBtn ? getComputedStyle(moreColorsBtn.querySelector(".infinite-board-swatch-fill")).boxShadow : "";
+    if (!moreColorsWasActive) moreColorsBtn?.classList.remove("is-active");
     // #3 & #4 Single-column shape rail + vertical drag magnetic snap
     view.shapeBarView?.setDock("left");
     view.toggleShapeBar();
@@ -1066,6 +1072,8 @@ try {
       paperActionIcon,
       settingsActionIcon,
       popoverCardsOk,
+      moreCardInnerBg,
+      moreColorsActiveShadow,
       shapeBarWidth,
       shapeBarSnappedTop,
       shapeBarBodySnappedBottom,
@@ -1195,6 +1203,8 @@ try {
   assert.equal(featureResult.paperActionIcon, "sticky-note", "Paper header button must use sticky-note paper icon");
   assert.equal(featureResult.settingsActionIcon, "settings", "Settings header button must use settings gear icon");
   assert.equal(featureResult.popoverCardsOk, true, "Style, arrange, and more popovers must wrap rows in unified .infinite-board-freeform-card");
+  assert.equal(featureResult.moreCardInnerBg, "rgba(0, 0, 0, 0)", "More popover inner card must be transparent to prevent double-card bezel");
+  assert.equal(featureResult.moreColorsActiveShadow, "none", "Custom rainbow color swatch must not render an extra outer blue ring when active");
   assert.ok(featureResult.shapeBarWidth > 30 && featureResult.shapeBarWidth <= 68, `Left/right shape bar must be slim single-column: width=${featureResult.shapeBarWidth}`);
   assert.equal(featureResult.shapeBarSnappedTop, true, "Dragging shape bar head to top must magnetically snap shapeBarOffsetY to 0");
   assert.equal(featureResult.shapeBarBodySnappedBottom, true, "Dragging anywhere on shape bar body to bottom must magnetically snap shapeBarOffsetY to 1");

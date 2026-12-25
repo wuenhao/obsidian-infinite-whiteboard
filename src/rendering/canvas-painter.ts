@@ -176,28 +176,36 @@ function drawRoundedHandlePill(
 }
 
 function drawRotateGlyph(ctx: CanvasRenderingContext2D, center: ScreenPoint, zoom: number, active: boolean): void {
-  const r = 4.9 / zoom;
-  const startAngle = Math.PI * 0.28;
-  const endAngle = Math.PI * 1.75;
+  const r = 4.6 / zoom;
+  const startAngle = Math.PI * 0.24;
+  const endAngle = Math.PI * 1.72;
+  const ink = active ? "#007aff" : "#48484a";
   ctx.save();
-  ctx.strokeStyle = active ? "#007aff" : "#3a3a3c";
-  ctx.lineWidth = 1.55 / zoom;
+  ctx.strokeStyle = ink;
+  ctx.fillStyle = ink;
+  ctx.lineWidth = 1.25 / zoom;
   ctx.lineCap = "round";
   ctx.lineJoin = "round";
   ctx.beginPath();
   ctx.arc(center.x, center.y, r, startAngle, endAngle, false);
   ctx.stroke();
 
-  // Exact tangent chevron arrowhead at the clockwise tip of the single arc
+  // Sleek filled triangular arrowhead aligned precisely along arc tangent
   const tx = center.x + Math.cos(endAngle) * r;
   const ty = center.y + Math.sin(endAngle) * r;
-  const tangentAngle = endAngle + Math.PI / 2;
-  const wing = 2.65 / zoom;
+  const ux = -Math.sin(endAngle);
+  const uy = Math.cos(endAngle);
+  const nx = Math.cos(endAngle);
+  const ny = Math.sin(endAngle);
+  const fwd = 1.55 / zoom;
+  const back = 1.55 / zoom;
+  const halfW = 1.75 / zoom;
   ctx.beginPath();
-  ctx.moveTo(tx + Math.cos(tangentAngle + 2.38) * wing, ty + Math.sin(tangentAngle + 2.38) * wing);
-  ctx.lineTo(tx, ty);
-  ctx.lineTo(tx + Math.cos(tangentAngle - 2.38) * wing, ty + Math.sin(tangentAngle - 2.38) * wing);
-  ctx.stroke();
+  ctx.moveTo(tx + ux * fwd, ty + uy * fwd);
+  ctx.lineTo(tx - ux * back + nx * halfW, ty - uy * back + ny * halfW);
+  ctx.lineTo(tx - ux * back - nx * halfW, ty - uy * back - ny * halfW);
+  ctx.closePath();
+  ctx.fill();
   ctx.restore();
 }
 
@@ -439,8 +447,8 @@ export function drawSelectionOverlay(
         ctx.shadowColor = "rgba(0, 0, 0, 0.14)";
         ctx.shadowBlur = 6;
         ctx.shadowOffsetY = 1.5;
-        ctx.lineWidth = (rotatingNow ? 1.6 : 1.1) / zoom;
-        ctx.strokeStyle = rotatingNow ? "#007aff" : "rgba(60, 60, 67, 0.18)";
+        ctx.lineWidth = (rotatingNow ? 1.4 : 0.9) / zoom;
+        ctx.strokeStyle = rotatingNow ? "#007aff" : "rgba(60, 60, 67, 0.14)";
         ctx.fillStyle = "#ffffff";
         ctx.beginPath();
         ctx.arc(rotatePt.x, rotatePt.y, knobR, 0, Math.PI * 2);

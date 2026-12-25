@@ -2358,12 +2358,14 @@ function drawRoundedHandlePill(ctx, center, width, height, angleDeg) {
   ctx.restore();
 }
 function drawRotateGlyph(ctx, center, zoom, active) {
-  const r = 4.9 / zoom;
-  const startAngle = Math.PI * 0.28;
-  const endAngle = Math.PI * 1.75;
+  const r = 4.6 / zoom;
+  const startAngle = Math.PI * 0.24;
+  const endAngle = Math.PI * 1.72;
+  const ink = active ? "#007aff" : "#48484a";
   ctx.save();
-  ctx.strokeStyle = active ? "#007aff" : "#3a3a3c";
-  ctx.lineWidth = 1.55 / zoom;
+  ctx.strokeStyle = ink;
+  ctx.fillStyle = ink;
+  ctx.lineWidth = 1.25 / zoom;
   ctx.lineCap = "round";
   ctx.lineJoin = "round";
   ctx.beginPath();
@@ -2371,13 +2373,19 @@ function drawRotateGlyph(ctx, center, zoom, active) {
   ctx.stroke();
   const tx = center.x + Math.cos(endAngle) * r;
   const ty = center.y + Math.sin(endAngle) * r;
-  const tangentAngle = endAngle + Math.PI / 2;
-  const wing = 2.65 / zoom;
+  const ux = -Math.sin(endAngle);
+  const uy = Math.cos(endAngle);
+  const nx = Math.cos(endAngle);
+  const ny = Math.sin(endAngle);
+  const fwd = 1.55 / zoom;
+  const back = 1.55 / zoom;
+  const halfW = 1.75 / zoom;
   ctx.beginPath();
-  ctx.moveTo(tx + Math.cos(tangentAngle + 2.38) * wing, ty + Math.sin(tangentAngle + 2.38) * wing);
-  ctx.lineTo(tx, ty);
-  ctx.lineTo(tx + Math.cos(tangentAngle - 2.38) * wing, ty + Math.sin(tangentAngle - 2.38) * wing);
-  ctx.stroke();
+  ctx.moveTo(tx + ux * fwd, ty + uy * fwd);
+  ctx.lineTo(tx - ux * back + nx * halfW, ty - uy * back + ny * halfW);
+  ctx.lineTo(tx - ux * back - nx * halfW, ty - uy * back - ny * halfW);
+  ctx.closePath();
+  ctx.fill();
   ctx.restore();
 }
 function drawDragHudPill(ctx, hud, zoom) {
@@ -2605,8 +2613,8 @@ function drawSelectionOverlay(ctx, selected, bounds, editMode, dragView, zoom, e
         ctx.shadowColor = "rgba(0, 0, 0, 0.14)";
         ctx.shadowBlur = 6;
         ctx.shadowOffsetY = 1.5;
-        ctx.lineWidth = (rotatingNow ? 1.6 : 1.1) / zoom;
-        ctx.strokeStyle = rotatingNow ? "#007aff" : "rgba(60, 60, 67, 0.18)";
+        ctx.lineWidth = (rotatingNow ? 1.4 : 0.9) / zoom;
+        ctx.strokeStyle = rotatingNow ? "#007aff" : "rgba(60, 60, 67, 0.14)";
         ctx.fillStyle = "#ffffff";
         ctx.beginPath();
         ctx.arc(rotatePt.x, rotatePt.y, knobR, 0, Math.PI * 2);
@@ -11837,12 +11845,13 @@ var BoardMenuPanel = class {
     });
     iosSwitch.createSpan({ cls: "infinite-board-ios-switch-thumb" });
     toggle.addEventListener("click", () => this.actions.toggleHoldToShape(), { signal });
-    assistCard.createDiv({ cls: "infinite-board-freeform-inset-sep", attr: { role: "separator" } });
-    const scaleRow = assistCard.createDiv({
+    this.container.createDiv({ cls: "infinite-board-freeform-section-label", text: "\u754C\u9762\u663E\u793A" });
+    const displayCard = this.container.createDiv({ cls: "infinite-board-freeform-card" });
+    const scaleRow = displayCard.createDiv({
       cls: "infinite-board-freeform-scale-row",
-      attr: { role: "group", "aria-label": "\u754C\u9762\u5927\u5C0F" }
+      attr: { role: "group", "aria-label": "\u5DE5\u5177\u680F\u5C3A\u5BF8" }
     });
-    scaleRow.createSpan({ cls: "infinite-board-density-label", text: "\u754C\u9762\u5927\u5C0F" });
+    scaleRow.createSpan({ cls: "infinite-board-density-label", text: "\u5DE5\u5177\u680F\u5C3A\u5BF8" });
     const scaleTrack = scaleRow.createDiv({ cls: "infinite-board-density-track" });
     const activeScale = (_a = this.settings.uiScale) != null ? _a : "auto";
     for (const [scale, label] of [["auto", "\u81EA\u52A8"], ["compact", "\u7D27\u51D1"], ["standard", "\u8212\u9002"]]) {
@@ -11853,7 +11862,7 @@ var BoardMenuPanel = class {
         attr: {
           type: "button",
           "aria-pressed": selected ? "true" : "false",
-          "aria-label": `\u754C\u9762\u5927\u5C0F\uFF1A${label}`,
+          "aria-label": `\u5DE5\u5177\u680F\u5C3A\u5BF8\uFF1A${label}`,
           "data-ui-scale": scale
         }
       });

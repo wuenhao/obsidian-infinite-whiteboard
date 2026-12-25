@@ -1673,6 +1673,9 @@ body.infinite-board-mobile-focus .infinite-board-toolbar.is-collapsed,
 .infinite-board-view .infinite-board-toolbar-swatch.is-active .infinite-board-swatch-fill {
   box-shadow: 0 0 0 2px var(--freeform-pill-solid, #ffffff), 0 0 0 3.8px var(--freeform-blue, #007aff);
 }
+.infinite-board-view .infinite-board-toolbar-swatch.infinite-board-more-colors.is-active .infinite-board-swatch-fill {
+  box-shadow: none;
+}
 .infinite-board-view .infinite-board-more-colors .infinite-board-swatch-fill {
   background:conic-gradient(#ffcc32,#56d96b,#29bfd7,#4d71ed,#b25ee4,#ff5e90,#ffcc32);
   box-shadow:none;
@@ -2671,22 +2674,30 @@ body .infinite-board-view .infinite-board-canvas-menu button.infinite-board-tone
   flex-direction: column;
   align-items: stretch;
   gap: 0;
-  padding: 8px;
+  padding: 0;
+  overflow: hidden;
   border: 0;
-  border-radius: 20px;
+  border-radius: 16px;
   color: var(--freeform-label);
-  background: var(--freeform-sheet-bg);
+  background: var(--freeform-pill-bg);
   box-shadow: var(--freeform-shadow);
   backdrop-filter: var(--freeform-blur);
   -webkit-backdrop-filter: var(--freeform-blur);
   white-space: nowrap;
 }
 
+.infinite-board-view .infinite-board-popover-card,
+.infinite-board-view .infinite-board-more-card {
+  background: transparent;
+  box-shadow: none;
+  border-radius: 0;
+}
+
 .infinite-board-popover-card {
   display: flex;
   flex-direction: column;
   align-items: stretch;
-  padding: 6px 10px;
+  padding: 6px 12px;
 }
 
 .infinite-board-popover-card > .infinite-board-style-row {
@@ -2712,7 +2723,7 @@ body .infinite-board-view .infinite-board-canvas-menu button.infinite-board-tone
 .infinite-board-more-card {
   display: flex;
   flex-direction: column;
-  padding: 0;
+  padding: 4px 0;
   overflow: hidden;
 }
 
@@ -3333,7 +3344,7 @@ body .infinite-board-view button.infinite-board-bookmark-chip {
 }
 
 .infinite-board-view:is(.is-phone, .is-tablet) .infinite-board-style-popover {
-  background: var(--freeform-sheet-solid, #f2f2f7);
+  background: var(--freeform-pill-solid, #ffffff);
 }
 
 .infinite-board-view:is(.is-phone, .is-tablet) .infinite-board-minimap {
@@ -4343,9 +4354,6 @@ body .infinite-board-view:is(.is-phone, .is-tablet) button.infinite-board-diagno
 .infinite-board-view:is(.is-phone, .is-tablet) .infinite-board-brush-panel,
 .infinite-board-view:is(.is-phone, .is-tablet) .infinite-board-canvas-menu,
 .infinite-board-view:is(.is-phone, .is-tablet) .infinite-board-diagnostics,
-.infinite-board-view:is(.is-phone, .is-tablet) .infinite-board-style-popover,
-.infinite-board-view:is(.is-phone, .is-tablet) .infinite-board-arrange-popover,
-.infinite-board-view:is(.is-phone, .is-tablet) .infinite-board-more-popover,
 .infinite-board-view:is(.is-phone, .is-tablet) .infinite-board-minimap {
   background: var(--freeform-sheet-solid);
   box-shadow: var(--freeform-shadow);
@@ -4353,6 +4361,9 @@ body .infinite-board-view:is(.is-phone, .is-tablet) button.infinite-board-diagno
 
 .infinite-board-view:is(.is-phone, .is-tablet) .infinite-board-quick-add,
 .infinite-board-view:is(.is-phone, .is-tablet) .infinite-board-selection-toolbar,
+.infinite-board-view:is(.is-phone, .is-tablet) .infinite-board-style-popover,
+.infinite-board-view:is(.is-phone, .is-tablet) .infinite-board-arrange-popover,
+.infinite-board-view:is(.is-phone, .is-tablet) .infinite-board-more-popover,
 .infinite-board-view:is(.is-phone, .is-tablet) .infinite-board-canvas-paste-menu,
 .infinite-board-view:is(.is-phone, .is-tablet) .infinite-board-minimap-toggle,
 .infinite-board-view:is(.is-phone, .is-tablet) .infinite-board-zoom-pill,

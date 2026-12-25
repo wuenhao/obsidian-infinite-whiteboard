@@ -79,12 +79,14 @@ export class BoardMenuPanel {
     iosSwitch.createSpan({ cls: "infinite-board-ios-switch-thumb" });
     toggle.addEventListener("click", () => this.actions.toggleHoldToShape(), { signal });
 
-    assistCard.createDiv({ cls: "infinite-board-freeform-inset-sep", attr: { role: "separator" } });
-    const scaleRow = assistCard.createDiv({
+    // Group 2: Display / Toolbar Size (dedicated section)
+    this.container.createDiv({ cls: "infinite-board-freeform-section-label", text: "界面显示" });
+    const displayCard = this.container.createDiv({ cls: "infinite-board-freeform-card" });
+    const scaleRow = displayCard.createDiv({
       cls: "infinite-board-freeform-scale-row",
-      attr: { role: "group", "aria-label": "界面大小" }
+      attr: { role: "group", "aria-label": "工具栏尺寸" }
     });
-    scaleRow.createSpan({ cls: "infinite-board-density-label", text: "界面大小" });
+    scaleRow.createSpan({ cls: "infinite-board-density-label", text: "工具栏尺寸" });
     const scaleTrack = scaleRow.createDiv({ cls: "infinite-board-density-track" });
     const activeScale: UiScale = this.settings.uiScale ?? "auto";
     for (const [scale, label] of [["auto", "自动"], ["compact", "紧凑"], ["standard", "舒适"]] as const) {
@@ -95,14 +97,14 @@ export class BoardMenuPanel {
         attr: {
           type: "button",
           "aria-pressed": selected ? "true" : "false",
-          "aria-label": `界面大小：${label}`,
+          "aria-label": `工具栏尺寸：${label}`,
           "data-ui-scale": scale
         }
       });
       chip.addEventListener("click", () => this.actions.setUiScale(scale), { signal });
     }
 
-    // Group 2: Board Tools (Grouped Inset Rows with Leading Icons & Trailing Chevrons)
+    // Group 3: Board Tools (Grouped Inset Rows with Leading Icons & Trailing Chevrons)
     this.container.createDiv({ cls: "infinite-board-freeform-section-label", text: "画板工具" });
     const toolsCard = this.container.createDiv({ cls: "infinite-board-freeform-card" });
     const items: Array<{ icon: string; label: string; action: () => void }> = [
