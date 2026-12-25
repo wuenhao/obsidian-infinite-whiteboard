@@ -12223,6 +12223,7 @@ var ShapePaletteBar = class {
     this.dragRafId = 0;
     this.snapRafId = 0;
     this.pendingTransform = null;
+    this.resetDragState = null;
     this.dockButton = null;
     this.collapseButton = null;
     this.connectButton = null;
@@ -12259,11 +12260,37 @@ var ShapePaletteBar = class {
       if (val > max) return max + (val - max) * 0.22;
       return val;
     };
+    const releaseCapture = (pointerId) => {
+      var _a, _b;
+      try {
+        if ((_b = (_a = this.container).hasPointerCapture) == null ? void 0 : _b.call(_a, pointerId)) {
+          this.container.releasePointerCapture(pointerId);
+        }
+      } catch (e) {
+      }
+    };
+    const cancelDrag = (syncPos = true) => {
+      if (!drag) return;
+      const active = drag;
+      drag = null;
+      this.container.classList.remove("is-dragging");
+      if (this.dragRafId) {
+        window.cancelAnimationFrame(this.dragRafId);
+        this.dragRafId = 0;
+      }
+      this.pendingTransform = null;
+      releaseCapture(active.pointerId);
+      if (syncPos) this.syncPosition();
+    };
+    this.resetDragState = () => cancelDrag(false);
     this.container.addEventListener("pointerdown", (event) => {
       var _a;
       if (this.dock === "top" || this.collapsed || event.button !== 0) return;
+      const target = event.target instanceof Element ? event.target : null;
+      if (target == null ? void 0 : target.closest("button.infinite-board-shape-bar-control")) return;
       const parentW = ((_a = this.container.parentElement) == null ? void 0 : _a.clientWidth) || window.innerWidth || 1024;
       if (parentW <= 720) return;
+      if (drag) cancelDrag(false);
       this.cancelSnapAnimations();
       const { minTop, maxTop } = this.computeBounds();
       const startY = minTop + (maxTop - minTop) * Math.max(0, Math.min(1, this.offsetYRatio));
@@ -12282,31 +12309,6 @@ var ShapePaletteBar = class {
         samples: [{ y: event.clientY, t: event.timeStamp || performance.now() }]
       };
     }, { signal });
-    this.container.addEventListener("pointermove", (event) => {
-      if (!drag || drag.pointerId !== event.pointerId) return;
-      const dx = event.clientX - drag.startClientX;
-      const dy = event.clientY - drag.startClientY;
-      if (!drag.moved && Math.hypot(dx, dy) < 6) return;
-      if (!drag.moved) {
-        drag.moved = true;
-        this.container.classList.add("is-dragging");
-        try {
-          this.container.setPointerCapture(event.pointerId);
-        } catch (e) {
-        }
-      }
-      const now = event.timeStamp || performance.now();
-      drag.samples.push({ y: event.clientY, t: now });
-      while (drag.samples.length > 2 && now - drag.samples[0].t > 90) {
-        drag.samples.shift();
-      }
-      const rawY = drag.startY + dy;
-      drag.currentY = rubberBand(rawY, drag.minTop, drag.maxTop);
-      const pullTowardOpposite = drag.dock === "left" ? dx > 0 : dx < 0;
-      drag.currentX = pullTowardOpposite ? dx * 0.45 : dx * 0.14;
-      scheduleTransform(drag.currentX, drag.currentY);
-      event.preventDefault();
-    }, { signal });
     const finishDrag = (event) => {
       var _a, _b, _c, _d;
       if (!drag || drag.pointerId !== event.pointerId) return;
@@ -12318,6 +12320,7 @@ var ShapePaletteBar = class {
         this.dragRafId = 0;
       }
       this.pendingTransform = null;
+      releaseCapture(active.pointerId);
       if (!active.moved) return;
       suppressNextClick = true;
       if (suppressTimer) window.clearTimeout(suppressTimer);
@@ -12371,8 +12374,41 @@ var ShapePaletteBar = class {
       this.animateSnap(active.currentX, fromY, targetY);
       (_d = (_c = this.actions).onOffsetYChange) == null ? void 0 : _d.call(_c, this.offsetYRatio);
     };
-    this.container.addEventListener("pointerup", finishDrag, { signal });
-    this.container.addEventListener("pointercancel", finishDrag, { signal });
+    window.addEventListener("pointermove", (event) => {
+      if (!drag || drag.pointerId !== event.pointerId) return;
+      if (event.isTrusted && event.pointerType === "mouse" && (event.buttons & 1) === 0) {
+        finishDrag(event);
+        return;
+      }
+      const dx = event.clientX - drag.startClientX;
+      const dy = event.clientY - drag.startClientY;
+      if (!drag.moved && Math.hypot(dx, dy) < 6) return;
+      if (!drag.moved) {
+        drag.moved = true;
+        this.container.classList.add("is-dragging");
+        try {
+          this.container.setPointerCapture(event.pointerId);
+        } catch (e) {
+        }
+      }
+      const now = event.timeStamp || performance.now();
+      drag.samples.push({ y: event.clientY, t: now });
+      while (drag.samples.length > 2 && now - drag.samples[0].t > 90) {
+        drag.samples.shift();
+      }
+      const rawY = drag.startY + dy;
+      drag.currentY = rubberBand(rawY, drag.minTop, drag.maxTop);
+      const pullTowardOpposite = drag.dock === "left" ? dx > 0 : dx < 0;
+      drag.currentX = pullTowardOpposite ? dx * 0.45 : dx * 0.14;
+      scheduleTransform(drag.currentX, drag.currentY);
+      event.preventDefault();
+    }, { signal });
+    window.addEventListener("pointerup", finishDrag, { signal });
+    window.addEventListener("pointercancel", finishDrag, { signal });
+    window.addEventListener("blur", () => cancelDrag(true), { signal });
+    this.container.addEventListener("lostpointercapture", (event) => {
+      if (drag && drag.pointerId === event.pointerId) cancelDrag(true);
+    }, { signal });
     this.container.addEventListener("click", (event) => {
       if (!suppressNextClick) return;
       event.preventDefault();
@@ -12460,8 +12496,10 @@ var ShapePaletteBar = class {
     this.applyState();
   }
   dispose() {
-    var _a;
-    (_a = this.controller) == null ? void 0 : _a.abort();
+    var _a, _b;
+    (_a = this.resetDragState) == null ? void 0 : _a.call(this);
+    this.resetDragState = null;
+    (_b = this.controller) == null ? void 0 : _b.abort();
     this.controller = null;
     this.cancelSnapAnimations();
     if (this.dragRafId) {
@@ -12541,10 +12579,14 @@ var ShapePaletteBar = class {
     this.container.style.setProperty("--ib-shape-y", `${y.toFixed(1)}px`);
   }
   setDock(dock) {
+    var _a;
+    (_a = this.resetDragState) == null ? void 0 : _a.call(this);
     this.dock = dock;
     this.applyState();
   }
   setCollapsed(collapsed) {
+    var _a;
+    (_a = this.resetDragState) == null ? void 0 : _a.call(this);
     this.collapsed = collapsed;
     this.applyState();
   }

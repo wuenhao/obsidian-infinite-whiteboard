@@ -108,6 +108,7 @@ export class ShapePaletteBar {
   private dragRafId = 0;
   private snapRafId = 0;
   private pendingTransform: { x: number; y: number } | null = null;
+  private resetDragState: (() => void) | null = null;
   private dockButton: HTMLButtonElement | null = null;
   private collapseButton: HTMLButtonElement | null = null;
   private connectButton: HTMLButtonElement | null = null;
@@ -172,10 +173,36 @@ export class ShapePaletteBar {
       return val;
     };
 
+    const releaseCapture = (pointerId: number): void => {
+      try {
+        if (this.container.hasPointerCapture?.(pointerId)) {
+          this.container.releasePointerCapture(pointerId);
+        }
+      } catch {}
+    };
+
+    const cancelDrag = (syncPos = true): void => {
+      if (!drag) return;
+      const active = drag;
+      drag = null;
+      this.container.classList.remove("is-dragging");
+      if (this.dragRafId) {
+        window.cancelAnimationFrame(this.dragRafId);
+        this.dragRafId = 0;
+      }
+      this.pendingTransform = null;
+      releaseCapture(active.pointerId);
+      if (syncPos) this.syncPosition();
+    };
+    this.resetDragState = () => cancelDrag(false);
+
     this.container.addEventListener("pointerdown", (event) => {
       if (this.dock === "top" || this.collapsed || event.button !== 0) return;
+      const target = event.target instanceof Element ? event.target : null;
+      if (target?.closest("button.infinite-board-shape-bar-control")) return;
       const parentW = this.container.parentElement?.clientWidth || window.innerWidth || 1024;
       if (parentW <= 720) return;
+      if (drag) cancelDrag(false);
       this.cancelSnapAnimations();
       const { minTop, maxTop } = this.computeBounds();
       const startY = minTop + (maxTop - minTop) * Math.max(0, Math.min(1, this.offsetYRatio));
@@ -195,30 +222,6 @@ export class ShapePaletteBar {
       };
     }, { signal });
 
-    this.container.addEventListener("pointermove", (event) => {
-      if (!drag || drag.pointerId !== event.pointerId) return;
-      const dx = event.clientX - drag.startClientX;
-      const dy = event.clientY - drag.startClientY;
-      if (!drag.moved && Math.hypot(dx, dy) < 6) return;
-      if (!drag.moved) {
-        drag.moved = true;
-        this.container.classList.add("is-dragging");
-        try { this.container.setPointerCapture(event.pointerId); } catch {}
-      }
-      const now = event.timeStamp || performance.now();
-      drag.samples.push({ y: event.clientY, t: now });
-      while (drag.samples.length > 2 && now - drag.samples[0].t > 90) {
-        drag.samples.shift();
-      }
-      const rawY = drag.startY + dy;
-      drag.currentY = rubberBand(rawY, drag.minTop, drag.maxTop);
-      // Allow subtle horizontal pull toward the opposite edge (left <-> right)
-      const pullTowardOpposite = drag.dock === "left" ? dx > 0 : dx < 0;
-      drag.currentX = pullTowardOpposite ? dx * 0.45 : dx * 0.14;
-      scheduleTransform(drag.currentX, drag.currentY);
-      event.preventDefault();
-    }, { signal });
-
     const finishDrag = (event: PointerEvent): void => {
       if (!drag || drag.pointerId !== event.pointerId) return;
       const active = drag;
@@ -229,6 +232,7 @@ export class ShapePaletteBar {
         this.dragRafId = 0;
       }
       this.pendingTransform = null;
+      releaseCapture(active.pointerId);
       if (!active.moved) return;
 
       suppressNextClick = true;
@@ -292,8 +296,40 @@ export class ShapePaletteBar {
       this.actions.onOffsetYChange?.(this.offsetYRatio);
     };
 
-    this.container.addEventListener("pointerup", finishDrag, { signal });
-    this.container.addEventListener("pointercancel", finishDrag, { signal });
+    window.addEventListener("pointermove", (event) => {
+      if (!drag || drag.pointerId !== event.pointerId) return;
+      if (event.isTrusted && event.pointerType === "mouse" && (event.buttons & 1) === 0) {
+        finishDrag(event);
+        return;
+      }
+      const dx = event.clientX - drag.startClientX;
+      const dy = event.clientY - drag.startClientY;
+      if (!drag.moved && Math.hypot(dx, dy) < 6) return;
+      if (!drag.moved) {
+        drag.moved = true;
+        this.container.classList.add("is-dragging");
+        try { this.container.setPointerCapture(event.pointerId); } catch {}
+      }
+      const now = event.timeStamp || performance.now();
+      drag.samples.push({ y: event.clientY, t: now });
+      while (drag.samples.length > 2 && now - drag.samples[0].t > 90) {
+        drag.samples.shift();
+      }
+      const rawY = drag.startY + dy;
+      drag.currentY = rubberBand(rawY, drag.minTop, drag.maxTop);
+      // Allow subtle horizontal pull toward the opposite edge (left <-> right)
+      const pullTowardOpposite = drag.dock === "left" ? dx > 0 : dx < 0;
+      drag.currentX = pullTowardOpposite ? dx * 0.45 : dx * 0.14;
+      scheduleTransform(drag.currentX, drag.currentY);
+      event.preventDefault();
+    }, { signal });
+
+    window.addEventListener("pointerup", finishDrag, { signal });
+    window.addEventListener("pointercancel", finishDrag, { signal });
+    window.addEventListener("blur", () => cancelDrag(true), { signal });
+    this.container.addEventListener("lostpointercapture", (event) => {
+      if (drag && drag.pointerId === event.pointerId) cancelDrag(true);
+    }, { signal });
     this.container.addEventListener("click", (event) => {
       if (!suppressNextClick) return;
       event.preventDefault();
@@ -390,6 +426,8 @@ export class ShapePaletteBar {
   }
 
   dispose(): void {
+    this.resetDragState?.();
+    this.resetDragState = null;
     this.controller?.abort();
     this.controller = null;
     this.cancelSnapAnimations();
@@ -475,11 +513,13 @@ export class ShapePaletteBar {
   }
 
   setDock(dock: ShapeBarDock): void {
+    this.resetDragState?.();
     this.dock = dock;
     this.applyState();
   }
 
   setCollapsed(collapsed: boolean): void {
+    this.resetDragState?.();
     this.collapsed = collapsed;
     this.applyState();
   }

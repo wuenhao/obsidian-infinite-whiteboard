@@ -959,6 +959,15 @@ try {
     shapeBarBody.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, cancelable: true, pointerId: 502, button: 0, clientX: bodyRect.left + 10, clientY: window.innerHeight - 20 }));
     shapeBarBody.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, cancelable: true, pointerId: 502, button: 0, clientX: bodyRect.left + 10, clientY: window.innerHeight - 20 }));
     const shapeBarBodySnappedBottom = plugin.settings.shapeBarOffsetY === 1;
+    // Regression: releasing mouse outside the narrow bar (on window) must stop dragging immediately
+    const beforeReleaseY = view.shapeBarEl.style.getPropertyValue("--ib-shape-y");
+    const beforeReleaseOffset = plugin.settings.shapeBarOffsetY;
+    shapeBarBody.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true, pointerId: 503, pointerType: "mouse", button: 0, buttons: 1, clientX: bodyRect.left + 10, clientY: bodyRect.top + 40 }));
+    window.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, cancelable: true, pointerId: 503, pointerType: "mouse", button: 0, buttons: 0, clientX: bodyRect.left + 200, clientY: bodyRect.top + 40 }));
+    shapeBarBody.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, cancelable: true, pointerId: 503, pointerType: "mouse", button: 0, buttons: 0, clientX: bodyRect.left + 10, clientY: 60 }));
+    const shapeBarNoStickyDrag = !view.shapeBarEl.classList.contains("is-dragging")
+      && view.shapeBarEl.style.getPropertyValue("--ib-shape-y") === beforeReleaseY
+      && plugin.settings.shapeBarOffsetY === beforeReleaseOffset;
     // Verify resting connect button and selection action are transparent (no nested white card / gray box)
     const connectRestingBg = getComputedStyle(view.shapeBarEl.querySelector(".infinite-board-shape-bar-connect")).backgroundColor;
     const selActionEl = document.querySelector(".infinite-board-selection-toolbar .infinite-board-selection-action");
@@ -1060,6 +1069,7 @@ try {
       shapeBarWidth,
       shapeBarSnappedTop,
       shapeBarBodySnappedBottom,
+      shapeBarNoStickyDrag,
       connectRestingBg,
       selectionActionRestingBg,
       diagPanelOpen,
@@ -1188,6 +1198,7 @@ try {
   assert.ok(featureResult.shapeBarWidth > 30 && featureResult.shapeBarWidth <= 68, `Left/right shape bar must be slim single-column: width=${featureResult.shapeBarWidth}`);
   assert.equal(featureResult.shapeBarSnappedTop, true, "Dragging shape bar head to top must magnetically snap shapeBarOffsetY to 0");
   assert.equal(featureResult.shapeBarBodySnappedBottom, true, "Dragging anywhere on shape bar body to bottom must magnetically snap shapeBarOffsetY to 1");
+  assert.equal(featureResult.shapeBarNoStickyDrag, true, "Releasing mouse outside the shape bar must terminate drag immediately with no sticky movement");
   assert.equal(featureResult.connectRestingBg, "rgba(0, 0, 0, 0)", "Resting connect button must match shape bar items with transparent background");
   assert.equal(featureResult.selectionActionRestingBg, "rgba(0, 0, 0, 0)", "Resting selection toolbar button must have transparent background (no gray box)");
   assert.equal(featureResult.diagPanelOpen, true, "BoardMenuPanel 诊断与日志 must open diagnostics panel");
