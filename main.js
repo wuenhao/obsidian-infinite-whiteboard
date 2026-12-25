@@ -33,7 +33,7 @@ __export(main_exports, {
 });
 module.exports = __toCommonJS(main_exports);
 var obsidian2 = __toESM(require("obsidian"));
-var import_obsidian27 = require("obsidian");
+var import_obsidian28 = require("obsidian");
 
 // src/i18n/en.ts
 var EN = {
@@ -654,7 +654,13 @@ var EN = {
   "repair.unknownShapeKind": "Shape #{index}: unknown kind, fell back to rectangle",
   "repair.futureSchema": "Source file uses newer schema v{version}; extracted recognizable strokes and images only",
   "repair.nonObject": "Skipped corrupted element #{index}: not an object",
-  "repair.unknownType": "Skipped element #{index}: unknown element type"
+  "repair.unknownType": "Skipped element #{index}: unknown element type",
+  // Phone reader & quick annotate mode
+  "phone.annotate": "Annotate",
+  "phone.done": "Done",
+  "phone.annotateBarAria": "Quick annotate toolbar",
+  "phone.readerDockAria": "Canvas reading controls",
+  "phone.quickInsert": "Insert note or image"
 };
 
 // src/i18n/zh.ts
@@ -1276,7 +1282,13 @@ var ZH = {
   "repair.unknownShapeKind": "\u56FE\u5F62 #{index} \u7C7B\u578B\u672A\u77E5\uFF0C\u5DF2\u56DE\u9000\u4E3A\u77E9\u5F62",
   "repair.futureSchema": "\u6E90\u6587\u4EF6\u6765\u81EA\u66F4\u65B0\u7684\u683C\u5F0F v{version}\uFF0C\u5DF2\u4EC5\u63D0\u53D6\u53EF\u8BC6\u522B\u7684\u7B14\u8FF9\u4E0E\u56FE\u7247",
   "repair.nonObject": "\u8DF3\u8FC7\u7B2C {index} \u4E2A\u635F\u574F\u5143\u7D20\uFF1A\u975E\u5BF9\u8C61",
-  "repair.unknownType": "\u8DF3\u8FC7\u7B2C {index} \u4E2A\u672A\u77E5\u7C7B\u578B\u5143\u7D20"
+  "repair.unknownType": "\u8DF3\u8FC7\u7B2C {index} \u4E2A\u672A\u77E5\u7C7B\u578B\u5143\u7D20",
+  // Phone reader & quick annotate mode
+  "phone.annotate": "\u6279\u6CE8",
+  "phone.done": "\u5B8C\u6210",
+  "phone.annotateBarAria": "\u8F7B\u6279\u6CE8\u5DE5\u5177\u6761",
+  "phone.readerDockAria": "\u753B\u5E03\u6D4F\u89C8\u63A7\u5236",
+  "phone.quickInsert": "\u63D2\u5165\u4FBF\u7B7E\u6216\u56FE\u7247"
 };
 
 // src/i18n/index.ts
@@ -6270,7 +6282,7 @@ async function saveEmergencyUnsavedSnapshot(app, recovery, snapshot) {
 
 // src/view/infinite-board-view.ts
 var obsidian = __toESM(require("obsidian"));
-var import_obsidian25 = require("obsidian");
+var import_obsidian26 = require("obsidian");
 
 // src/rendering/render-metrics.ts
 var RenderMetrics = class {
@@ -12513,7 +12525,7 @@ var QuickAddHandlesView = class {
 };
 
 // src/view/infinite-board-view.ts
-var import_obsidian26 = require("obsidian");
+var import_obsidian27 = require("obsidian");
 
 // src/view/board-keyboard-shortcuts.ts
 var TOOL_KEY_MAP = {
@@ -13239,7 +13251,7 @@ var BoardSyncController = class {
 };
 
 // src/view/board-ui-builder.ts
-var import_obsidian23 = require("obsidian");
+var import_obsidian24 = require("obsidian");
 
 // src/ui/creative-toolbar-view.ts
 var import_obsidian18 = require("obsidian");
@@ -13919,8 +13931,132 @@ var InsertMenuPanel = class {
   }
 };
 
-// src/ui/shape-palette-bar.ts
+// src/ui/phone-annotate-bar.ts
 var import_obsidian22 = require("obsidian");
+var PHONE_QUICK_COLORS = ["#1c1c1e", "#ff3b30", "#007aff", "#ffcc00"];
+var PhoneAnnotateBar = class {
+  constructor(container, actions) {
+    this.container = container;
+    this.actions = actions;
+    this.listenerController = null;
+    this.toolButtons = /* @__PURE__ */ new Map();
+    this.swatchButtons = /* @__PURE__ */ new Map();
+    this.insertButton = null;
+  }
+  render() {
+    this.dispose();
+    const controller = new AbortController();
+    this.listenerController = controller;
+    const signal = controller.signal;
+    this.container.empty();
+    this.container.setAttribute("role", "toolbar");
+    this.container.setAttribute("aria-label", t("phone.annotateBarAria"));
+    this.container.addEventListener("pointerdown", (event) => event.stopPropagation(), { signal });
+    this.container.addEventListener("touchstart", (event) => event.stopPropagation(), { signal, passive: true });
+    this.toolButtons.clear();
+    this.swatchButtons.clear();
+    const tools = [
+      { tool: "pen", icon: "pen-tool", label: t("tool.pen") },
+      { tool: "highlighter", icon: "highlighter", label: t("tool.highlighter") },
+      { tool: "eraser", icon: "eraser", label: t("tool.eraser") }
+    ];
+    for (const item of tools) {
+      const btn = this.container.createEl("button", {
+        cls: "infinite-board-phone-tool",
+        attr: {
+          type: "button",
+          "data-phone-tool": item.tool,
+          "aria-label": item.label,
+          "aria-pressed": "false",
+          title: item.label
+        }
+      });
+      (0, import_obsidian22.setIcon)(btn, item.icon);
+      btn.addEventListener("click", () => this.actions.selectTool(item.tool), { signal });
+      this.toolButtons.set(item.tool, btn);
+    }
+    this.container.createSpan({
+      cls: "infinite-board-phone-bar-sep",
+      attr: { role: "separator", "aria-hidden": "true" }
+    });
+    for (const color2 of PHONE_QUICK_COLORS) {
+      const btn = this.container.createEl("button", {
+        cls: "infinite-board-phone-swatch",
+        attr: {
+          type: "button",
+          "data-phone-color": color2,
+          "aria-label": color2,
+          "aria-pressed": "false"
+        }
+      });
+      const dot = btn.createSpan({ cls: "infinite-board-phone-swatch-dot" });
+      dot.style.backgroundColor = color2;
+      btn.addEventListener("click", () => this.actions.selectColor(color2), { signal });
+      this.swatchButtons.set(color2.toLowerCase(), btn);
+    }
+    this.container.createSpan({
+      cls: "infinite-board-phone-bar-sep",
+      attr: { role: "separator", "aria-hidden": "true" }
+    });
+    const insertBtn = this.container.createEl("button", {
+      cls: "infinite-board-phone-tool infinite-board-phone-insert",
+      attr: {
+        type: "button",
+        "data-phone-action": "insert",
+        "aria-label": t("phone.quickInsert"),
+        title: t("phone.quickInsert")
+      }
+    });
+    (0, import_obsidian22.setIcon)(insertBtn, "plus");
+    insertBtn.addEventListener("click", () => this.actions.openInsert(), { signal });
+    this.insertButton = insertBtn;
+  }
+  sync(tool, activeColor, darkCanvas) {
+    var _a;
+    for (const [key, btn] of this.toolButtons) {
+      const active = key === tool;
+      btn.toggleClass("is-active", active);
+      btn.setAttribute("aria-pressed", active ? "true" : "false");
+    }
+    const colorEnabled = tool === "pen" || tool === "highlighter";
+    const normalized = (_a = activeColor == null ? void 0 : activeColor.toLowerCase()) != null ? _a : null;
+    for (const [color2, btn] of this.swatchButtons) {
+      const active = colorEnabled && normalized === color2;
+      btn.toggleClass("is-active", active);
+      btn.setAttribute("aria-pressed", active ? "true" : "false");
+      btn.disabled = !colorEnabled;
+      if (darkCanvas && isNearBlackNeutral(color2)) {
+        btn.setAttribute("data-adaptive-ink", "true");
+      } else {
+        btn.removeAttribute("data-adaptive-ink");
+      }
+    }
+  }
+  refreshLabels() {
+    this.container.setAttribute("aria-label", t("phone.annotateBarAria"));
+    const labels = {
+      pen: t("tool.pen"),
+      highlighter: t("tool.highlighter"),
+      eraser: t("tool.eraser")
+    };
+    for (const [key, btn] of this.toolButtons) {
+      btn.setAttribute("aria-label", labels[key]);
+      btn.setAttribute("title", labels[key]);
+    }
+    if (this.insertButton) {
+      this.insertButton.setAttribute("aria-label", t("phone.quickInsert"));
+      this.insertButton.setAttribute("title", t("phone.quickInsert"));
+    }
+  }
+  dispose() {
+    var _a;
+    (_a = this.listenerController) == null ? void 0 : _a.abort();
+    this.listenerController = null;
+  }
+};
+
+// src/ui/shape-palette-bar.ts
+var import_obsidian23 = require("obsidian");
 var SVG_NS2 = "http://www.w3.org/2000/svg";
 var SHAPE_ITEMS = [
   { kind: "rectangle", group: "flow" },
@@ -14202,7 +14338,7 @@ var ShapePaletteBar = class {
         "data-shape-bar-dock": ""
       }
     });
-    (0, import_obsidian22.setIcon)(dockButton, "panel-left");
+    (0, import_obsidian23.setIcon)(dockButton, "panel-left");
     dockButton.addEventListener("click", () => this.actions.cycleDock(), { signal });
     this.dockButton = dockButton;
     const collapseButton = head.createEl("button", {
@@ -14215,7 +14351,7 @@ var ShapePaletteBar = class {
         "data-shape-bar-collapse": ""
       }
     });
-    (0, import_obsidian22.setIcon)(collapseButton, "chevron-up");
+    (0, import_obsidian23.setIcon)(collapseButton, "chevron-up");
     collapseButton.addEventListener("click", () => this.actions.toggleCollapsed(), { signal });
     this.collapseButton = collapseButton;
     const closeButton = head.createEl("button", {
@@ -14227,7 +14363,7 @@ var ShapePaletteBar = class {
         "data-shape-bar-close": ""
       }
     });
-    (0, import_obsidian22.setIcon)(closeButton, "x");
+    (0, import_obsidian23.setIcon)(closeButton, "x");
     closeButton.addEventListener("click", () => this.actions.close(), { signal });
     const body = this.container.createDiv({ cls: "infinite-board-shape-bar-body" });
     const groups = ["flow", "architecture", "connector"];
@@ -14384,13 +14520,13 @@ var ShapePaletteBar = class {
         right: { icon: "panel-right", label: t("shapes.dockRight") }
       };
       const meta = dockMeta[this.dock];
-      (0, import_obsidian22.setIcon)(this.dockButton, meta.icon);
+      (0, import_obsidian23.setIcon)(this.dockButton, meta.icon);
       this.dockButton.setAttribute("aria-label", meta.label);
       this.dockButton.setAttribute("title", meta.label);
     }
     if (this.collapseButton) {
       const label = this.collapsed ? t("shapes.expand") : t("shapes.collapse");
-      (0, import_obsidian22.setIcon)(this.collapseButton, this.collapsed ? "shapes" : "minimize-2");
+      (0, import_obsidian23.setIcon)(this.collapseButton, this.collapsed ? "shapes" : "minimize-2");
       this.collapseButton.setAttribute("aria-label", label);
       this.collapseButton.setAttribute("title", label);
       this.collapseButton.setAttribute("aria-expanded", this.collapsed ? "false" : "true");
@@ -14412,22 +14548,25 @@ function buildBoardUi(host) {
   host.disposePreviousUi();
   host.contentEl.empty();
   host.contentEl.addClass("infinite-board-view");
-  host.contentEl.toggleClass("is-desktop", import_obsidian23.Platform.isDesktop);
-  host.contentEl.toggleClass("is-phone", import_obsidian23.Platform.isPhone);
-  host.contentEl.toggleClass("is-tablet", import_obsidian23.Platform.isTablet);
-  host.contentEl.toggleClass("is-win", Boolean(import_obsidian23.Platform.isWin));
-  host.contentEl.toggleClass("is-macos", Boolean(import_obsidian23.Platform.isMacOS));
+  host.contentEl.toggleClass("is-desktop", import_obsidian24.Platform.isDesktop);
+  host.contentEl.toggleClass("is-phone", import_obsidian24.Platform.isPhone);
+  host.contentEl.toggleClass("is-tablet", import_obsidian24.Platform.isTablet);
+  host.contentEl.toggleClass("is-win", Boolean(import_obsidian24.Platform.isWin));
+  host.contentEl.toggleClass("is-macos", Boolean(import_obsidian24.Platform.isMacOS));
   const activeScale = (_a = host.settings.uiScale) != null ? _a : "auto";
   host.contentEl.toggleClass("is-ui-compact", activeScale === "compact");
   host.contentEl.toggleClass("is-ui-standard", activeScale === "standard");
-  host.addHeaderAction("settings", t("header.settings"), () => host.toggleBoardMenu(), "settings");
-  if (!import_obsidian23.Platform.isPhone) {
+  if (import_obsidian24.Platform.isPhone) {
+    host.addHeaderAction("settings", t("header.settings"), () => host.toggleBoardMenu(), "settings");
+    host.addHeaderAction("pencil", t("phone.annotate"), () => host.setPhoneAnnotateMode(true), "annotate");
+  } else {
+    host.addHeaderAction("settings", t("header.settings"), () => host.toggleBoardMenu(), "settings");
     host.addHeaderAction("sticky-note", t("header.paper"), () => host.togglePaperMenu(), "paper");
     host.addHeaderAction("shapes", t("header.shapes"), () => host.toggleShapeBar(), "shapes");
+    host.addHeaderAction("plus", t("header.insert"), () => host.toggleInsertMenu(), "insert");
+    host.addHeaderAction("redo-2", t("header.redo"), () => host.redo(), "redo");
+    host.addHeaderAction("undo-2", t("header.undo"), () => host.undo(), "undo");
   }
-  host.addHeaderAction("plus", t("header.insert"), () => host.toggleInsertMenu(), "insert");
-  host.addHeaderAction("redo-2", t("header.redo"), () => host.redo(), "redo");
-  host.addHeaderAction("undo-2", t("header.undo"), () => host.undo(), "undo");
   let brushPanel;
   let brushPanelView;
   let boardMenuEl;
@@ -14465,7 +14604,7 @@ function buildBoardUi(host) {
     cls: "infinite-board-zoom-btn infinite-board-zoom-out",
     attr: { type: "button", "aria-label": t("zoom.out"), title: t("zoom.out") }
   });
-  (0, import_obsidian23.setIcon)(zoomOutBtn, "minus");
+  (0, import_obsidian24.setIcon)(zoomOutBtn, "minus");
   host.uiEvents.registerDomEvent(zoomOutBtn, "click", () => host.zoomByStep(1 / 1.25));
   const zoomLabelEl = zoomPillEl.createEl("button", {
     cls: "infinite-board-zoom-btn infinite-board-zoom-value",
@@ -14477,23 +14616,70 @@ function buildBoardUi(host) {
     cls: "infinite-board-zoom-btn infinite-board-zoom-in",
     attr: { type: "button", "aria-label": t("zoom.in"), title: t("zoom.in") }
   });
-  (0, import_obsidian23.setIcon)(zoomInBtn, "plus");
+  (0, import_obsidian24.setIcon)(zoomInBtn, "plus");
   host.uiEvents.registerDomEvent(zoomInBtn, "click", () => host.zoomByStep(1.25));
   zoomPillEl.createSpan({ cls: "infinite-board-zoom-divider", attr: { role: "separator", "aria-hidden": "true" } });
   const fitBtn = zoomPillEl.createEl("button", {
     cls: "infinite-board-zoom-btn infinite-board-zoom-fit",
     attr: { type: "button", "aria-label": t("zoom.fit"), title: t("zoom.fitTooltip"), "data-fit-content": "true" }
   });
-  (0, import_obsidian23.setIcon)(fitBtn, "maximize");
+  (0, import_obsidian24.setIcon)(fitBtn, "maximize");
   host.uiEvents.registerDomEvent(fitBtn, "click", () => host.fitContent());
-  const minimapBtn = host.contentEl.createEl("button", {
-    cls: "infinite-board-minimap-toggle",
-    attr: { type: "button", "aria-label": t("minimap.toggleAria"), "aria-pressed": "false", title: t("minimap.toggleTitle") }
-  });
-  (0, import_obsidian23.setIcon)(minimapBtn, "map");
-  host.uiEvents.registerDomEvent(minimapBtn, "pointerdown", (event) => event.stopPropagation());
-  host.uiEvents.registerDomEvent(minimapBtn, "touchstart", (event) => event.stopPropagation(), { passive: true });
-  host.uiEvents.registerDomEvent(minimapBtn, "click", () => host.toggleMinimap());
+  let phoneReaderDockEl = null;
+  let phoneZoomToastEl = null;
+  let phoneAnnotateBarEl = null;
+  let phoneAnnotateBarView = null;
+  let minimapBtn;
+  if (import_obsidian24.Platform.isPhone) {
+    phoneReaderDockEl = host.contentEl.createDiv({
+      cls: "infinite-board-phone-reader-dock",
+      attr: { role: "group", "aria-label": t("phone.readerDockAria") }
+    });
+    host.uiEvents.registerDomEvent(phoneReaderDockEl, "pointerdown", (event) => event.stopPropagation());
+    host.uiEvents.registerDomEvent(phoneReaderDockEl, "touchstart", (event) => event.stopPropagation(), { passive: true });
+    const phoneFitBtn = phoneReaderDockEl.createEl("button", {
+      cls: "infinite-board-phone-dock-btn infinite-board-phone-fit",
+      attr: { type: "button", "aria-label": t("zoom.fit"), title: t("zoom.fitTooltip"), "data-fit-content": "true", "data-phone-fit": "true" }
+    });
+    (0, import_obsidian24.setIcon)(phoneFitBtn, "maximize");
+    host.uiEvents.registerDomEvent(phoneFitBtn, "click", () => host.fitContent());
+    phoneReaderDockEl.createSpan({ cls: "infinite-board-zoom-divider", attr: { role: "separator", "aria-hidden": "true" } });
+    minimapBtn = phoneReaderDockEl.createEl("button", {
+      cls: "infinite-board-minimap-toggle",
+      attr: { type: "button", "aria-label": t("minimap.toggleAria"), "aria-pressed": "false", title: t("minimap.toggleTitle") }
+    });
+    (0, import_obsidian24.setIcon)(minimapBtn, "map");
+    host.uiEvents.registerDomEvent(minimapBtn, "pointerdown", (event) => event.stopPropagation());
+    host.uiEvents.registerDomEvent(minimapBtn, "touchstart", (event) => event.stopPropagation(), { passive: true });
+    host.uiEvents.registerDomEvent(minimapBtn, "click", () => host.toggleMinimap());
+    phoneZoomToastEl = host.contentEl.createDiv({
+      cls: "infinite-board-phone-zoom-toast",
+      attr: { "aria-live": "polite" },
+      text: `${Math.round(host.getZoom() * 100)}%`
+    });
+    phoneAnnotateBarEl = host.contentEl.createDiv({
+      cls: "infinite-board-phone-annotate-bar"
+    });
+    phoneAnnotateBarEl.hidden = true;
+    phoneAnnotateBarView = new PhoneAnnotateBar(phoneAnnotateBarEl, {
+      selectTool: (tool) => {
+        if (host.getTool() === tool && isConfigurableTool(tool)) host.toggleBrushPanel(false);
+        else host.setTool(tool, false);
+      },
+      selectColor: (color2) => host.applyToolbarColor(color2, "preset"),
+      openInsert: () => host.toggleInsertMenu()
+    });
+    phoneAnnotateBarView.render();
+  } else {
+    minimapBtn = host.contentEl.createEl("button", {
+      cls: "infinite-board-minimap-toggle",
+      attr: { type: "button", "aria-label": t("minimap.toggleAria"), "aria-pressed": "false", title: t("minimap.toggleTitle") }
+    });
+    (0, import_obsidian24.setIcon)(minimapBtn, "map");
+    host.uiEvents.registerDomEvent(minimapBtn, "pointerdown", (event) => event.stopPropagation());
+    host.uiEvents.registerDomEvent(minimapBtn, "touchstart", (event) => event.stopPropagation(), { passive: true });
+    host.uiEvents.registerDomEvent(minimapBtn, "click", () => host.toggleMinimap());
+  }
   const minimapEl = host.contentEl.createDiv({
     cls: "infinite-board-minimap",
     attr: { role: "region", "aria-label": t("minimap.toggleTitle") }
@@ -14535,7 +14721,7 @@ function buildBoardUi(host) {
   boardMenuEl.hidden = true;
   boardMenuView = new BoardMenuPanel(boardMenuEl, host.settings, {
     close: () => host.hideBoardMenu(),
-    ...import_obsidian23.Platform.isPhone ? {
+    ...import_obsidian24.Platform.isPhone ? {
       openPaper: () => {
         host.hideBoardMenu();
         host.togglePaperMenu();
@@ -14580,8 +14766,8 @@ function buildBoardUi(host) {
     copyFeedbackEmail: () => {
       var _a2;
       void ((_a2 = navigator.clipboard) == null ? void 0 : _a2.writeText(FEEDBACK_EMAIL).then(
-        () => new import_obsidian23.Notice(t("boardMenu.emailCopied", { email: FEEDBACK_EMAIL }), 2800),
-        () => new import_obsidian23.Notice(t("boardMenu.emailManual", { email: FEEDBACK_EMAIL }), 4e3)
+        () => new import_obsidian24.Notice(t("boardMenu.emailCopied", { email: FEEDBACK_EMAIL }), 2800),
+        () => new import_obsidian24.Notice(t("boardMenu.emailManual", { email: FEEDBACK_EMAIL }), 4e3)
       ));
     }
   });
@@ -14635,13 +14821,7 @@ function buildBoardUi(host) {
     insertImage: () => {
       host.hideInsertMenu();
       host.openImagePicker();
-    },
-    ...import_obsidian23.Platform.isPhone ? {
-      openShapes: () => {
-        host.hideInsertMenu();
-        host.toggleShapeBar();
-      }
-    } : {}
+    }
   });
   const shapeBarEl = host.contentEl.createDiv({
     cls: "infinite-board-shape-bar is-dock-left",
@@ -14702,7 +14882,9 @@ function buildBoardUi(host) {
   };
   host.uiEvents.registerDomEvent(canvas, "pointerdown", dismissSettings, { capture: true, passive: true });
   host.uiEvents.registerDomEvent(canvas, "touchstart", dismissSettings, { passive: true });
-  if (import_obsidian23.Platform.isPhone) {
+  if (import_obsidian24.Platform.isPhone) {
+    let readerTap = null;
+    let lastReaderTap = null;
     host.uiEvents.register(bindPhoneGestures(canvas, (points, moving) => {
       if (!host.isEditingAllowed()) return;
       if (points.length >= 2) host.cancelCanvasLongPress();
@@ -14718,8 +14900,47 @@ function buildBoardUi(host) {
       if (moving && sameContacts) host.updateTouchGesture();
       else host.resetTouchGesture();
     }, (event) => {
+      if (!host.isPhoneAnnotateMode()) return;
       host.onPhoneFingerPointer(event);
     }));
+    host.uiEvents.registerDomEvent(canvas, "touchstart", (event) => {
+      if (host.isPhoneAnnotateMode()) {
+        readerTap = null;
+        return;
+      }
+      if (event.touches.length !== 1) {
+        readerTap = null;
+        return;
+      }
+      const touch = event.touches[0];
+      const rect = canvas.getBoundingClientRect();
+      readerTap = { id: touch.identifier, x: touch.clientX - rect.left, y: touch.clientY - rect.top, time: performance.now(), moved: false };
+    }, { passive: true });
+    host.uiEvents.registerDomEvent(canvas, "touchmove", (event) => {
+      if (!readerTap || event.touches.length !== 1) {
+        readerTap = null;
+        return;
+      }
+      const touch = event.touches[0];
+      const rect = canvas.getBoundingClientRect();
+      const x = touch.clientX - rect.left;
+      const y = touch.clientY - rect.top;
+      if (Math.hypot(x - readerTap.x, y - readerTap.y) > 10) readerTap.moved = true;
+    }, { passive: true });
+    host.uiEvents.registerDomEvent(canvas, "touchend", () => {
+      const pending = readerTap;
+      readerTap = null;
+      if (!pending || pending.moved || host.isPhoneAnnotateMode()) return;
+      const now = performance.now();
+      if (now - pending.time > 320) return;
+      const prev = lastReaderTap;
+      const isDouble = prev !== null && now - prev.time <= 360 && Math.hypot(pending.x - prev.x, pending.y - prev.y) <= 28;
+      lastReaderTap = isDouble ? null : { x: pending.x, y: pending.y, time: now };
+      host.handlePhoneReaderTap({ x: pending.x, y: pending.y }, isDouble);
+    }, { passive: true });
+    host.uiEvents.registerDomEvent(canvas, "touchcancel", () => {
+      readerTap = null;
+    }, { passive: true });
   }
   const context = canvas.getContext("2d", { alpha: false });
   if (!context) throw new Error("Canvas 2D is unavailable");
@@ -14739,7 +14960,7 @@ function buildBoardUi(host) {
   };
   host.uiEvents.registerDomEvent(canvas, "pointerdown", (event) => {
     if (!host.isEditingAllowed()) return;
-    if (import_obsidian23.Platform.isTablet && !import_obsidian23.Platform.isPhone && event.pointerType === "touch" && !host.isPenActive() && host.getTool() === "select") {
+    if (import_obsidian24.Platform.isTablet && !import_obsidian24.Platform.isPhone && event.pointerType === "touch" && !host.isPenActive() && host.getTool() === "select") {
       if (host.getTouchPointers().size > 0 || tabletFingerTap) {
         tabletFingerTap = null;
       } else {
@@ -14752,7 +14973,7 @@ function buildBoardUi(host) {
       handTap = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, time: performance.now(), moved: false };
     }
     if (host.hasCanvasPasteProxy()) host.releaseCanvasPasteProxy();
-    host.beginCanvasLongPress(event);
+    if (!(import_obsidian24.Platform.isPhone && !host.isPhoneAnnotateMode())) host.beginCanvasLongPress(event);
     if (host.usesCanvasPointerInput()) host.onCanvasPointerDown(event);
   }, { passive: false });
   host.uiEvents.registerDomEvent(canvas, "pointermove", (event) => {
@@ -14851,6 +15072,10 @@ function buildBoardUi(host) {
     insertMenuView,
     shapeBarEl,
     shapeBarView,
+    phoneReaderDockEl,
+    phoneZoomToastEl,
+    phoneAnnotateBarEl,
+    phoneAnnotateBarView,
     imageInput,
     canvas,
     context,
@@ -14886,11 +15111,12 @@ var BoardViewportController = class {
     this.lastZoomPercent = Math.round(this.host.getData().camera.zoom * 100);
   }
   updateZoomPill() {
-    if (!this.zoomLabelEl) return;
+    var _a, _b;
     const percent = Math.round(this.host.getData().camera.zoom * 100);
     if (percent === this.lastZoomPercent) return;
     this.lastZoomPercent = percent;
-    this.zoomLabelEl.textContent = `${percent}%`;
+    if (this.zoomLabelEl) this.zoomLabelEl.textContent = `${percent}%`;
+    (_b = (_a = this.host).onZoomChanged) == null ? void 0 : _b.call(_a, percent);
   }
   zoomAt(screen2, factor) {
     const camera = this.host.getData().camera;
@@ -14903,15 +15129,19 @@ var BoardViewportController = class {
     camera.y = screen2.y - worldY * newZoom;
   }
   zoomByStep(factor) {
+    var _a, _b;
     const canvas = this.host.getCanvas();
     if (!this.host.isEditingAllowed() || !canvas) return;
     this.zoomAt({ x: canvas.clientWidth / 2, y: canvas.clientHeight / 2 }, factor);
     this.markCameraInteracting();
-    this.host.markDirty(false);
-    this.host.scheduleSave(2500);
+    if (!((_b = (_a = this.host).isReadOnlyNavigation) == null ? void 0 : _b.call(_a))) {
+      this.host.markDirty(false);
+      this.host.scheduleSave(2500);
+    }
     this.host.scheduleRender();
   }
   fitContent() {
+    var _a, _b;
     const canvas = this.host.getCanvas();
     if (!this.host.isEditingAllowed() || !canvas) return;
     const data = this.host.getData();
@@ -14931,7 +15161,7 @@ var BoardViewportController = class {
     this.cameraSettleTimer = 0;
     this.cameraInteracting = false;
     this.host.invalidateSceneCache();
-    this.host.queueSave();
+    if (!((_b = (_a = this.host).isReadOnlyNavigation) == null ? void 0 : _b.call(_a))) this.host.queueSave();
     this.host.scheduleRender();
   }
   markCameraInteracting() {
@@ -14955,6 +15185,7 @@ var BoardViewportController = class {
     };
   }
   resizeCanvas() {
+    var _a, _b;
     const canvas = this.host.getCanvas();
     if (!(canvas == null ? void 0 : canvas.isConnected)) return;
     const rect = canvas.getBoundingClientRect();
@@ -14967,7 +15198,7 @@ var BoardViewportController = class {
         { width: rect.width, height: rect.height },
         this.resizeCameraPersistenceReady
       );
-      if (delta && this.host.isEditingAllowed()) {
+      if (delta && this.host.isEditingAllowed() && !((_b = (_a = this.host).isReadOnlyNavigation) == null ? void 0 : _b.call(_a))) {
         const camera = this.host.getData().camera;
         camera.x += delta.x;
         camera.y += delta.y;
@@ -14990,6 +15221,7 @@ var BoardViewportController = class {
     });
   }
   onWheel(event) {
+    var _a, _b;
     if (!this.host.isEditingAllowed()) return;
     event.preventDefault();
     const point = this.eventPoint(event);
@@ -15001,8 +15233,10 @@ var BoardViewportController = class {
       camera.y -= event.deltaY;
     }
     this.markCameraInteracting();
-    this.host.markDirty(false);
-    this.host.scheduleSave(2500);
+    if (!((_b = (_a = this.host).isReadOnlyNavigation) == null ? void 0 : _b.call(_a))) {
+      this.host.markDirty(false);
+      this.host.scheduleSave(2500);
+    }
     this.host.scheduleRender();
   }
   resetTouchGesture(touchPointers) {
@@ -15011,6 +15245,7 @@ var BoardViewportController = class {
     this.lastPinchDistance = values.length >= 2 ? this.distance(values[0], values[1]) : 0;
   }
   updateTouchGesture(touchPointers) {
+    var _a, _b;
     const values = [...touchPointers.values()];
     if (!values.length) return;
     const center = this.center(values);
@@ -15029,7 +15264,7 @@ var BoardViewportController = class {
     }
     this.lastTouchCenter = center;
     this.markCameraInteracting();
-    this.host.markDirty(false);
+    if (!((_b = (_a = this.host).isReadOnlyNavigation) == null ? void 0 : _b.call(_a))) this.host.markDirty(false);
     this.host.scheduleRender();
   }
   eventPoint(event) {
@@ -15580,7 +15815,7 @@ var InputDiagnosticsTracker = class {
 };
 
 // src/view/selection-actions.ts
-var import_obsidian24 = require("obsidian");
+var import_obsidian25 = require("obsidian");
 
 // src/selection/alignment-guides.ts
 var EPSILON = 0.01;
@@ -15923,7 +16158,7 @@ var SelectionActionsController = class {
       maxX: world.x + tolerance,
       maxY: world.y + tolerance
     });
-    const touchFriendly = Boolean(import_obsidian24.Platform.isMobile || import_obsidian24.Platform.isTablet);
+    const touchFriendly = Boolean(import_obsidian25.Platform.isMobile || import_obsidian25.Platform.isTablet);
     this.host.selection.start(data.elements, candidates, pointerId, world, data.camera.zoom, additive, this.host.getSelectionMode(), touchFriendly);
     const editMode = this.host.selection.editMode;
     const groups = this.host.getBoardGroups();
@@ -16024,7 +16259,7 @@ var SelectionActionsController = class {
           if (box && isBoxElement(box) && !box.locked && Math.abs(box.rotation) > 0.01) {
             const after = { ...structuredClone(box), rotation: 0, updatedAt: (/* @__PURE__ */ new Date()).toISOString() };
             this.recordSelectionUpdate([box], [after], t("cmd.resetRotation"));
-            new import_obsidian24.Notice(t("selection.resetRotationNotice"), 1400);
+            new import_obsidian25.Notice(t("selection.resetRotationNotice"), 1400);
           }
         } else if (tapStart.elementId && prev.elementId === tapStart.elementId) {
           const tapped = data.elements.find((el) => el.id === tapStart.elementId);
@@ -16116,12 +16351,12 @@ var SelectionActionsController = class {
     if (!selected.length) return;
     this.elementClipboard = selected.map((element) => structuredClone(element));
     this.pasteSequence = 0;
-    new import_obsidian24.Notice(t("selection.copiedNotice", { count: selected.length }), 1800);
+    new import_obsidian25.Notice(t("selection.copiedNotice", { count: selected.length }), 1800);
   }
   pasteCopiedElements() {
     if (!this.host.isEditingAllowed()) return;
     if (!this.elementClipboard.length) {
-      new import_obsidian24.Notice(t("selection.pasteEmptyNotice"), 2200);
+      new import_obsidian25.Notice(t("selection.pasteEmptyNotice"), 2200);
       return;
     }
     this.host.settleInputForCommand();
@@ -16238,8 +16473,8 @@ var SelectionActionsController = class {
     const selected = this.selectedElements();
     if (selected.length !== 1 || selected[0].type !== "image") return;
     const file = this.host.app.vault.getAbstractFileByPath(selected[0].path);
-    if (!(file instanceof import_obsidian24.TFile)) {
-      new import_obsidian24.Notice(t("selection.imageMissingNotice"), 2400);
+    if (!(file instanceof import_obsidian25.TFile)) {
+      new import_obsidian25.Notice(t("selection.imageMissingNotice"), 2400);
       return;
     }
     await this.host.app.workspace.getLeaf("tab").openFile(file);
@@ -16430,7 +16665,7 @@ var SelectionActionsController = class {
     this.host.setToolSelect();
     (_b = (_a = this.host).onConnectModeChanged) == null ? void 0 : _b.call(_a, true);
     this.host.scheduleRender();
-    new import_obsidian24.Notice(t("selection.connectStart"), 2600);
+    new import_obsidian25.Notice(t("selection.connectStart"), 2600);
   }
   cancelConnectMode() {
     var _a, _b;
@@ -16463,18 +16698,18 @@ var SelectionActionsController = class {
       }
     }
     if (!hit) {
-      new import_obsidian24.Notice(t("selection.connectPickNode"), 2e3);
+      new import_obsidian25.Notice(t("selection.connectPickNode"), 2e3);
       return;
     }
     if (!this.connectModeStartId) {
       this.connectModeStartId = hit.id;
       this.host.selection.setSelected([hit.id]);
       this.host.scheduleRender();
-      new import_obsidian24.Notice(t("selection.connectPickEnd"), 2e3);
+      new import_obsidian25.Notice(t("selection.connectPickEnd"), 2e3);
       return;
     }
     if (this.connectModeStartId === hit.id) {
-      new import_obsidian24.Notice(t("selection.connectSameNode"), 1800);
+      new import_obsidian25.Notice(t("selection.connectSameNode"), 1800);
       return;
     }
     const startId = this.connectModeStartId;
@@ -16483,7 +16718,7 @@ var SelectionActionsController = class {
     if (created) {
       this.connectModeActive = false;
       (_b = (_a = this.host).onConnectModeChanged) == null ? void 0 : _b.call(_a, false);
-      new import_obsidian24.Notice(t("selection.connectCreated"), 1800);
+      new import_obsidian25.Notice(t("selection.connectCreated"), 1800);
     }
   }
   setSelectedRouting(routing) {
@@ -16631,8 +16866,8 @@ var SelectionActionsController = class {
     const selected = this.selectedElements();
     if (selected.length !== 1 || selected[0].type !== "note") return;
     const entry = this.host.app.vault.getAbstractFileByPath(selected[0].path);
-    if (!(entry instanceof import_obsidian24.TFile)) {
-      new import_obsidian24.Notice(t("selection.noteMissingNotice", { path: selected[0].path }), 3200);
+    if (!(entry instanceof import_obsidian25.TFile)) {
+      new import_obsidian25.Notice(t("selection.noteMissingNotice", { path: selected[0].path }), 3200);
       return;
     }
     await this.host.app.workspace.getLeaf("tab").openFile(entry);
@@ -16653,7 +16888,7 @@ var SelectionActionsController = class {
     this.host.setBoardGroups(result.groups);
     this.host.saveSettings();
     this.host.scheduleRender();
-    new import_obsidian24.Notice(t("selection.groupedNotice", { count: result.memberIds.length }), 2200);
+    new import_obsidian25.Notice(t("selection.groupedNotice", { count: result.memberIds.length }), 2200);
   }
   ungroupSelection() {
     if (!this.host.isEditingAllowed()) return;
@@ -16664,7 +16899,7 @@ var SelectionActionsController = class {
     this.host.setBoardGroups(Object.keys(groups).length > 0 ? groups : null);
     this.host.saveSettings();
     this.host.scheduleRender();
-    new import_obsidian24.Notice(t("selection.ungroupedNotice"), 2200);
+    new import_obsidian25.Notice(t("selection.ungroupedNotice"), 2200);
   }
   async copySelectionAsImage() {
     await this.host.copySelectionAsImage();
@@ -16695,11 +16930,11 @@ var SelectionActionsController = class {
 // src/view/infinite-board-view.ts
 var VIEW_TYPE = "infinite-board-view";
 var BOARD_EXTENSION2 = "board";
-var InfiniteBoardView = class extends import_obsidian25.FileView {
+var InfiniteBoardView = class extends import_obsidian26.FileView {
   constructor(leaf, plugin) {
     super(leaf);
     this.recoveryOwnerId = makeId("view");
-    this.uiEvents = new import_obsidian26.Component();
+    this.uiEvents = new import_obsidian27.Component();
     this.data = {
       schemaVersion: SCHEMA_VERSION,
       updatedAt: (/* @__PURE__ */ new Date()).toISOString(),
@@ -16717,6 +16952,13 @@ var InfiniteBoardView = class extends import_obsidian25.FileView {
     this.boardMenuView = null;
     this.paperMenuView = null;
     this.insertMenuView = null;
+    this.phoneAnnotateMode = false;
+    this.phoneLastTool = "pen";
+    this.phoneReaderDockEl = null;
+    this.phoneZoomToastEl = null;
+    this.phoneZoomToastTimer = 0;
+    this.phoneAnnotateBarEl = null;
+    this.phoneAnnotateBarView = null;
     this.shapeBarView = null;
     this.shapeBarCollapsed = false;
     this.quickAddView = null;
@@ -16732,7 +16974,7 @@ var InfiniteBoardView = class extends import_obsidian25.FileView {
     this.presentationFrame = 0;
     this.presentationUntil = 0;
     this.currentStroke = null;
-    this.useIosTouchEvents = import_obsidian25.Platform.isIosApp;
+    this.useIosTouchEvents = import_obsidian26.Platform.isIosApp;
     this.iosInputMode = "pointer-capture";
     this.iosStylusTouchConfirmed = false;
     this.activeInputSource = null;
@@ -16764,7 +17006,7 @@ var InfiniteBoardView = class extends import_obsidian25.FileView {
     this.boardAssets = new BoardAssetCoordinator({
       resourceUrl: (path) => {
         const file = this.app.vault.getAbstractFileByPath(path);
-        return file instanceof import_obsidian25.TFile ? this.app.vault.getResourcePath(file) : null;
+        return file instanceof import_obsidian26.TFile ? this.app.vault.getResourcePath(file) : null;
       },
       onImageReady: () => {
         this.invalidateSceneCache();
@@ -16858,6 +17100,8 @@ var InfiniteBoardView = class extends import_obsidian25.FileView {
       getCanvas: () => this.canvas,
       getData: () => this.data,
       isEditingAllowed: () => this.editingAllowed,
+      isReadOnlyNavigation: () => import_obsidian26.Platform.isPhone && !this.phoneAnnotateMode,
+      onZoomChanged: (percent) => this.flashPhoneZoomToast(percent),
       markDirty: (inv) => this.markDirty(inv),
       queueSave: () => this.queueSave(),
       scheduleSave: (delay) => this.scheduleSave(delay),
@@ -17242,7 +17486,7 @@ var InfiniteBoardView = class extends import_obsidian25.FileView {
       window.setTimeout(() => this.resizeCanvas(), 120);
     });
     this.registerEvent(this.app.vault.on("modify", (file) => {
-      if (file instanceof import_obsidian25.TFile) {
+      if (file instanceof import_obsidian26.TFile) {
         void this.syncController.onExternalModify(file);
         this.boardAssets.onVaultFile(file.path, this.data.elements);
         if (file.extension === "md") {
@@ -17255,7 +17499,7 @@ var InfiniteBoardView = class extends import_obsidian25.FileView {
       }
     }));
     this.registerEvent(this.app.vault.on("create", (file) => {
-      if (file instanceof import_obsidian25.TFile) this.boardAssets.onVaultFile(file.path, this.data.elements);
+      if (file instanceof import_obsidian26.TFile) this.boardAssets.onVaultFile(file.path, this.data.elements);
     }));
     this.registerEvent(this.app.workspace.on("active-leaf-change", (leaf) => {
       if (leaf !== this.leaf) this.cancelImageImports();
@@ -17297,7 +17541,7 @@ var InfiniteBoardView = class extends import_obsidian25.FileView {
     }
   }
   resetBoardSessionState() {
-    var _a, _b, _c, _d, _e, _f, _g;
+    var _a, _b, _c, _d, _e, _f, _g, _h;
     this.uiEvents.unload();
     this.toolControllers.reset();
     this.cancelImageImports();
@@ -17307,21 +17551,27 @@ var InfiniteBoardView = class extends import_obsidian25.FileView {
     this.textEditorOverlay = null;
     (_b = this.insertMenuView) == null ? void 0 : _b.dispose();
     this.insertMenuView = null;
+    if (this.phoneZoomToastTimer) {
+      window.clearTimeout(this.phoneZoomToastTimer);
+      this.phoneZoomToastTimer = 0;
+    }
+    (_c = this.phoneAnnotateBarView) == null ? void 0 : _c.dispose();
+    this.phoneAnnotateBarView = null;
     this.notePreviews.clear();
-    (_c = this.minimapView) == null ? void 0 : _c.dispose();
+    (_d = this.minimapView) == null ? void 0 : _d.dispose();
     this.viewport.reset(true);
     this.selectionActions.resetSession();
     this.orthoCache = null;
     this.elementLookupCache = null;
-    (_d = this.shapeBarView) == null ? void 0 : _d.setConnectModeActive(false);
-    (_e = this.contentEl) == null ? void 0 : _e.classList.remove("is-connect-mode");
-    (_f = this.quickAddView) == null ? void 0 : _f.update();
+    (_e = this.shapeBarView) == null ? void 0 : _e.setConnectModeActive(false);
+    (_f = this.contentEl) == null ? void 0 : _f.classList.remove("is-connect-mode");
+    (_g = this.quickAddView) == null ? void 0 : _g.update();
     for (const frame of [this.frame, this.presentationFrame]) {
       if (frame) window.cancelAnimationFrame(frame);
     }
     this.frame = this.presentationFrame = 0;
     this.presentationUntil = 0;
-    (_g = this.resizeObserver) == null ? void 0 : _g.disconnect();
+    (_h = this.resizeObserver) == null ? void 0 : _h.disconnect();
     this.history.clear();
     this.selection.clear();
     this.strokePathCache.clear();
@@ -17361,7 +17611,7 @@ var InfiniteBoardView = class extends import_obsidian25.FileView {
         this.plugin.unsavedRecovery.capture(`${this.recoveryOwnerId}:${session.id}`, file.path, serializeBoard(this.data));
         this.unloadingSession = null;
         this.setSaveState("error", t("save.closeBackupFailed"));
-        new import_obsidian25.Notice(t("save.closeUnsavedNotice"), 15e3);
+        new import_obsidian26.Notice(t("save.closeUnsavedNotice"), 15e3);
         throw error;
       }
     }
@@ -17426,6 +17676,9 @@ var InfiniteBoardView = class extends import_obsidian25.FileView {
       isEditingAllowed: () => this.editingAllowed,
       isPenActive: () => this.penPointer !== null,
       isPhoneFingerActive: () => this.phoneFingerDrawingPointer !== null,
+      isPhoneAnnotateMode: () => this.phoneAnnotateMode,
+      setPhoneAnnotateMode: (active) => this.setPhoneAnnotateMode(active),
+      handlePhoneReaderTap: (screen2, isDoubleTap) => this.handlePhoneReaderTap(screen2, isDoubleTap),
       getTouchPointers: () => this.touchPointers,
       getDrawingPointer: () => this.drawingPointer,
       hasCanvasPasteProxy: () => Boolean(this.canvasPasteProxy),
@@ -17437,7 +17690,7 @@ var InfiniteBoardView = class extends import_obsidian25.FileView {
       clearHeaderActions: () => this.clearHeaderActions(),
       addHeaderAction: (icon, label, action, actionKey) => this.addHeaderAction(icon, label, action, actionKey),
       disposePreviousUi: () => {
-        var _a2, _b, _c, _d, _e, _f, _g, _h, _i;
+        var _a2, _b, _c, _d, _e, _f, _g, _h, _i, _j;
         (_a2 = this.toolbarUi) == null ? void 0 : _a2.dispose();
         (_b = this.brushPanelView) == null ? void 0 : _b.dispose();
         (_c = this.boardMenuView) == null ? void 0 : _c.dispose();
@@ -17448,6 +17701,11 @@ var InfiniteBoardView = class extends import_obsidian25.FileView {
         (_g = this.minimapView) == null ? void 0 : _g.dispose();
         (_h = this.shapeBarView) == null ? void 0 : _h.dispose();
         (_i = this.quickAddView) == null ? void 0 : _i.dispose();
+        (_j = this.phoneAnnotateBarView) == null ? void 0 : _j.dispose();
+        if (this.phoneZoomToastTimer) {
+          window.clearTimeout(this.phoneZoomToastTimer);
+          this.phoneZoomToastTimer = 0;
+        }
       },
       toggleBoardMenu: () => this.toggleBoardMenu(),
       hideBoardMenu: () => this.hideBoardMenu(),
@@ -17557,6 +17815,10 @@ var InfiniteBoardView = class extends import_obsidian25.FileView {
     this.toolbarUi = refs.toolbarUi;
     this.toolbar = refs.toolbar;
     this.palette = refs.palette;
+    this.phoneReaderDockEl = refs.phoneReaderDockEl;
+    this.phoneZoomToastEl = refs.phoneZoomToastEl;
+    this.phoneAnnotateBarEl = refs.phoneAnnotateBarEl;
+    this.phoneAnnotateBarView = refs.phoneAnnotateBarView;
     this.viewport.attachZoomPill(refs.zoomPillEl, refs.zoomLabelEl);
     this.minimapView = new BoardMinimapView(refs.minimapEl, {
       getData: () => this.data,
@@ -17664,6 +17926,13 @@ var InfiniteBoardView = class extends import_obsidian25.FileView {
     this.setSaveState(this.canSave ? this.dirty ? "unsaved" : "saved" : "error");
     this.updateDiagnostics();
     this.syncHeaderActionStates();
+    if (import_obsidian26.Platform.isPhone) {
+      this.phoneAnnotateMode = false;
+      this.contentEl.toggleClass("is-phone-reader", true);
+      this.contentEl.toggleClass("is-phone-annotate", false);
+      if (this.phoneAnnotateBarEl) this.phoneAnnotateBarEl.hidden = true;
+      this.setTool("hand", false);
+    }
   }
   inputHostCallbacks() {
     return {
@@ -17777,14 +18046,16 @@ var InfiniteBoardView = class extends import_obsidian25.FileView {
     void this.plugin.saveSettings();
   }
   refreshLanguage() {
-    var _a, _b, _c, _d, _e, _f, _g, _h, _i, _j, _k, _l, _m, _n, _o, _p, _q, _r, _s, _t, _u, _v;
+    var _a, _b, _c, _d, _e, _f, _g, _h, _i, _j, _k, _l, _m, _n, _o, _p, _q, _r, _s, _t, _u, _v, _w;
     const headerKeys = {
       settings: t("header.settings"),
       paper: t("header.paper"),
       shapes: t("header.shapes"),
       insert: t("header.insert"),
       redo: t("header.redo"),
-      undo: t("header.undo")
+      undo: t("header.undo"),
+      annotate: t("phone.annotate"),
+      done: t("phone.done")
     };
     for (const button of this.headerActionEls) {
       const key = (_a = button.dataset.actionKey) != null ? _a : "";
@@ -17810,20 +18081,27 @@ var InfiniteBoardView = class extends import_obsidian25.FileView {
       minimapToggle.setAttribute("aria-label", t("minimap.toggleAria"));
       minimapToggle.setAttribute("title", t("minimap.toggleTitle"));
     }
-    (_l = this.minimapView) == null ? void 0 : _l.refreshLanguage();
+    if (this.phoneReaderDockEl) {
+      this.phoneReaderDockEl.setAttribute("aria-label", t("phone.readerDockAria"));
+      const phoneFit = this.phoneReaderDockEl.querySelector("[data-phone-fit]");
+      phoneFit == null ? void 0 : phoneFit.setAttribute("aria-label", t("zoom.fit"));
+      phoneFit == null ? void 0 : phoneFit.setAttribute("title", t("zoom.fitTooltip"));
+    }
+    (_l = this.phoneAnnotateBarView) == null ? void 0 : _l.refreshLabels();
+    (_m = this.minimapView) == null ? void 0 : _m.refreshLanguage();
     this.pasteController.refreshLabels();
-    (_m = this.quickAddView) == null ? void 0 : _m.refreshLabels();
-    (_n = this.shapeBarView) == null ? void 0 : _n.render();
-    if (this.boardMenuEl && !this.boardMenuEl.hidden) (_o = this.boardMenuView) == null ? void 0 : _o.render();
-    else (_p = this.boardMenuEl) == null ? void 0 : _p.setAttribute("aria-label", t("boardMenu.title"));
-    if (this.paperMenuEl && !this.paperMenuEl.hidden) (_q = this.paperMenuView) == null ? void 0 : _q.render();
-    else (_r = this.paperMenuEl) == null ? void 0 : _r.setAttribute("aria-label", t("paper.title"));
-    if (this.insertMenuEl && !this.insertMenuEl.hidden) (_s = this.insertMenuView) == null ? void 0 : _s.render();
-    else (_t = this.insertMenuEl) == null ? void 0 : _t.setAttribute("aria-label", t("insert.title"));
+    (_n = this.quickAddView) == null ? void 0 : _n.refreshLabels();
+    (_o = this.shapeBarView) == null ? void 0 : _o.render();
+    if (this.boardMenuEl && !this.boardMenuEl.hidden) (_p = this.boardMenuView) == null ? void 0 : _p.render();
+    else (_q = this.boardMenuEl) == null ? void 0 : _q.setAttribute("aria-label", t("boardMenu.title"));
+    if (this.paperMenuEl && !this.paperMenuEl.hidden) (_r = this.paperMenuView) == null ? void 0 : _r.render();
+    else (_s = this.paperMenuEl) == null ? void 0 : _s.setAttribute("aria-label", t("paper.title"));
+    if (this.insertMenuEl && !this.insertMenuEl.hidden) (_t = this.insertMenuView) == null ? void 0 : _t.render();
+    else (_u = this.insertMenuEl) == null ? void 0 : _u.setAttribute("aria-label", t("insert.title"));
     if (this.brushPanel && !this.brushPanel.hidden) this.renderBrushPanel();
     if (this.diagnosticsEl) {
-      (_u = this.diagnostics.panel) == null ? void 0 : _u.build(this.uiEvents);
-      if (!this.diagnosticsEl.hidden) (_v = this.diagnostics.panel) == null ? void 0 : _v.update();
+      (_v = this.diagnostics.panel) == null ? void 0 : _v.build(this.uiEvents);
+      if (!this.diagnosticsEl.hidden) (_w = this.diagnostics.panel) == null ? void 0 : _w.update();
     }
     this.selectionToolbarView.rebuild(this.contentEl, this.uiEvents);
     this.syncController.setSaveState(this.syncController.visibleSaveState);
@@ -17945,7 +18223,7 @@ var InfiniteBoardView = class extends import_obsidian25.FileView {
     this.iosInputMode = this.iosInputMode === "pointer-capture" ? "native-touch" : "pointer-capture";
     this.traceInput("input-mode", this.iosInputMode);
     this.updateDiagnostics();
-    new import_obsidian25.Notice(t("diag.inputSwitched", { mode: this.iosInputMode === "pointer-capture" ? "Canvas Pointer Capture" : t("diag.channelNativeTouch") }), 3e3);
+    new import_obsidian26.Notice(t("diag.inputSwitched", { mode: this.iosInputMode === "pointer-capture" ? "Canvas Pointer Capture" : t("diag.channelNativeTouch") }), 3e3);
   }
   isCanvasInputEvent(event) {
     var _a;
@@ -17988,7 +18266,7 @@ var InfiniteBoardView = class extends import_obsidian25.FileView {
     }
   }
   updateToolButtons() {
-    var _a;
+    var _a, _b, _c;
     const darkCanvas = isDarkPaper(this.plugin.settings.paper);
     this.toolbar.querySelectorAll("[data-tool]").forEach((element) => {
       const buttonTool = element.dataset.tool;
@@ -18027,6 +18305,83 @@ var InfiniteBoardView = class extends import_obsidian25.FileView {
       const customColor = (_a = colorConfig == null ? void 0 : colorConfig.color) != null ? _a : "#202022";
       more.style.setProperty("--infinite-board-custom-color", darkCanvas && isNearBlackNeutral(customColor) ? "#f2f2f7" : customColor);
     }
+    (_c = this.phoneAnnotateBarView) == null ? void 0 : _c.sync(this.tool, (_b = colorConfig == null ? void 0 : colorConfig.color) != null ? _b : null, darkCanvas);
+  }
+  flashPhoneZoomToast(percent) {
+    if (!import_obsidian26.Platform.isPhone || !this.phoneZoomToastEl) return;
+    this.phoneZoomToastEl.textContent = `${percent}%`;
+    this.phoneZoomToastEl.classList.add("is-visible");
+    if (this.phoneZoomToastTimer) window.clearTimeout(this.phoneZoomToastTimer);
+    this.phoneZoomToastTimer = window.setTimeout(() => {
+      var _a;
+      this.phoneZoomToastTimer = 0;
+      (_a = this.phoneZoomToastEl) == null ? void 0 : _a.classList.remove("is-visible");
+    }, 1100);
+  }
+  setPhoneAnnotateMode(active) {
+    var _a, _b, _c, _d, _e;
+    if (!import_obsidian26.Platform.isPhone) return;
+    this.phoneAnnotateMode = active;
+    (_a = this.contentEl) == null ? void 0 : _a.toggleClass("is-phone-reader", !active);
+    (_b = this.contentEl) == null ? void 0 : _b.toggleClass("is-phone-annotate", active);
+    this.hideBoardMenu();
+    this.hidePaperMenu();
+    this.hideInsertMenu();
+    this.hideShapeBar();
+    if (this.brushPanel) this.brushPanel.hidden = true;
+    this.brushPanelColorOnly = false;
+    (_c = this.brushPanelView) == null ? void 0 : _c.dispose();
+    if (this.phoneZoomToastTimer) {
+      window.clearTimeout(this.phoneZoomToastTimer);
+      this.phoneZoomToastTimer = 0;
+    }
+    (_d = this.phoneZoomToastEl) == null ? void 0 : _d.classList.remove("is-visible");
+    if (active) {
+      const minimapEl = (_e = this.contentEl) == null ? void 0 : _e.querySelector(".infinite-board-minimap");
+      if (minimapEl && !minimapEl.hidden) this.toggleMinimap();
+    }
+    this.clearHeaderActions();
+    if (active) {
+      this.addHeaderAction("check", t("phone.done"), () => this.setPhoneAnnotateMode(false), "done");
+      this.addHeaderAction("redo-2", t("header.redo"), () => this.redo(), "redo");
+      this.addHeaderAction("undo-2", t("header.undo"), () => this.undo(), "undo");
+    } else {
+      this.addHeaderAction("settings", t("header.settings"), () => this.toggleBoardMenu(), "settings");
+      this.addHeaderAction("pencil", t("phone.annotate"), () => this.setPhoneAnnotateMode(true), "annotate");
+    }
+    if (this.phoneAnnotateBarEl) this.phoneAnnotateBarEl.hidden = !active;
+    if (active) {
+      this.setTool(this.phoneLastTool, false);
+    } else {
+      if (this.tool === "pen" || this.tool === "highlighter" || this.tool === "eraser") {
+        this.phoneLastTool = this.tool;
+      }
+      this.commitTextEditor(true);
+      this.setTool("hand", false);
+      if (this.dirty && this.canSave) this.queueSave();
+    }
+    this.updateToolButtons();
+    this.syncHeaderActionStates();
+  }
+  handlePhoneReaderTap(screen2, isDoubleTap) {
+    var _a, _b;
+    const world = this.screenToWorld(screen2);
+    const tol = 8 / Math.max(0.1, this.data.camera.zoom);
+    for (let i = this.data.elements.length - 1; i >= 0; i -= 1) {
+      const el = this.data.elements[i];
+      if (el.type === "note" && hitTestElement(el, world, tol)) {
+        void this.app.workspace.openLinkText(el.path, (_b = (_a = this.file) == null ? void 0 : _a.path) != null ? _b : "", false);
+        return;
+      }
+    }
+    if (!isDoubleTap) return;
+    if (this.data.camera.zoom < 1.15) {
+      this.viewport.zoomAt(screen2, 1.6 / Math.max(0.1, this.data.camera.zoom));
+      this.viewport.markCameraInteracting();
+      this.scheduleRender();
+    } else {
+      this.viewport.fitContent();
+    }
   }
   toggleBoardMenu() {
     var _a, _b;
@@ -18053,7 +18408,7 @@ var InfiniteBoardView = class extends import_obsidian25.FileView {
     this.syncHeaderActionStates();
   }
   togglePaperMenu() {
-    var _a, _b;
+    var _a, _b, _c;
     if (!this.paperMenuEl) return;
     if (!this.paperMenuEl.hidden) {
       this.hidePaperMenu();
@@ -18064,9 +18419,14 @@ var InfiniteBoardView = class extends import_obsidian25.FileView {
     if (this.brushPanel) this.brushPanel.hidden = true;
     this.brushPanelColorOnly = false;
     (_a = this.brushPanelView) == null ? void 0 : _a.dispose();
+    if (this.phoneZoomToastTimer) {
+      window.clearTimeout(this.phoneZoomToastTimer);
+      this.phoneZoomToastTimer = 0;
+    }
+    (_b = this.phoneZoomToastEl) == null ? void 0 : _b.classList.remove("is-visible");
     this.updateToolButtons();
     this.paperMenuEl.hidden = false;
-    (_b = this.paperMenuView) == null ? void 0 : _b.render();
+    (_c = this.paperMenuView) == null ? void 0 : _c.render();
     this.syncHeaderActionStates();
   }
   hidePaperMenu() {
@@ -18077,7 +18437,7 @@ var InfiniteBoardView = class extends import_obsidian25.FileView {
     this.syncHeaderActionStates();
   }
   toggleInsertMenu() {
-    var _a, _b;
+    var _a, _b, _c;
     if (!this.insertMenuEl) return;
     if (!this.insertMenuEl.hidden) {
       this.hideInsertMenu();
@@ -18088,9 +18448,14 @@ var InfiniteBoardView = class extends import_obsidian25.FileView {
     if (this.brushPanel) this.brushPanel.hidden = true;
     this.brushPanelColorOnly = false;
     (_a = this.brushPanelView) == null ? void 0 : _a.dispose();
+    if (this.phoneZoomToastTimer) {
+      window.clearTimeout(this.phoneZoomToastTimer);
+      this.phoneZoomToastTimer = 0;
+    }
+    (_b = this.phoneZoomToastEl) == null ? void 0 : _b.classList.remove("is-visible");
     this.updateToolButtons();
     this.insertMenuEl.hidden = false;
-    (_b = this.insertMenuView) == null ? void 0 : _b.render();
+    (_c = this.insertMenuView) == null ? void 0 : _c.render();
     this.syncHeaderActionStates();
   }
   hideInsertMenu() {
@@ -18261,7 +18626,8 @@ var InfiniteBoardView = class extends import_obsidian25.FileView {
       shapes: Boolean(this.shapeBarEl && !this.shapeBarEl.hidden),
       paper: Boolean(this.paperMenuEl && !this.paperMenuEl.hidden),
       insert: Boolean(this.insertMenuEl && !this.insertMenuEl.hidden),
-      settings: Boolean(this.boardMenuEl && !this.boardMenuEl.hidden)
+      settings: Boolean(this.boardMenuEl && !this.boardMenuEl.hidden),
+      done: import_obsidian26.Platform.isPhone && this.phoneAnnotateMode
     };
     for (const button of this.headerActionEls) {
       const key = (_a = button.dataset.actionKey) != null ? _a : "";
@@ -19215,7 +19581,7 @@ var InfiniteBoardView = class extends import_obsidian25.FileView {
     event.preventDefault();
     const files = imageFilesFromTransfer(event.dataTransfer);
     if (!files.length) {
-      new import_obsidian25.Notice(t("paste.dropFallback"), 5e3);
+      new import_obsidian26.Notice(t("paste.dropFallback"), 5e3);
       return;
     }
     void this.importImages(files, this.screenToWorld(this.eventPoint(event)));
@@ -19279,7 +19645,7 @@ var InfiniteBoardView = class extends import_obsidian25.FileView {
 };
 
 // main.ts
-var InfiniteBoardPlugin = class extends import_obsidian27.Plugin {
+var InfiniteBoardPlugin = class extends import_obsidian28.Plugin {
   constructor() {
     super(...arguments);
     this.settings = structuredClone(DEFAULT_SETTINGS);
@@ -19301,17 +19667,17 @@ var InfiniteBoardPlugin = class extends import_obsidian27.Plugin {
     });
     await this.loadSettings();
     if (!runtimeMatchesManifest(this.manifest.version)) {
-      new import_obsidian27.Notice(t("app.syncIncomplete", { runtime: RUNTIME_VERSION, manifest: this.manifest.version }), 12e3);
+      new import_obsidian28.Notice(t("app.syncIncomplete", { runtime: RUNTIME_VERSION, manifest: this.manifest.version }), 12e3);
     }
     this.registerView(VIEW_TYPE, (leaf) => new InfiniteBoardView(leaf, this));
     this.registerExtensions([BOARD_EXTENSION2], VIEW_TYPE);
     this.registerEvent(this.app.workspace.on("css-change", () => this.refreshOpenViews()));
     this.registerEvent(this.app.workspace.on("file-menu", (menu, file) => {
-      if (file instanceof import_obsidian27.TFolder) {
+      if (file instanceof import_obsidian28.TFolder) {
         menu.addItem((item) => {
           item.setTitle(t("app.menuNewBoard")).setIcon("pen-tool").onClick(() => void this.createBoard(file.path));
         });
-      } else if (file instanceof import_obsidian27.TFile) {
+      } else if (file instanceof import_obsidian28.TFile) {
         menu.addItem((item) => {
           item.setTitle(t("app.menuNewBoardHere")).setIcon("pen-tool").onClick(() => {
             var _a, _b;
@@ -19337,7 +19703,7 @@ var InfiniteBoardPlugin = class extends import_obsidian27.Plugin {
       void this.saveData(this.settings).finally(() => resolve == null ? void 0 : resolve());
     }
     if (this.unsavedRecovery.size) {
-      new import_obsidian27.Notice(t("app.unloadUnsaved"), 15e3);
+      new import_obsidian28.Notice(t("app.unloadUnsaved"), 15e3);
     }
   }
   async saveUnsavedSnapshot(snapshot) {
@@ -19376,17 +19742,17 @@ var InfiniteBoardPlugin = class extends import_obsidian27.Plugin {
     }
   }
   async createBoard(targetFolderPath) {
-    const folder = targetFolderPath === void 0 ? "Infinite Boards" : targetFolderPath ? (0, import_obsidian27.normalizePath)(targetFolderPath) : "";
+    const folder = targetFolderPath === void 0 ? "Infinite Boards" : targetFolderPath ? (0, import_obsidian28.normalizePath)(targetFolderPath) : "";
     if (folder && !this.app.vault.getAbstractFileByPath(folder)) {
       await this.app.vault.createFolder(folder);
     }
     const stamp = window.moment().format("YYYY-MM-DD HH-mm-ss");
     const prefix = folder ? `${folder}/` : "";
     const baseName = t("common.newBoardName");
-    let candidate = (0, import_obsidian27.normalizePath)(`${prefix}${baseName} ${stamp}.${BOARD_EXTENSION2}`);
+    let candidate = (0, import_obsidian28.normalizePath)(`${prefix}${baseName} ${stamp}.${BOARD_EXTENSION2}`);
     let suffix = 2;
     while (this.app.vault.getAbstractFileByPath(candidate)) {
-      candidate = (0, import_obsidian27.normalizePath)(`${prefix}${baseName} ${stamp} ${suffix}.${BOARD_EXTENSION2}`);
+      candidate = (0, import_obsidian28.normalizePath)(`${prefix}${baseName} ${stamp} ${suffix}.${BOARD_EXTENSION2}`);
       suffix += 1;
     }
     const file = await this.app.vault.create(candidate, serializeBoard(emptyBoard()));

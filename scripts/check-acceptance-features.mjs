@@ -1466,11 +1466,6 @@ try {
           if (!m) return -1;
           return 0.2126 * Number(m[1]) + 0.7152 * Number(m[2]) + 0.0722 * Number(m[3]);
         };
-        const lightChromeLum = {
-          zoom: lum(document.querySelector(".infinite-board-zoom-pill")),
-          status: lum(document.querySelector(".infinite-board-save-status")),
-          toolbar: lum(document.querySelector(".infinite-board-toolbar"))
-        };
         const savedPaper = structuredClone(view.plugin.settings.paper);
         view.plugin.settings.paper.followObsidianTheme = false;
         view.plugin.settings.paper.tone = "dark";
@@ -1479,10 +1474,43 @@ try {
         const darkChromeLum = {
           zoom: lum(document.querySelector(".infinite-board-zoom-pill")),
           status: lum(document.querySelector(".infinite-board-save-status")),
-          toolbar: lum(document.querySelector(".infinite-board-toolbar"))
+          toolbar: lum(document.querySelector(".infinite-board-toolbar")),
+          readerDock: lum(document.querySelector(".infinite-board-phone-reader-dock")),
+          annotateBar: lum(document.querySelector(".infinite-board-phone-annotate-bar"))
         };
         view.plugin.settings.paper = savedPaper;
         view.refreshPaperAppearance();
+        const phoneReaderDock = document.querySelector(".infinite-board-phone-reader-dock");
+        const phoneReaderDockBox = phoneReaderDock?.getBoundingClientRect() ?? { left: 0, right: 0, top: 0, bottom: 0, width: 0, height: 0 };
+        const phoneAnnotateHeaderBefore = view.headerActionEls.length;
+        const phoneFitFound = inViewport('.infinite-board-phone-reader-dock [data-fit-content="true"]');
+        const phoneSaveHiddenWhenSaved = document.querySelector(".infinite-board-save-status")
+          ? getComputedStyle(document.querySelector(".infinite-board-save-status")).display === "none"
+          : false;
+        let phoneAnnotateCheck = null;
+        if (phoneReaderDock) {
+          view.setPhoneAnnotateMode(true);
+          const barEl = document.querySelector(".infinite-board-phone-annotate-bar");
+          const barBox = barEl?.getBoundingClientRect() ?? { width: 0, height: 0, bottom: 0 };
+          phoneAnnotateCheck = {
+            headerCountReader: phoneAnnotateHeaderBefore,
+            headerCountAnnotate: view.headerActionEls.length,
+            dockHiddenInAnnotate: getComputedStyle(phoneReaderDock).display === "none",
+            barVisible: Boolean(barEl && !barEl.hidden && barBox.width > 0 && barBox.height > 0),
+            barHeight: barBox.height,
+            barBottom: barBox.bottom,
+            tools: barEl?.querySelectorAll("[data-phone-tool]").length ?? 0,
+            colors: barEl?.querySelectorAll("[data-phone-color]").length ?? 0
+          };
+          view.setPhoneAnnotateMode(false);
+        }
+        const lightChromeLum = {
+          zoom: lum(document.querySelector(".infinite-board-zoom-pill")),
+          status: lum(document.querySelector(".infinite-board-save-status")),
+          toolbar: lum(document.querySelector(".infinite-board-toolbar")),
+          readerDock: lum(document.querySelector(".infinite-board-phone-reader-dock")),
+          annotateBar: lum(document.querySelector(".infinite-board-phone-annotate-bar"))
+        };
         const minimapSvg = minimapBtn?.querySelector("svg")?.getBoundingClientRect() ?? { width: 0, height: 0 };
         const zoomSvgs = [...document.querySelectorAll(".infinite-board-zoom-btn svg")].map((svg) => {
           const r = svg.getBoundingClientRect();
@@ -1714,6 +1742,12 @@ try {
             lightChromeLum,
             darkChromeLum
           },
+          phoneReaderCheck: {
+            dockBox: { width: phoneReaderDockBox.width, height: phoneReaderDockBox.height, bottom: phoneReaderDockBox.bottom },
+            fitFound: phoneFitFound,
+            saveHiddenWhenSaved: phoneSaveHiddenWhenSaved,
+            annotate: phoneAnnotateCheck
+          },
           zoomSvgs,
           quickBtns,
           swatches,
@@ -1774,12 +1808,14 @@ try {
       assert.ok(check.menu.found && check.menu.inside, `${theme}/${vp.mode} BoardMenuPanel clipped or missing: ${JSON.stringify(check.menu)}`);
       assert.ok(check.paperMenu.found && check.paperMenu.inside, `${theme}/${vp.mode} PaperMenuPanel clipped or missing: ${JSON.stringify(check.paperMenu)}`);
       assert.equal(check.paperDarkAuto, true, `${theme}/${vp.mode} canvas dark/light mode must follow Obsidian theme`);
-      assert.ok(check.fitBtnInPill.found && check.fitBtnInPill.inside, `${theme}/${vp.mode} fit-to-screen button inside zoom pill clipped or missing: ${JSON.stringify(check.fitBtnInPill)}`);
-      assert.ok(check.zoom.found && check.zoom.inside, `${theme}/${vp.mode} ZoomPill clipped or missing: ${JSON.stringify(check.zoom)}`);
-      assert.ok(check.status.found && check.status.inside, `${theme}/${vp.mode} SaveStatus clipped or missing: ${JSON.stringify(check.status)}`);
-      assert.ok(check.toolbar.found && check.toolbar.width > 0, `${theme}/${vp.mode} CreativeToolbar missing`);
+      if (vp.mode !== "phone") {
+        assert.ok(check.fitBtnInPill.found && check.fitBtnInPill.inside, `${theme}/${vp.mode} fit-to-screen button inside zoom pill clipped or missing: ${JSON.stringify(check.fitBtnInPill)}`);
+        assert.ok(check.zoom.found && check.zoom.inside, `${theme}/${vp.mode} ZoomPill clipped or missing: ${JSON.stringify(check.zoom)}`);
+        assert.ok(check.status.found && check.status.inside, `${theme}/${vp.mode} SaveStatus clipped or missing: ${JSON.stringify(check.status)}`);
+        assert.ok(check.toolbar.found && check.toolbar.width > 0, `${theme}/${vp.mode} CreativeToolbar missing`);
+        assert.notEqual(check.zoomAfter, check.zoomBefore, `${theme}/${vp.mode} ZoomPill zoom-in must update label`);
+      }
       assert.ok(check.menuText.includes("wuenhao@hotmail.com"), `${theme}/${vp.mode} feedback email missing in BoardMenuPanel`);
-      assert.notEqual(check.zoomAfter, check.zoomBefore, `${theme}/${vp.mode} ZoomPill zoom-in must update label`);
       assert.equal(check.shapeCtrls.length, 3, `${theme}/${vp.mode} must render 3 shape bar control buttons`);
       for (const c of check.shapeCtrls) {
         assert.ok(c.w >= 26 && c.h >= 26 && c.sw >= 12 && c.sh >= 12, `${theme}/${vp.mode} shape bar control icon crushed: ${JSON.stringify(c)}`);
@@ -1795,22 +1831,29 @@ try {
         assert.ok(gap >= 6 && gap <= 12, `${theme}/${vp.mode} zoom pill must sit next to minimap with ~8px gap: gap=${gap} ${JSON.stringify(bl)}`);
       }
       if (vp.mode === "phone") {
-        const bl = check.bottomLayout;
-        assert.ok(Math.abs(bl.statusTop - bl.minimapTop) <= 2, `${theme}/phone save-status & minimap must align on same top row: ${JSON.stringify(bl)}`);
-        assert.ok(bl.statusRight <= bl.minimapLeft - 4, `${theme}/phone save-status must sit left of minimap with >=4px gap: ${JSON.stringify(bl)}`);
-        assert.ok(bl.zoomRight < bl.statusLeft, `${theme}/phone zoom pill must not overlap save-status: ${JSON.stringify(bl)}`);
-        assert.ok(bl.toolbarBottom <= vp.height - 110, `${theme}/phone toolbar must clear 101pt real-device floating bottom navbar: ${JSON.stringify(bl)}`);
+        const pr = check.phoneReaderCheck;
+        assert.ok(pr.fitFound.found && pr.fitFound.inside, `${theme}/phone reader dock fit button missing/clipped: ${JSON.stringify(pr)}`);
+        assert.ok(pr.dockBox.width > 0 && pr.dockBox.height > 0 && pr.dockBox.bottom <= vp.height - 110, `${theme}/phone reader dock must clear 101pt navbar: ${JSON.stringify(pr)}`);
+        assert.equal(pr.saveHiddenWhenSaved, true, `${theme}/phone Saved pill must stay hidden in clean reading view`);
+        assert.ok(pr.annotate && pr.annotate.headerCountReader === 2 && pr.annotate.headerCountAnnotate === 3, `${theme}/phone header icons must be 2 in Reader / 3 in Annotate: ${JSON.stringify(pr)}`);
+        assert.equal(pr.annotate.dockHiddenInAnnotate, true, `${theme}/phone reader dock must hide in Annotate Mode`);
+        assert.equal(pr.annotate.barVisible, true, `${theme}/phone annotate bar must show in Annotate Mode`);
+        assert.ok(pr.annotate.barHeight <= 52 && pr.annotate.barBottom <= vp.height - 110, `${theme}/phone annotate bar must be compact and clear 101pt navbar: ${JSON.stringify(pr)}`);
+        assert.equal(pr.annotate.tools, 3, `${theme}/phone annotate bar must have 3 quick tools`);
+        assert.equal(pr.annotate.colors, 4, `${theme}/phone annotate bar must have 4 quick colors`);
         if (theme === "theme-light") {
           const dc = check.darkCanvasChrome;
-          assert.equal(dc.darkCanvasActive, true, "charcoal paper in theme-light must activate is-dark-canvas");
-          for (const key of ["zoom", "status", "toolbar"]) {
+          assert.equal(dc.darkCanvasActive, true, "dark paper in theme-light must activate is-dark-canvas");
+          for (const key of ["readerDock", "annotateBar"]) {
             assert.ok(dc.lightChromeLum[key] > 200, `theme-light light paper ${key} should stay bright, got ${JSON.stringify(dc.lightChromeLum)}`);
             assert.ok(dc.darkChromeLum[key] >= 0 && dc.darkChromeLum[key] < 90, `theme-light dark paper ${key} should switch to dark chrome, got ${JSON.stringify(dc.darkChromeLum)}`);
           }
         }
       }
-      for (const s of check.zoomSvgs) {
-        assert.ok(s.w >= 10 && s.h >= 10, `${theme}/${vp.mode} zoom icon crushed: ${JSON.stringify(s)}`);
+      if (vp.mode !== "phone") {
+        for (const s of check.zoomSvgs) {
+          assert.ok(s.w >= 10 && s.h >= 10, `${theme}/${vp.mode} zoom icon crushed: ${JSON.stringify(s)}`);
+        }
       }
       assert.equal(check.quickBtns.length, 4, `${theme}/${vp.mode} must render 4 quick-add handles`);
       for (const q of check.quickBtns) {
@@ -1843,7 +1886,9 @@ try {
       assert.ok(check.zigzagCheck.highAvgHeight > check.zigzagCheck.lowAvgHeight * 1.15, `${theme}/${vp.mode} high-pressure stroke half must be wider than low-pressure half: ${JSON.stringify(check.zigzagCheck)}`);
       assert.equal(check.penTapCheck.afterFirstClickTool, "ballpoint", `${theme}/${vp.mode} 1st click must immediately select ballpoint`);
       assert.equal(check.penTapCheck.afterFirstClickActive, true, `${theme}/${vp.mode} 1st click must mark ballpoint active`);
-      assert.notEqual(check.penTapCheck.activeTransform, check.penTapCheck.inactiveTransform, `${theme}/${vp.mode} active pen transform must lift via GPU translate3d`);
+      if (vp.mode !== "phone") {
+        assert.notEqual(check.penTapCheck.activeTransform, check.penTapCheck.inactiveTransform, `${theme}/${vp.mode} active pen transform must lift via GPU translate3d`);
+      }
       assert.equal(check.penTapCheck.panelHiddenAfterFirst, true, `${theme}/${vp.mode} 1st click must not open brush panel`);
       assert.equal(check.penTapCheck.panelOpenAfterSecond, true, `${theme}/${vp.mode} 2nd click must open brush panel`);
       const expectedBlue = theme === "theme-dark" ? "rgb(10, 132, 255)" : "rgb(0, 122, 255)";

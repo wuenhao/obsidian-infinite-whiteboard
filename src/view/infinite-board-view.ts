@@ -72,6 +72,7 @@ import { BoardMenuPanel } from "../ui/board-menu-panel";
 import { PaperMenuPanel } from "../ui/paper-menu-panel";
 import { InsertMenuPanel } from "../ui/insert-menu-panel";
 import { InsertNoteCardModal } from "../ui/note-picker-modal";
+import { PhoneAnnotateBar, PhoneAnnotateTool } from "../ui/phone-annotate-bar";
 import { TextEditorOverlay } from "../ui/text-editor-overlay";
 import { BoardMinimapView } from "../ui/board-minimap";
 import { CanvasPasteController } from "../ui/canvas-paste-controller";
@@ -139,6 +140,13 @@ export class InfiniteBoardView extends FileView {
   private paperMenuView: PaperMenuPanel | null = null;
   private insertMenuEl!: HTMLElement;
   private insertMenuView: InsertMenuPanel | null = null;
+  private phoneAnnotateMode = false;
+  private phoneLastTool: PhoneAnnotateTool = "pen";
+  private phoneReaderDockEl: HTMLElement | null = null;
+  private phoneZoomToastEl: HTMLElement | null = null;
+  private phoneZoomToastTimer = 0;
+  private phoneAnnotateBarEl: HTMLElement | null = null;
+  private phoneAnnotateBarView: PhoneAnnotateBar | null = null;
   private shapeBarEl!: HTMLElement;
   private shapeBarView: ShapePaletteBar | null = null;
   private shapeBarCollapsed = false;
@@ -349,6 +357,8 @@ export class InfiniteBoardView extends FileView {
       getCanvas: () => this.canvas,
       getData: () => this.data,
       isEditingAllowed: () => this.editingAllowed,
+      isReadOnlyNavigation: () => Platform.isPhone && !this.phoneAnnotateMode,
+      onZoomChanged: (percent) => this.flashPhoneZoomToast(percent),
       markDirty: (inv) => this.markDirty(inv),
       queueSave: () => this.queueSave(),
       scheduleSave: (delay) => this.scheduleSave(delay),
@@ -637,6 +647,12 @@ export class InfiniteBoardView extends FileView {
     this.textEditorOverlay = null;
     this.insertMenuView?.dispose();
     this.insertMenuView = null;
+    if (this.phoneZoomToastTimer) {
+      window.clearTimeout(this.phoneZoomToastTimer);
+      this.phoneZoomToastTimer = 0;
+    }
+    this.phoneAnnotateBarView?.dispose();
+    this.phoneAnnotateBarView = null;
     this.notePreviews.clear();
     this.minimapView?.dispose();
     this.viewport.reset(true);
@@ -756,6 +772,9 @@ export class InfiniteBoardView extends FileView {
       isEditingAllowed: () => this.editingAllowed,
       isPenActive: () => this.penPointer !== null,
       isPhoneFingerActive: () => this.phoneFingerDrawingPointer !== null,
+      isPhoneAnnotateMode: () => this.phoneAnnotateMode,
+      setPhoneAnnotateMode: (active) => this.setPhoneAnnotateMode(active),
+      handlePhoneReaderTap: (screen, isDoubleTap) => this.handlePhoneReaderTap(screen, isDoubleTap),
       getTouchPointers: () => this.touchPointers,
       getDrawingPointer: () => this.drawingPointer,
       hasCanvasPasteProxy: () => Boolean(this.canvasPasteProxy),
@@ -777,6 +796,11 @@ export class InfiniteBoardView extends FileView {
         this.minimapView?.dispose();
         this.shapeBarView?.dispose();
         this.quickAddView?.dispose();
+        this.phoneAnnotateBarView?.dispose();
+        if (this.phoneZoomToastTimer) {
+          window.clearTimeout(this.phoneZoomToastTimer);
+          this.phoneZoomToastTimer = 0;
+        }
       },
       toggleBoardMenu: () => this.toggleBoardMenu(),
       hideBoardMenu: () => this.hideBoardMenu(),
@@ -866,6 +890,10 @@ export class InfiniteBoardView extends FileView {
     this.toolbarUi = refs.toolbarUi;
     this.toolbar = refs.toolbar;
     this.palette = refs.palette;
+    this.phoneReaderDockEl = refs.phoneReaderDockEl;
+    this.phoneZoomToastEl = refs.phoneZoomToastEl;
+    this.phoneAnnotateBarEl = refs.phoneAnnotateBarEl;
+    this.phoneAnnotateBarView = refs.phoneAnnotateBarView;
     this.viewport.attachZoomPill(refs.zoomPillEl, refs.zoomLabelEl);
     this.minimapView = new BoardMinimapView(refs.minimapEl, {
       getData: () => this.data,
@@ -958,6 +986,13 @@ export class InfiniteBoardView extends FileView {
     this.setSaveState(this.canSave ? (this.dirty ? "unsaved" : "saved") : "error");
     this.updateDiagnostics();
     this.syncHeaderActionStates();
+    if (Platform.isPhone) {
+      this.phoneAnnotateMode = false;
+      this.contentEl.toggleClass("is-phone-reader", true);
+      this.contentEl.toggleClass("is-phone-annotate", false);
+      if (this.phoneAnnotateBarEl) this.phoneAnnotateBarEl.hidden = true;
+      this.setTool("hand", false);
+    }
   }
 
   private inputHostCallbacks(): InputHostSetupCallbacks {
@@ -1064,7 +1099,9 @@ export class InfiniteBoardView extends FileView {
       shapes: t("header.shapes"),
       insert: t("header.insert"),
       redo: t("header.redo"),
-      undo: t("header.undo")
+      undo: t("header.undo"),
+      annotate: t("phone.annotate"),
+      done: t("phone.done")
     };
     for (const button of this.headerActionEls) {
       const key = button.dataset.actionKey ?? "";
@@ -1090,6 +1127,13 @@ export class InfiniteBoardView extends FileView {
       minimapToggle.setAttribute("aria-label", t("minimap.toggleAria"));
       minimapToggle.setAttribute("title", t("minimap.toggleTitle"));
     }
+    if (this.phoneReaderDockEl) {
+      this.phoneReaderDockEl.setAttribute("aria-label", t("phone.readerDockAria"));
+      const phoneFit = this.phoneReaderDockEl.querySelector("[data-phone-fit]");
+      phoneFit?.setAttribute("aria-label", t("zoom.fit"));
+      phoneFit?.setAttribute("title", t("zoom.fitTooltip"));
+    }
+    this.phoneAnnotateBarView?.refreshLabels();
     this.minimapView?.refreshLanguage();
     this.pasteController.refreshLabels();
     this.quickAddView?.refreshLabels();
@@ -1266,6 +1310,85 @@ export class InfiniteBoardView extends FileView {
       const customColor = colorConfig?.color ?? "#202022";
       more.style.setProperty("--infinite-board-custom-color", darkCanvas && isNearBlackNeutral(customColor) ? "#f2f2f7" : customColor);
     }
+    this.phoneAnnotateBarView?.sync(this.tool, colorConfig?.color ?? null, darkCanvas);
+  }
+
+  private flashPhoneZoomToast(percent: number): void {
+    if (!Platform.isPhone || !this.phoneZoomToastEl) return;
+    this.phoneZoomToastEl.textContent = `${percent}%`;
+    this.phoneZoomToastEl.classList.add("is-visible");
+    if (this.phoneZoomToastTimer) window.clearTimeout(this.phoneZoomToastTimer);
+    this.phoneZoomToastTimer = window.setTimeout(() => {
+      this.phoneZoomToastTimer = 0;
+      this.phoneZoomToastEl?.classList.remove("is-visible");
+    }, 1100);
+  }
+
+  setPhoneAnnotateMode(active: boolean): void {
+    if (!Platform.isPhone) return;
+    this.phoneAnnotateMode = active;
+    this.contentEl?.toggleClass("is-phone-reader", !active);
+    this.contentEl?.toggleClass("is-phone-annotate", active);
+    this.hideBoardMenu();
+    this.hidePaperMenu();
+    this.hideInsertMenu();
+    this.hideShapeBar();
+    if (this.brushPanel) this.brushPanel.hidden = true;
+    this.brushPanelColorOnly = false;
+    this.brushPanelView?.dispose();
+    if (this.phoneZoomToastTimer) {
+      window.clearTimeout(this.phoneZoomToastTimer);
+      this.phoneZoomToastTimer = 0;
+    }
+    this.phoneZoomToastEl?.classList.remove("is-visible");
+    if (active) {
+      const minimapEl = this.contentEl?.querySelector<HTMLElement>(".infinite-board-minimap");
+      if (minimapEl && !minimapEl.hidden) this.toggleMinimap();
+    }
+
+    this.clearHeaderActions();
+    if (active) {
+      this.addHeaderAction("check", t("phone.done"), () => this.setPhoneAnnotateMode(false), "done");
+      this.addHeaderAction("redo-2", t("header.redo"), () => this.redo(), "redo");
+      this.addHeaderAction("undo-2", t("header.undo"), () => this.undo(), "undo");
+    } else {
+      this.addHeaderAction("settings", t("header.settings"), () => this.toggleBoardMenu(), "settings");
+      this.addHeaderAction("pencil", t("phone.annotate"), () => this.setPhoneAnnotateMode(true), "annotate");
+    }
+
+    if (this.phoneAnnotateBarEl) this.phoneAnnotateBarEl.hidden = !active;
+    if (active) {
+      this.setTool(this.phoneLastTool, false);
+    } else {
+      if (this.tool === "pen" || this.tool === "highlighter" || this.tool === "eraser") {
+        this.phoneLastTool = this.tool;
+      }
+      this.commitTextEditor(true);
+      this.setTool("hand", false);
+      if (this.dirty && this.canSave) this.queueSave();
+    }
+    this.updateToolButtons();
+    this.syncHeaderActionStates();
+  }
+
+  private handlePhoneReaderTap(screen: ScreenPoint, isDoubleTap: boolean): void {
+    const world = this.screenToWorld(screen);
+    const tol = 8 / Math.max(0.1, this.data.camera.zoom);
+    for (let i = this.data.elements.length - 1; i >= 0; i -= 1) {
+      const el = this.data.elements[i];
+      if (el.type === "note" && hitTestElement(el, world, tol)) {
+        void this.app.workspace.openLinkText(el.path, this.file?.path ?? "", false);
+        return;
+      }
+    }
+    if (!isDoubleTap) return;
+    if (this.data.camera.zoom < 1.15) {
+      this.viewport.zoomAt(screen, 1.6 / Math.max(0.1, this.data.camera.zoom));
+      this.viewport.markCameraInteracting();
+      this.scheduleRender();
+    } else {
+      this.viewport.fitContent();
+    }
   }
 
   private toggleBoardMenu(): void {
@@ -1303,6 +1426,11 @@ export class InfiniteBoardView extends FileView {
     if (this.brushPanel) this.brushPanel.hidden = true;
     this.brushPanelColorOnly = false;
     this.brushPanelView?.dispose();
+    if (this.phoneZoomToastTimer) {
+      window.clearTimeout(this.phoneZoomToastTimer);
+      this.phoneZoomToastTimer = 0;
+    }
+    this.phoneZoomToastEl?.classList.remove("is-visible");
     this.updateToolButtons();
     this.paperMenuEl.hidden = false;
     this.paperMenuView?.render();
@@ -1327,6 +1455,11 @@ export class InfiniteBoardView extends FileView {
     if (this.brushPanel) this.brushPanel.hidden = true;
     this.brushPanelColorOnly = false;
     this.brushPanelView?.dispose();
+    if (this.phoneZoomToastTimer) {
+      window.clearTimeout(this.phoneZoomToastTimer);
+      this.phoneZoomToastTimer = 0;
+    }
+    this.phoneZoomToastEl?.classList.remove("is-visible");
     this.updateToolButtons();
     this.insertMenuEl.hidden = false;
     this.insertMenuView?.render();
@@ -1511,7 +1644,8 @@ export class InfiniteBoardView extends FileView {
       shapes: Boolean(this.shapeBarEl && !this.shapeBarEl.hidden),
       paper: Boolean(this.paperMenuEl && !this.paperMenuEl.hidden),
       insert: Boolean(this.insertMenuEl && !this.insertMenuEl.hidden),
-      settings: Boolean(this.boardMenuEl && !this.boardMenuEl.hidden)
+      settings: Boolean(this.boardMenuEl && !this.boardMenuEl.hidden),
+      done: Platform.isPhone && this.phoneAnnotateMode
     };
     for (const button of this.headerActionEls) {
       const key = button.dataset.actionKey ?? "";

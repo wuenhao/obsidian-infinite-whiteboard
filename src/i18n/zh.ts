@@ -650,7 +650,14 @@ export const ZH = {
   "repair.unknownShapeKind": "图形 #{index} 类型未知，已回退为矩形",
   "repair.futureSchema": "源文件来自更新的格式 v{version}，已仅提取可识别的笔迹与图片",
   "repair.nonObject": "跳过第 {index} 个损坏元素：非对象",
-  "repair.unknownType": "跳过第 {index} 个未知类型元素"
+  "repair.unknownType": "跳过第 {index} 个未知类型元素",
+
+  // Phone reader & quick annotate mode
+  "phone.annotate": "批注",
+  "phone.done": "完成",
+  "phone.annotateBarAria": "轻批注工具条",
+  "phone.readerDockAria": "画布浏览控制",
+  "phone.quickInsert": "插入便签或图片"
 } as const;
 
 export type MessageKey = keyof typeof ZH;

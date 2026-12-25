@@ -138,17 +138,84 @@ const output = fs.mkdtempSync(path.join(os.tmpdir(), 'infinite-board-ui-'));
         ]);
         assert.equal(await page.evaluate(() => window.headerActionLabels.includes('输入诊断')), false, 'diagnostics title action is hidden');
         if (mode === 'phone') {
-          const labels = await page.evaluate(() => window.headerActionLabels);
-          assert.equal(labels.length, 4, `phone top bar must show 4 plugin icons, got: ${JSON.stringify(labels)}`);
-          for (const reqLabel of ['撤销', '重做', '插入元素', '画板设置']) {
-            assert.equal(labels.includes(reqLabel), true, `phone top bar must include ${reqLabel}`);
+          const liveLabels = () => page.evaluate(() => window.ui.headerActionEls.map(el => el.title));
+          // 1. Default Phone Reader Mode (0 top occlusion, 2 header icons, no bottom stationery dock)
+          assert.deepEqual(await liveLabels(), ['画板设置', '批注'], 'phone Reader Mode shows only Settings & Annotate in header');
+          assert.equal(await page.locator('.infinite-board-toolbar').isVisible(), false, 'phone hides desktop stationery dock');
+          assert.equal(await page.locator('.infinite-board-zoom-pill').isVisible(), false, 'phone hides permanent top zoom pill');
+          await page.evaluate(() => window.ViewUnderTest.prototype.setSaveState.call(window.ui, 'saved'));
+          assert.equal(await page.locator('.infinite-board-save-status').isVisible(), false, 'phone hides Saved pill in clean reading view');
+          const readerDock = page.locator('.infinite-board-phone-reader-dock');
+          assert.equal(await readerDock.isVisible(), true, 'phone Reader Mode shows bottom-right fit+minimap capsule');
+          const dockBox = await readerDock.boundingBox();
+          assert.ok(dockBox && dockBox.y + dockBox.height <= 820 - 110, `phone reader dock must clear 101pt floating bottom navbar: ${JSON.stringify(dockBox)}`);
+          assert.equal(await readerDock.locator('[data-fit-content="true"]').isVisible(), true, 'phone reader dock includes fit button');
+          assert.equal(await readerDock.locator('.infinite-board-minimap-toggle').isVisible(), true, 'phone reader dock includes minimap toggle');
+
+          // Board menu opens and exposes Paper & Background
+          await page.evaluate(() => window.ui.toggleBoardMenu());
+          const boardMenu = page.locator('.infinite-board-canvas-menu[aria-label="画板设置"]');
+          assert.equal(await boardMenu.isVisible(), true, 'phone board menu opens');
+          const paperEntry = boardMenu.locator('[data-action="open-paper"]');
+          assert.equal(await paperEntry.isVisible(), true, 'phone board menu exposes Paper & Background');
+          await paperEntry.click();
+          assert.equal(await page.locator('.infinite-board-paper-menu').isVisible(), true, 'clicking paper entry opens paper menu');
+          await page.evaluate(() => window.ui.hidePaperMenu());
+
+          // Read-only pinch zoom must NOT dirty the board and should flash zoom toast
+          if (!baseline && engine === chromium) {
+            await page.evaluate(() => { window.ui.syncController.dirty = false; });
+            const cdp = await context.newCDPSession(page);
+            const before = await page.evaluate(() => window.ui.data.camera.zoom);
+            await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: 150, y: 180, id: 1 }, { x: 250, y: 180, id: 2 }] });
+            await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: 100, y: 180, id: 1 }, { x: 300, y: 180, id: 2 }] });
+            await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+            const after = await page.evaluate(() => window.ui.data.camera.zoom);
+            const dirtyAfterPinch = await page.evaluate(() => window.ui.syncController.dirty);
+            assert.ok(after > before * 1.8, `phone pinch: ${before} -> ${after}`);
+            assert.equal(dirtyAfterPinch, false, 'phone read-only pinch zoom must NOT mark board dirty');
+            await page.evaluate(() => window.ui.updateZoomPill());
+            assert.equal(await page.locator('.infinite-board-phone-zoom-toast.is-visible').isVisible(), true, 'zoom toast flashes after pinch');
+            await cdp.detach();
+            console.log(`phone reader pinch: ${before} -> ${after}; clean read-only passed`);
           }
-          assert.equal(labels.includes('纸张与背景'), false, 'paper and background moves into BoardMenuPanel on phone');
-          assert.equal(labels.includes('图形工具条'), false, 'shapes moves into InsertMenuPanel on phone');
-        } else {
-          assert.equal(await page.evaluate(() => window.headerActionLabels.includes('纸张与背景')), true, 'paper and background action is exposed in the top bar');
-          assert.equal(await page.evaluate(() => window.headerActionLabels.includes('图形工具条')), true, 'shapes action is exposed in the top bar');
+
+          // 2. Quick Annotate Mode (1A)
+          await page.evaluate(() => window.ui.setPhoneAnnotateMode(true));
+          assert.deepEqual(await liveLabels(), ['完成', '重做', '撤销'], 'phone Annotate Mode shows Undo/Redo/Done in header');
+          assert.equal(await readerDock.isVisible(), false, 'reader dock hides during Annotate Mode');
+          const annotateBar = page.locator('.infinite-board-phone-annotate-bar');
+          assert.equal(await annotateBar.isVisible(), true, 'compact single-row annotate bar appears');
+          const barBox = await annotateBar.boundingBox();
+          assert.ok(barBox && barBox.height <= 52 && barBox.y + barBox.height <= 820 - 110, `annotate bar must be compact and clear 101pt navbar: ${JSON.stringify(barBox)}`);
+          assert.equal(await annotateBar.locator('[data-phone-tool]').count(), 3, 'annotate bar has 3 quick tools');
+          assert.equal(await annotateBar.locator('[data-phone-color]').count(), 4, 'annotate bar has 4 quick colors');
+          await annotateBar.locator('[data-phone-tool="highlighter"]').click();
+          assert.equal(await page.evaluate(() => window.ui.tool), 'highlighter', 'clicking highlighter activates it');
+          await annotateBar.locator('[data-phone-color="#ff3b30"]').click();
+          assert.equal(await page.evaluate(() => window.ui.plugin.settings.brushes.highlighter.color), '#ff3b30', 'clicking color updates active brush');
+          await annotateBar.locator('[data-phone-action="insert"]').click();
+          assert.equal(await page.locator('.infinite-board-insert-menu').isVisible(), true, 'quick insert button opens InsertMenuPanel');
+          await page.evaluate(() => window.ui.hideInsertMenu());
+
+          // Exiting Annotate Mode restores Reader Mode cleanly
+          await page.evaluate(() => window.ui.setPhoneAnnotateMode(false));
+          assert.deepEqual(await liveLabels(), ['画板设置', '批注'], 'Done restores Reader Mode header');
+          assert.equal(await page.evaluate(() => window.ui.tool), 'hand', 'Done restores non-drawing hand tool');
+          assert.equal(await readerDock.isVisible(), true, 'Done restores reader dock');
+          assert.equal(await annotateBar.isVisible(), false, 'Done hides annotate bar');
+
+          // Verify 390px narrow phone width keeps everything in viewport
+          await page.setViewportSize({ width: 390, height: 844 });
+          await page.screenshot({ path: path.join(output, 'phone-reader-390.png') });
+          const narrowDock = await readerDock.boundingBox();
+          assert.ok(narrowDock && narrowDock.x >= 0 && narrowDock.x + narrowDock.width <= 390 && narrowDock.y + narrowDock.height <= 844 - 110, '390px reader dock fits cleanly');
+          assert.deepEqual(errors, []);
+          await context.close();
+          continue;
         }
+        assert.equal(await page.evaluate(() => window.headerActionLabels.includes('纸张与背景')), true, 'paper and background action is exposed in the top bar');
+        assert.equal(await page.evaluate(() => window.headerActionLabels.includes('图形工具条')), true, 'shapes action is exposed in the top bar');
         assert.equal(await page.evaluate(() => window.headerActionLabels.includes('画板设置')), true, 'board settings menu action is exposed in the top bar');
         assert.equal(await page.evaluate(() => window.headerActionLabels.includes('适合内容')), false, 'fit-to-screen moved from top bar to bottom-right cluster');
         const menu = await page.locator('.infinite-board-canvas-paste-menu').boundingBox();

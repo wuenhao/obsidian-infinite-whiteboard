@@ -652,5 +652,12 @@ export const EN: Record<MessageKey, string> = {
   "repair.unknownShapeKind": "Shape #{index}: unknown kind, fell back to rectangle",
   "repair.futureSchema": "Source file uses newer schema v{version}; extracted recognizable strokes and images only",
   "repair.nonObject": "Skipped corrupted element #{index}: not an object",
-  "repair.unknownType": "Skipped element #{index}: unknown element type"
+  "repair.unknownType": "Skipped element #{index}: unknown element type",
+
+  // Phone reader & quick annotate mode
+  "phone.annotate": "Annotate",
+  "phone.done": "Done",
+  "phone.annotateBarAria": "Quick annotate toolbar",
+  "phone.readerDockAria": "Canvas reading controls",
+  "phone.quickInsert": "Insert note or image"
 };

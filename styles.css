@@ -4377,7 +4377,10 @@ body .infinite-board-view:is(.is-phone, .is-tablet) button.infinite-board-diagno
 .infinite-board-view:is(.is-phone, .is-tablet) .infinite-board-minimap,
 .infinite-board-view:is(.is-phone, .is-tablet) .infinite-board-minimap-toggle,
 .infinite-board-view:is(.is-phone, .is-tablet) .infinite-board-zoom-pill,
-.infinite-board-view:is(.is-phone, .is-tablet) .infinite-board-save-status {
+.infinite-board-view:is(.is-phone, .is-tablet) .infinite-board-save-status,
+.infinite-board-view:is(.is-phone, .is-tablet) .infinite-board-phone-reader-dock,
+.infinite-board-view:is(.is-phone, .is-tablet) .infinite-board-phone-annotate-bar,
+.infinite-board-view:is(.is-phone, .is-tablet) .infinite-board-phone-zoom-toast {
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
 }
@@ -4399,7 +4402,10 @@ body .infinite-board-view:is(.is-phone, .is-tablet) button.infinite-board-diagno
 .infinite-board-view:is(.is-phone, .is-tablet) .infinite-board-canvas-paste-menu,
 .infinite-board-view:is(.is-phone, .is-tablet) .infinite-board-minimap-toggle,
 .infinite-board-view:is(.is-phone, .is-tablet) .infinite-board-zoom-pill,
-.infinite-board-view:is(.is-phone, .is-tablet) .infinite-board-save-status {
+.infinite-board-view:is(.is-phone, .is-tablet) .infinite-board-save-status,
+.infinite-board-view:is(.is-phone, .is-tablet) .infinite-board-phone-reader-dock,
+.infinite-board-view:is(.is-phone, .is-tablet) .infinite-board-phone-annotate-bar,
+.infinite-board-view:is(.is-phone, .is-tablet) .infinite-board-phone-zoom-toast {
   background: var(--freeform-pill-solid);
   box-shadow: var(--freeform-pill-shadow);
 }
@@ -4584,83 +4590,224 @@ body.is-phone .workspace-leaf-content[data-type="infinite-board-view"] .view-act
   --infinite-board-bottom-edge: max(120px, calc(var(--infinite-board-host-bottom) + 28px));
 }
 
+/* Phone Reader-First Mode + Quick Annotate Mode (1A + 2A) */
+.infinite-board-view.is-phone .infinite-board-toolbar,
 .infinite-board-view.is-phone .infinite-board-zoom-pill {
+  display: none !important;
+}
+
+.infinite-board-view.is-phone .infinite-board-save-status:not(.is-unsaved):not(.is-saving):not(.is-error):not(.is-conflict) {
+  display: none;
+}
+
+.infinite-board-view.is-phone .infinite-board-save-status:is(.is-unsaved, .is-saving, .is-error, .is-conflict) {
   top: var(--infinite-board-phone-top);
-  left: 12px;
+  left: 50%;
   right: auto;
-  bottom: auto;
-  height: 32px;
-  padding: 0 3px;
+  transform: translateX(-50%);
+  height: 30px;
+  padding: 0 12px;
+  font-size: 12px;
+  box-sizing: border-box;
 }
 
-.infinite-board-view.is-phone .infinite-board-zoom-btn {
-  min-width: 24px;
-  height: 24px;
-  padding: 0 3px;
+.infinite-board-phone-reader-dock {
+  position: absolute;
+  right: 14px;
+  bottom: var(--infinite-board-bottom-edge);
+  z-index: 8;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 38px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--freeform-pill-solid);
+  color: var(--freeform-label);
+  box-shadow: var(--freeform-pill-shadow);
 }
 
-.infinite-board-view.is-phone .infinite-board-zoom-value {
-  min-width: 38px;
-  font-size: 11.5px;
+.infinite-board-view.is-phone.is-phone-annotate .infinite-board-phone-reader-dock {
+  display: none;
 }
 
-body .infinite-board-view.is-phone button.infinite-board-minimap-toggle {
-  top: var(--infinite-board-phone-top);
-  right: 12px;
-  bottom: auto;
+body .infinite-board-view.is-phone .infinite-board-phone-reader-dock button.infinite-board-phone-dock-btn,
+body .infinite-board-view.is-phone .infinite-board-phone-reader-dock button.infinite-board-minimap-toggle {
+  position: static;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   width: 32px;
   min-width: 32px;
   max-width: 32px;
   height: 32px;
   min-height: 32px;
   max-height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--freeform-label);
+  box-shadow: none !important;
+  cursor: pointer;
 }
 
-.infinite-board-view.is-phone .infinite-board-save-status {
-  top: var(--infinite-board-phone-top);
-  right: 50px;
-  left: auto;
-  height: 32px;
-  padding: 0 9px;
-  font-size: 11.5px;
-  box-sizing: border-box;
+body .infinite-board-view.is-phone .infinite-board-phone-reader-dock button.infinite-board-minimap-toggle.is-active {
+  background: var(--freeform-blue);
+  color: #ffffff;
 }
 
-.infinite-board-view.is-phone .infinite-board-save-status:not(.is-unsaved):not(.is-saving):not(.is-error):not(.is-conflict) {
-  opacity: 0.72;
+body .infinite-board-view.is-phone .infinite-board-phone-reader-dock button > svg {
+  width: 17px;
+  height: 17px;
+  flex: 0 0 auto;
 }
 
 .infinite-board-view.is-phone .infinite-board-minimap {
-  top: calc(var(--infinite-board-phone-top) + 40px);
-  right: 12px;
-  bottom: auto;
+  top: auto;
+  right: 14px;
+  bottom: calc(var(--infinite-board-bottom-edge) + 46px);
 }
 
-body .infinite-board-view.is-phone .infinite-board-toolbar:not(.is-collapsed) {
-  bottom: var(--infinite-board-bottom-edge);
-  transform: translateX(-50%) scale(0.80);
-  transform-origin: center bottom;
-  max-width: calc((100% - 20px) / 0.80);
+.infinite-board-phone-zoom-toast {
+  position: absolute;
+  right: 14px;
+  bottom: calc(var(--infinite-board-bottom-edge) + 46px);
+  z-index: 9;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  background: var(--freeform-pill-solid);
+  color: var(--freeform-label);
+  box-shadow: var(--freeform-pill-shadow);
+  opacity: 0;
+  pointer-events: none;
 }
 
-body .infinite-board-view.is-phone .infinite-board-toolbar.is-collapsed {
-  bottom: var(--infinite-board-bottom-edge);
+.infinite-board-phone-zoom-toast.is-visible {
+  opacity: 1;
+}
+
+.infinite-board-view.is-phone.is-phone-annotate .infinite-board-phone-zoom-toast {
+  bottom: calc(var(--infinite-board-bottom-edge) + 58px);
+}
+
+.infinite-board-phone-annotate-bar {
+  position: absolute;
+  left: 50%;
   transform: translateX(-50%);
+  bottom: var(--infinite-board-bottom-edge);
+  z-index: 9;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 48px;
+  padding: 0 8px;
+  max-width: calc(100% - 20px);
+  border-radius: 999px;
+  background: var(--freeform-pill-solid);
+  color: var(--freeform-label);
+  box-shadow: var(--freeform-pill-shadow);
+  box-sizing: border-box;
+}
+
+.infinite-board-phone-annotate-bar[hidden] {
+  display: none !important;
+}
+
+body .infinite-board-view.is-phone button.infinite-board-phone-tool {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 34px;
+  width: 34px;
+  min-width: 34px;
+  height: 34px;
+  min-height: 34px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--freeform-label);
+  box-shadow: none !important;
+  cursor: pointer;
+}
+
+body .infinite-board-view.is-phone button.infinite-board-phone-tool > svg {
+  width: 18px;
+  height: 18px;
+  flex: 0 0 auto;
+}
+
+body .infinite-board-view.is-phone button.infinite-board-phone-tool.is-active {
+  background: var(--freeform-blue);
+  color: #ffffff;
+}
+
+.infinite-board-phone-bar-sep {
+  flex: 0 0 1px;
+  width: 1px;
+  height: 20px;
+  margin: 0 2px;
+  background: var(--freeform-sep);
+}
+
+body .infinite-board-view.is-phone button.infinite-board-phone-swatch {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 28px;
+  width: 28px;
+  min-width: 28px;
+  height: 28px;
+  min-height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  box-shadow: none !important;
+  cursor: pointer;
+}
+
+body .infinite-board-view.is-phone button.infinite-board-phone-swatch:disabled {
+  opacity: 0.35;
+}
+
+.infinite-board-phone-swatch-dot {
+  display: block;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.14);
+}
+
+body .infinite-board-view.is-phone button.infinite-board-phone-swatch[data-adaptive-ink="true"] .infinite-board-phone-swatch-dot {
+  background-color: #f2f2f7 !important;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.22);
+}
+
+body .infinite-board-view.is-phone button.infinite-board-phone-swatch.is-active .infinite-board-phone-swatch-dot {
+  box-shadow: 0 0 0 2px var(--freeform-pill-solid), 0 0 0 3.8px var(--freeform-blue);
 }
 
 .infinite-board-view.is-phone .infinite-board-brush-panel,
 .infinite-board-view.is-phone .infinite-board-diagnostics {
-  bottom: calc(var(--infinite-board-bottom-edge) + 86px);
-  max-height: calc(100% - var(--infinite-board-phone-top) - var(--infinite-board-bottom-edge) - 130px);
+  bottom: calc(var(--infinite-board-bottom-edge) + 58px);
+  max-height: calc(100% - var(--infinite-board-phone-top) - var(--infinite-board-bottom-edge) - 96px);
 }
 
 .infinite-board-view.is-phone .infinite-board-canvas-menu {
-  top: calc(var(--infinite-board-phone-top) + 40px);
+  top: var(--infinite-board-phone-top);
   right: 12px;
   width: min(328px, calc(100% - 24px));
-  max-height: calc(100% - var(--infinite-board-phone-top) - var(--infinite-board-bottom-edge) - 56px);
+  max-height: calc(100% - var(--infinite-board-phone-top) - var(--infinite-board-bottom-edge) - 16px);
 }
 
 .infinite-board-view.is-phone .infinite-board-shape-bar.is-dock-top {
-  top: calc(var(--infinite-board-phone-top) + 44px);
+  top: calc(var(--infinite-board-phone-top) + 12px);
 }

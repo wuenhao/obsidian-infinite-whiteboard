@@ -9,6 +9,7 @@ import { BrushSettingsPanel, isConfigurableTool } from "../ui/brush-settings-pan
 import { BoardMenuPanel } from "../ui/board-menu-panel";
 import { PaperMenuPanel } from "../ui/paper-menu-panel";
 import { InsertMenuPanel } from "../ui/insert-menu-panel";
+import { PhoneAnnotateBar } from "../ui/phone-annotate-bar";
 import { ShapePaletteBar } from "../ui/shape-palette-bar";
 import { bindPhoneGestures } from "../ui/touch-controls";
 
@@ -32,6 +33,10 @@ export interface BoardUiRefs {
   insertMenuView: InsertMenuPanel;
   shapeBarEl: HTMLElement;
   shapeBarView: ShapePaletteBar;
+  phoneReaderDockEl: HTMLElement | null;
+  phoneZoomToastEl: HTMLElement | null;
+  phoneAnnotateBarEl: HTMLElement | null;
+  phoneAnnotateBarView: PhoneAnnotateBar | null;
   imageInput: HTMLInputElement;
   canvas: HTMLCanvasElement;
   context: CanvasRenderingContext2D;
@@ -49,6 +54,9 @@ export interface BoardUiHost {
   commitTextEditor(clearSelection?: boolean): void;
   isPenActive(): boolean;
   isPhoneFingerActive(): boolean;
+  isPhoneAnnotateMode(): boolean;
+  setPhoneAnnotateMode(active: boolean): void;
+  handlePhoneReaderTap(screen: ScreenPoint, isDoubleTap: boolean): void;
   getTouchPointers(): Map<number, ScreenPoint>;
   getDrawingPointer(): number | null;
   hasCanvasPasteProxy(): boolean;
@@ -161,14 +169,18 @@ export function buildBoardUi(host: BoardUiHost): BoardUiRefs {
   // reverse order so the title bar reads left-to-right as requested.
   // Diagnostics is hidden from the title bar; open via BoardMenuPanel or five
   // rapid taps on the save status without consuming another header action slot.
-  host.addHeaderAction("settings", t("header.settings"), () => host.toggleBoardMenu(), "settings");
-  if (!Platform.isPhone) {
+  if (Platform.isPhone) {
+    // Phone opens in clean Reader Mode with just 2 header icons: Annotate & Settings.
+    host.addHeaderAction("settings", t("header.settings"), () => host.toggleBoardMenu(), "settings");
+    host.addHeaderAction("pencil", t("phone.annotate"), () => host.setPhoneAnnotateMode(true), "annotate");
+  } else {
+    host.addHeaderAction("settings", t("header.settings"), () => host.toggleBoardMenu(), "settings");
     host.addHeaderAction("sticky-note", t("header.paper"), () => host.togglePaperMenu(), "paper");
     host.addHeaderAction("shapes", t("header.shapes"), () => host.toggleShapeBar(), "shapes");
+    host.addHeaderAction("plus", t("header.insert"), () => host.toggleInsertMenu(), "insert");
+    host.addHeaderAction("redo-2", t("header.redo"), () => host.redo(), "redo");
+    host.addHeaderAction("undo-2", t("header.undo"), () => host.undo(), "undo");
   }
-  host.addHeaderAction("plus", t("header.insert"), () => host.toggleInsertMenu(), "insert");
-  host.addHeaderAction("redo-2", t("header.redo"), () => host.redo(), "redo");
-  host.addHeaderAction("undo-2", t("header.undo"), () => host.undo(), "undo");
 
   let brushPanel!: HTMLElement;
   let brushPanelView!: BrushSettingsPanel;
@@ -230,14 +242,64 @@ export function buildBoardUi(host: BoardUiHost): BoardUiRefs {
   });
   setIcon(fitBtn, "maximize");
   host.uiEvents.registerDomEvent(fitBtn, "click", () => host.fitContent());
-  const minimapBtn = host.contentEl.createEl("button", {
-    cls: "infinite-board-minimap-toggle",
-    attr: { type: "button", "aria-label": t("minimap.toggleAria"), "aria-pressed": "false", title: t("minimap.toggleTitle") }
-  });
-  setIcon(minimapBtn, "map");
-  host.uiEvents.registerDomEvent(minimapBtn, "pointerdown", (event) => event.stopPropagation());
-  host.uiEvents.registerDomEvent(minimapBtn, "touchstart", (event) => event.stopPropagation(), { passive: true });
-  host.uiEvents.registerDomEvent(minimapBtn, "click", () => host.toggleMinimap());
+
+  let phoneReaderDockEl: HTMLElement | null = null;
+  let phoneZoomToastEl: HTMLElement | null = null;
+  let phoneAnnotateBarEl: HTMLElement | null = null;
+  let phoneAnnotateBarView: PhoneAnnotateBar | null = null;
+  let minimapBtn: HTMLButtonElement;
+  if (Platform.isPhone) {
+    phoneReaderDockEl = host.contentEl.createDiv({
+      cls: "infinite-board-phone-reader-dock",
+      attr: { role: "group", "aria-label": t("phone.readerDockAria") }
+    });
+    host.uiEvents.registerDomEvent(phoneReaderDockEl, "pointerdown", (event) => event.stopPropagation());
+    host.uiEvents.registerDomEvent(phoneReaderDockEl, "touchstart", (event) => event.stopPropagation(), { passive: true });
+    const phoneFitBtn = phoneReaderDockEl.createEl("button", {
+      cls: "infinite-board-phone-dock-btn infinite-board-phone-fit",
+      attr: { type: "button", "aria-label": t("zoom.fit"), title: t("zoom.fitTooltip"), "data-fit-content": "true", "data-phone-fit": "true" }
+    });
+    setIcon(phoneFitBtn, "maximize");
+    host.uiEvents.registerDomEvent(phoneFitBtn, "click", () => host.fitContent());
+    phoneReaderDockEl.createSpan({ cls: "infinite-board-zoom-divider", attr: { role: "separator", "aria-hidden": "true" } });
+    minimapBtn = phoneReaderDockEl.createEl("button", {
+      cls: "infinite-board-minimap-toggle",
+      attr: { type: "button", "aria-label": t("minimap.toggleAria"), "aria-pressed": "false", title: t("minimap.toggleTitle") }
+    });
+    setIcon(minimapBtn, "map");
+    host.uiEvents.registerDomEvent(minimapBtn, "pointerdown", (event) => event.stopPropagation());
+    host.uiEvents.registerDomEvent(minimapBtn, "touchstart", (event) => event.stopPropagation(), { passive: true });
+    host.uiEvents.registerDomEvent(minimapBtn, "click", () => host.toggleMinimap());
+
+    phoneZoomToastEl = host.contentEl.createDiv({
+      cls: "infinite-board-phone-zoom-toast",
+      attr: { "aria-live": "polite" },
+      text: `${Math.round(host.getZoom() * 100)}%`
+    });
+
+    phoneAnnotateBarEl = host.contentEl.createDiv({
+      cls: "infinite-board-phone-annotate-bar"
+    });
+    phoneAnnotateBarEl.hidden = true;
+    phoneAnnotateBarView = new PhoneAnnotateBar(phoneAnnotateBarEl, {
+      selectTool: (tool) => {
+        if (host.getTool() === tool && isConfigurableTool(tool)) host.toggleBrushPanel(false);
+        else host.setTool(tool, false);
+      },
+      selectColor: (color) => host.applyToolbarColor(color, "preset"),
+      openInsert: () => host.toggleInsertMenu()
+    });
+    phoneAnnotateBarView.render();
+  } else {
+    minimapBtn = host.contentEl.createEl("button", {
+      cls: "infinite-board-minimap-toggle",
+      attr: { type: "button", "aria-label": t("minimap.toggleAria"), "aria-pressed": "false", title: t("minimap.toggleTitle") }
+    });
+    setIcon(minimapBtn, "map");
+    host.uiEvents.registerDomEvent(minimapBtn, "pointerdown", (event) => event.stopPropagation());
+    host.uiEvents.registerDomEvent(minimapBtn, "touchstart", (event) => event.stopPropagation(), { passive: true });
+    host.uiEvents.registerDomEvent(minimapBtn, "click", () => host.toggleMinimap());
+  }
 
   const minimapEl = host.contentEl.createDiv({
     cls: "infinite-board-minimap",
@@ -385,15 +447,7 @@ export function buildBoardUi(host: BoardUiHost): BoardUiRefs {
     insertImage: () => {
       host.hideInsertMenu();
       host.openImagePicker();
-    },
-    ...(Platform.isPhone
-      ? {
-          openShapes: () => {
-            host.hideInsertMenu();
-            host.toggleShapeBar();
-          }
-        }
-      : {})
+    }
   });
 
   const shapeBarEl = host.contentEl.createDiv({
@@ -457,6 +511,8 @@ export function buildBoardUi(host: BoardUiHost): BoardUiRefs {
   host.uiEvents.registerDomEvent(canvas, "pointerdown", dismissSettings, { capture: true, passive: true });
   host.uiEvents.registerDomEvent(canvas, "touchstart", dismissSettings, { passive: true });
   if (Platform.isPhone) {
+    let readerTap: { id: number; x: number; y: number; time: number; moved: boolean } | null = null;
+    let lastReaderTap: { x: number; y: number; time: number } | null = null;
     host.uiEvents.register(bindPhoneGestures(canvas, (points, moving) => {
       if (!host.isEditingAllowed()) return;
       if (points.length >= 2) host.cancelCanvasLongPress();
@@ -472,8 +528,36 @@ export function buildBoardUi(host: BoardUiHost): BoardUiRefs {
       if (moving && sameContacts) host.updateTouchGesture();
       else host.resetTouchGesture();
     }, (event) => {
+      if (!host.isPhoneAnnotateMode()) return;
       host.onPhoneFingerPointer(event);
     }));
+    host.uiEvents.registerDomEvent(canvas, "touchstart", (event) => {
+      if (host.isPhoneAnnotateMode()) { readerTap = null; return; }
+      if (event.touches.length !== 1) { readerTap = null; return; }
+      const touch = event.touches[0];
+      const rect = canvas.getBoundingClientRect();
+      readerTap = { id: touch.identifier, x: touch.clientX - rect.left, y: touch.clientY - rect.top, time: performance.now(), moved: false };
+    }, { passive: true });
+    host.uiEvents.registerDomEvent(canvas, "touchmove", (event) => {
+      if (!readerTap || event.touches.length !== 1) { readerTap = null; return; }
+      const touch = event.touches[0];
+      const rect = canvas.getBoundingClientRect();
+      const x = touch.clientX - rect.left;
+      const y = touch.clientY - rect.top;
+      if (Math.hypot(x - readerTap.x, y - readerTap.y) > 10) readerTap.moved = true;
+    }, { passive: true });
+    host.uiEvents.registerDomEvent(canvas, "touchend", () => {
+      const pending = readerTap;
+      readerTap = null;
+      if (!pending || pending.moved || host.isPhoneAnnotateMode()) return;
+      const now = performance.now();
+      if (now - pending.time > 320) return;
+      const prev = lastReaderTap;
+      const isDouble = prev !== null && (now - prev.time) <= 360 && Math.hypot(pending.x - prev.x, pending.y - prev.y) <= 28;
+      lastReaderTap = isDouble ? null : { x: pending.x, y: pending.y, time: now };
+      host.handlePhoneReaderTap({ x: pending.x, y: pending.y }, isDouble);
+    }, { passive: true });
+    host.uiEvents.registerDomEvent(canvas, "touchcancel", () => { readerTap = null; }, { passive: true });
   }
   const context = canvas.getContext("2d", { alpha: false });
   if (!context) throw new Error("Canvas 2D is unavailable");
@@ -511,7 +595,7 @@ export function buildBoardUi(host: BoardUiHost): BoardUiRefs {
       handTap = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, time: performance.now(), moved: false };
     }
     if (host.hasCanvasPasteProxy()) host.releaseCanvasPasteProxy();
-    host.beginCanvasLongPress(event);
+    if (!(Platform.isPhone && !host.isPhoneAnnotateMode())) host.beginCanvasLongPress(event);
     if (host.usesCanvasPointerInput()) host.onCanvasPointerDown(event);
   }, { passive: false });
   host.uiEvents.registerDomEvent(canvas, "pointermove", (event) => {
@@ -612,6 +696,10 @@ export function buildBoardUi(host: BoardUiHost): BoardUiRefs {
     insertMenuView,
     shapeBarEl,
     shapeBarView,
+    phoneReaderDockEl,
+    phoneZoomToastEl,
+    phoneAnnotateBarEl,
+    phoneAnnotateBarView,
     imageInput,
     canvas,
     context,
