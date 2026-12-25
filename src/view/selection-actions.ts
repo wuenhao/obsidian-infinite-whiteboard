@@ -1,4 +1,5 @@
 import { App, Notice, Platform, TFile } from "obsidian";
+import { t } from "../i18n";
 import { makeId } from "../model/board";
 import { BoardData, BoardElement, BoardNoteCard, BoardShape, BoardText, ConnectorRouting, ScreenPoint, SelectionMode, ShapeKind, ShapeLineStyle, TextVariant } from "../model/types";
 import { Command } from "../history/command-history";
@@ -188,8 +189,8 @@ export class SelectionActionsController {
           const box = data.elements.find((el) => el.id === tapStart.elementId);
           if (box && isBoxElement(box) && !box.locked && Math.abs(box.rotation) > 0.01) {
             const after = { ...structuredClone(box), rotation: 0, updatedAt: new Date().toISOString() };
-            this.recordSelectionUpdate([box], [after], "归正角度");
-            new Notice("已归正为 0°", 1400);
+            this.recordSelectionUpdate([box], [after], t("cmd.resetRotation"));
+            new Notice(t("selection.resetRotationNotice"), 1400);
           }
         } else if (tapStart.elementId && prev.elementId === tapStart.elementId) {
           const tapped = data.elements.find((el) => el.id === tapStart.elementId);
@@ -288,13 +289,13 @@ export class SelectionActionsController {
     if (!selected.length) return;
     this.elementClipboard = selected.map((element) => structuredClone(element));
     this.pasteSequence = 0;
-    new Notice(`已复制 ${selected.length} 个元素。`, 1800);
+    new Notice(t("selection.copiedNotice", { count: selected.length }), 1800);
   }
 
   pasteCopiedElements(): void {
     if (!this.host.isEditingAllowed()) return;
     if (!this.elementClipboard.length) {
-      new Notice("当前没有已复制的画布元素。", 2200);
+      new Notice(t("selection.pasteEmptyNotice"), 2200);
       return;
     }
     this.host.settleInputForCommand();
@@ -409,7 +410,7 @@ export class SelectionActionsController {
     const before = selected[0];
     if (before.crop.x === 0 && before.crop.y === 0 && before.crop.width === 1 && before.crop.height === 1) return;
     const after = resetImageCrop(before);
-    this.recordSelectionUpdate([before], [after], "还原图片裁剪");
+    this.recordSelectionUpdate([before], [after], t("cmd.resetCrop"));
   }
 
   async openSelectedImage(): Promise<void> {
@@ -417,7 +418,7 @@ export class SelectionActionsController {
     if (selected.length !== 1 || selected[0].type !== "image") return;
     const file = this.host.app.vault.getAbstractFileByPath(selected[0].path);
     if (!(file instanceof TFile)) {
-      new Notice("找不到图片附件。", 2400);
+      new Notice(t("selection.imageMissingNotice"), 2400);
       return;
     }
     await this.host.app.workspace.getLeaf("tab").openFile(file);
@@ -430,7 +431,7 @@ export class SelectionActionsController {
     if (!before.length) return;
     const lock = before.some((element) => !element.locked);
     const after = before.map((element) => ({ ...structuredClone(element), locked: lock || undefined, updatedAt: new Date().toISOString() }));
-    this.recordSelectionUpdate(before, after, lock ? "锁定元素" : "解锁元素");
+    this.recordSelectionUpdate(before, after, lock ? t("cmd.lock") : t("cmd.unlock"));
   }
 
   alignSelection(alignment: Alignment): void {
@@ -439,7 +440,7 @@ export class SelectionActionsController {
     const before = this.selectedElements();
     const next = alignElements(this.host.getData().elements, this.host.selection.selectedIds, alignment);
     const after = next.filter((element) => this.host.selection.selectedIds.has(element.id));
-    this.recordSelectionUpdate(before, after, "对齐元素");
+    this.recordSelectionUpdate(before, after, t("cmd.align"));
   }
 
   distributeSelection(direction: Distribution): void {
@@ -448,7 +449,7 @@ export class SelectionActionsController {
     const before = this.selectedElements();
     const next = distributeElements(this.host.getData().elements, this.host.selection.selectedIds, direction);
     const after = next.filter((element) => this.host.selection.selectedIds.has(element.id));
-    this.recordSelectionUpdate(before, after, "等距分布元素");
+    this.recordSelectionUpdate(before, after, t("cmd.distribute"));
   }
 
   gridArrangeSelection(): void {
@@ -456,7 +457,7 @@ export class SelectionActionsController {
     this.host.settleInputForCommand();
     const arranged = arrangeElementsInGrid(this.host.getData().elements, this.host.selection.selectedIds);
     if (!arranged) return;
-    this.recordSelectionUpdate(arranged.before, arranged.after, "网格式整理");
+    this.recordSelectionUpdate(arranged.before, arranged.after, t("cmd.grid"));
   }
 
   recolorSelection(color: string, target: "ink" | "fill" = "ink"): void {
@@ -464,7 +465,7 @@ export class SelectionActionsController {
     this.host.settleInputForCommand();
     const edit = recolorSelectedElements(this.host.getData().elements, this.host.selection.selectedIds, color, target);
     if (!edit) return;
-    this.recordSelectionUpdate(edit.before, edit.after, target === "fill" ? "修改底色" : "修改元素颜色");
+    this.recordSelectionUpdate(edit.before, edit.after, target === "fill" ? t("cmd.refill") : t("cmd.recolor"));
   }
 
   scaleSelectionStrokeSize(factor: number): void {
@@ -472,7 +473,7 @@ export class SelectionActionsController {
     this.host.settleInputForCommand();
     const edit = adjustSelectedFontOrWidth(this.host.getData().elements, this.host.selection.selectedIds, factor);
     if (!edit) return;
-    this.recordSelectionUpdate(edit.before, edit.after, "调整粗细或字号");
+    this.recordSelectionUpdate(edit.before, edit.after, t("cmd.scaleSize"));
   }
 
   setSelectionFontSize(fontSize: number): void {
@@ -480,7 +481,7 @@ export class SelectionActionsController {
     this.host.settleInputForCommand();
     const edit = setSelectedFontSize(this.host.getData().elements, this.host.selection.selectedIds, fontSize);
     if (!edit) return;
-    this.recordSelectionUpdate(edit.before, edit.after, "调整字号");
+    this.recordSelectionUpdate(edit.before, edit.after, t("cmd.fontSize"));
   }
 
   stepSelectionFontSize(direction: 1 | -1): void {
@@ -488,7 +489,7 @@ export class SelectionActionsController {
     this.host.settleInputForCommand();
     const edit = stepSelectedFontSize(this.host.getData().elements, this.host.selection.selectedIds, direction);
     if (!edit) return;
-    this.recordSelectionUpdate(edit.before, edit.after, "调整字号");
+    this.recordSelectionUpdate(edit.before, edit.after, t("cmd.fontSize"));
   }
 
   private viewportCenterWorld(): ScreenPoint {
@@ -523,7 +524,7 @@ export class SelectionActionsController {
       variant
     };
     const startIndex = this.host.getData().elements.length;
-    if (!this.host.submitEdit(new InsertElementsCommand([{ index: startIndex, element }], variant === "sticky" ? "插入便利贴" : "插入文字框"))) {
+    if (!this.host.submitEdit(new InsertElementsCommand([{ index: startIndex, element }], variant === "sticky" ? t("cmd.insertSticky") : t("cmd.insertText")))) {
       return null;
     }
     this.host.selection.setSelected([element.id]);
@@ -555,7 +556,7 @@ export class SelectionActionsController {
       title: file.basename
     };
     const startIndex = this.host.getData().elements.length;
-    if (!this.host.submitEdit(new InsertElementsCommand([{ index: startIndex, element }], "插入笔记卡片"))) {
+    if (!this.host.submitEdit(new InsertElementsCommand([{ index: startIndex, element }], t("cmd.insertNote")))) {
       return null;
     }
     this.host.invalidateNotePreview?.(file.path);
@@ -575,7 +576,7 @@ export class SelectionActionsController {
     const data = this.host.getData();
     // Architecture group frames belong underneath the nodes they enclose.
     const index = kind === "container" ? 0 : data.elements.length;
-    if (!this.host.submitEdit(new InsertElementsCommand([{ index, element }], "插入图形"))) {
+    if (!this.host.submitEdit(new InsertElementsCommand([{ index, element }], t("cmd.insertShape")))) {
       return null;
     }
     this.host.selection.setSelected([element.id]);
@@ -604,7 +605,7 @@ export class SelectionActionsController {
     const now = new Date().toISOString();
     const connector = createConnectorElement(startEl, endEl, routing, now, makeId("shape"));
     const startIndex = this.host.getData().elements.length;
-    if (!this.host.submitEdit(new InsertElementsCommand([{ index: startIndex, element: connector }], "连接箭头"))) {
+    if (!this.host.submitEdit(new InsertElementsCommand([{ index: startIndex, element: connector }], t("cmd.connectArrow")))) {
       return null;
     }
     this.host.selection.setSelected([connector.id]);
@@ -621,7 +622,7 @@ export class SelectionActionsController {
     this.host.setToolSelect();
     this.host.onConnectModeChanged?.(true);
     this.host.scheduleRender();
-    new Notice("快速连线：先点起点，再点终点（Esc 取消）。", 2600);
+    new Notice(t("selection.connectStart"), 2600);
   }
 
   cancelConnectMode(): void {
@@ -654,18 +655,18 @@ export class SelectionActionsController {
       }
     }
     if (!hit) {
-      new Notice("快速连线：请点选一个图形或卡片。", 2000);
+      new Notice(t("selection.connectPickNode"), 2000);
       return;
     }
     if (!this.connectModeStartId) {
       this.connectModeStartId = hit.id;
       this.host.selection.setSelected([hit.id]);
       this.host.scheduleRender();
-      new Notice("已选起点，请点击终点（Esc 取消）。", 2000);
+      new Notice(t("selection.connectPickEnd"), 2000);
       return;
     }
     if (this.connectModeStartId === hit.id) {
-      new Notice("起点已选中，请点击另一个元素作为终点。", 1800);
+      new Notice(t("selection.connectSameNode"), 1800);
       return;
     }
     const startId = this.connectModeStartId;
@@ -674,7 +675,7 @@ export class SelectionActionsController {
     if (created) {
       this.connectModeActive = false;
       this.host.onConnectModeChanged?.(false);
-      new Notice("已创建直角折线箭头。", 1800);
+      new Notice(t("selection.connectCreated"), 1800);
     }
   }
 
@@ -685,7 +686,7 @@ export class SelectionActionsController {
     if (!before.length) return;
     const now = new Date().toISOString();
     const after = before.map((element) => ({ ...element, routing, updatedAt: now }));
-    this.recordSelectionUpdate(before, after, "切换连线方式");
+    this.recordSelectionUpdate(before, after, t("cmd.routing"));
   }
 
   setSelectedLineStyle(style: ShapeLineStyle): void {
@@ -695,7 +696,7 @@ export class SelectionActionsController {
     if (!before.length) return;
     const now = new Date().toISOString();
     const after = before.map((element) => ({ ...element, lineStyle: style, updatedAt: now }));
-    this.recordSelectionUpdate(before, after, "切换线条样式");
+    this.recordSelectionUpdate(before, after, t("cmd.lineStyle"));
   }
 
   flipSelectedConnector(): void {
@@ -705,7 +706,7 @@ export class SelectionActionsController {
     if (!before.length) return;
     const now = new Date().toISOString();
     const after = before.map((element) => flipConnectorDirection(element, now));
-    this.recordSelectionUpdate(before, after, "反转连线方向");
+    this.recordSelectionUpdate(before, after, t("cmd.flipConnector"));
   }
 
   reorderSelectionLayer(direction: "front" | "back"): void {
@@ -735,7 +736,7 @@ export class SelectionActionsController {
     const command = new InsertElementsCommand([
       { index: startIndex, element: plan.node },
       { index: startIndex + 1, element: plan.connector }
-    ], "快捷延伸节点");
+    ], t("cmd.quickAdd"));
     if (!this.host.submitEdit(command)) return null;
     this.host.selection.setSelected([plan.node.id]);
     this.host.setToolSelect();
@@ -800,7 +801,7 @@ export class SelectionActionsController {
     const before = this.selectedElements().filter((el) => isBoxElement(el) && !el.locked && !isLineLikeShape(el));
     if (!before.length) return;
     const after = before.map((el) => isBoxElement(el) ? rotateBox(el, 90) : el);
-    this.recordSelectionUpdate(before, after, "旋转 90°");
+    this.recordSelectionUpdate(before, after, t("history.rotate90"));
   }
 
   editSelectedText(): boolean {
@@ -823,12 +824,12 @@ export class SelectionActionsController {
     if (target.type === "text") {
       if (target.text === nextText) return;
       const updated: BoardText = { ...target, text: nextText, updatedAt: now };
-      this.recordSelectionUpdate([target], [updated], "编辑文字");
+      this.recordSelectionUpdate([target], [updated], t("history.editText"));
     } else if (target.type === "shape") {
       const normalized = nextText.trim() || undefined;
       if (target.label === normalized) return;
       const updated: BoardShape = { ...target, label: normalized, updatedAt: now };
-      this.recordSelectionUpdate([target], [updated], "编辑图形标签");
+      this.recordSelectionUpdate([target], [updated], t("history.editShapeLabel"));
     }
   }
 
@@ -837,7 +838,7 @@ export class SelectionActionsController {
     if (selected.length !== 1 || selected[0].type !== "note") return;
     const entry = this.host.app.vault.getAbstractFileByPath(selected[0].path);
     if (!(entry instanceof TFile)) {
-      new Notice("找不到关联的笔记文件，可能已被移动或删除。", 3200);
+      new Notice(t("selection.noteMissingNotice", { path: selected[0].path }), 3200);
       return;
     }
     await this.host.app.workspace.getLeaf("tab").openFile(entry);
@@ -859,7 +860,7 @@ export class SelectionActionsController {
     this.host.setBoardGroups(result.groups);
     this.host.saveSettings();
     this.host.scheduleRender();
-    new Notice(`已组合 ${result.memberIds.length} 个元素。`, 2200);
+    new Notice(t("selection.groupedNotice", { count: result.memberIds.length }), 2200);
   }
 
   ungroupSelection(): void {
@@ -871,7 +872,7 @@ export class SelectionActionsController {
     this.host.setBoardGroups(Object.keys(groups).length > 0 ? groups : null);
     this.host.saveSettings();
     this.host.scheduleRender();
-    new Notice("已取消组合。", 2200);
+    new Notice(t("selection.ungroupedNotice"), 2200);
   }
 
   async copySelectionAsImage(): Promise<void> {

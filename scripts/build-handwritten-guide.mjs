@@ -9,7 +9,7 @@
 import fs from "node:fs";
 import { createRequire } from "node:module";
 import { chromium } from "playwright";
-import { GUIDE_CONTENT } from "./guide-content.mjs";
+import { GUIDE_CONTENT, GUIDE_CONTENT_EN } from "./guide-content.mjs";
 
 const require = createRequire(import.meta.url);
 const manifest = JSON.parse(fs.readFileSync("manifest.json", "utf8"));
@@ -203,7 +203,7 @@ function drawLatin(ch, x, baseline, size, color, weight) {
 }
 
 // ---------- Text layout ----------
-const LATIN = /[A-Za-z0-9@._\-+%\/]/;
+const LATIN = /[A-Za-z0-9@._\-+%\/,:;!?()&']/;
 const SOFT_PUNCT = new Set(["，", "。", "、", "：", "！", "？", "）", "；", ",", ".", ":", "!", "?", ")"]);
 const CJK_PUNCT_WIDTH = { "，": 0.55, "。": 0.6, "、": 0.55, "：": 0.55, "！": 0.5, "？": 0.8, "；": 0.55, "（": 0.5, "）": 0.5, "·": 0.5, "—": 1.9, "→": 1.2 };
 
@@ -410,133 +410,177 @@ function icon(name, x, y, size, color, weight, backdrop) {
   }
 }
 
-function newTag(x, y) {
-  const w = 34, h = 31;
+function newTag(x, y, isEn = false) {
+  const w = isEn ? 58 : 34;
+  const h = 30;
   emit(ink(ACCENT, 2), wobble(linearResample(roundedRectPath(x, y, w, h, 9), 2.5), 0.7));
-  drawHanzi("新", x + 4, y + 2, 24, ACCENT, 2.1);
+  if (isEn) {
+    const labelSize = 18;
+    const textW = measure("NEW", labelSize);
+    writeText("NEW", x + (w - textW) / 2, y + 6, labelSize, ACCENT, 2.0);
+  } else {
+    drawHanzi("新", x + 4, y + 2, 24, ACCENT, 2.1);
+  }
   emit(ink(ACCENT, 1.8), resample([[x + w + 3, y - 1], [x + w + 8, y - 6]], 3));
   emit(ink(ACCENT, 1.8), resample([[x + w + 5, y + 6], [x + w + 11, y + 4]], 3));
+  return w;
 }
 
-// ---------- Compose the guide ----------
+// ---------- Compose the guides (ZH + EN) ----------
 await sampleIcons();
-const NEW_STYLE_NOTE = GUIDE_CONTENT.legend;
-let y = 14;
 
-// Title block
-const titleSize = 74;
-swipe(22, 22 + measure(GUIDE_CONTENT.title, titleSize) + 8, y + titleSize * 0.88, 24, "#f4c542", 0.5);
-writeText(GUIDE_CONTENT.title, 22, y, titleSize, INK, 3.6);
-icon("pen", W - 112, y + 6, 78, BLUE, 3, "#9ed0e6");
-y += 92;
-writeText(GUIDE_CONTENT.subtitle, 26, y, 34, BLUE, 2.6);
-y += 56;
-writeText(`版本 ${manifest.version}`, 26, y, 22, INK, 1.6);
-newTag(W / 2 - 40, y - 6);
-writeText(NEW_STYLE_NOTE, W / 2 + 12, y, 22, INK, 1.6);
-y += 46;
+function composeGuide(content, opts) {
+  styles.length = 0;
+  strokes.length = 0;
+  const NEW_STYLE_NOTE = content.legend;
+  let y = 14;
 
-const TITLE_X = 76;
-for (const section of GUIDE_CONTENT.sections) {
-  const top = y;
-  y += 20;
-  icon(section.icon, 24, y + 2, 34, BLUE, 2.4, "#f4c542");
-  const headSize = 36;
-  swipe(TITLE_X - 4, TITLE_X + measure(section.title, headSize) + 4, y + headSize * 0.92, 14, "#8fd0e6", 0.5);
-  writeText(section.title, TITLE_X, y, headSize, BLUE, 3);
-  y += 56;
-  for (const item of section.items) {
-    icon(item.icon, 28, y + 2, 30, BLUE, 2.2);
-    const titleSize2 = 27;
-    writeText(item.title, TITLE_X, y, titleSize2, BLUE, 2.3);
-    if (item.new) newTag(TITLE_X + measure(item.title, titleSize2) + 12, y - 1);
-    const descHeight = writeText(item.text, TITLE_X, y + 37, 22, INK, 1.6, W - TITLE_X - 26, 1.4);
-    y += 37 + descHeight + 16;
+  // Title block
+  const titleSize = opts.titleSize;
+  swipe(22, 22 + measure(content.title, titleSize) + 8, y + titleSize * 0.88, 24, "#f4c542", 0.5);
+  writeText(content.title, 22, y, titleSize, INK, 3.4);
+  icon("pen", W - 106, y + 4, 72, BLUE, 3, "#9ed0e6");
+  y += opts.titleStep;
+  writeText(content.subtitle, 26, y, opts.subtitleSize, BLUE, 2.5);
+  y += opts.subtitleStep;
+  const verText = `${content.versionPrefix ?? "版本"} ${manifest.version}`;
+  writeText(verText, 26, y, opts.metaSize, INK, 1.6);
+  const tagX = opts.isEn ? 210 : W / 2 - 40;
+  const tagW = newTag(tagX, y - 6, opts.isEn);
+  writeText(NEW_STYLE_NOTE, tagX + tagW + 18, y, opts.metaSize, INK, 1.6);
+  y += 44;
+
+  const TITLE_X = 76;
+  for (const section of content.sections) {
+    const top = y;
+    y += 18;
+    icon(section.icon, 24, y + 2, 32, BLUE, 2.3, "#f4c542");
+    const headSize = opts.headSize;
+    swipe(TITLE_X - 4, TITLE_X + measure(section.title, headSize) + 4, y + headSize * 0.92, 13, "#8fd0e6", 0.5);
+    writeText(section.title, TITLE_X, y, headSize, BLUE, 2.8);
+    y += opts.headStep;
+    for (const item of section.items) {
+      icon(item.icon, 28, y + 2, 28, BLUE, 2.1);
+      const itemTitleSize = opts.itemTitleSize;
+      writeText(item.title, TITLE_X, y, itemTitleSize, BLUE, 2.2);
+      if (item.new) {
+        const titleEnd = TITLE_X + measure(item.title, itemTitleSize);
+        const badgeW = opts.isEn ? 60 : 36;
+        if (titleEnd + badgeW + 22 <= W - 18) newTag(titleEnd + 10, y - 1, opts.isEn);
+        else newTag(W - badgeW - 22, y - 1, opts.isEn);
+      }
+      const descHeight = writeText(item.text, TITLE_X, y + opts.descOffsetY, opts.descSize, INK, 1.55, W - TITLE_X - 24, 1.38);
+      y += opts.descOffsetY + descHeight + opts.itemGap;
+    }
+    frame(8, top, W - 16, y - top, 20, FRAME, 1.8);
+    y += 20;
   }
-  frame(8, top, W - 16, y - top, 20, FRAME, 1.8);
-  y += 22;
-}
 
-// Practice area
-{
-  const top = y;
-  y += 20;
-  icon("pen", 24, y + 2, 34, ACCENT, 2.4, "#f4c542");
-  const headSize = 36;
-  swipe(TITLE_X - 4, TITLE_X + measure(GUIDE_CONTENT.practice.title, headSize) + 4, y + headSize * 0.92, 14, "#f4c542", 0.5);
-  writeText(GUIDE_CONTENT.practice.title, TITLE_X, y, headSize, BLUE, 3);
-  y += 56;
-  y += writeText(GUIDE_CONTENT.practice.text, 28, y, 22, INK, 1.6, W - 56, 1.4) + 10;
-  var practiceRect = { x: 30, y, width: W - 60, height: 210 };
+  // Practice area
+  const practiceTop = y;
+  y += 18;
+  icon("pen", 24, y + 2, 32, ACCENT, 2.3, "#f4c542");
+  swipe(TITLE_X - 4, TITLE_X + measure(content.practice.title, opts.headSize) + 4, y + opts.headSize * 0.92, 13, "#f4c542", 0.5);
+  writeText(content.practice.title, TITLE_X, y, opts.headSize, BLUE, 2.8);
+  y += opts.headStep;
+  y += writeText(content.practice.text, 28, y, opts.descSize, INK, 1.55, W - 56, 1.38) + 10;
+  const practiceRect = { x: 30, y, width: W - 60, height: 210 };
   frame(practiceRect.x, practiceRect.y, practiceRect.width, practiceRect.height, 16, ACCENT, 1.8, true, "guide-practice-box");
-  y += practiceRect.height + 24;
-  frame(8, top, W - 16, y - top, 20, FRAME, 1.8);
-  y += 22;
+  y += practiceRect.height + 22;
+  frame(8, practiceTop, W - 16, y - practiceTop, 20, FRAME, 1.8);
+  y += 20;
+
+  // Contact (always last)
+  const contactTop = y;
+  const c = content.contact;
+  y += 18;
+  icon("heart", 24, y + 2, 32, ACCENT, 2.3, "#f4a7a0");
+  swipe(TITLE_X - 4, TITLE_X + measure(c.title, opts.headSize) + 4, y + opts.headSize * 0.92, 13, "#f4a7a0", 0.5);
+  writeText(c.title, TITLE_X, y, opts.headSize, ACCENT, 2.8);
+  y += opts.headStep;
+  for (const line of c.lines) y += writeText(line, 28, y, opts.contactSize, INK, 1.8, W - 56, 1.38);
+  y += 10;
+  icon("mail", 28, y + 2, 32, BLUE, 2.3);
+  const emailSize = 32;
+  writeText(c.email, 76, y, emailSize, BLUE, 2.8);
+  const emailWidth = measure(c.email, emailSize);
+  emit(ink(ACCENT, 2.3), wobble(resample([[74, y + emailSize * 1.12], [76 + emailWidth * 0.5, y + emailSize * 1.16], [76 + emailWidth, y + emailSize * 1.1]], 5), 0.8));
+  y += 58;
+  y += writeText(c.tip, 28, y, opts.metaSize - 1, INK, 1.55, W - 56, 1.38) + 8;
+  writeText(c.signature, W - 28 - measure(c.signature, 26), y, 26, BLUE, 2.3);
+  y += 50;
+  frame(8, contactTop, W - 16, y - contactTop, 20, ACCENT, 1.8);
+  y += 14;
+
+  const q = value => Math.round(value * 10);
+  const encoded = strokes.map(stroke => {
+    let px = 0, py = 0;
+    const parts = [];
+    stroke.points.forEach(([x, y2], index) => {
+      const qx = q(x), qy = q(y2);
+      parts.push(index === 0 ? `${qx} ${qy}` : `${qx - px} ${qy - py}`);
+      px = qx; py = qy;
+    });
+    return [stroke.style, parts.join(" ")];
+  });
+  const ids = {};
+  if (strokes.length > 0 && !strokes[0].id) strokes[0].id = "guide-cover";
+  strokes.forEach((stroke, index) => { if (stroke.id) ids[index] = stroke.id; });
+  return {
+    styles: styles.map(s => [s.tool, s.color, s.size, s.opacity]),
+    meta: { width: W, height: Math.ceil(y), practice: practiceRect, ids },
+    encoded,
+    rawStrokes: strokes.map(s => ({ style: s.style, points: s.points })),
+    palette: styles.map(s => ({ tool: s.tool, color: s.color, size: s.size, opacity: s.opacity })),
+    count: strokes.length,
+    points: strokes.reduce((sum, stroke) => sum + stroke.points.length, 0)
+  };
 }
 
-// Contact (always last)
-{
-  const top = y;
-  const c = GUIDE_CONTENT.contact;
-  y += 20;
-  icon("heart", 24, y + 2, 34, ACCENT, 2.4, "#f4a7a0");
-  const headSize = 36;
-  swipe(TITLE_X - 4, TITLE_X + measure(c.title, headSize) + 4, y + headSize * 0.92, 14, "#f4a7a0", 0.5);
-  writeText(c.title, TITLE_X, y, headSize, ACCENT, 3);
-  y += 58;
-  for (const line of c.lines) y += writeText(line, 28, y, 24, INK, 1.9, W - 56, 1.4);
-  y += 10;
-  icon("mail", 28, y + 2, 34, BLUE, 2.4);
-  const emailSize = 34;
-  writeText(c.email, 78, y, emailSize, BLUE, 3);
-  const emailWidth = measure(c.email, emailSize);
-  emit(ink(ACCENT, 2.4), wobble(resample([[76, y + emailSize * 1.12], [78 + emailWidth * 0.5, y + emailSize * 1.16], [78 + emailWidth, y + emailSize * 1.1]], 5), 0.8));
-  y += 62;
-  y += writeText(c.tip, 28, y, 21, INK, 1.6, W - 56, 1.4) + 8;
-  writeText(c.signature, W - 28 - measure(c.signature, 28), y, 28, BLUE, 2.4);
-  y += 54;
-  frame(8, top, W - 16, y - top, 20, ACCENT, 1.8);
-  y += 14;
-}
+const zh = composeGuide(GUIDE_CONTENT, {
+  isEn: false,
+  titleSize: 74, titleStep: 92,
+  subtitleSize: 34, subtitleStep: 56,
+  metaSize: 22, headSize: 36, headStep: 56,
+  itemTitleSize: 27, descOffsetY: 37, descSize: 22,
+  itemGap: 16, contactSize: 24
+});
+
+const en = composeGuide(GUIDE_CONTENT_EN, {
+  isEn: true,
+  titleSize: 54, titleStep: 72,
+  subtitleSize: 29, subtitleStep: 48,
+  metaSize: 21, headSize: 30, headStep: 48,
+  itemTitleSize: 23, descOffsetY: 32, descSize: 19,
+  itemGap: 14, contactSize: 22
+});
 
 if (missing.size) {
   console.error(`Missing glyphs (not in hanzi-writer-data / Hershey): ${[...missing].join(" ")}`);
   process.exit(1);
 }
 
-// ---------- Encode ----------
-const q = value => Math.round(value * 10);
-const encoded = strokes.map(stroke => {
-  let px = 0, py = 0;
-  const parts = [];
-  stroke.points.forEach(([x, y2], index) => {
-    const qx = q(x), qy = q(y2);
-    parts.push(index === 0 ? `${qx} ${qy}` : `${qx - px} ${qy - py}`);
-    px = qx; py = qy;
-  });
-  return [stroke.style, parts.join(" ")];
-});
-const ids = {};
-if (strokes.length > 0 && !strokes[0].id) strokes[0].id = "guide-cover";
-strokes.forEach((stroke, index) => { if (stroke.id) ids[index] = stroke.id; });
-const height = Math.ceil(y);
 const output = `// Generated by scripts/build-handwritten-guide.mjs from scripts/guide-content.mjs. Do not edit.
 // Pen strokes only: coordinates are tenths of a pixel; the first point is absolute, the rest are deltas.
 // Chinese stroke centerlines derive from Make Me a Hanzi (Arphic Public License); Latin from Hershey simplex.
-export const GUIDE_STYLES: ReadonlyArray<readonly [string, string, number, number]> = ${JSON.stringify(styles.map(s => [s.tool, s.color, s.size, s.opacity]))};
-export const GUIDE_META = ${JSON.stringify({ width: W, height, practice: practiceRect, ids })} as const;
-export const GUIDE_STROKES: ReadonlyArray<readonly [number, string]> = ${JSON.stringify(encoded)};
+export const GUIDE_STYLES: ReadonlyArray<readonly [string, string, number, number]> = ${JSON.stringify(zh.styles)};
+export const GUIDE_META = ${JSON.stringify(zh.meta)} as const;
+export const GUIDE_STROKES: ReadonlyArray<readonly [number, string]> = ${JSON.stringify(zh.encoded)};
+export const GUIDE_EN_STYLES: ReadonlyArray<readonly [string, string, number, number]> = ${JSON.stringify(en.styles)};
+export const GUIDE_EN_META = ${JSON.stringify(en.meta)} as const;
+export const GUIDE_EN_STROKES: ReadonlyArray<readonly [number, string]> = ${JSON.stringify(en.encoded)};
 `;
 fs.writeFileSync("src/onboarding/guide-strokes.generated.ts", output);
-const points = strokes.reduce((sum, stroke) => sum + stroke.points.length, 0);
-console.log(`guide: ${strokes.length} strokes, ${points} points, ${styles.length} styles, ${width_kb(output)} KB, board ${W}x${height}`);
-function width_kb(text) { return (Buffer.byteLength(text) / 1024).toFixed(0); }
+console.log(`guide zh: ${zh.count} strokes, ${zh.points} pts, ${W}x${zh.meta.height}`);
+console.log(`guide en: ${en.count} strokes, ${en.points} pts, ${W}x${en.meta.height}`);
+console.log(`guide file: ${(Buffer.byteLength(output) / 1024).toFixed(0)} KB`);
 
-// Optional visual check: GUIDE_PREVIEW=/tmp/guide.png renders the strokes on paper.
+// Optional visual check: GUIDE_PREVIEW=/tmp/guide-en.png renders the strokes on paper.
 if (process.env.GUIDE_PREVIEW) {
+  const target = process.env.GUIDE_PREVIEW_LOCALE === "zh" ? zh : en;
   const browser = await chromium.launch(process.env.UI_BROWSER === "chromium" ? {} : { channel: "chrome" });
   try {
-    const page = await browser.newPage({ viewport: { width: W, height: height + 20 }, deviceScaleFactor: 1.5 });
+    const page = await browser.newPage({ viewport: { width: W, height: target.meta.height + 20 }, deviceScaleFactor: 1.5 });
     await page.setContent('<body style="margin:0"><canvas id="c"></canvas></body>');
     await page.evaluate(({ strokes: list, styles: palette, width, height: boardHeight }) => {
       const canvas = document.getElementById("c");
@@ -552,7 +596,7 @@ if (process.env.GUIDE_PREVIEW) {
         pts.forEach(([x, y2], i) => (i ? ctx.lineTo(x, y2) : ctx.moveTo(x, y2)));
         ctx.stroke();
       }
-    }, { strokes: strokes.map(s => ({ style: s.style, points: s.points })), styles, width: W, height });
+    }, { strokes: target.rawStrokes, styles: target.palette, width: W, height: target.meta.height });
     await page.locator("#c").screenshot({ path: process.env.GUIDE_PREVIEW });
   } finally {
     await browser.close();

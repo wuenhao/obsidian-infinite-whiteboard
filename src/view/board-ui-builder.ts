@@ -1,5 +1,6 @@
 import { Component, FileView, Notice, Platform, setIcon } from "obsidian";
-import { BrushKind, BrushPreset, PaperDensity, PaperPattern, PaperTone, PluginSettings, ScreenPoint, ShapeBarDock, ShapeKind, TextVariant, Tool, UiScale } from "../model/types";
+import { t } from "../i18n";
+import { BrushKind, BrushPreset, LanguageSetting, PaperDensity, PaperPattern, PaperTone, PluginSettings, ScreenPoint, ShapeBarDock, ShapeKind, TextVariant, Tool, UiScale } from "../model/types";
 import { FEEDBACK_EMAIL } from "../onboarding/guide-board";
 import { applyPaperToneSelection, toggleFollowObsidianTheme } from "../rendering/paper-background";
 import { ColorSource, isColorTool } from "../ui/creative-toolbar";
@@ -57,7 +58,7 @@ export interface BoardUiHost {
   isCanSave(): boolean;
   isDirty(): boolean;
   clearHeaderActions(): void;
-  addHeaderAction(icon: Parameters<FileView["addAction"]>[0], label: string, action: (event: MouseEvent) => void): void;
+  addHeaderAction(icon: Parameters<FileView["addAction"]>[0], label: string, action: (event: MouseEvent) => void, actionKey?: string): void;
   disposePreviousUi(): void;
   toggleBoardMenu(): void;
   hideBoardMenu(): void;
@@ -101,6 +102,7 @@ export interface BoardUiHost {
   createCompleteBackup(): Promise<void>;
   openDiagnostics(): void;
   setUiScale(scale: UiScale): void;
+  setLanguage(language: LanguageSetting): void;
   openWelcomeGuide(): void;
   zoomByStep(factor: number): void;
   handleSaveStatusClick(): void;
@@ -159,12 +161,12 @@ export function buildBoardUi(host: BoardUiHost): BoardUiRefs {
   // reverse order so the title bar reads left-to-right as requested.
   // Diagnostics is hidden from the title bar; open via BoardMenuPanel or five
   // rapid taps on the save status without consuming another header action slot.
-  host.addHeaderAction("settings", "画板设置", () => host.toggleBoardMenu());
-  host.addHeaderAction("sticky-note", "纸张与背景", () => host.togglePaperMenu());
-  host.addHeaderAction("shapes", "图形工具条", () => host.toggleShapeBar());
-  host.addHeaderAction("plus", "插入元素", () => host.toggleInsertMenu());
-  host.addHeaderAction("redo-2", "重做", () => host.redo());
-  host.addHeaderAction("undo-2", "撤销", () => host.undo());
+  host.addHeaderAction("settings", t("header.settings"), () => host.toggleBoardMenu(), "settings");
+  host.addHeaderAction("sticky-note", t("header.paper"), () => host.togglePaperMenu(), "paper");
+  host.addHeaderAction("shapes", t("header.shapes"), () => host.toggleShapeBar(), "shapes");
+  host.addHeaderAction("plus", t("header.insert"), () => host.toggleInsertMenu(), "insert");
+  host.addHeaderAction("redo-2", t("header.redo"), () => host.redo(), "redo");
+  host.addHeaderAction("undo-2", t("header.undo"), () => host.undo(), "undo");
 
   let brushPanel!: HTMLElement;
   let brushPanelView!: BrushSettingsPanel;
@@ -197,38 +199,38 @@ export function buildBoardUi(host: BoardUiHost): BoardUiRefs {
 
   const zoomPillEl = host.contentEl.createDiv({
     cls: "infinite-board-zoom-pill",
-    attr: { role: "group", "aria-label": "画布缩放" }
+    attr: { role: "group", "aria-label": t("zoom.groupAria") }
   });
   host.uiEvents.registerDomEvent(zoomPillEl, "pointerdown", (event) => event.stopPropagation());
   host.uiEvents.registerDomEvent(zoomPillEl, "touchstart", (event) => event.stopPropagation(), { passive: true });
   const zoomOutBtn = zoomPillEl.createEl("button", {
-    cls: "infinite-board-zoom-btn",
-    attr: { type: "button", "aria-label": "缩小画布", title: "缩小画布" }
+    cls: "infinite-board-zoom-btn infinite-board-zoom-out",
+    attr: { type: "button", "aria-label": t("zoom.out"), title: t("zoom.out") }
   });
   setIcon(zoomOutBtn, "minus");
   host.uiEvents.registerDomEvent(zoomOutBtn, "click", () => host.zoomByStep(1 / 1.25));
   const zoomLabelEl = zoomPillEl.createEl("button", {
     cls: "infinite-board-zoom-btn infinite-board-zoom-value",
-    attr: { type: "button", "aria-label": "适合内容", title: "点击适合内容" },
+    attr: { type: "button", "aria-label": t("zoom.valueAria"), title: t("zoom.valueTooltip") },
     text: `${Math.round(host.getZoom() * 100)}%`
   });
   host.uiEvents.registerDomEvent(zoomLabelEl, "click", () => host.fitContent());
   const zoomInBtn = zoomPillEl.createEl("button", {
-    cls: "infinite-board-zoom-btn",
-    attr: { type: "button", "aria-label": "放大画布", title: "放大画布" }
+    cls: "infinite-board-zoom-btn infinite-board-zoom-in",
+    attr: { type: "button", "aria-label": t("zoom.in"), title: t("zoom.in") }
   });
   setIcon(zoomInBtn, "plus");
   host.uiEvents.registerDomEvent(zoomInBtn, "click", () => host.zoomByStep(1.25));
   zoomPillEl.createSpan({ cls: "infinite-board-zoom-divider", attr: { role: "separator", "aria-hidden": "true" } });
   const fitBtn = zoomPillEl.createEl("button", {
     cls: "infinite-board-zoom-btn infinite-board-zoom-fit",
-    attr: { type: "button", "aria-label": "适应屏幕", title: "适应屏幕（适合内容）", "data-fit-content": "true" }
+    attr: { type: "button", "aria-label": t("zoom.fit"), title: t("zoom.fitTooltip"), "data-fit-content": "true" }
   });
   setIcon(fitBtn, "maximize");
   host.uiEvents.registerDomEvent(fitBtn, "click", () => host.fitContent());
   const minimapBtn = host.contentEl.createEl("button", {
     cls: "infinite-board-minimap-toggle",
-    attr: { type: "button", "aria-label": "迷你地图与书签", "aria-pressed": "false", title: "导航地图与书签" }
+    attr: { type: "button", "aria-label": t("minimap.toggleAria"), "aria-pressed": "false", title: t("minimap.toggleTitle") }
   });
   setIcon(minimapBtn, "map");
   host.uiEvents.registerDomEvent(minimapBtn, "pointerdown", (event) => event.stopPropagation());
@@ -237,14 +239,14 @@ export function buildBoardUi(host: BoardUiHost): BoardUiRefs {
 
   const minimapEl = host.contentEl.createDiv({
     cls: "infinite-board-minimap",
-    attr: { role: "region", "aria-label": "导航地图与书签" }
+    attr: { role: "region", "aria-label": t("minimap.toggleTitle") }
   });
   minimapEl.hidden = true;
 
   const statusEl = host.contentEl.createDiv({ cls: "infinite-board-save-status" });
   statusEl.setAttribute("role", "button");
   statusEl.setAttribute("tabindex", "0");
-  statusEl.setAttribute("aria-label", "保存状态；连续快速点击五次打开输入诊断");
+  statusEl.setAttribute("aria-label", t("save.initialAria"));
   host.uiEvents.registerDomEvent(statusEl, "click", () => host.handleSaveStatusClick());
   host.uiEvents.registerDomEvent(statusEl, "keydown", (event) => {
     if (event.key === "Enter" || event.key === " ") {
@@ -275,7 +277,7 @@ export function buildBoardUi(host: BoardUiHost): BoardUiRefs {
 
   boardMenuEl = host.contentEl.createDiv({
     cls: "infinite-board-canvas-menu",
-    attr: { role: "dialog", "aria-label": "画板设置" }
+    attr: { role: "dialog", "aria-label": t("boardMenu.title") }
   });
   boardMenuEl.hidden = true;
   boardMenuView = new BoardMenuPanel(boardMenuEl, host.settings, {
@@ -288,6 +290,9 @@ export function buildBoardUi(host: BoardUiHost): BoardUiRefs {
     setUiScale: (scale: UiScale) => {
       host.setUiScale(scale);
       boardMenuView.render();
+    },
+    setLanguage: (language: LanguageSetting) => {
+      host.setLanguage(language);
     },
     createNewBoard: () => {
       host.hideBoardMenu();
@@ -315,14 +320,14 @@ export function buildBoardUi(host: BoardUiHost): BoardUiRefs {
     },
     copyFeedbackEmail: () => {
       void navigator.clipboard?.writeText(FEEDBACK_EMAIL).then(
-        () => new Notice(`已复制反馈邮箱：${FEEDBACK_EMAIL}`, 2800),
-        () => new Notice(`请手动复制反馈邮箱：${FEEDBACK_EMAIL}`, 4000)
+        () => new Notice(t("boardMenu.emailCopied", { email: FEEDBACK_EMAIL }), 2800),
+        () => new Notice(t("boardMenu.emailManual", { email: FEEDBACK_EMAIL }), 4000)
       );
     }
   });
   paperMenuEl = host.contentEl.createDiv({
     cls: "infinite-board-canvas-menu infinite-board-paper-menu",
-    attr: { role: "dialog", "aria-label": "纸张与背景" }
+    attr: { role: "dialog", "aria-label": t("paper.title") }
   });
   paperMenuEl.hidden = true;
   paperMenuView = new PaperMenuPanel(paperMenuEl, host.settings, {
@@ -354,7 +359,7 @@ export function buildBoardUi(host: BoardUiHost): BoardUiRefs {
   });
   const insertMenuEl = host.contentEl.createDiv({
     cls: "infinite-board-canvas-menu infinite-board-insert-menu",
-    attr: { role: "dialog", "aria-label": "插入元素" }
+    attr: { role: "dialog", "aria-label": t("insert.title") }
   });
   insertMenuEl.hidden = true;
   const insertMenuView = new InsertMenuPanel(insertMenuEl, {
@@ -375,7 +380,7 @@ export function buildBoardUi(host: BoardUiHost): BoardUiRefs {
 
   const shapeBarEl = host.contentEl.createDiv({
     cls: "infinite-board-shape-bar is-dock-left",
-    attr: { role: "toolbar", "aria-label": "图形工具条" }
+    attr: { role: "toolbar", "aria-label": t("shapes.barAria") }
   });
   shapeBarEl.hidden = true;
   const shapeBarView = new ShapePaletteBar(shapeBarEl, {
@@ -410,7 +415,7 @@ export function buildBoardUi(host: BoardUiHost): BoardUiRefs {
 
   const imageInput = host.contentEl.createEl("input", {
     cls: "infinite-board-file-input",
-    attr: { type: "file", accept: "image/*", multiple: "", "aria-label": "选择图片" }
+    attr: { type: "file", accept: "image/*", multiple: "", "aria-label": t("toolbar.pickImageAria") }
   });
   host.uiEvents.registerDomEvent(imageInput, "change", () => {
     const files = Array.from(imageInput.files ?? []);

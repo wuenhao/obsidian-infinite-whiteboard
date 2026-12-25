@@ -70,6 +70,7 @@ const output = fs.mkdtempSync(path.join(os.tmpdir(), 'infinite-board-ui-'));
             addButton() { return this; }
           }, Notice: Host, TFile: Host, TFolder: Host,
           Platform: { isDesktop: mode === 'desktop', isTablet: mode === 'tablet', isPhone: mode === 'phone', isIosApp: mode !== 'desktop' },
+          getLanguage: () => 'zh',
           normalizePath: p => p,
           setIcon(el, name) {
             const paths = {

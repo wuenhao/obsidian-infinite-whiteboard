@@ -1,4 +1,5 @@
 import { App, FuzzySuggestModal, TFile } from "obsidian";
+import { t } from "../i18n";
 
 export class InsertNoteCardModal extends FuzzySuggestModal<TFile> {
   constructor(
@@ -6,8 +7,8 @@ export class InsertNoteCardModal extends FuzzySuggestModal<TFile> {
     private readonly onSelect: (file: TFile) => void
   ) {
     super(app);
-    this.setPlaceholder("搜索并选择要插入的 Markdown 笔记…");
-    this.emptyStateText = "没有找到匹配的笔记";
+    this.setPlaceholder(t("modal.notePickerPlaceholder"));
+    this.emptyStateText = t("modal.notePickerEmpty");
   }
 
   getItems(): TFile[] {

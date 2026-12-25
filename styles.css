@@ -2402,7 +2402,7 @@ body .infinite-board-view button.infinite-board-zoom-btn > svg {
 }
 
 .infinite-board-paper-thumb.is-dots {
-  background-image: radial-gradient(var(--paper-preview-line, #b8b8b0) 1.2px, transparent 1.2px);
+  background-image: radial-gradient(var(--paper-preview-dot, var(--paper-preview-line, #9e9e98)) 1.35px, transparent 1.35px);
   background-size: var(--paper-preview-step, 8px) var(--paper-preview-step, 8px);
 }
 
@@ -2427,12 +2427,14 @@ body .infinite-board-view button.infinite-board-zoom-btn > svg {
   font-weight: 500;
   color: var(--freeform-secondary);
   white-space: nowrap;
+  flex: 0 0 auto;
 }
 
 .infinite-board-density-track {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   flex: 1;
+  min-width: 0;
   gap: 2px;
   padding: 2px;
   border-radius: 9px;
@@ -2533,10 +2535,12 @@ body .infinite-board-view .infinite-board-canvas-menu button.infinite-board-tone
   gap: 10px;
   width: 100%;
   min-height: 44px;
+  height: auto;
   padding: 9px 12px;
   border-radius: 0;
   background: transparent;
   text-align: left;
+  white-space: normal;
   cursor: pointer;
 }
 
@@ -2564,7 +2568,7 @@ body .infinite-board-view .infinite-board-canvas-menu button.infinite-board-tone
 
 .infinite-board-freeform-copy {
   display: flex;
-  flex: 1 1 auto;
+  flex: 1 1 0;
   flex-direction: column;
   gap: 2px;
   min-width: 0;
@@ -2576,12 +2580,16 @@ body .infinite-board-view .infinite-board-canvas-menu button.infinite-board-tone
   font-weight: 450;
   line-height: 1.3;
   color: var(--freeform-label);
+  white-space: normal;
+  overflow-wrap: break-word;
 }
 
 .infinite-board-freeform-row-desc {
   font-size: 11px;
   line-height: 1.25;
   color: var(--freeform-secondary);
+  white-space: normal;
+  overflow-wrap: break-word;
 }
 
 .infinite-board-freeform-grow {

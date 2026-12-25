@@ -6,7 +6,10 @@ import { arrangeElementsInGrid } from "../src/selection/grid-arrange";
 import { recolorSelectedStrokes, scaleSelectedStrokesSize, setSelectedFontSize, stepSelectedFontSize } from "../src/selection/stroke-style";
 import { expandIdsWithGroups, groupElementIds, hasGroupInSelection, pruneBoardGroups, ungroupElementIds } from "../src/selection/group-store";
 import { buildExportTargetPath, buildSinglePagePdfFromJpeg, DEFAULT_EXPORT_FOLDER, normalizeExportFolderPath, planExportDimensions } from "../src/export/board-exporter";
-import { nextPaperPattern } from "../src/rendering/paper-background";
+import { nextPaperPattern, PAPER_TONES } from "../src/rendering/paper-background";
+import { normalizeLocaleTag, resolveLocale, setActiveLanguage, t } from "../src/i18n";
+import { ZH } from "../src/i18n/zh";
+import { EN } from "../src/i18n/en";
 import { SCHEMA_VERSION } from "../src/model/types";
 import { mergeSettings } from "../src/plugin/settings";
 import { getFoldedCapsuleGeometry, pressureOutline, pressureScale, smoothCenterline, stabilizePressure } from "../src/rendering/stroke-geometry";
@@ -2828,4 +2831,36 @@ test("mergeSettings validates exportDestination and exportFolder safely", () => 
   assert.equal(root.exportFolder, "");
   const unsafe = mergeSettings({ exportFolder: "../secret" });
   assert.equal(unsafe.exportFolder, DEFAULT_EXPORT_FOLDER);
+});
+
+test("i18n module resolves locales, interpolates placeholders, and keeps ZH/EN key parity", () => {
+  const zhKeys = Object.keys(ZH).sort();
+  const enKeys = Object.keys(EN).sort();
+  assert.deepEqual(enKeys, zhKeys, "EN and ZH dictionaries must contain the exact same keys");
+  assert.equal(normalizeLocaleTag("zh-CN"), "zh");
+  assert.equal(normalizeLocaleTag("zh-TW"), "zh");
+  assert.equal(normalizeLocaleTag("en-US"), "en");
+  assert.equal(normalizeLocaleTag("fr"), "en");
+  assert.equal(resolveLocale("zh", "en-US"), "zh");
+  assert.equal(resolveLocale("en", "zh-CN"), "en");
+  assert.equal(resolveLocale("auto", "zh-Hans"), "zh");
+  assert.equal(resolveLocale("auto", "en-GB"), "en");
+  setActiveLanguage("en");
+  assert.equal(t("header.paper"), "Paper & Background");
+  assert.equal(t("selection.copiedNotice", { count: 3 }), "Copied 3 item(s).");
+  setActiveLanguage("zh");
+  assert.equal(t("header.paper"), "纸张与背景");
+  assert.equal(t("selection.copiedNotice", { count: 3 }), "已复制 3 个元素。");
+  setActiveLanguage("auto");
+});
+
+test("mergeSettings validates language setting and paper tones expose dot visibility metadata", () => {
+  assert.equal(mergeSettings(null).language, "auto");
+  assert.equal(mergeSettings({ language: "zh" }).language, "zh");
+  assert.equal(mergeSettings({ language: "en" }).language, "en");
+  assert.equal(mergeSettings({ language: "jp" as never }).language, "auto");
+  for (const [key, meta] of Object.entries(PAPER_TONES)) {
+    assert.match(meta.dot, /^#[0-9a-f]{6}$/i, `paper tone ${key} must define hex dot color`);
+    assert.ok(meta.dotAlpha >= 0.7 && meta.dotAlpha <= 1, `paper tone ${key} dotAlpha must stay clearly visible`);
+  }
 });

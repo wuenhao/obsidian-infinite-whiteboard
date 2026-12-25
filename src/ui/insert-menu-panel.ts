@@ -1,4 +1,5 @@
 import { setIcon } from "obsidian";
+import { t } from "../i18n";
 import { TextVariant } from "../model/types";
 
 export interface InsertMenuPanelActions {
@@ -35,43 +36,44 @@ export class InsertMenuPanel {
     this.container.addEventListener("pointerdown", (event) => event.stopPropagation(), { signal });
     this.container.addEventListener("touchstart", (event) => event.stopPropagation(), { signal, passive: true });
     this.container.empty();
+    this.container.setAttribute("aria-label", t("insert.title"));
 
     const header = this.container.createDiv({ cls: "infinite-board-freeform-header" });
-    header.createSpan({ cls: "infinite-board-freeform-title", text: "插入元素" });
+    header.createSpan({ cls: "infinite-board-freeform-title", text: t("insert.title") });
     const close = header.createEl("button", {
       cls: "infinite-board-panel-close infinite-board-freeform-close",
-      attr: { type: "button", "aria-label": "关闭插入菜单", title: "关闭" }
+      attr: { type: "button", "aria-label": t("insert.closeAria"), title: t("common.close") }
     });
     setIcon(close, "x");
     close.addEventListener("click", () => this.actions.close(), { signal });
 
     // 2×2 Visual Bento Grid
-    const bento = this.container.createDiv({ cls: "infinite-board-insert-bento", attr: { role: "group", "aria-label": "常用元素" } });
+    const bento = this.container.createDiv({ cls: "infinite-board-insert-bento", attr: { role: "group", "aria-label": t("insert.groupAria") } });
 
     const stickyBtn = bento.createEl("button", {
       cls: "infinite-board-bento-tile is-sticky",
-      attr: { type: "button", "aria-label": "插入便利贴", "data-insert": "sticky" }
+      attr: { type: "button", "aria-label": t("insert.stickyAria"), "data-insert": "sticky" }
     });
     const stickyArt = stickyBtn.createSpan({ cls: "infinite-board-bento-art", attr: { "aria-hidden": "true" } });
     const miniSticky = stickyArt.createSpan({ cls: "infinite-board-mini-sticky" });
     miniSticky.createSpan({ cls: "infinite-board-mini-line is-short" });
     miniSticky.createSpan({ cls: "infinite-board-mini-line" });
     miniSticky.createSpan({ cls: "infinite-board-mini-line is-med" });
-    stickyBtn.createSpan({ cls: "infinite-board-bento-label", text: "便利贴" });
+    stickyBtn.createSpan({ cls: "infinite-board-bento-label", text: t("insert.sticky") });
     stickyBtn.addEventListener("click", () => this.actions.insertText("sticky"), { signal });
 
     const textBtn = bento.createEl("button", {
       cls: "infinite-board-bento-tile is-text",
-      attr: { type: "button", "aria-label": "插入文字框", "data-insert": "text" }
+      attr: { type: "button", "aria-label": t("insert.textAria"), "data-insert": "text" }
     });
     const textArt = textBtn.createSpan({ cls: "infinite-board-bento-art", attr: { "aria-hidden": "true" } });
     textArt.createSpan({ cls: "infinite-board-mini-aa", text: "Aa" });
-    textBtn.createSpan({ cls: "infinite-board-bento-label", text: "文字框" });
+    textBtn.createSpan({ cls: "infinite-board-bento-label", text: t("insert.text") });
     textBtn.addEventListener("click", () => this.actions.insertText("text"), { signal });
 
     const noteBtn = bento.createEl("button", {
       cls: "infinite-board-bento-tile is-note",
-      attr: { type: "button", "aria-label": "插入Obsidian 笔记卡片", "data-insert": "note" }
+      attr: { type: "button", "aria-label": t("insert.noteAria"), "data-insert": "note" }
     });
     const noteArt = noteBtn.createSpan({ cls: "infinite-board-bento-art", attr: { "aria-hidden": "true" } });
     const miniCard = noteArt.createSpan({ cls: "infinite-board-mini-note" });
@@ -79,17 +81,17 @@ export class InsertMenuPanel {
     miniHeader.createSpan({ cls: "infinite-board-mini-note-dot" });
     miniHeader.createSpan({ cls: "infinite-board-mini-line is-short" });
     miniCard.createSpan({ cls: "infinite-board-mini-line" });
-    noteBtn.createSpan({ cls: "infinite-board-bento-label", text: "笔记卡片" });
+    noteBtn.createSpan({ cls: "infinite-board-bento-label", text: t("insert.note") });
     noteBtn.addEventListener("click", () => this.actions.insertNoteCard(), { signal });
 
     const imgBtn = bento.createEl("button", {
       cls: "infinite-board-bento-tile is-image",
-      attr: { type: "button", "aria-label": "插入图片", "data-insert": "image" }
+      attr: { type: "button", "aria-label": t("insert.imageAria"), "data-insert": "image" }
     });
     const imgArt = imgBtn.createSpan({ cls: "infinite-board-bento-art", attr: { "aria-hidden": "true" } });
     const miniPhoto = imgArt.createSpan({ cls: "infinite-board-mini-photo" });
     setIcon(miniPhoto, "image-plus");
-    imgBtn.createSpan({ cls: "infinite-board-bento-label", text: "插入图片" });
+    imgBtn.createSpan({ cls: "infinite-board-bento-label", text: t("insert.image") });
     imgBtn.addEventListener("click", () => this.actions.insertImage(), { signal });
   }
 }

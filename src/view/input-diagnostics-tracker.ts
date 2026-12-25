@@ -1,4 +1,5 @@
 import { App, Component } from "obsidian";
+import { t } from "../i18n";
 import { IosInputMode } from "../platform/stylus";
 import { InputFlightRecorder } from "../platform/input-flight-recorder";
 import { DiagnosticCategory, PluginDiagnosticsLog } from "../platform/plugin-diagnostics-log";
@@ -56,7 +57,7 @@ export class InputDiagnosticsTracker {
   diagnosticsVisible = false;
   diagnosticTimer = 0;
   lastDiagnosticUpdate = 0;
-  lastInputType = "尚未检测";
+  lastInputType = "";
   pencilDetected = false;
   lastPressure = 0;
   sampleRate = 0;
@@ -125,7 +126,7 @@ export class InputDiagnosticsTracker {
           iosStylusTouchConfirmed: this.host.getIosStylusTouchConfirmed(),
           hasInputFrame: this.host.hasInputFrame(),
           pencilDetected: this.pencilDetected,
-          lastInputType: this.lastInputType,
+          lastInputType: this.lastInputType || t("diagnostics.input.undetected"),
           lastPressure: this.lastPressure,
           sampleRate: this.sampleRate,
           coalescedSamples: this.coalescedSamples,

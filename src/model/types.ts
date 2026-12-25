@@ -64,6 +64,7 @@ export interface PluginSettings {
   shapeBarDock: ShapeBarDock;
   shapeBarOffsetY?: number;
   uiScale?: UiScale;
+  language?: LanguageSetting;
   exportDestination?: "vault" | "system";
   exportFolder?: string;
   onboarding: {
@@ -94,6 +95,7 @@ export const DEFAULT_SETTINGS: PluginSettings = {
   shapeBarDock: "left",
   shapeBarOffsetY: 0.5,
   uiScale: "auto",
+  language: "auto",
   exportDestination: "vault",
   exportFolder: "Infinite Board Exports",
   onboarding: { welcomeGuideVersion: 0 }
@@ -178,6 +180,7 @@ export type ShapeLineStyle = "solid" | "dashed";
 export type ConnectorRouting = "straight" | "orthogonal";
 export type ShapeBarDock = "left" | "top" | "right";
 export type UiScale = "auto" | "compact" | "standard";
+export type LanguageSetting = "auto" | "zh" | "en";
 
 export interface BoardShape extends ElementBase {
   id: string;

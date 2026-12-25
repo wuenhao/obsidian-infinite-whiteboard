@@ -1,4 +1,5 @@
 import { App, Component, Notice, TFile, TFolder, normalizePath } from "obsidian";
+import { t } from "../i18n";
 import { cloneBoard, emptyBoard, makeId, parseBoardWithSourceVersion } from "../model/board";
 import { normalizedBoardName } from "../model/board-file-name";
 import { createBoardRevision } from "../model/revision";
@@ -112,19 +113,19 @@ export class BoardSyncController {
       this.host.clearSpatialIndex();
       this.host.invalidateSceneCache();
       this.canSave = false;
-      this.host.onSetSaveState("error", "原文件未修改，点击查看修复选项");
-      new Notice("画布数据无法读取，原文件未被覆盖。点击“保存失败”可从原文件生成安全修复副本。", 8000);
+      this.host.onSetSaveState("error", t("save.readFailedDetail"));
+      new Notice(t("save.readFailedNotice"), 8000);
     }
   }
 
   setSaveState(state: SaveState, detail?: string): void {
     if (!this.statusEl) return;
     const labels: Record<SaveState, string> = {
-      saved: "已保存",
-      unsaved: "未保存",
-      saving: "正在保存…",
-      error: "保存失败",
-      conflict: "检测到同步冲突"
+      saved: t("save.saved"),
+      unsaved: t("save.unsaved"),
+      saving: t("save.saving"),
+      error: t("save.error"),
+      conflict: t("save.conflict")
     };
     this.visibleSaveState = state;
     this.statusEl.className = `infinite-board-save-status is-${state}`;
@@ -132,14 +133,14 @@ export class BoardSyncController {
     const actionable = state === "error" || state === "conflict";
     this.statusEl.toggleClass("is-actionable", actionable);
     this.statusEl.setAttribute("aria-disabled", "false");
-    this.statusEl.setAttribute("title", actionable ? "点击查看恢复选项" : labels[state]);
-    this.statusEl.setAttribute("aria-label", actionable ? `${labels[state]}，点击查看恢复选项` : `${labels[state]}，1500毫秒内快速点击五次打开输入诊断`);
+    this.statusEl.setAttribute("title", actionable ? t("save.actionableTitle") : labels[state]);
+    this.statusEl.setAttribute("aria-label", actionable ? t("save.actionableAria", { state: labels[state] }) : t("save.idleAria", { state: labels[state] }));
   }
 
   openSaveRecovery(): void {
     if (this.visibleSaveState === "conflict") {
       if (!this.conflictRecovery.currentPath) {
-        new Notice("本地内容已另存为冲突副本，请在文件列表中查找“本地冲突”文件。", 5000);
+        new Notice(t("save.conflictFindManual"), 5000);
         return;
       }
       const path = this.conflictRecovery.currentPath;
@@ -179,8 +180,8 @@ export class BoardSyncController {
     title.addClass("infinite-board-title-rename-target");
     title.setAttribute("role", "button");
     title.setAttribute("tabindex", "0");
-    title.setAttribute("aria-label", "重命名画板");
-    title.setAttribute("title", "点击重命名画板");
+    title.setAttribute("aria-label", t("save.renameAria"));
+    title.setAttribute("title", t("save.renameTitle"));
     const open = (): void => this.openRenameBoardModal();
     uiEvents.registerDomEvent(title, "click", (event) => {
       event.preventDefault();
@@ -199,16 +200,16 @@ export class BoardSyncController {
     if (!currentFile) return;
     new RenameBoardModal(this.host.app, currentFile.basename, async (rawName) => {
       const name = normalizedBoardName(rawName);
-      if (!name) throw new Error("请输入名称，且不要使用 / \\ : * ? \" < > | 等字符。");
+      if (!name) throw new Error(t("save.renameInvalid"));
       const file = this.host.getFile();
-      if (!file) throw new Error("当前画板已关闭，请重新打开后再重命名。");
+      if (!file) throw new Error(t("save.renameClosed"));
       const parent = file.parent?.path ?? "";
       const path = normalizePath(`${parent}/${name}.${this.boardExtension}`);
       if (path === file.path) return;
       const existing = this.host.app.vault.getAbstractFileByPath(path);
-      if (existing && existing !== file) throw new Error("已有同名文件，请换一个名称。");
+      if (existing && existing !== file) throw new Error(t("save.renameExists"));
       await this.host.app.fileManager.renameFile(file, path);
-      new Notice("画板已重命名。", 2000);
+      new Notice(t("save.renameDone"), 2000);
     }).open();
   }
 
@@ -261,7 +262,7 @@ export class BoardSyncController {
         if (result.kind === "stale") return "stale";
         if (result.kind !== "saved") {
           this.state.failWrite();
-          if (result.kind === "conflict") await this.protectConflict("提交保存时检测到其他修改", session, result.externalContent);
+          if (result.kind === "conflict") await this.protectConflict(t("save.conflictDetectedWrite"), session, result.externalContent);
           else this.host.onSetSaveState("unsaved");
           return result.kind === "conflict" ? "conflict" : "deferred";
         }
@@ -282,7 +283,7 @@ export class BoardSyncController {
         console.error("Infinite Board: save failed", error);
         this.state.failWrite();
         this.host.onSetSaveState("error");
-        if (this.saveRetry.fail()) new Notice("无限画布保存失败，内容仍保留在当前视图中。可点击保存状态重试或另存恢复副本。", 7000);
+        if (this.saveRetry.fail()) new Notice(t("save.failedNotice"), 7000);
         return "error";
       } finally {
         if (this.host.boardSession.isCurrent(session)) {
@@ -315,22 +316,22 @@ export class BoardSyncController {
       const decision = this.state.classifyExternal(raw);
       if (decision === "ignore") return;
       if (decision === "conflict") {
-        await this.protectConflict("Obsidian Sync 更新与本地未保存内容重叠", session, raw);
+        await this.protectConflict(t("save.conflictSyncOverlap"), session, raw);
         return;
       }
       const parsedExternal = parseBoardWithSourceVersion(raw);
       const external = parsedExternal.board;
       const updateDecision = externalBoardUpdateDecision(this.host.getData().revision, external.revision);
       if (updateDecision === "protect-older") {
-        await this.protectConflict("检测到较旧的同步版本，当前画板未被覆盖", session, raw);
+        await this.protectConflict(t("save.conflictOlder"), session, raw);
         return;
       }
       if (updateDecision === "protect-diverged") {
-        await this.protectConflict("检测到并行修改的同步版本，当前画板未被覆盖", session, raw);
+        await this.protectConflict(t("save.conflictDiverged"), session, raw);
         return;
       }
       if (updateDecision === "protect-inconsistent") {
-        await this.protectConflict("同步版本内容与版本标识不一致，当前画板未被覆盖", session, raw);
+        await this.protectConflict(t("save.conflictInconsistent"), session, raw);
         return;
       }
 
@@ -343,12 +344,12 @@ export class BoardSyncController {
       this.host.clearStrokePathCache();
       this.host.invalidateSceneCache();
       this.host.releaseBoardAssets();
-      this.host.onSetSaveState("saved", "已载入同步更新");
+      this.host.onSetSaveState("saved", t("save.syncLoaded"));
       this.host.scheduleRender();
     } catch (error) {
       if (!this.host.boardSession.isCurrent(session)) return;
       console.error("Infinite Board: external update failed", error);
-      this.host.onSetSaveState("error", "无法读取同步更新");
+      this.host.onSetSaveState("error", t("save.syncReadFailed"));
     }
   }
 
@@ -376,15 +377,15 @@ export class BoardSyncController {
     if (copies.localPath) this.conflictRecovery.record(copies.localPath);
     else this.conflictRecovery.clear();
     if (copies.failures.length === 0) {
-      this.host.onSetSaveState("conflict", "本地内容已另存");
-      new Notice(`${reason}。本地内容已保存为：${conflictPath}`, 9000);
+      this.host.onSetSaveState("conflict", t("save.conflictLocalSaved"));
+      new Notice(t("save.conflictSavedNotice", { reason, path: conflictPath }), 9000);
     } else {
       console.error("Infinite Board: conflict backup failed", copies.failures);
-      this.host.onSetSaveState("error", copies.localPath ? "本地已另存，外部副本创建失败" : "冲突副本创建失败");
+      this.host.onSetSaveState("error", copies.localPath ? t("save.conflictExternalFailed") : t("save.conflictBackupFailed"));
       new Notice(
         copies.localPath
-          ? `本地内容已保存在 ${conflictPath}，但同步版本副本创建失败。原画板已停止保存，请检查存储。`
-          : "检测到同步冲突，但冲突副本创建失败。请勿关闭当前画布。",
+          ? t("save.conflictPartialNotice", { path: conflictPath })
+          : t("save.conflictTotalFailNotice"),
         9000
       );
     }
@@ -392,7 +393,7 @@ export class BoardSyncController {
 
   async createRecoveryCopy(label: string): Promise<string> {
     const file = this.host.getFile();
-    if (!file) throw new Error("当前画板已关闭，无法创建恢复副本。");
+    if (!file) throw new Error(t("save.recoveryClosedError"));
     const parent = file.parent?.path ?? "";
     const stamp = window.moment().format("YYYY-MM-DD HH-mm-ss");
     let path = normalizePath(`${parent}/${file.basename} (${label} ${stamp}).${this.boardExtension}`);
@@ -407,7 +408,7 @@ export class BoardSyncController {
     const created = await this.host.app.vault.create(path, raw);
     if (await this.host.app.vault.read(created) !== raw) throw new Error("Recovery copy verification failed");
     if (retained) this.host.unsavedRecovery.complete(retained);
-    new Notice(`恢复副本已保存为：${path}`, 7000);
+    new Notice(t("save.recoverySaved", { path }), 7000);
     return path;
   }
 

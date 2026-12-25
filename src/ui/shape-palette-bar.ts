@@ -1,4 +1,5 @@
 import { setIcon } from "obsidian";
+import { t } from "../i18n";
 import { ShapeBarDock, ShapeKind } from "../model/types";
 
 export interface ShapePaletteBarActions {
@@ -15,26 +16,19 @@ const SVG_NS = "http://www.w3.org/2000/svg";
 
 interface ShapeItem {
   kind: ShapeKind;
-  label: string;
   group: "flow" | "architecture" | "connector";
 }
 
 const SHAPE_ITEMS: readonly ShapeItem[] = [
-  { kind: "rectangle", label: "矩形", group: "flow" },
-  { kind: "diamond", label: "菱形", group: "flow" },
-  { kind: "pill", label: "起止胶囊", group: "flow" },
-  { kind: "ellipse", label: "圆形", group: "flow" },
-  { kind: "cylinder", label: "数据库", group: "architecture" },
-  { kind: "container", label: "分组框", group: "architecture" },
-  { kind: "line", label: "直线", group: "connector" },
-  { kind: "arrow", label: "箭头", group: "connector" }
+  { kind: "rectangle", group: "flow" },
+  { kind: "diamond", group: "flow" },
+  { kind: "pill", group: "flow" },
+  { kind: "ellipse", group: "flow" },
+  { kind: "cylinder", group: "architecture" },
+  { kind: "container", group: "architecture" },
+  { kind: "line", group: "connector" },
+  { kind: "arrow", group: "connector" }
 ];
-
-const GROUP_LABELS: Record<ShapeItem["group"], string> = {
-  flow: "流程图形",
-  architecture: "架构图形",
-  connector: "连线"
-};
 
 function createIconShell(): SVGSVGElement {
   const svg = document.createElementNS(SVG_NS, "svg");
@@ -127,9 +121,10 @@ export class ShapePaletteBar {
     this.container.addEventListener("pointerdown", (event) => event.stopPropagation(), { signal });
     this.container.addEventListener("touchstart", (event) => event.stopPropagation(), { signal, passive: true });
     this.container.empty();
+    this.container.setAttribute("aria-label", t("shapes.barAria"));
 
     const head = this.container.createDiv({ cls: "infinite-board-shape-bar-head" });
-    head.createDiv({ cls: "infinite-board-shape-bar-grip", attr: { "aria-hidden": "true", title: "上下拖动位置" } });
+    head.createDiv({ cls: "infinite-board-shape-bar-grip", attr: { "aria-hidden": "true", title: t("shapes.gripTitle") } });
 
     interface DragSample { y: number; t: number }
     interface DragState {
@@ -343,8 +338,8 @@ export class ShapePaletteBar {
       cls: "infinite-board-shape-bar-control",
       attr: {
         type: "button",
-        "aria-label": "切换图形工具条位置",
-        title: "切换图形工具条位置",
+        "aria-label": t("shapes.dockLeft"),
+        title: t("shapes.dockLeft"),
         "data-shape-bar-dock": ""
       }
     });
@@ -356,8 +351,8 @@ export class ShapePaletteBar {
       cls: "infinite-board-shape-bar-control",
       attr: {
         type: "button",
-        "aria-label": "收起图形工具条",
-        title: "收起图形工具条",
+        "aria-label": t("shapes.collapse"),
+        title: t("shapes.collapse"),
         "aria-expanded": "true",
         "data-shape-bar-collapse": ""
       }
@@ -370,8 +365,8 @@ export class ShapePaletteBar {
       cls: "infinite-board-shape-bar-control",
       attr: {
         type: "button",
-        "aria-label": "关闭图形工具条",
-        title: "关闭图形工具条",
+        "aria-label": t("shapes.close"),
+        title: t("shapes.close"),
         "data-shape-bar-close": ""
       }
     });
@@ -387,15 +382,16 @@ export class ShapePaletteBar {
       }
       const groupEl = body.createDiv({
         cls: `infinite-board-shape-bar-group is-${group}`,
-        attr: { role: "group", "aria-label": GROUP_LABELS[group] }
+        attr: { role: "group", "aria-label": t(`shapes.group.${group}`) }
       });
       for (const item of SHAPE_ITEMS.filter((candidate) => candidate.group === group)) {
+        const label = t(`shapes.kind.${item.kind}`);
         const button = groupEl.createEl("button", {
           cls: "infinite-board-shape-bar-item",
           attr: {
             type: "button",
-            "aria-label": `插入${item.label}`,
-            title: item.label,
+            "aria-label": t("shapes.insertAria", { label }),
+            title: label,
             "data-shape-kind": item.kind
           }
         });
@@ -411,8 +407,8 @@ export class ShapePaletteBar {
       cls: "infinite-board-shape-bar-item infinite-board-shape-bar-connect",
       attr: {
         type: "button",
-        "aria-label": "快速连线模式",
-        title: "快速连线模式",
+        "aria-label": t("shapes.connectMode"),
+        title: t("shapes.connectMode"),
         "aria-pressed": "false",
         "data-shape-connect-mode": ""
       }
@@ -537,9 +533,9 @@ export class ShapePaletteBar {
     el.classList.toggle("is-collapsed", this.collapsed);
     if (this.dockButton) {
       const dockMeta: Record<ShapeBarDock, { icon: string; label: string }> = {
-        left: { icon: "panel-left", label: "停靠在左侧（点击切换至顶部）" },
-        top: { icon: "panel-top", label: "停靠在顶部（点击切换至右侧）" },
-        right: { icon: "panel-right", label: "停靠在右侧（点击切换至左侧）" }
+        left: { icon: "panel-left", label: t("shapes.dockLeft") },
+        top: { icon: "panel-top", label: t("shapes.dockTop") },
+        right: { icon: "panel-right", label: t("shapes.dockRight") }
       };
       const meta = dockMeta[this.dock];
       setIcon(this.dockButton, meta.icon);
@@ -547,7 +543,7 @@ export class ShapePaletteBar {
       this.dockButton.setAttribute("title", meta.label);
     }
     if (this.collapseButton) {
-      const label = this.collapsed ? "展开图形工具条" : "收起图形工具条";
+      const label = this.collapsed ? t("shapes.expand") : t("shapes.collapse");
       setIcon(this.collapseButton, this.collapsed ? "shapes" : "minimize-2");
       this.collapseButton.setAttribute("aria-label", label);
       this.collapseButton.setAttribute("title", label);

@@ -1,6 +1,8 @@
+import * as obsidian from "obsidian";
 import { Notice, Platform, Plugin, TFile, TFolder, WorkspaceLeaf, normalizePath } from "obsidian";
+import { setActiveLanguage, setHostLocaleReader, t } from "./src/i18n";
 import { emptyBoard } from "./src/model/board";
-import { DEFAULT_SETTINGS, PluginSettings } from "./src/model/types";
+import { DEFAULT_SETTINGS, LanguageSetting, PluginSettings } from "./src/model/types";
 import { serializeBoard } from "./src/persistence/serialization";
 import { UnsavedBoardRecovery, UnsavedBoardSnapshot } from "./src/persistence/unsaved-recovery";
 import { RUNTIME_VERSION, runtimeMatchesManifest } from "./src/platform/runtime-integrity";
@@ -25,10 +27,11 @@ export default class InfiniteBoardPlugin extends Plugin {
   );
 
   async onload(): Promise<void> {
-    if (!runtimeMatchesManifest(this.manifest.version)) {
-      new Notice(`Infinite Board 文件尚未同步完整：运行时代码 ${RUNTIME_VERSION}，清单 ${this.manifest.version}。请等待 Obsidian Sync 完成后彻底退出并重新打开 Obsidian。`, 12000);
-    }
+    setHostLocaleReader(() => (obsidian as { getLanguage?: () => string }).getLanguage?.());
     await this.loadSettings();
+    if (!runtimeMatchesManifest(this.manifest.version)) {
+      new Notice(t("app.syncIncomplete", { runtime: RUNTIME_VERSION, manifest: this.manifest.version }), 12000);
+    }
     this.registerView(VIEW_TYPE, (leaf) => new InfiniteBoardView(leaf, this));
     this.registerExtensions([BOARD_EXTENSION], VIEW_TYPE);
     const syncMobileFocus = (leaf: WorkspaceLeaf | null): void => {
@@ -41,14 +44,14 @@ export default class InfiniteBoardPlugin extends Plugin {
       if (file instanceof TFolder) {
         menu.addItem((item) => {
           item
-            .setTitle("新建无限画布")
+            .setTitle(t("app.menuNewBoard"))
             .setIcon("pen-tool")
             .onClick(() => void this.createBoard(file.path));
         });
       } else if (file instanceof TFile) {
         menu.addItem((item) => {
           item
-            .setTitle("在此文件夹新建无限画布")
+            .setTitle(t("app.menuNewBoardHere"))
             .setIcon("pen-tool")
             .onClick(() => void this.createBoard(file.parent?.path ?? ""));
         });
@@ -56,7 +59,7 @@ export default class InfiniteBoardPlugin extends Plugin {
     }));
     this.app.workspace.onLayoutReady(() => syncMobileFocus(this.app.workspace.activeLeaf));
 
-    this.addRibbonIcon("pen-tool", "新建无限画布", () => void this.createBoard());
+    this.addRibbonIcon("pen-tool", t("app.ribbonNewBoard"), () => void this.createBoard());
     registerPluginCommands(this, () => this.app.workspace.getActiveViewOfType(InfiniteBoardView));
     registerBoardEmbedProcessor(this, () => this.settings);
     this.addSettingTab(new InfiniteBoardSettingTab(this.app, this));
@@ -74,7 +77,7 @@ export default class InfiniteBoardPlugin extends Plugin {
       void this.saveData(this.settings).finally(() => resolve?.());
     }
     if (this.unsavedRecovery.size) {
-      new Notice("插件内仍有未落盘的会话恢复内容。退出或重载可能丢失，请先保存恢复副本。", 15000);
+      new Notice(t("app.unloadUnsaved"), 15000);
     }
     document.body.classList.remove("infinite-board-mobile-focus");
   }
@@ -103,6 +106,20 @@ export default class InfiniteBoardPlugin extends Plugin {
   private async loadSettings(): Promise<void> {
     const loaded = (await this.loadData()) as Partial<PluginSettings> | null;
     this.settings = mergeSettings(loaded);
+    setActiveLanguage(this.settings.language);
+  }
+
+  async setLanguage(language: LanguageSetting): Promise<void> {
+    this.settings.language = language;
+    setActiveLanguage(language);
+    this.refreshOpenViewsLanguage();
+    await this.saveSettings();
+  }
+
+  refreshOpenViewsLanguage(): void {
+    for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE)) {
+      if (leaf.view instanceof InfiniteBoardView) leaf.view.refreshLanguage();
+    }
   }
 
   async createBoard(targetFolderPath?: string): Promise<void> {
@@ -114,10 +131,11 @@ export default class InfiniteBoardPlugin extends Plugin {
     }
     const stamp = window.moment().format("YYYY-MM-DD HH-mm-ss");
     const prefix = folder ? `${folder}/` : "";
-    let candidate = normalizePath(`${prefix}无限画布 ${stamp}.${BOARD_EXTENSION}`);
+    const baseName = t("common.newBoardName");
+    let candidate = normalizePath(`${prefix}${baseName} ${stamp}.${BOARD_EXTENSION}`);
     let suffix = 2;
     while (this.app.vault.getAbstractFileByPath(candidate)) {
-      candidate = normalizePath(`${prefix}无限画布 ${stamp} ${suffix}.${BOARD_EXTENSION}`);
+      candidate = normalizePath(`${prefix}${baseName} ${stamp} ${suffix}.${BOARD_EXTENSION}`);
       suffix += 1;
     }
     const file = await this.app.vault.create(candidate, serializeBoard(emptyBoard()));

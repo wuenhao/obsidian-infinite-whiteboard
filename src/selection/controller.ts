@@ -1,3 +1,4 @@
+import { t } from "../i18n";
 import { BoardElement, BoardShape, BoxElement, ScreenPoint, SelectionMode } from "../model/types";
 import {
   BoxResizeHandle,
@@ -294,7 +295,7 @@ export class SelectionController {
       }
       drag.attachTargetId = attachTarget;
       drag.hud = {
-        label: attachTarget ? "吸附连线" : `${res.length}px · ${res.angle}°`,
+        label: attachTarget ? t("selection.snapConnector") : `${res.length}px · ${res.angle}°`,
         snapped: Boolean(attachTarget) || res.snapped,
         point
       };

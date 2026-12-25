@@ -1,4 +1,5 @@
 import { Platform } from "obsidian";
+import { t } from "../i18n";
 import { BoardShape, BoardText, Camera, ScreenPoint } from "../model/types";
 import { adaptInkColorForCanvas, isLightColor } from "../rendering/dark-theme-colors";
 
@@ -73,22 +74,22 @@ export class TextEditorOverlay {
             : "";
     const wrapper = this.parent.createDiv({
       cls: `infinite-board-text-editor${kindCls}`,
-      attr: { role: "dialog", "aria-label": element.type === "text" ? "编辑文字" : "编辑图形标签" }
+      attr: { role: "dialog", "aria-label": element.type === "text" ? t("editor.ariaText") : t("editor.ariaShape") }
     });
     const textarea = wrapper.createEl("textarea", {
       cls: "infinite-board-text-editor-input",
       attr: {
-        placeholder: element.type === "text" ? (element.variant === "sticky" ? "输入便签内容…" : "输入文字…") : "输入图形标签…",
+        placeholder: element.type === "text" ? (element.variant === "sticky" ? t("editor.placeholderSticky") : t("editor.placeholderText")) : t("editor.placeholderShape"),
         spellcheck: "false",
-        "aria-label": element.type === "text" ? "文本内容" : "图形标签"
+        "aria-label": element.type === "text" ? t("editor.fieldText") : t("editor.fieldShape")
       }
     });
     textarea.value = element.type === "text" ? element.text : (element.label ?? "");
 
     const doneBtn = wrapper.createEl("button", {
       cls: "infinite-board-text-editor-done",
-      text: "完成",
-      attr: { type: "button", "aria-label": "完成编辑", title: "完成 (Cmd/Ctrl+Enter 或 Esc)" }
+      text: t("editor.done"),
+      attr: { type: "button", "aria-label": t("editor.doneAria"), title: t("editor.doneTitle") }
     });
 
     this.wrapper = wrapper;

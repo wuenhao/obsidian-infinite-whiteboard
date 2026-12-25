@@ -1,22 +1,41 @@
 import { emptyBoard } from "../model/board";
 import { BoardData, BrushKind, Camera, Point, Stroke } from "../model/types";
 import { serializeBoard } from "../persistence/serialization";
-import { GUIDE_META, GUIDE_STROKES, GUIDE_STYLES } from "./guide-strokes.generated";
+import {
+  GUIDE_EN_META,
+  GUIDE_EN_STROKES,
+  GUIDE_EN_STYLES,
+  GUIDE_META,
+  GUIDE_STROKES,
+  GUIDE_STYLES
+} from "./guide-strokes.generated";
 
 export const WELCOME_FOLDER = "Infinite Boards";
 export const WELCOME_BOARD_PATH = `${WELCOME_FOLDER}/无限白板入门.board`;
+export const WELCOME_BOARD_PATH_EN = `${WELCOME_FOLDER}/Infinite Whiteboard Guide.board`;
 export const WELCOME_GUIDE_VERSION = 7;
 export const WELCOME_BOARD_LATEST_PATH = `${WELCOME_FOLDER}/无限白板入门 (v${WELCOME_GUIDE_VERSION}).board`;
+export const WELCOME_BOARD_LATEST_PATH_EN = `${WELCOME_FOLDER}/Infinite Whiteboard Guide (v${WELCOME_GUIDE_VERSION}).board`;
 export const WELCOME_BOARD_V2_PATH = WELCOME_BOARD_LATEST_PATH;
 export const FEEDBACK_EMAIL = "wuenhao@hotmail.com";
 
 const WELCOME_DETERMINISTIC_TIMESTAMP = "2026-12-24T00:00:00.000Z";
 export const WELCOME_DOCUMENT_ID = `infinite-board-welcome-guide-v${WELCOME_GUIDE_VERSION}`;
+export const WELCOME_DOCUMENT_ID_EN = `infinite-board-welcome-guide-v${WELCOME_GUIDE_VERSION}-en`;
+
+export function welcomeBoardPathForLocale(locale: "zh" | "en"): string {
+  return locale === "en" ? WELCOME_BOARD_PATH_EN : WELCOME_BOARD_PATH;
+}
+
+export function welcomeBoardLatestPathForLocale(locale: "zh" | "en"): string {
+  return locale === "en" ? WELCOME_BOARD_LATEST_PATH_EN : WELCOME_BOARD_LATEST_PATH;
+}
 
 export function isCurrentWelcomeGuideContent(raw: string): boolean {
   try {
     const parsed = JSON.parse(raw) as { revision?: { documentId?: unknown } } | null;
-    return parsed?.revision?.documentId === WELCOME_DOCUMENT_ID;
+    const id = parsed?.revision?.documentId;
+    return id === WELCOME_DOCUMENT_ID || id === WELCOME_DOCUMENT_ID_EN;
   } catch {
     return false;
   }
@@ -54,23 +73,29 @@ function decodePoints(encoded: string): Point[] {
   return points;
 }
 
-export function createWelcomeBoard(): BoardData {
+export function createWelcomeBoard(locale: "zh" | "en" = "zh"): BoardData {
   const board = emptyBoard();
+  const isEn = locale === "en";
+  const docId = isEn ? WELCOME_DOCUMENT_ID_EN : WELCOME_DOCUMENT_ID;
+  const meta = isEn ? GUIDE_EN_META : GUIDE_META;
+  const strokeList = isEn ? GUIDE_EN_STROKES : GUIDE_STROKES;
+  const styleList = isEn ? GUIDE_EN_STYLES : GUIDE_STYLES;
+
   board.updatedAt = WELCOME_DETERMINISTIC_TIMESTAMP;
   board.revision = {
-    documentId: WELCOME_DOCUMENT_ID,
-    revisionId: `${WELCOME_DOCUMENT_ID}-r0`,
+    documentId: docId,
+    revisionId: `${docId}-r0`,
     parentRevisionId: null,
     ancestors: [],
     generation: 0
   };
   board.camera = welcomeCoverCamera(350);
   const timestamp = board.updatedAt;
-  const idMap = GUIDE_META.ids as Readonly<Record<string, string>>;
+  const idMap = meta.ids as Readonly<Record<string, string>>;
 
-  for (let i = 0; i < GUIDE_STROKES.length; i++) {
-    const [styleIndex, encoded] = GUIDE_STROKES[i];
-    const [toolName, color, size, opacity] = GUIDE_STYLES[styleIndex];
+  for (let i = 0; i < strokeList.length; i++) {
+    const [styleIndex, encoded] = strokeList[i];
+    const [toolName, color, size, opacity] = styleList[styleIndex];
     const tool: BrushKind = toolName === "highlighter" ? "highlighter" : "ballpoint";
     const stroke: Stroke = {
       type: "stroke",
@@ -89,7 +114,7 @@ export function createWelcomeBoard(): BoardData {
   }
 
   // Unlocked interactive practice strokes inside the dashed box so users can select, move, or erase them.
-  const p = GUIDE_META.practice;
+  const p = meta.practice;
   const editableInk = (id: string, coords: number[][], color: string, size: number, opacity = 1): Stroke => {
     const tool: BrushKind = opacity < 1 ? "highlighter" : "ballpoint";
     return {
@@ -115,12 +140,13 @@ export function createWelcomeBoard(): BoardData {
 
 export async function openOrCreateWelcomeBoard<File>(
   storage: WelcomeStorage<File>,
-  boardPath = WELCOME_BOARD_PATH
+  boardPath = WELCOME_BOARD_PATH,
+  locale: "zh" | "en" = "zh"
 ): Promise<{ file: File; created: boolean }> {
   const existing = storage.findBoard(boardPath);
   if (existing) return { file: existing, created: false };
   await storage.ensureFolder(WELCOME_FOLDER);
-  const board = createWelcomeBoard();
+  const board = createWelcomeBoard(locale);
   try {
     return { file: await storage.createBoard(boardPath, serializeBoard(board)), created: true };
   } catch (error) {

@@ -69,3 +69,68 @@ export const GUIDE_CONTENT = {
     signature: "— 贤思齐"
   }
 };
+
+export const GUIDE_CONTENT_EN = {
+  title: "Infinite Board",
+  subtitle: "Handwritten Guide",
+  legend: "New in this version",
+  versionPrefix: "Version",
+  sections: [
+    {
+      icon: "pen",
+      title: "Writing & Brushes",
+      items: [
+        { icon: "pen", title: "Calligraphy & Stabilizer", text: "Corner-safe smoothing and speed taper with live preview.", new: true },
+        { icon: "ball", title: "Ballpoint & Fountain Pen", text: "Ballpoint for neat notes, fountain pen with pressure." },
+        { icon: "marker", title: "Highlighter & Laser", text: "Translucent marker and fading laser pointer." },
+        { icon: "eraser", title: "Eraser", text: "Partial or full-stroke erase with instant undo." },
+        { icon: "colors", title: "Colors & Favorites", text: "Save up to six favorite brushes and custom colors." },
+        { icon: "spark", title: "Hold to Straighten", text: "Pause briefly to snap lines, arrows, boxes & circles." }
+      ]
+    },
+    {
+      icon: "hand",
+      title: "Canvas, Paper & Views",
+      items: [
+        { icon: "paper", title: "Paper & Dark Wallpaper", text: "5 tones, 3 densities, auto-invert ink in dark mode.", new: true },
+        { icon: "fit", title: "Zoom, Fit & Minimap", text: "Zoom pill with Fit to Screen beside minimap & bookmarks.", new: true },
+        { icon: "menu", title: "Quick New Board", text: "Right-click any folder or use Board Settings.", new: true },
+        { icon: "cursor", title: "Font Size & Clean Popovers", text: "Unified font sizing, arc rotate & crisp menus.", new: true },
+        { icon: "align", title: "Select, Group & Align", text: "Batch restyle, group, align, distribute & grid." }
+      ]
+    },
+    {
+      icon: "picture",
+      title: "Media, Diagrams & Notes",
+      items: [
+        { icon: "grid", title: "Dockable Shape Palette", text: "8 flowchart/arch shapes with quick-add arrows.", new: true },
+        { icon: "menu", title: "Sticky Notes & Cards", text: "Insert stickies, text & linked notes; double-tap to edit." },
+        { icon: "crop", title: "Images, Crop & Lock", text: "Drop or paste images, crop, rotate or lock." },
+        { icon: "picture", title: "Live Note Embeds", text: "Embed boards in notes with theme-aware preview." }
+      ]
+    },
+    {
+      icon: "download",
+      title: "Export, Backup & Sync",
+      items: [
+        { icon: "download", title: "Export PNG & PDF", text: "Pick vault or local folder; matches screen wallpaper." },
+        { icon: "spark", title: "Copy as HD Image", text: "Copy selection straight to chat or notes." },
+        { icon: "shield", title: "Backup & Sync Protection", text: "Conflict copies, full backup, repair & safe trash." }
+      ]
+    }
+  ],
+  practice: {
+    title: "Try Writing",
+    text: "Write a word or draw a circle below, then try Undo."
+  },
+  contact: {
+    title: "Contact Me",
+    lines: [
+      "Ideas, lag, or bugs?",
+      "Drop me an email anytime:"
+    ],
+    email: "wuenhao@hotmail.com",
+    tip: "Include your device model and steps so I can help faster.",
+    signature: "— Xiansiqi"
+  }
+};

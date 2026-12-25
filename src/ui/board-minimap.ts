@@ -1,4 +1,5 @@
 import { Component, Notice, setIcon } from "obsidian";
+import { t } from "../i18n";
 import { makeId } from "../model/board";
 import { visitElement } from "../model/element-visitor";
 import { BoardBookmark, BoardData, Camera, PaperSettings } from "../model/types";
@@ -57,16 +58,16 @@ export class BoardMinimapView {
     uiEvents.registerDomEvent(this.container, "touchstart", (event) => event.stopPropagation(), { passive: true });
 
     const header = this.container.createDiv({ cls: "infinite-board-minimap-header" });
-    header.createSpan({ cls: "infinite-board-minimap-title", text: "导航地图" });
+    header.createSpan({ cls: "infinite-board-minimap-title", text: t("minimap.title") });
     const actions = header.createDiv({ cls: "infinite-board-minimap-actions" });
     const addBtn = actions.createEl("button", {
       cls: "infinite-board-minimap-add",
-      text: "+ 书签",
-      attr: { type: "button", "aria-label": "保存当前位置为书签" }
+      text: t("minimap.add"),
+      attr: { type: "button", "aria-label": t("minimap.addAria") }
     });
     const closeBtn = actions.createEl("button", {
       cls: "infinite-board-minimap-close",
-      attr: { type: "button", "aria-label": "关闭导航地图", title: "关闭" }
+      attr: { type: "button", "aria-label": t("minimap.closeAria"), title: t("common.close") }
     });
     setIcon(closeBtn, "x");
     uiEvents.registerDomEvent(addBtn, "click", () => this.addBookmark());
@@ -74,7 +75,7 @@ export class BoardMinimapView {
 
     const canvas = this.container.createEl("canvas", {
       cls: "infinite-board-minimap-canvas",
-      attr: { width: String(MAP_WIDTH * 2), height: String(MAP_HEIGHT * 2), "aria-label": "画布缩略导航图" }
+      attr: { width: String(MAP_WIDTH * 2), height: String(MAP_HEIGHT * 2), "aria-label": t("minimap.canvasAria") }
     });
     this.canvas = canvas;
 
@@ -160,20 +161,38 @@ export class BoardMinimapView {
   private addBookmark(): void {
     const existing = this.host.getBookmarks();
     if (existing.length >= 12) {
-      new Notice("每张画板最多保存 12 个区域书签。", 2600);
+      new Notice(t("minimap.limitNotice"), 2600);
       return;
     }
     const camera = this.host.getData().camera;
     const next: BoardBookmark = {
       id: makeId("bm"),
-      name: `区域 ${existing.length + 1}`,
+      name: t("minimap.defaultName", { n: existing.length + 1 }),
       camera: { x: camera.x, y: camera.y, zoom: camera.zoom }
     };
     this.host.setBookmarks([...existing, next]);
     this.host.saveSettings();
     this.renderBookmarks();
     this.drawNow();
-    new Notice(`已保存书签：${next.name}`, 2000);
+    new Notice(t("minimap.savedNotice", { name: next.name }), 2000);
+  }
+
+  refreshLanguage(): void {
+    this.container.setAttribute("aria-label", t("minimap.toggleTitle"));
+    const titleEl = this.container.querySelector(".infinite-board-minimap-title");
+    if (titleEl) titleEl.textContent = t("minimap.title");
+    const addBtn = this.container.querySelector(".infinite-board-minimap-add");
+    if (addBtn) {
+      addBtn.textContent = t("minimap.add");
+      addBtn.setAttribute("aria-label", t("minimap.addAria"));
+    }
+    const closeBtn = this.container.querySelector(".infinite-board-minimap-close");
+    if (closeBtn) {
+      closeBtn.setAttribute("aria-label", t("minimap.closeAria"));
+      closeBtn.setAttribute("title", t("common.close"));
+    }
+    this.canvas?.setAttribute("aria-label", t("minimap.canvasAria"));
+    this.renderBookmarks();
   }
 
   renderBookmarks(): void {
@@ -183,17 +202,17 @@ export class BoardMinimapView {
     const bookmarks = this.host.getBookmarks();
     row.hidden = false;
     if (bookmarks.length === 0) {
-      row.createSpan({ cls: "infinite-board-bookmark-empty", text: "点「+ 书签」保存当前视角" });
+      row.createSpan({ cls: "infinite-board-bookmark-empty", text: t("minimap.empty") });
       return;
     }
     for (const bm of bookmarks) {
       const chip = row.createEl("button", {
         cls: "infinite-board-bookmark-chip",
-        attr: { type: "button", "aria-label": `跳转到${bm.name}`, "data-bookmark-id": bm.id }
+        attr: { type: "button", "aria-label": t("minimap.jumpAria", { name: bm.name }), "data-bookmark-id": bm.id }
       });
       chip.createSpan({ cls: "infinite-board-bookmark-dot", attr: { "aria-hidden": "true" } });
       chip.createSpan({ text: bm.name });
-      const remove = chip.createSpan({ cls: "infinite-board-bookmark-remove", attr: { role: "button", "aria-label": "删除书签" } });
+      const remove = chip.createSpan({ cls: "infinite-board-bookmark-remove", attr: { role: "button", "aria-label": t("minimap.removeAria") } });
       setIcon(remove, "x");
       remove.addEventListener("click", (event) => {
         event.stopPropagation();

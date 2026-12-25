@@ -1,4 +1,5 @@
 import { NotePreview, noteBaseTitle } from "../assets/note-excerpt";
+import { t } from "../i18n";
 import { BoardNoteCard, BoardShape, BoardText, ScreenPoint } from "../model/types";
 import { polylineMidpoint } from "../selection/geometry";
 import { adaptInkColorForCanvas, isLightColor } from "./dark-theme-colors";
@@ -128,7 +129,7 @@ export function drawTextElement(
 
   if (!hideTextForEditor) {
     const isPlaceholder = item.text.trim().length === 0;
-    const content = isPlaceholder ? (isSticky ? "双击输入便签…" : "双击输入文字…") : item.text;
+    const content = isPlaceholder ? (isSticky ? t("canvas.placeholder.sticky") : t("canvas.placeholder.text")) : item.text;
     const fontSize = Math.max(10, Math.min(96, item.fontSize));
     const lineHeight = fontSize * (isSticky ? 1.48 : 1.42);
     ctx.save();
@@ -256,13 +257,13 @@ export function drawNoteCardElement(
   ctx.textBaseline = "top";
   if (isMissing) {
     ctx.fillStyle = darkCanvas ? "#ff9f0a" : "#b25e00";
-    ctx.fillText("找不到笔记文件（可能已移动或删除）", -hw + pad, -hh + headerH + 12);
+    ctx.fillText(t("canvas.noteMissing"), -hw + pad, -hh + headerH + 12);
   } else {
-    const excerpt = preview?.excerpt ?? "正在载入笔记预览…";
+    const excerpt = preview?.excerpt ?? t("canvas.noteLoading");
     ctx.fillStyle = darkCanvas ? "#c7c7cc" : "#3c3c43";
     const footerH = 26;
     const bodyMaxH = Math.max(18, item.height - headerH - footerH - 16);
-    const bodyLines = wrapCanvasText(ctx, excerpt || "（空白笔记）", Math.max(20, item.width - pad * 2), Math.max(1, Math.floor(bodyMaxH / 18.5)));
+    const bodyLines = wrapCanvasText(ctx, excerpt || t("canvas.noteEmpty"), Math.max(20, item.width - pad * 2), Math.max(1, Math.floor(bodyMaxH / 18.5)));
     let by = -hh + headerH + 11;
     for (const line of bodyLines) {
       if (by > hh - footerH - 6) break;
@@ -382,7 +383,7 @@ function drawOrthogonalConnector(
 }
 
 function drawContainerTitle(ctx: CanvasRenderingContext2D, item: BoardShape, darkCanvas = false): void {
-  const title = item.label || "分组域";
+  const title = item.label || t("canvas.groupDefault");
   const fontSize = item.labelFontSize ?? 13;
   ctx.font = `600 ${fontSize}px ${CANVAS_FONT_FAMILY}`;
   const measured = ctx.measureText(title).width;

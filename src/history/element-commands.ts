@@ -1,3 +1,4 @@
+import { t } from "../i18n";
 import { BoardData, BoardElement, Camera } from "../model/types";
 import { Command } from "./command-history";
 
@@ -21,7 +22,7 @@ export class ReplaceElementsCommand implements Command<BoardData> {
   constructor(
     before: readonly IndexedElement[],
     after: readonly IndexedElement[],
-    readonly label = "编辑元素",
+    readonly label = t("cmd.edit"),
     beforeCamera?: Camera,
     afterCamera?: Camera
   ) {
@@ -56,7 +57,7 @@ export class UpdateElementsCommand implements Command<BoardData> {
   private readonly before: BoardElement[];
   private readonly after: BoardElement[];
 
-  constructor(before: readonly BoardElement[], after: readonly BoardElement[], label = "移动或缩放元素") {
+  constructor(before: readonly BoardElement[], after: readonly BoardElement[], label = t("cmd.transform")) {
     this.label = label;
     this.before = cloneElements(before);
     this.after = cloneElements(after);
@@ -89,7 +90,7 @@ export interface IndexedElement {
 }
 
 export class DeleteElementsCommand implements Command<BoardData> {
-  readonly label = "删除元素";
+  readonly label = t("cmd.delete");
   readonly estimatedBytes: number;
   private readonly entries: IndexedElement[];
 
@@ -117,7 +118,7 @@ export class InsertElementsCommand implements Command<BoardData> {
   readonly estimatedBytes: number;
   private readonly entries: IndexedElement[];
 
-  constructor(entries: readonly IndexedElement[], label = "复制元素") {
+  constructor(entries: readonly IndexedElement[], label = t("cmd.insert")) {
     this.label = label;
     this.entries = entries.map((entry) => ({ index: entry.index, element: structuredClone(entry.element) }));
     this.estimatedBytes = estimatedBytes(this.entries);
@@ -139,7 +140,7 @@ export class InsertElementsCommand implements Command<BoardData> {
 }
 
 export class ReorderElementsCommand implements Command<BoardData> {
-  readonly label = "调整图层";
+  readonly label = t("cmd.reorder");
   readonly estimatedBytes: number;
 
   constructor(private readonly beforeIds: readonly string[], private readonly afterIds: readonly string[]) {

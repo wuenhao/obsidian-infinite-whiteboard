@@ -1,4 +1,5 @@
 import { App, Notice, Platform, TFile, TFolder, normalizePath } from "obsidian";
+import { t } from "../i18n";
 import { BoardData, BoardElement, PluginSettings, ScreenPoint } from "../model/types";
 import { makeId } from "../model/board";
 import { repairDamagedBoard } from "../model/board-repair";
@@ -114,7 +115,7 @@ export class BoardIoController {
         return;
       }
       console.error("Infinite Board: failed to create attachment folder", error);
-      new Notice("无法创建画布附件目录，图片未导入。", 5000);
+      new Notice(t("io.folderCreateFailed"), 5000);
       return;
     } finally {
       this.host.imageImportTasks.delete(task);
@@ -123,14 +124,14 @@ export class BoardIoController {
       this.notifyInterruptedImport(task, result.writtenPaths.length);
       return;
     }
-    if (files.length > 1) new Notice(`正在导入 ${files.length} 张图片…`, 2500);
+    if (files.length > 1) new Notice(t("io.importing", { count: files.length }), 2500);
     for (const failure of result.failures) console.error("Infinite Board: image import failed", failure.file.name, failure.error);
     if (result.images.length > 0) {
       this.host.settleInputForCommand();
       const startIndex = this.host.getData().elements.length;
       const command = new InsertElementsCommand(
         result.images.map((element, index) => ({ index: startIndex + index, element })),
-        "导入图片"
+        t("cmd.importImages")
       );
       if (!this.host.submitEdit(command)) return;
       this.host.setSelected(result.images.map((image) => image.id));
@@ -138,9 +139,10 @@ export class BoardIoController {
       this.host.setToolSelect();
       this.host.scheduleSave();
       this.host.scheduleRender();
-      new Notice(`已插入 ${result.images.length} 张图片${result.failures.length ? `，${result.failures.length} 张失败` : ""}。`, 4000);
+      const failed = result.failures.length ? t("io.importedFailedSuffix", { count: result.failures.length }) : "";
+      new Notice(t("io.imported", { count: result.images.length, failed }), 4000);
     } else {
-      new Notice("图片导入失败，请换用 PNG 或 JPEG 后重试。", 5000);
+      new Notice(t("io.importFailed"), 5000);
     }
   }
 
@@ -152,14 +154,12 @@ export class BoardIoController {
 
   private notifyInterruptedImport(task: ImageImportTask, writtenCount: number): void {
     if (writtenCount === 0) {
-      new Notice(`画板 ${task.file.path} 的图片导入已停止，未写入附件。`, 6000);
+      new Notice(t("io.importStoppedNone", { path: task.file.path }), 6000);
       return;
     }
     const currentFolder = normalizePath(`${task.file.parent?.path ?? ""}/${task.file.basename}.assets`);
-    const recovery = currentFolder === task.folderPath
-      ? "可在原画板使用“检查并恢复当前画板图片”。"
-      : "画板可能已重命名，请保留旧附件目录并按路径查找。";
-    new Notice(`画板 ${task.file.path} 的导入已停止；${writtenCount} 个附件保留在 ${task.folderPath}。${recovery}`, 10000);
+    const hint = currentFolder === task.folderPath ? t("io.importHintRecover") : t("io.importHintRenamed");
+    new Notice(t("io.importStoppedSome", { path: task.file.path, count: writtenCount, folder: task.folderPath, hint }), 10000);
   }
 
   async inspectAndRecoverImages(): Promise<void> {
@@ -193,7 +193,7 @@ export class BoardIoController {
         trashed += 1;
       }
     }
-    new Notice(`已将 ${trashed} 个未关联附件移入系统回收站（可从回收站找回）。`, 5000);
+    new Notice(t("io.trashed", { count: trashed }), 5000);
   }
 
   async recoverImagePaths(paths: readonly string[], expectedSession?: BoardSessionToken): Promise<void> {
@@ -205,7 +205,7 @@ export class BoardIoController {
       await this.recoverImagesInSession(paths, session);
     } catch (error) {
       console.error("Infinite Board: image recovery failed", error);
-      if (this.host.boardSession.isCurrent(session)) new Notice("图片恢复失败，原附件保持不变。", 5000);
+      if (this.host.boardSession.isCurrent(session)) new Notice(t("io.recoveryFailed"), 5000);
     } finally {
       this.host.imageRecoverySessions.delete(session);
     }
@@ -234,15 +234,15 @@ export class BoardIoController {
     });
     if (prepared.cancelled || !active()) return;
     const recovered = prepared.images;
-    if (prepared.failedPaths.length) new Notice(`有 ${prepared.failedPaths.length} 张图片未能恢复，原附件保持不变。`, 5000);
+    if (prepared.failedPaths.length) new Notice(t("io.recoveryPartial", { count: prepared.failedPaths.length }), 5000);
     if (!recovered.length) {
-      new Notice("未找到可恢复的图片附件。", 3500);
+      new Notice(t("io.recoveryEmpty"), 3500);
       return;
     }
     if (!active()) return;
     this.host.settleInputForCommand();
     const startIndex = this.host.getData().elements.length;
-    const command = new InsertElementsCommand(recovered.map((element, index) => ({ index: startIndex + index, element })), "恢复图片");
+    const command = new InsertElementsCommand(recovered.map((element, index) => ({ index: startIndex + index, element })), t("cmd.recoverImages"));
     if (!this.host.submitEdit(command)) return;
     this.host.setSelected(recovered.map((image) => image.id));
     for (const image of recovered) this.host.boardAssets.load(image.path);
@@ -253,8 +253,8 @@ export class BoardIoController {
     this.host.scheduleRender();
     new Notice(
       saved === "saved" || saved === "clean"
-        ? `已恢复 ${recovered.length} 张图片，并保存到当前画板。`
-        : `已插入 ${recovered.length} 张恢复图片；尚未完成保存，请查看保存状态。`,
+        ? t("io.recoveryDoneSaved", { count: recovered.length })
+        : t("io.recoveryDoneUnsaved", { count: recovered.length }),
       5000
     );
   }
@@ -286,7 +286,7 @@ export class BoardIoController {
       prefix = prefix ? `${prefix}/${segment}` : segment;
       const existing = this.host.app.vault.getAbstractFileByPath(prefix);
       if (existing && !(existing instanceof TFolder)) {
-        throw new Error(`导出目录被同名文件占用：${prefix}`);
+        throw new Error(t("io.exportDirOccupied", { path: prefix }));
       }
       if (!existing) await this.host.app.vault.createFolder(prefix);
     }
@@ -304,7 +304,7 @@ export class BoardIoController {
     exportCanvas.width = plan.pixelWidth;
     exportCanvas.height = plan.pixelHeight;
     const ctx = exportCanvas.getContext("2d");
-    if (!ctx) throw new Error("无法创建导出画布");
+    if (!ctx) throw new Error(t("io.canvasError"));
 
     const settings = this.host.getSettings();
     const tempImages = new Map<string, HTMLImageElement>();
@@ -362,7 +362,7 @@ export class BoardIoController {
       }
       ctx.restore();
       const blob = await new Promise<Blob | null>(resolve => exportCanvas.toBlob(resolve, mime, mime === "image/jpeg" ? 0.92 : undefined));
-      if (!blob) throw new Error(mime === "image/png" ? "PNG 编码失败" : "PDF 图像编码失败");
+      if (!blob) throw new Error(mime === "image/png" ? t("io.encodePngError") : t("io.encodePdfError"));
       return { blob, pixelWidth: plan.pixelWidth, pixelHeight: plan.pixelHeight, cssWidth: plan.cssWidth, cssHeight: plan.cssHeight };
     } finally {
       for (const img of tempImages.values()) {
@@ -383,14 +383,14 @@ export class BoardIoController {
     const sourceElements = scope === "selection" && selected.length > 0 ? selected : this.host.getData().elements;
     const rendered = await this.renderElementsToBlob(sourceElements, 2, "image/png", true);
     if (!rendered) {
-      new Notice("当前范围没有可复制的内容。", 3000);
+      new Notice(t("io.copyEmpty"), 3000);
       return;
     }
     const clipboard = navigator.clipboard as (Clipboard & { write?: (items: ClipboardItem[]) => Promise<void> }) | undefined;
     if (typeof ClipboardItem !== "undefined" && typeof clipboard?.write === "function") {
       try {
         await clipboard.write([new ClipboardItem({ "image/png": rendered.blob })]);
-        new Notice(`已将选中区域复制为高清图片（${rendered.pixelWidth}×${rendered.pixelHeight}）。`, 3500);
+        new Notice(t("io.copyDone", { width: rendered.pixelWidth, height: rendered.pixelHeight }), 3500);
         return;
       } catch (error) {
         console.error("Infinite Board: clipboard image write failed, falling back to export file", error);
@@ -401,7 +401,7 @@ export class BoardIoController {
     const stamp = window.moment().format("YYYY-MM-DD HH-mm-ss");
     const targetPath = normalizePath(buildExportTargetPath(fallbackFolder, `${file.basename}-选区-${stamp}.png`));
     await this.host.app.vault.createBinary(targetPath, await rendered.blob.arrayBuffer());
-    new Notice(`当前环境不支持直接写入图片剪贴板，已另存为：${targetPath}`, 6000);
+    new Notice(t("io.copyFallback", { path: targetPath }), 6000);
   }
 
   private async exportBoard(options: ExportOptions): Promise<void> {
@@ -415,7 +415,7 @@ export class BoardIoController {
         : (this.host.getSettings().exportFolder ?? DEFAULT_EXPORT_FOLDER);
       const checked = normalizeExportFolderPath(rawFolder);
       if (checked === null) {
-        throw new Error("目标文件夹路径无效，请使用仓库相对路径（不能包含 ..、: 或 \\）。");
+        throw new Error(t("modal.exportInvalidFolder"));
       }
       normalizedFolder = checked;
     }
@@ -429,7 +429,7 @@ export class BoardIoController {
       drawBackground
     );
     if (!rendered) {
-      new Notice("当前范围没有可导出的内容。", 3500);
+      new Notice(t("io.exportEmpty"), 3500);
       return;
     }
 
@@ -463,13 +463,13 @@ export class BoardIoController {
       const exportBlob = options.format === "png" ? rendered.blob : new Blob([bytes], { type: mime });
       const outcome = await saveBlobToSystem(exportBlob, fileName, options.format);
       if (outcome === "cancelled") {
-        new Notice("已取消导出。", 2400);
+        new Notice(t("io.exportCancelled"), 2400);
       } else if (outcome === "saved") {
-        new Notice(`已保存到你选择的本机位置：${fileName}（${rendered.pixelWidth}×${rendered.pixelHeight}）`, 5000);
+        new Notice(t("io.exportSavedSystem", { file: fileName, width: rendered.pixelWidth, height: rendered.pixelHeight }), 5000);
       } else if (outcome === "shared") {
-        new Notice(`已打开系统分享面板，可选择“存储到文件”或相册：${fileName}`, 5000);
+        new Notice(t("io.exportShared", { file: fileName }), 5000);
       } else {
-        new Notice(`已发起下载：${fileName}（${rendered.pixelWidth}×${rendered.pixelHeight}）`, 5000);
+        new Notice(t("io.exportDownloaded", { file: fileName, width: rendered.pixelWidth, height: rendered.pixelHeight }), 5000);
       }
       return;
     }
@@ -481,25 +481,25 @@ export class BoardIoController {
       targetPath = normalizePath(buildExportTargetPath(normalizedFolder, uniqueName));
     }
     await this.host.app.vault.createBinary(targetPath, bytes);
-    new Notice(`已导出为：${targetPath}（${rendered.pixelWidth}×${rendered.pixelHeight}）`, 6000);
+    new Notice(t("io.exportSavedVault", { path: targetPath, width: rendered.pixelWidth, height: rendered.pixelHeight }), 6000);
   }
 
   async createRepairCopyFromDamaged(): Promise<void> {
     const file = this.host.getFile();
     const rawDamaged = this.host.getDamagedRawContent();
-    if (!file || !rawDamaged) throw new Error("没有可修复的原文件数据。");
+    if (!file || !rawDamaged) throw new Error(t("io.repairNoRaw"));
     const repaired = repairDamagedBoard(rawDamaged);
     if (!repaired) {
-      throw new Error("文件内容已严重损坏（非有效 JSON），请从备份或回收站恢复。");
+      throw new Error(t("io.repairInvalidJson"));
     }
     const parent = file.parent?.path ?? "";
     const stamp = window.moment().format("YYYY-MM-DD HH-mm-ss");
     const path = normalizePath(`${parent}/${file.basename} (安全修复 ${stamp} ${makeId("fix")}).${BOARD_EXTENSION}`);
     const raw = serializeBoard(repaired.board);
     const created = await this.host.app.vault.create(path, raw);
-    if (await this.host.app.vault.read(created) !== raw) throw new Error("安全修复副本校验失败。");
-    const warningNote = repaired.warnings.length ? `（已修复/跳过 ${repaired.warnings.length} 项异常）` : "";
-    new Notice(`原文件未修改。已生成安全修复副本${warningNote}：${path}`, 9000);
+    if (await this.host.app.vault.read(created) !== raw) throw new Error(t("io.repairVerifyFailed"));
+    const warnings = repaired.warnings.length ? t("io.repairWarnings", { count: repaired.warnings.length }) : "";
+    new Notice(t("io.repairDone", { warnings, path }), 9000);
     await this.host.app.workspace.getLeaf("tab").openFile(created);
   }
 
@@ -514,23 +514,23 @@ export class BoardIoController {
     const raw = this.host.isCanSave() || this.host.isConflictDetected()
       ? serializeBoard(this.host.getData())
       : this.host.getLastSavedContent();
-    if (!raw) { new Notice("源文件无法解析，请先保留原文件并使用恢复选项。", 6000); return; }
+    if (!raw) { new Notice(t("io.backupNoSource"), 6000); return; }
     try {
       const root = "Infinite Board Backups";
       const entry = this.host.app.vault.getAbstractFileByPath(root);
-      if (entry && !(entry instanceof TFolder)) throw new Error("备份目录被同名文件占用。");
+      if (entry && !(entry instanceof TFolder)) throw new Error(t("io.backupDirOccupied"));
       if (!entry) await this.host.app.vault.createFolder(root);
       const folder = `${root}/${makeId("backup")}`;
       const result = await createBoardBundle(bundleStorage(this.host.app), { folder, sourcePath, raw });
       new Notice(
         result.complete
-          ? `完整备份已验证：${folder}`
-          : `备份不完整，${result.missingPaths.length} 个图片附件未能复制：${folder}。请保留原件并重试。`,
+          ? t("io.backupDone", { folder })
+          : t("io.backupPartial", { count: result.missingPaths.length, folder }),
         10000
       );
     } catch (error) {
       console.error("Infinite Board: complete backup failed", error);
-      new Notice("完整备份失败，原画板及附件保持不变。请检查空间与同步状态。", 8000);
+      new Notice(t("io.backupFailed"), 8000);
     }
   }
 }

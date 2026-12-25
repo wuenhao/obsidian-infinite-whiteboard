@@ -69,4 +69,19 @@ const retried = await guide.openOrCreateWelcomeBoard(storage);
 assert.equal(retried.created, true);
 assert.equal(createdBoards, 2);
 
-console.log(`✓ pure-stroke welcome guide v7 produces ${strokes.length} native strokes, 0 images, schema-v6, unlocked practice strokes and idempotent creation`);
+const enBoard = guide.createWelcomeBoard("en");
+const enRaw = serialization.serializeBoard(enBoard);
+const enParsed = boardModule.parseBoard(enRaw);
+assert.equal(enParsed.schemaVersion, 6);
+assert.equal(enParsed.revision.documentId, "infinite-board-welcome-guide-v7-en");
+assert.equal(guide.isCurrentWelcomeGuideContent(enRaw), true);
+const enImages = enParsed.elements.filter(element => element.type === "image");
+const enStrokes = enParsed.elements.filter(element => element.type === "stroke");
+assert.equal(enImages.length, 0, "English handwritten guide must contain zero raster images");
+assert.ok(enStrokes.length > 1000, `expected >1000 English handwritten strokes, got ${enStrokes.length}`);
+assert.ok(enStrokes.find(e => e.id === "guide-practice-box")?.locked === true);
+assert.ok(enStrokes.find(e => e.id === "guide-practice-check")?.locked !== true);
+assert.equal(guide.welcomeBoardPathForLocale("en"), "Infinite Boards/Infinite Whiteboard Guide.board");
+assert.equal(guide.welcomeBoardPathForLocale("zh"), "Infinite Boards/无限白板入门.board");
+
+console.log(`✓ pure-stroke welcome guide v7 produces zh=${strokes.length} en=${enStrokes.length} native strokes, 0 images, schema-v6, unlocked practice strokes and idempotent creation`);

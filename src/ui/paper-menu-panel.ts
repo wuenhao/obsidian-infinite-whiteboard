@@ -1,4 +1,5 @@
 import { setIcon } from "obsidian";
+import { t } from "../i18n";
 import { PaperDensity, PaperPattern, PaperTone, PluginSettings } from "../model/types";
 import {
   DARK_PAPER_TONES,
@@ -7,9 +8,11 @@ import {
   LIGHT_PAPER_TONES,
   PAPER_DENSITIES,
   PAPER_DENSITY_ORDER,
-  PAPER_PATTERNS,
+  paperDensityLabel,
   PAPER_PATTERN_ORDER,
+  paperPatternLabel,
   PAPER_TONES,
+  paperToneLabel,
   resolvePaperTone
 } from "../rendering/paper-background";
 
@@ -48,6 +51,7 @@ export class PaperMenuPanel {
     this.container.addEventListener("pointerdown", (event) => event.stopPropagation(), { signal });
     this.container.addEventListener("touchstart", (event) => event.stopPropagation(), { signal, passive: true });
     this.container.empty();
+    this.container.setAttribute("aria-label", t("paper.title"));
 
     const obsidianDark = isObsidianDarkTheme();
     const effectiveToneKey = resolvePaperTone(this.settings.paper, obsidianDark);
@@ -57,30 +61,30 @@ export class PaperMenuPanel {
 
     // Header
     const header = this.container.createDiv({ cls: "infinite-board-freeform-header" });
-    header.createSpan({ cls: "infinite-board-freeform-title", text: "纸张与背景" });
+    header.createSpan({ cls: "infinite-board-freeform-title", text: t("paper.title") });
     const close = header.createEl("button", {
       cls: "infinite-board-panel-close infinite-board-freeform-close",
-      attr: { type: "button", "aria-label": "关闭纸张与背景菜单", title: "关闭" }
+      attr: { type: "button", "aria-label": t("paper.closeAria"), title: t("common.close") }
     });
     setIcon(close, "x");
     close.addEventListener("click", () => this.actions.close(), { signal });
 
     // Group 1: Paper Pattern (4-column live-tinted preview thumbnails)
-    this.container.createDiv({ cls: "infinite-board-freeform-section-label", text: "纸张纹路" });
+    this.container.createDiv({ cls: "infinite-board-freeform-section-label", text: t("paper.patternSection") });
     const patternCard = this.container.createDiv({ cls: "infinite-board-freeform-card infinite-board-freeform-paper-card" });
     const patternGrid = patternCard.createDiv({
       cls: "infinite-board-paper-grid",
-      attr: { role: "group", "aria-label": "纸张纹路" }
+      attr: { role: "group", "aria-label": t("paper.patternSection") }
     });
     for (const pattern of PAPER_PATTERN_ORDER) {
       const selected = this.settings.paper.pattern === pattern;
-      const label = PAPER_PATTERNS[pattern];
+      const label = paperPatternLabel(pattern);
       const card = patternGrid.createEl("button", {
         cls: `infinite-board-paper-card${selected ? " is-active" : ""}`,
         attr: {
           type: "button",
           "aria-pressed": selected ? "true" : "false",
-          "aria-label": `纸张纹路：${label}`,
+          "aria-label": t("paper.patternAria", { label }),
           "data-paper-pattern": pattern
         }
       });
@@ -92,6 +96,7 @@ export class PaperMenuPanel {
       const thumbStep = (PAPER_DENSITIES[activeDensityKey] ?? PAPER_DENSITIES.standard).thumbSize;
       thumb.style.setProperty("--paper-preview-bg", activeTone.bg);
       thumb.style.setProperty("--paper-preview-line", activeTone.line);
+      thumb.style.setProperty("--paper-preview-dot", activeTone.dot);
       thumb.style.setProperty("--paper-preview-step", `${thumbStep}px`);
       card.createSpan({ cls: "infinite-board-paper-label", text: label });
       card.addEventListener("click", () => this.actions.setPaperPattern(pattern), { signal });
@@ -100,21 +105,21 @@ export class PaperMenuPanel {
     patternCard.createDiv({ cls: "infinite-board-freeform-divider", attr: { role: "separator" } });
     const densityRow = patternCard.createDiv({
       cls: `infinite-board-density-row${this.settings.paper.pattern === "plain" ? " is-disabled" : ""}`,
-      attr: { role: "group", "aria-label": "线条间距" }
+      attr: { role: "group", "aria-label": t("paper.densityGroupAria") }
     });
-    densityRow.createSpan({ cls: "infinite-board-density-label", text: "间距" });
+    densityRow.createSpan({ cls: "infinite-board-density-label", text: t("paper.densityLabel") });
     const densityTrack = densityRow.createDiv({ cls: "infinite-board-density-track" });
     const currentDensity: PaperDensity = this.settings.paper.density ?? "standard";
     for (const density of PAPER_DENSITY_ORDER) {
-      const meta = PAPER_DENSITIES[density];
+      const label = paperDensityLabel(density);
       const selected = currentDensity === density;
       const chip = densityTrack.createEl("button", {
         cls: `infinite-board-density-chip${selected ? " is-active" : ""}`,
-        text: meta.label,
+        text: label,
         attr: {
           type: "button",
           "aria-pressed": selected ? "true" : "false",
-          "aria-label": `线条间距：${meta.label}`,
+          "aria-label": t("paper.densityAria", { label }),
           "data-paper-density": density
         }
       });
@@ -123,13 +128,13 @@ export class PaperMenuPanel {
     }
 
     // Group 2: Wallpaper Color (Light row + Dark row)
-    this.container.createDiv({ cls: "infinite-board-freeform-section-label", text: "壁纸颜色" });
+    this.container.createDiv({ cls: "infinite-board-freeform-section-label", text: t("paper.colorSection") });
     const colorCard = this.container.createDiv({ cls: "infinite-board-freeform-card infinite-board-freeform-paper-card" });
 
-    colorCard.createDiv({ cls: "infinite-board-paper-sublabel", text: "浅色纸张" });
+    colorCard.createDiv({ cls: "infinite-board-paper-sublabel", text: t("paper.lightRow") });
     const lightRow = colorCard.createDiv({
       cls: "infinite-board-tone-row",
-      attr: { role: "group", "aria-label": "浅色纸张" }
+      attr: { role: "group", "aria-label": t("paper.lightRow") }
     });
     for (const tone of LIGHT_PAPER_TONES) {
       this.appendToneChip(lightRow, tone, effectiveToneKey === tone, signal);
@@ -137,17 +142,17 @@ export class PaperMenuPanel {
 
     colorCard.createDiv({ cls: "infinite-board-freeform-divider", attr: { role: "separator" } });
 
-    colorCard.createDiv({ cls: "infinite-board-paper-sublabel", text: "深色壁纸" });
+    colorCard.createDiv({ cls: "infinite-board-paper-sublabel", text: t("paper.darkRow") });
     const darkRow = colorCard.createDiv({
       cls: "infinite-board-tone-row is-dark-row",
-      attr: { role: "group", "aria-label": "深色壁纸" }
+      attr: { role: "group", "aria-label": t("paper.darkRow") }
     });
     for (const tone of DARK_PAPER_TONES) {
       this.appendToneChip(darkRow, tone, effectiveToneKey === tone, signal);
     }
 
     // Group 3: Theme Sync Toggle
-    this.container.createDiv({ cls: "infinite-board-freeform-section-label", text: "外观联动" });
+    this.container.createDiv({ cls: "infinite-board-freeform-section-label", text: t("paper.syncSection") });
     const syncCard = this.container.createDiv({ cls: "infinite-board-freeform-card" });
     const toggle = syncCard.createEl("button", {
       cls: `infinite-board-freeform-row infinite-board-freeform-switch-row${followTheme ? " is-active" : ""}`,
@@ -155,17 +160,17 @@ export class PaperMenuPanel {
         type: "button",
         role: "switch",
         "aria-checked": followTheme ? "true" : "false",
-        "aria-label": "跟随 Obsidian 深色外观",
+        "aria-label": t("paper.followDark"),
         "data-paper-follow-theme": "true"
       }
     });
     const toggleIcon = toggle.createSpan({ cls: "infinite-board-freeform-icon", attr: { "aria-hidden": "true" } });
     setIcon(toggleIcon, "moon");
     const toggleCopy = toggle.createSpan({ cls: "infinite-board-freeform-copy" });
-    toggleCopy.createSpan({ cls: "infinite-board-freeform-row-title", text: "跟随 Obsidian 深色外观" });
+    toggleCopy.createSpan({ cls: "infinite-board-freeform-row-title", text: t("paper.followDark") });
     const desc = followTheme
-      ? (obsidianDark ? "当前已随深色主题自动切换" : "深色主题下自动切换深色壁纸")
-      : "已锁定为手动选择的壁纸";
+      ? (obsidianDark ? t("paper.followDescDarkOn") : t("paper.followDescLightOn"))
+      : t("paper.followDescOff");
     toggleCopy.createSpan({ cls: "infinite-board-freeform-row-desc", text: desc });
     const iosSwitch = toggle.createSpan({
       cls: `infinite-board-ios-switch${followTheme ? " is-on" : ""}`,
@@ -177,19 +182,20 @@ export class PaperMenuPanel {
     if (darkCanvas) {
       this.container.createDiv({
         cls: "infinite-board-paper-hint",
-        text: "深色壁纸下自动反色显示黑色笔迹与文字，不改动原笔记文件。"
+        text: t("paper.darkHint")
       });
     }
   }
 
   private appendToneChip(container: HTMLElement, tone: PaperTone, selected: boolean, signal: AbortSignal): void {
     const meta = PAPER_TONES[tone];
+    const label = paperToneLabel(tone);
     const chip = container.createEl("button", {
       cls: `infinite-board-tone-chip${meta.isDark ? " is-dark-tone" : ""}${selected ? " is-active" : ""}`,
       attr: {
         type: "button",
         "aria-pressed": selected ? "true" : "false",
-        "aria-label": `壁纸颜色：${meta.label}`,
+        "aria-label": t("paper.toneAria", { label }),
         "data-paper-tone": tone
       }
     });
@@ -198,7 +204,7 @@ export class PaperMenuPanel {
       attr: { "aria-hidden": "true" }
     });
     dot.style.setProperty("--tone-dot-bg", meta.bg);
-    chip.createSpan({ text: meta.label });
+    chip.createSpan({ text: label });
     chip.addEventListener("click", () => this.actions.setPaperTone(tone), { signal });
   }
 }

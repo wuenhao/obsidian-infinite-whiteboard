@@ -1,4 +1,5 @@
 import { App, MarkdownRenderChild, Plugin, TFile } from "obsidian";
+import { t } from "../i18n";
 import { NotePreview } from "../assets/note-preview-cache";
 import { parseBoard } from "../model/board";
 import { visitElement } from "../model/element-visitor";
@@ -111,15 +112,15 @@ export function registerBoardEmbedProcessor(plugin: Plugin, getSettings: () => P
       card.className = "infinite-board-embed-card";
       const canvas = card.createEl("canvas", {
         cls: "infinite-board-embed-canvas",
-        attr: { "aria-label": `画板预览：${target.basename}` }
+        attr: { "aria-label": t("embed.previewAria", { name: target.basename }) }
       });
       const footer = card.createDiv({ cls: "infinite-board-embed-footer" });
       const titleEl = footer.createSpan({ cls: "infinite-board-embed-title", text: target.basename });
-      const metaEl = footer.createSpan({ cls: "infinite-board-embed-meta", text: "正在载入预览…" });
+      const metaEl = footer.createSpan({ cls: "infinite-board-embed-meta", text: t("embed.loading") });
       const openBtn = footer.createEl("button", {
         cls: "infinite-board-embed-open",
-        text: "打开画板",
-        attr: { type: "button", "aria-label": `打开画板 ${target.basename}` }
+        text: t("embed.open"),
+        attr: { type: "button", "aria-label": t("embed.openAria", { name: target.basename }) }
       });
       openBtn.addEventListener("click", (event) => {
         event.stopPropagation();
@@ -163,7 +164,7 @@ export function registerBoardEmbedProcessor(plugin: Plugin, getSettings: () => P
           const strokeCount = board.elements.filter((e) => e.type === "stroke").length;
           const imageElements = board.elements.filter((e) => e.type === "image");
           const cardCount = board.elements.filter((e) => e.type === "text" || e.type === "note" || e.type === "shape").length;
-          metaEl.setText(cardCount > 0 ? `${strokeCount} 笔迹 · ${imageElements.length} 图片 · ${cardCount} 卡片/图形` : `${strokeCount} 笔迹 · ${imageElements.length} 图片`);
+          metaEl.setText(cardCount > 0 ? t("embed.metaFull", { strokes: strokeCount, images: imageElements.length, cards: cardCount }) : t("embed.metaBasic", { strokes: strokeCount, images: imageElements.length }));
           renderBoardPreviewToCanvas(canvas, board, getSettings(), decodedImages);
 
           const uniquePaths = [...new Set(imageElements.map((e) => e.path))].slice(0, 12);
@@ -179,7 +180,7 @@ export function registerBoardEmbedProcessor(plugin: Plugin, getSettings: () => P
         } catch {
           if (disposed) return;
           titleEl.setText(target.basename);
-          metaEl.setText("无法预览（点击打开或检查修复副本）");
+          metaEl.setText(t("embed.error"));
         }
       })();
     }

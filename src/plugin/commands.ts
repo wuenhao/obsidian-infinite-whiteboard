@@ -1,9 +1,10 @@
 import { Notice, Plugin, TFolder } from "obsidian";
+import { t } from "../i18n";
 import { makeId } from "../model/board";
 import { PluginSettings } from "../model/types";
 import { restoreBoardBundle } from "../persistence/board-bundle";
 import { UnsavedBoardRecovery, UnsavedBoardSnapshot } from "../persistence/unsaved-recovery";
-import { nextPaperPattern, PAPER_PATTERNS } from "../rendering/paper-background";
+import { nextPaperPattern, paperPatternLabel } from "../rendering/paper-background";
 import { bundleStorage, RestoreBundleModal } from "../ui/board-modals";
 import { UnsavedRecoveryModal } from "../ui/unsaved-recovery-modal";
 
@@ -33,17 +34,17 @@ export function registerPluginCommands(
 ): void {
   plugin.addCommand({
     id: "create-board",
-    name: "新建无限画布",
+    name: t("command.createBoard"),
     callback: () => void plugin.createBoard()
   });
   plugin.addCommand({
     id: "open-welcome-guide",
-    name: "打开无限白板入门",
+    name: t("command.openWelcome"),
     callback: () => plugin.openWelcomeGuide()
   });
   plugin.addCommand({
     id: "recover-unlinked-board-images",
-    name: "检查并恢复当前画板图片",
+    name: t("command.recoverImages"),
     checkCallback: (checking) => {
       const view = getActiveView();
       if (!view) return false;
@@ -53,7 +54,7 @@ export function registerPluginCommands(
   });
   plugin.addCommand({
     id: "backup-active-board",
-    name: "完整备份当前画板（含图片附件）",
+    name: t("command.backupBoard"),
     checkCallback: (checking) => {
       const view = getActiveView();
       if (!view) return false;
@@ -63,19 +64,19 @@ export function registerPluginCommands(
   });
   plugin.addCommand({
     id: "restore-board-backup",
-    name: "从完整备份恢复新画板",
+    name: t("command.restoreBackup"),
     callback: () => new RestoreBundleModal(plugin.app, async (folder) => {
       const root = "Infinite Board Restores";
       const entry = plugin.app.vault.getAbstractFileByPath(root);
-      if (entry && !(entry instanceof TFolder)) throw new Error("恢复目录被同名文件占用。");
+      if (entry && !(entry instanceof TFolder)) throw new Error(t("modal.restoreRootOccupied"));
       if (!entry) await plugin.app.vault.createFolder(root);
       const path = await restoreBoardBundle(bundleStorage(plugin.app), folder, `${root}/${makeId("restored")}`);
-      new Notice(`已恢复到新画板：${path}`, 8000);
+      new Notice(t("modal.restoreDone", { path }), 8000);
     }).open()
   });
   plugin.addCommand({
     id: "recover-unsaved-session",
-    name: "恢复本次会话未保存画板",
+    name: t("command.recoverUnsaved"),
     callback: () => new UnsavedRecoveryModal(
       plugin.app,
       plugin.unsavedRecovery,
@@ -84,7 +85,7 @@ export function registerPluginCommands(
   });
   plugin.addCommand({
     id: "export-active-board",
-    name: "导出当前画板（PNG / PDF）",
+    name: t("command.exportBoard"),
     checkCallback: (checking) => {
       const view = getActiveView();
       if (!view) return false;
@@ -94,18 +95,18 @@ export function registerPluginCommands(
   });
   plugin.addCommand({
     id: "cycle-paper-pattern",
-    name: "切换画布纸张背景",
+    name: t("command.cyclePaper"),
     callback: () => {
       const next = nextPaperPattern(plugin.settings.paper.pattern);
       plugin.settings.paper.pattern = next;
       void plugin.saveSettings();
       plugin.refreshOpenViews();
-      new Notice(`已切换纸张背景：${PAPER_PATTERNS[next]}`, 2200);
+      new Notice(t("paper.cycledNotice", { label: paperPatternLabel(next) }), 2200);
     }
   });
   plugin.addCommand({
     id: "insert-text-box",
-    name: "插入文字框",
+    name: t("command.insertText"),
     checkCallback: (checking) => {
       const view = getActiveView();
       if (!view) return false;
@@ -115,7 +116,7 @@ export function registerPluginCommands(
   });
   plugin.addCommand({
     id: "insert-sticky-note",
-    name: "插入便利贴",
+    name: t("command.insertSticky"),
     checkCallback: (checking) => {
       const view = getActiveView();
       if (!view) return false;
@@ -125,7 +126,7 @@ export function registerPluginCommands(
   });
   plugin.addCommand({
     id: "insert-note-card",
-    name: "插入 Obsidian 笔记卡片",
+    name: t("command.insertNote"),
     checkCallback: (checking) => {
       const view = getActiveView();
       if (!view) return false;
@@ -135,7 +136,7 @@ export function registerPluginCommands(
   });
   plugin.addCommand({
     id: "insert-arrow-shape",
-    name: "插入箭头",
+    name: t("command.insertShape"),
     checkCallback: (checking) => {
       const view = getActiveView();
       if (!view) return false;

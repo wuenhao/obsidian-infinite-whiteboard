@@ -1,3 +1,4 @@
+import { t } from "../i18n";
 import { Camera } from "../model/types";
 import { QuickAddDirection } from "../selection/flowchart";
 import { Bounds } from "../selection/geometry";
@@ -13,11 +14,11 @@ const SVG_NS = "http://www.w3.org/2000/svg";
 const HANDLE_OFFSET = 34;
 const BOTTOM_HANDLE_OFFSET = 62;
 
-const DIRECTIONS: ReadonlyArray<{ dir: QuickAddDirection; label: string }> = [
-  { dir: "top", label: "向上延伸新节点" },
-  { dir: "right", label: "向右延伸新节点" },
-  { dir: "bottom", label: "向下延伸新节点" },
-  { dir: "left", label: "向左延伸新节点" }
+const DIRECTIONS: ReadonlyArray<{ dir: QuickAddDirection; labelKey: "quickAdd.top" | "quickAdd.right" | "quickAdd.bottom" | "quickAdd.left" }> = [
+  { dir: "top", labelKey: "quickAdd.top" },
+  { dir: "right", labelKey: "quickAdd.right" },
+  { dir: "bottom", labelKey: "quickAdd.bottom" },
+  { dir: "left", labelKey: "quickAdd.left" }
 ];
 
 function createPlusIcon(): SVGSVGElement {
@@ -63,7 +64,8 @@ export class QuickAddHandlesView {
 
     const layer = this.parent.createDiv({ cls: "infinite-board-quick-add-layer" });
     layer.hidden = true;
-    for (const { dir, label } of DIRECTIONS) {
+    for (const { dir, labelKey } of DIRECTIONS) {
+      const label = t(labelKey);
       const button = layer.createEl("button", {
         cls: "infinite-board-quick-add",
         attr: { type: "button", "aria-label": label, title: label, "data-quick-dir": dir }
@@ -108,6 +110,16 @@ export class QuickAddHandlesView {
     this.place("right", maxX + HANDLE_OFFSET, centerY);
     this.place("bottom", centerX, maxY + BOTTOM_HANDLE_OFFSET);
     this.place("left", minX - HANDLE_OFFSET, centerY);
+  }
+
+  refreshLabels(): void {
+    for (const { dir, labelKey } of DIRECTIONS) {
+      const btn = this.buttons.get(dir);
+      if (!btn) continue;
+      const label = t(labelKey);
+      btn.setAttribute("aria-label", label);
+      btn.setAttribute("title", label);
+    }
   }
 
   dispose(): void {

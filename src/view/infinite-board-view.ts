@@ -1,3 +1,4 @@
+import * as obsidian from "obsidian";
 import {
   FileView,
   Notice,
@@ -79,6 +80,8 @@ import { QuickAddHandlesView } from "../ui/quick-add-handles";
 import { ShapePaletteBar } from "../ui/shape-palette-bar";
 import { welcomeCoverCamera } from "../onboarding/guide-board";
 import { Component } from "obsidian";
+import { setActiveLanguage, setHostLocaleReader, t } from "../i18n";
+import { LanguageSetting } from "../model/types";
 import { handleBoardKeyDown } from "./board-keyboard-shortcuts";
 import { BoardSyncController, SaveState } from "./board-sync-controller";
 import { buildBoardUi } from "./board-ui-builder";
@@ -95,6 +98,8 @@ export interface InfiniteBoardPluginHost {
   readonly unsavedRecovery: UnsavedBoardRecovery;
   saveSettings(): Promise<void>;
   refreshOpenViews(): void;
+  refreshOpenViewsLanguage?(): void;
+  setLanguage?(language: LanguageSetting): Promise<void>;
   openWelcomeGuide(): void;
   createBoard?(folderPath?: string): Promise<void>;
 }
@@ -233,6 +238,7 @@ export class InfiniteBoardView extends FileView {
   constructor(leaf: WorkspaceLeaf, plugin: InfiniteBoardPluginHost) {
     super(leaf);
     this.plugin = plugin;
+    setHostLocaleReader(() => (obsidian as { getLanguage?: () => string }).getLanguage?.());
     this.tool = plugin.settings.activeTool;
 
     this.boardAssets = new BoardAssetCoordinator({
@@ -588,7 +594,7 @@ export class InfiniteBoardView extends FileView {
   }
 
   getDisplayText(): string {
-    return this.file?.basename ?? "无限画布";
+    return this.file?.basename ?? t("common.board");
   }
 
   getIcon(): string {
@@ -679,13 +685,13 @@ export class InfiniteBoardView extends FileView {
         await this.saveFlights.wait(session);
         if (this.boardSession.isCurrent(session)) {
           await this.saveNow();
-          if (this.dirty) await this.syncController.createRecoveryCopy("关闭恢复");
+          if (this.dirty) await this.syncController.createRecoveryCopy(t("save.closeBackupLabel"));
         }
       } catch (error) {
         this.plugin.unsavedRecovery.capture(`${this.recoveryOwnerId}:${session.id}`, file.path, serializeBoard(this.data));
         this.unloadingSession = null;
-        this.setSaveState("error", "关闭前恢复副本创建失败");
-        new Notice("尚未安全保存，会话内容已保留在插件内存。若标签已关闭，请运行“恢复本次会话未保存画板”。请勿退出 Obsidian 或停用插件。", 15000);
+        this.setSaveState("error", t("save.closeBackupFailed"));
+        new Notice(t("save.closeUnsavedNotice"), 15000);
         throw error;
       }
     }
@@ -759,7 +765,7 @@ export class InfiniteBoardView extends FileView {
       isCanSave: () => this.canSave,
       isDirty: () => this.dirty,
       clearHeaderActions: () => this.clearHeaderActions(),
-      addHeaderAction: (icon, label, action) => this.addHeaderAction(icon, label, action),
+      addHeaderAction: (icon, label, action, actionKey) => this.addHeaderAction(icon, label, action, actionKey),
       disposePreviousUi: () => {
         this.toolbarUi?.dispose();
         this.brushPanelView?.dispose();
@@ -819,6 +825,7 @@ export class InfiniteBoardView extends FileView {
       createCompleteBackup: () => this.createCompleteBackup(),
       openDiagnostics: () => this.openDiagnostics(),
       setUiScale: (scale) => this.setUiScale(scale),
+      setLanguage: (language) => this.setLanguage(language),
       openWelcomeGuide: () => this.plugin.openWelcomeGuide(),
       zoomByStep: (factor) => this.viewport.zoomByStep(factor),
       handleSaveStatusClick: () => this.syncController.handleSaveStatusClick(),
@@ -1038,9 +1045,80 @@ export class InfiniteBoardView extends FileView {
     this.scheduleRender();
   }
 
-  private addHeaderAction(icon: Parameters<FileView["addAction"]>[0], label: string, action: (event: MouseEvent) => void): void {
+  private setLanguage(language: LanguageSetting): void {
+    if (this.plugin.setLanguage) {
+      void this.plugin.setLanguage(language);
+      return;
+    }
+    this.plugin.settings.language = language;
+    setActiveLanguage(language);
+    if (this.plugin.refreshOpenViewsLanguage) this.plugin.refreshOpenViewsLanguage();
+    else this.refreshLanguage();
+    void this.plugin.saveSettings();
+  }
+
+  refreshLanguage(): void {
+    const headerKeys: Record<string, string> = {
+      settings: t("header.settings"),
+      paper: t("header.paper"),
+      shapes: t("header.shapes"),
+      insert: t("header.insert"),
+      redo: t("header.redo"),
+      undo: t("header.undo")
+    };
+    for (const button of this.headerActionEls) {
+      const key = button.dataset.actionKey ?? "";
+      const label = headerKeys[key];
+      if (!label) continue;
+      button.setAttribute("aria-label", label);
+      button.setAttribute("title", label);
+    }
+    this.toolbarUi?.refreshLabels();
+    if (this.viewport.zoomPillEl) {
+      this.viewport.zoomPillEl.setAttribute("aria-label", t("zoom.groupAria"));
+      this.viewport.zoomPillEl.querySelector(".infinite-board-zoom-out")?.setAttribute("aria-label", t("zoom.out"));
+      this.viewport.zoomPillEl.querySelector(".infinite-board-zoom-out")?.setAttribute("title", t("zoom.out"));
+      this.viewport.zoomPillEl.querySelector(".infinite-board-zoom-in")?.setAttribute("aria-label", t("zoom.in"));
+      this.viewport.zoomPillEl.querySelector(".infinite-board-zoom-in")?.setAttribute("title", t("zoom.in"));
+      this.viewport.zoomPillEl.querySelector(".infinite-board-zoom-value")?.setAttribute("aria-label", t("zoom.valueAria"));
+      this.viewport.zoomPillEl.querySelector(".infinite-board-zoom-value")?.setAttribute("title", t("zoom.valueTooltip"));
+      this.viewport.zoomPillEl.querySelector(".infinite-board-zoom-fit")?.setAttribute("aria-label", t("zoom.fit"));
+      this.viewport.zoomPillEl.querySelector(".infinite-board-zoom-fit")?.setAttribute("title", t("zoom.fitTooltip"));
+    }
+    const minimapToggle = this.contentEl?.querySelector(".infinite-board-minimap-toggle");
+    if (minimapToggle) {
+      minimapToggle.setAttribute("aria-label", t("minimap.toggleAria"));
+      minimapToggle.setAttribute("title", t("minimap.toggleTitle"));
+    }
+    this.minimapView?.refreshLanguage();
+    this.pasteController.refreshLabels();
+    this.quickAddView?.refreshLabels();
+    this.shapeBarView?.render();
+    if (this.boardMenuEl && !this.boardMenuEl.hidden) this.boardMenuView?.render();
+    else this.boardMenuEl?.setAttribute("aria-label", t("boardMenu.title"));
+    if (this.paperMenuEl && !this.paperMenuEl.hidden) this.paperMenuView?.render();
+    else this.paperMenuEl?.setAttribute("aria-label", t("paper.title"));
+    if (this.insertMenuEl && !this.insertMenuEl.hidden) this.insertMenuView?.render();
+    else this.insertMenuEl?.setAttribute("aria-label", t("insert.title"));
+    if (this.brushPanel && !this.brushPanel.hidden) this.renderBrushPanel();
+    if (this.diagnosticsEl) {
+      this.diagnostics.panel?.build(this.uiEvents);
+      if (!this.diagnosticsEl.hidden) this.diagnostics.panel?.update();
+    }
+    this.selectionToolbarView.rebuild(this.contentEl, this.uiEvents);
+    this.syncController.setSaveState(this.syncController.visibleSaveState);
+    if (this.syncController.boardTitleEl) {
+      this.syncController.boardTitleEl.setAttribute("aria-label", t("save.renameAria"));
+      this.syncController.boardTitleEl.setAttribute("title", t("save.renameTitle"));
+    }
+    this.syncHeaderActionStates();
+    this.scheduleRender();
+  }
+
+  private addHeaderAction(icon: Parameters<FileView["addAction"]>[0], label: string, action: (event: MouseEvent) => void, actionKey?: string): void {
     const button = this.addAction(icon, label, action);
     button.addClass("infinite-board-header-action");
+    if (actionKey) button.dataset.actionKey = actionKey;
     this.headerActionEls.push(button);
   }
 
@@ -1107,7 +1185,7 @@ export class InfiniteBoardView extends FileView {
     this.iosInputMode = this.iosInputMode === "pointer-capture" ? "native-touch" : "pointer-capture";
     this.traceInput("input-mode", this.iosInputMode);
     this.updateDiagnostics();
-    new Notice(`iPad 输入已切换为 ${this.iosInputMode === "pointer-capture" ? "Canvas Pointer Capture" : "原生 Touch（旧）"}。`, 3000);
+    new Notice(t("diag.inputSwitched", { mode: this.iosInputMode === "pointer-capture" ? "Canvas Pointer Capture" : t("diag.channelNativeTouch") }), 3000);
   }
 
   private isCanvasInputEvent(event: Event): boolean {
@@ -1430,15 +1508,15 @@ export class InfiniteBoardView extends FileView {
 
   private syncHeaderActionStates(): void {
     const stateMap: Record<string, boolean> = {
-      "图形工具条": Boolean(this.shapeBarEl && !this.shapeBarEl.hidden),
-      "纸张与背景": Boolean(this.paperMenuEl && !this.paperMenuEl.hidden),
-      "插入元素": Boolean(this.insertMenuEl && !this.insertMenuEl.hidden),
-      "画板设置": Boolean(this.boardMenuEl && !this.boardMenuEl.hidden)
+      shapes: Boolean(this.shapeBarEl && !this.shapeBarEl.hidden),
+      paper: Boolean(this.paperMenuEl && !this.paperMenuEl.hidden),
+      insert: Boolean(this.insertMenuEl && !this.insertMenuEl.hidden),
+      settings: Boolean(this.boardMenuEl && !this.boardMenuEl.hidden)
     };
     for (const button of this.headerActionEls) {
-      const label = button.getAttribute("aria-label") || button.getAttribute("title") || "";
-      if (!(label in stateMap)) continue;
-      const active = stateMap[label];
+      const key = button.dataset.actionKey ?? "";
+      if (!(key in stateMap)) continue;
+      const active = stateMap[key];
       button.classList.toggle("is-active", active);
       button.setAttribute("aria-pressed", active ? "true" : "false");
     }
@@ -2425,7 +2503,7 @@ export class InfiniteBoardView extends FileView {
     event.preventDefault();
     const files = imageFilesFromTransfer(event.dataTransfer);
     if (!files.length) {
-      new Notice("已收到外部文件，但系统未提供可导入的图片数据。请使用“插入图片”或长按粘贴。", 5000);
+      new Notice(t("paste.dropFallback"), 5000);
       return;
     }
     void this.importImages(files, this.screenToWorld(this.eventPoint(event)));

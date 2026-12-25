@@ -149,6 +149,7 @@ try {
     window.TestFile = TestFile;
     window.TestFolder = TestFolder;
     let stampTick = 0;
+    window.__mockHostLang = "zh";
     window.moment = () => ({ format: () => `2026-12-24 15-00-${String(stampTick++).padStart(2, "0")}` });
     window.module = { exports: {} };
     window.require = () => ({
@@ -167,6 +168,7 @@ try {
       TFile: TestFile,
       TFolder: TestFolder,
       Platform: { isDesktop: true, isTablet: false, isPhone: false, isIosApp: false },
+      getLanguage: () => window.__mockHostLang,
       normalizePath: (p) => p.replace(/^\/+/, "").replace(/\/+/g, "/"),
       setIcon(el, name) { el.innerHTML = `<svg data-icon="${name}" class="svg-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="8"></circle></svg>`; }
     });
@@ -1044,6 +1046,50 @@ try {
     document.body.classList.remove("is-ui-compact");
     view.setUiScale("auto");
 
+    // Dot-grid paper contrast check (classic light + dark)
+    const dotVisibility = [];
+    for (const tone of ["classic", "dark"]) {
+      const c = document.createElement("canvas");
+      c.width = 200; c.height = 200;
+      const cx = c.getContext("2d");
+      window.Helpers.drawPaperBackground(cx, 200, 200, { x: 0, y: 0, zoom: 1 }, { pattern: "dots", tone, density: "standard", followObsidianTheme: false }, tone === "dark");
+      const img = cx.getImageData(0, 0, 200, 200).data;
+      const bgR = img[4], bgG = img[5], bgB = img[6];
+      let dotPixels = 0;
+      let maxDelta = 0;
+      for (let i = 0; i < img.length; i += 4) {
+        const d = Math.abs(img[i] - bgR) + Math.abs(img[i + 1] - bgG) + Math.abs(img[i + 2] - bgB);
+        if (d > 18) dotPixels += 1;
+        if (d > maxDelta) maxDelta = d;
+      }
+      dotVisibility.push({ tone, dotPixels, maxDelta });
+    }
+
+    // Bilingual live-switch check (BoardMenuPanel [data-language="en"] + Follow Obsidian)
+    view.toggleBoardMenu();
+    document.querySelector('[data-language="en"]')?.click();
+    const enLangSaved = plugin.settings.language === "en";
+    const enBoardMenuTitle = document.querySelector(".infinite-board-canvas-menu:not(.infinite-board-paper-menu):not(.infinite-board-insert-menu) .infinite-board-freeform-title")?.textContent ?? "";
+    const enPaperHeaderTitle = view.headerActionEls.find((el) => el.dataset.actionKey === "paper")?.title ?? "";
+    const enBoardMenuOverflow = (() => {
+      const m = document.querySelector(".infinite-board-canvas-menu:not(.infinite-board-paper-menu):not(.infinite-board-insert-menu)");
+      return m ? m.scrollWidth > m.clientWidth + 2 : false;
+    })();
+    view.hideBoardMenu();
+    view.togglePaperMenu();
+    const enPaperTitle = view.paperMenuEl.querySelector(".infinite-board-freeform-title")?.textContent ?? "";
+    const enPaperOverflow = view.paperMenuEl.scrollWidth > view.paperMenuEl.clientWidth + 2;
+    view.hidePaperMenu();
+    view.toggleBoardMenu();
+    document.querySelector('[data-language="auto"]')?.click();
+    window.__mockHostLang = "en";
+    view.refreshLanguage();
+    const autoFollowEn = view.headerActionEls.find((el) => el.dataset.actionKey === "paper")?.title === "Paper & Background";
+    window.__mockHostLang = "zh-CN";
+    view.refreshLanguage();
+    const autoFollowZh = view.headerActionEls.find((el) => el.dataset.actionKey === "paper")?.title === "纸张与背景";
+    view.hideBoardMenu();
+
     return {
       paperAfterClick,
       newBoardCheck: { createdBoardFolder, moreHidden, oursVisible },
@@ -1135,6 +1181,15 @@ try {
       diagEventsLogged,
       compactScaleClass,
       compactDockScale,
+      dotVisibility,
+      enLangSaved,
+      enBoardMenuTitle,
+      enPaperHeaderTitle,
+      enBoardMenuOverflow,
+      enPaperTitle,
+      enPaperOverflow,
+      autoFollowEn,
+      autoFollowZh,
       quickAddOk,
       quickAddUndone,
       routingStyleOk,
@@ -1275,6 +1330,17 @@ try {
   assert.equal(featureResult.diagEventsLogged, true, "Plugin-wide diagnostics log must capture non-pen events");
   assert.equal(featureResult.compactScaleClass, true, "Selecting compact UI scale must apply is-ui-compact class");
   assert.equal(featureResult.compactDockScale, "0.84", "Compact UI scale must set --ib-dock-scale to 0.84");
+  for (const dv of featureResult.dotVisibility) {
+    assert.ok(dv.dotPixels >= 25 && dv.maxDelta >= 60, `Dot-grid paper (${dv.tone}) must render crisp visible dots: ${JSON.stringify(dv)}`);
+  }
+  assert.equal(featureResult.enLangSaved, true, "Clicking EN in BoardMenuPanel must persist language=en");
+  assert.equal(featureResult.enBoardMenuTitle, "Board Settings", "BoardMenuPanel must switch immediately to English");
+  assert.equal(featureResult.enPaperHeaderTitle, "Paper & Background", "Header action tooltips must switch immediately to English");
+  assert.equal(featureResult.enBoardMenuOverflow, false, "English BoardMenuPanel must not overflow horizontally");
+  assert.equal(featureResult.enPaperTitle, "Paper & Background", "PaperMenuPanel must switch immediately to English");
+  assert.equal(featureResult.enPaperOverflow, false, "English PaperMenuPanel must not overflow horizontally");
+  assert.equal(featureResult.autoFollowEn, true, "Auto language mode must follow Obsidian getLanguage()=en");
+  assert.equal(featureResult.autoFollowZh, true, "Auto language mode must follow Obsidian getLanguage()=zh-CN");
   assert.equal(featureResult.quickAddOk, true, "Quick add must insert a node plus an orthogonal arrow in one command");
   assert.equal(featureResult.quickAddUndone, true, "One undo must remove both the quick-added node and its arrow");
   assert.equal(featureResult.routingStyleOk, true, "Connector routing and line style must switch to orthogonal and dashed");
@@ -1331,6 +1397,7 @@ try {
         window.require = () => ({
           Component: Host, FileView: Host, Modal: Host, FuzzySuggestModal: Host, Plugin: Host, PluginSettingTab: Host, Setting: class {}, Notice: Host, TFile: Host, TFolder: Host,
           Platform: { isDesktop: mode === "desktop", isTablet: mode === "tablet", isPhone: mode === "phone", isIosApp: mode !== "desktop" },
+          getLanguage: () => "zh",
           normalizePath: (p) => p,
           setIcon(el, name) { el.innerHTML = `<svg data-icon="${name}" class="svg-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="8"></circle></svg>`; }
         });

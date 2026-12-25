@@ -54,10 +54,10 @@ export const context = {
         constructor(message) { notices.push(message); }
       },
       TFile: TestFile, TFolder: TestFolder, Platform: { isIosApp: false },
-      normalizePath: (path) => path, setIcon: () => {}
+      normalizePath: (path) => path, setIcon: () => {}, getLanguage: () => "zh"
     };
   },
-  window: { clearTimeout, setTimeout, setInterval: () => 1, cancelAnimationFrame: () => {}, moment: () => ({ format: () => "test" }) },
+  window: { clearTimeout, setTimeout, setInterval: () => 1, cancelAnimationFrame: () => {}, localStorage: { getItem: (key) => (key === "language" ? "zh" : null) }, moment: () => ({ format: () => "test" }) },
   document: { visibilityState: "visible" },
   Image: ImageStub, URL: { createObjectURL: () => "blob:test", revokeObjectURL: () => {} },
   performance, crypto: globalThis.crypto, structuredClone,

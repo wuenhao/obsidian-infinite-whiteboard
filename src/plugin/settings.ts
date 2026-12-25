@@ -1,5 +1,5 @@
 import { DEFAULT_EXPORT_FOLDER, normalizeExportFolderPath } from "../export/board-exporter";
-import { BoardBookmark, BrushConfig, BrushKind, BrushPreset, DarkPaperTone, DEFAULT_SETTINGS, EraserMode, InkEngine, LaserConfig, PaperDensity, PaperPattern, PaperTone, PluginSettings, PressureMode, SelectionMode, ShapeBarDock, Tool, UiScale } from "../model/types";
+import { BoardBookmark, BrushConfig, BrushKind, BrushPreset, DarkPaperTone, DEFAULT_SETTINGS, EraserMode, InkEngine, LanguageSetting, LaserConfig, PaperDensity, PaperPattern, PaperTone, PluginSettings, PressureMode, SelectionMode, ShapeBarDock, Tool, UiScale } from "../model/types";
 
 const TOOLS: Tool[] = ["ballpoint", "pen", "highlighter", "laser", "eraser", "select", "hand"];
 const INK_ENGINES: InkEngine[] = ["classic", "calligraphy"];
@@ -12,6 +12,7 @@ const PAPER_TONES: PaperTone[] = ["classic", "warm", "pure", "dark", "midnight"]
 const DARK_PAPER_TONES: DarkPaperTone[] = ["dark", "midnight"];
 const SHAPE_BAR_DOCKS: ShapeBarDock[] = ["left", "top", "right"];
 const UI_SCALES: UiScale[] = ["auto", "compact", "standard"];
+const LANGUAGES: LanguageSetting[] = ["auto", "zh", "en"];
 
 function numberInRange(value: unknown, fallback: number, minimum: number, maximum: number): number {
   return typeof value === "number" && Number.isFinite(value) ? Math.min(maximum, Math.max(minimum, value)) : fallback;
@@ -133,6 +134,7 @@ export function mergeSettings(loaded: Partial<PluginSettings> | null): PluginSet
     shapeBarDock: loaded?.shapeBarDock && SHAPE_BAR_DOCKS.includes(loaded.shapeBarDock) ? loaded.shapeBarDock : DEFAULT_SETTINGS.shapeBarDock,
     shapeBarOffsetY: numberInRange(loaded?.shapeBarOffsetY, 0.5, 0, 1),
     uiScale: loaded?.uiScale && UI_SCALES.includes(loaded.uiScale) ? loaded.uiScale : "auto",
+    language: loaded?.language && LANGUAGES.includes(loaded.language) ? loaded.language : "auto",
     exportDestination: loaded?.exportDestination === "system" ? "system" : "vault",
     exportFolder: typeof loaded?.exportFolder === "string"
       ? (normalizeExportFolderPath(loaded.exportFolder) ?? DEFAULT_EXPORT_FOLDER)

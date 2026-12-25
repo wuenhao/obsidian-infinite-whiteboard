@@ -1,19 +1,22 @@
+import { t } from "../i18n";
 import { Camera, DarkPaperTone, LightPaperTone, PaperDensity, PaperPattern, PaperSettings, PaperTone } from "../model/types";
 
 export interface PaperToneMeta {
   label: string;
   bg: string;
   line: string;
+  dot: string;
   alpha: number;
+  dotAlpha: number;
   isDark: boolean;
 }
 
 export const PAPER_TONES: Record<PaperTone, PaperToneMeta> = {
-  classic: { label: "经典米灰", bg: "#f7f7f5", line: "#d8d8d4", alpha: 0.36, isDark: false },
-  warm: { label: "护眼暖黄", bg: "#fbf7e9", line: "#d7ccb0", alpha: 0.42, isDark: false },
-  pure: { label: "纯白", bg: "#ffffff", line: "#dcdce0", alpha: 0.36, isDark: false },
-  dark: { label: "深邃炭黑", bg: "#1e1e20", line: "#3c3c44", alpha: 0.50, isDark: true },
-  midnight: { label: "午夜墨蓝", bg: "#161c26", line: "#2d3b52", alpha: 0.54, isDark: true }
+  classic: { label: "经典米灰", bg: "#f7f7f5", line: "#d8d8d4", dot: "#9e9e98", alpha: 0.36, dotAlpha: 0.78, isDark: false },
+  warm: { label: "护眼暖黄", bg: "#fbf7e9", line: "#d7ccb0", dot: "#ab9b77", alpha: 0.42, dotAlpha: 0.80, isDark: false },
+  pure: { label: "纯白", bg: "#ffffff", line: "#dcdce0", dot: "#a2a2a8", alpha: 0.36, dotAlpha: 0.78, isDark: false },
+  dark: { label: "深邃炭黑", bg: "#1e1e20", line: "#3c3c44", dot: "#6c6c76", alpha: 0.50, dotAlpha: 0.86, isDark: true },
+  midnight: { label: "午夜墨蓝", bg: "#161c26", line: "#2d3b52", dot: "#556c8f", alpha: 0.54, dotAlpha: 0.88, isDark: true }
 };
 
 export const LIGHT_PAPER_TONES: readonly LightPaperTone[] = ["classic", "warm", "pure"];
@@ -33,6 +36,18 @@ export const PAPER_DENSITIES: Record<PaperDensity, { label: string; spacing: num
   standard: { label: "标准", spacing: 32, thumbSize: 9 },
   wide: { label: "宽松", spacing: 44, thumbSize: 12 }
 };
+
+export function paperToneLabel(tone: PaperTone): string {
+  return t(`paper.tone.${tone}`);
+}
+
+export function paperPatternLabel(pattern: PaperPattern): string {
+  return t(`paper.pattern.${pattern}`);
+}
+
+export function paperDensityLabel(density: PaperDensity): string {
+  return t(`paper.density.${density}`);
+}
 
 export const PAPER_DENSITY_ORDER: readonly PaperDensity[] = ["compact", "standard", "wide"];
 
@@ -143,14 +158,17 @@ export function drawPaperBackground(
     ctx.lineWidth = 1;
     ctx.stroke();
   } else if (paper.pattern === "dots") {
-    const radius = Math.max(0.9, Math.min(2, camera.zoom * 1.15));
-    ctx.fillStyle = tone.line;
-    ctx.globalAlpha = Math.min(0.85, tone.alpha * 1.6);
+    const dotRadius = Math.max(1.1, Math.min(2.6, camera.zoom * 1.45));
+    ctx.fillStyle = tone.dot;
+    ctx.globalAlpha = tone.dotAlpha;
+    ctx.beginPath();
     for (let y = offsetY; y < height; y += base) {
       for (let x = offsetX; x < width; x += base) {
-        ctx.fillRect(x - radius / 2, y - radius / 2, radius, radius);
+        ctx.moveTo(x + dotRadius, y);
+        ctx.arc(x, y, dotRadius, 0, Math.PI * 2);
       }
     }
+    ctx.fill();
   }
 
   ctx.restore();

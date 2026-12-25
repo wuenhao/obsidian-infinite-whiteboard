@@ -1,4 +1,5 @@
 import { Component, Notice, Platform, setIcon } from "obsidian";
+import { t } from "../i18n";
 import { ScreenPoint } from "../model/types";
 import { extensionForImageMime } from "../assets/image-assets";
 import { isStylusPointer } from "../platform/stylus";
@@ -31,23 +32,23 @@ export class CanvasPasteController {
 
   build(uiEvents: Component): void {
     const contentEl = this.host.getContentEl();
-    this.menu = contentEl.createDiv({ cls: "infinite-board-canvas-paste-menu", attr: { "aria-label": "画布粘贴" } });
+    this.menu = contentEl.createDiv({ cls: "infinite-board-canvas-paste-menu", attr: { "aria-label": t("paste.aria") } });
     this.menu.hidden = true;
-    this.actions = this.menu.createDiv({ cls: "infinite-board-canvas-paste-actions", attr: { role: "group", "aria-label": "画布粘贴操作" } });
+    this.actions = this.menu.createDiv({ cls: "infinite-board-canvas-paste-actions", attr: { role: "group", "aria-label": t("paste.groupAria") } });
     const paste = this.actions.createEl("button", {
       cls: "infinite-board-canvas-paste-action",
       attr: { type: "button" }
     });
     setIcon(paste.createSpan({ cls: "infinite-board-canvas-paste-icon" }), "clipboard-paste");
-    paste.createSpan({ text: "粘贴图片" });
+    paste.createSpan({ cls: "infinite-board-canvas-paste-label", text: t("paste.action") });
     this.target = this.actions.createDiv({
       cls: "infinite-board-canvas-paste-target",
-      attr: { contenteditable: "true", role: "textbox", "aria-label": "粘贴图片；长按可打开系统粘贴", "data-placeholder": "粘贴图片", tabindex: "0", inputmode: "none" }
+      attr: { contenteditable: "true", role: "textbox", "aria-label": t("paste.targetAria"), "data-placeholder": t("paste.action"), tabindex: "0", inputmode: "none" }
     });
     this.target.hidden = true;
     const cancel = this.actions.createEl("button", {
       cls: "infinite-board-canvas-paste-dismiss",
-      attr: { type: "button", "aria-label": "关闭粘贴浮条", title: "关闭" }
+      attr: { type: "button", "aria-label": t("paste.closeAria"), title: t("common.close") }
     });
     setIcon(cancel, "x");
     uiEvents.registerDomEvent(this.target, "paste", (event) => void this.onPaste(event));
@@ -222,6 +223,20 @@ export class CanvasPasteController {
     this.showMenu(event.clientX, event.clientY);
   }
 
+  refreshLabels(): void {
+    this.menu?.setAttribute("aria-label", t("paste.aria"));
+    this.actions?.setAttribute("aria-label", t("paste.groupAria"));
+    const label = this.menu?.querySelector(".infinite-board-canvas-paste-label");
+    if (label) label.textContent = t("paste.action");
+    this.target?.setAttribute("aria-label", t("paste.targetAria"));
+    this.target?.setAttribute("data-placeholder", t("paste.action"));
+    const cancel = this.menu?.querySelector(".infinite-board-canvas-paste-dismiss");
+    if (cancel) {
+      cancel.setAttribute("aria-label", t("paste.closeAria"));
+      cancel.setAttribute("title", t("common.close"));
+    }
+  }
+
   hide(): void {
     if (this.menu) this.menu.hidden = true;
   }
@@ -264,7 +279,7 @@ export class CanvasPasteController {
         }
       }
       if (!files.length) {
-        new Notice("剪贴板中没有可用的图片。", 3500);
+        new Notice(t("paste.emptyClipboard"), 3500);
         return;
       }
       await this.host.importImages(files);
@@ -296,7 +311,7 @@ export class CanvasPasteController {
     if (!files.length) {
       if (pastedIntoToolbar || event.target === this.proxy) {
         event.preventDefault();
-        new Notice("剪贴板中没有可粘贴的图片。", 3500);
+        new Notice(t("paste.noPasteImage"), 3500);
       }
       if (event.target === this.proxy) this.releaseProxy();
       return;

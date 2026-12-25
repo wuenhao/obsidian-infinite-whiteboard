@@ -1,4 +1,5 @@
 import { setIcon } from "obsidian";
+import { t } from "../i18n";
 import { BrushConfig, BrushKind, BrushPreset, EraserMode, InkEngine, PluginSettings, Point, PressureMode, SelectionMode, Tool } from "../model/types";
 import { adaptInkColorForCanvas } from "../rendering/dark-theme-colors";
 import { buildCalligraphyPath, isCalligraphyBrush } from "../rendering/ink-engine";
@@ -114,18 +115,18 @@ export class BrushSettingsPanel {
     }
     const signal = (this.listeners = new AbortController()).signal;
     const names: Record<ConfigurableTool, string> = {
-      ballpoint: "圆珠笔", pen: "钢笔", highlighter: "荧光笔",
-      laser: "激光笔", eraser: "橡皮擦", select: "选择"
+      ballpoint: t("tool.ballpoint"), pen: t("tool.pen"), highlighter: t("tool.highlighter"),
+      laser: t("tool.laser"), eraser: t("tool.eraserShort"), select: t("tool.select")
     };
     const colorOnly = colorOnlyRequested && isColorTool(tool);
     const activeColorConfig = () => isColorTool(tool) ? tool === "laser" ? this.settings.laser : this.settings.brushes[tool] : null;
     this.panel.toggleClass("is-color-panel", colorOnly);
     this.panel.style.setProperty("--infinite-board-panel-ink", activeColorConfig()?.color ?? "#202022");
     const header = this.panel.createDiv({ cls: "infinite-board-brush-header" });
-    header.createDiv({ cls: "infinite-board-brush-title", text: colorOnly ? "颜色" : names[tool] });
+    header.createDiv({ cls: "infinite-board-brush-title", text: colorOnly ? t("brush.colorTitle") : names[tool] });
     const close = header.createEl("button", {
       cls: "infinite-board-panel-close",
-      attr: { type: "button", "aria-label": "关闭设置", title: "关闭设置" }
+      attr: { type: "button", "aria-label": t("brush.closeAria"), title: t("brush.closeAria") }
     });
     setIcon(close, "x");
     close.addEventListener("click", this.actions.close, { signal });
@@ -192,12 +193,12 @@ export class BrushSettingsPanel {
         return;
       }
       const source = this.actions.colorSource(tool, colorConfig.color);
-      const grid = this.panel.createDiv({ cls: "infinite-board-color-grid", attr: { role: "group", "aria-label": "更多颜色" } });
+      const grid = this.panel.createDiv({ cls: "infinite-board-color-grid", attr: { role: "group", "aria-label": t("toolbar.moreColors") } });
       for (const color of MORE_COLORS) {
         const active = source === "more" && color.toLowerCase() === colorConfig.color.toLowerCase();
         const swatch = grid.createEl("button", {
           cls: `infinite-board-color-cell${active ? " is-active" : ""}`,
-          attr: { type: "button", "aria-label": `选择颜色 ${color}`, "aria-pressed": active ? "true" : "false" }
+          attr: { type: "button", "aria-label": t("toolbar.pickColor", { color }), "aria-pressed": active ? "true" : "false" }
         });
         swatch.style.setProperty("--infinite-board-cell-color", color);
         swatch.addEventListener("click", () => {
@@ -210,7 +211,7 @@ export class BrushSettingsPanel {
         }, { signal });
       }
       const opacity = tool === "laser" ? (this.settings.laser.opacity ?? 1) : this.settings.brushes[tool].opacity;
-      addRange("不透明度", 10, 100, 1, Math.round(opacity * 100), (value) => `${Math.round(value)}%`, (value) => {
+      addRange(t("brush.opacity"), 10, 100, 1, Math.round(opacity * 100), (value) => `${Math.round(value)}%`, (value) => {
         if (tool === "laser") this.settings.laser.opacity = value / 100;
         else this.settings.brushes[tool].opacity = value / 100;
       });
@@ -224,27 +225,27 @@ export class BrushSettingsPanel {
     if (tool === "eraser") {
       const eraser = this.settings.eraser;
       const card = this.panel.createDiv({ cls: "infinite-board-freeform-card infinite-board-brush-card" });
-      addNamedOptions<EraserMode>("擦除方式", ["partial", "stroke"], eraser.mode, { partial: "局部擦除", stroke: "整笔擦除" }, (value) => eraser.mode = value, undefined, card);
+      addNamedOptions<EraserMode>(t("brush.eraserMode"), ["partial", "stroke"], eraser.mode, { partial: t("brush.eraserPartial"), stroke: t("brush.eraserStroke") }, (value) => eraser.mode = value, undefined, card);
       card.createDiv({ cls: "infinite-board-freeform-divider", attr: { role: "separator" } });
-      addRange("大小", 12, 96, 1, eraser.size, (value) => `${Math.round(value)} px`, (value) => eraser.size = value, card);
+      addRange(t("brush.size"), 12, 96, 1, eraser.size, (value) => `${Math.round(value)} px`, (value) => eraser.size = value, card);
       return;
     }
     if (tool === "select") {
       const card = this.panel.createDiv({ cls: "infinite-board-freeform-card infinite-board-brush-card" });
-      addNamedOptions<SelectionMode>("选择方式", ["lasso", "rectangle"], this.settings.selectionMode, { lasso: "自由套索", rectangle: "矩形框选" }, (value) => this.settings.selectionMode = value, undefined, card);
+      addNamedOptions<SelectionMode>(t("brush.selectMode"), ["lasso", "rectangle"], this.settings.selectionMode, { lasso: t("brush.lasso"), rectangle: t("brush.rectangle") }, (value) => this.settings.selectionMode = value, undefined, card);
       return;
     }
 
     const colorConfig = activeColorConfig();
     if (!colorConfig || !isColorTool(tool)) return;
     const darkCanvas = isDarkPaper(this.settings.paper);
-    const preview = this.panel.createDiv({ cls: "infinite-board-brush-preview", attr: { "aria-label": "笔刷效果预览" } });
+    const preview = this.panel.createDiv({ cls: "infinite-board-brush-preview", attr: { "aria-label": t("brush.previewAria") } });
 
     if (tool === "pen" || tool === "ballpoint") {
       const brush = this.settings.brushes[tool];
       const previewCanvas = preview.createEl("canvas", {
         cls: "infinite-board-brush-preview-canvas",
-        attr: { width: "320", height: "64", "aria-label": "实时笔迹引擎预览" }
+        attr: { width: "320", height: "64", "aria-label": t("brush.livePreviewAria") }
       });
       refreshPreview = () => drawLiveBrushPreview(previewCanvas, brush, darkCanvas);
       refreshPreview();
@@ -275,25 +276,25 @@ export class BrushSettingsPanel {
     if (tool === "laser") {
       const laser = this.settings.laser;
       const laserCard = this.panel.createDiv({ cls: "infinite-board-freeform-card infinite-board-brush-card" });
-      addRange("粗细", 1, 16, 0.5, laser.size, (value) => `${value} px`, (value) => laser.size = value, laserCard);
+      addRange(t("brush.thickness"), 1, 16, 0.5, laser.size, (value) => `${value} px`, (value) => laser.size = value, laserCard);
       laserCard.createDiv({ cls: "infinite-board-freeform-divider", attr: { role: "separator" } });
-      addRange("停留时间", 1, 10, 1, laser.holdMs / 1000, (value) => `${value} 秒`, (value) => laser.holdMs = value * 1000, laserCard);
+      addRange(t("brush.holdSeconds"), 1, 10, 1, laser.holdMs / 1000, (value) => t("brush.secondsValue", { value }), (value) => laser.holdMs = value * 1000, laserCard);
       laserCard.createDiv({ cls: "infinite-board-freeform-divider", attr: { role: "separator" } });
-      addRange("光晕", 0, 24, 1, laser.glow, (value) => value === 0 ? "关闭" : `${value} px`, (value) => laser.glow = value, laserCard);
+      addRange(t("brush.glow"), 0, 24, 1, laser.glow, (value) => value === 0 ? t("common.off") : `${value} px`, (value) => laser.glow = value, laserCard);
       return;
     }
 
     const brush = this.settings.brushes[tool];
-    this.panel.createDiv({ cls: "infinite-board-freeform-section-label", text: "常用笔刷" });
+    this.panel.createDiv({ cls: "infinite-board-freeform-section-label", text: t("brush.favorites") });
     const presetCard = this.panel.createDiv({ cls: "infinite-board-freeform-card infinite-board-brush-card" });
-    const presetRow = presetCard.createDiv({ cls: "infinite-board-preset-row", attr: { role: "group", "aria-label": "常用笔刷收藏" } });
-    const shortKind: Record<BrushKind, string> = { ballpoint: "圆珠", pen: "钢笔", highlighter: "荧光" };
+    const presetRow = presetCard.createDiv({ cls: "infinite-board-preset-row", attr: { role: "group", "aria-label": t("brush.favoritesAria") } });
+    const shortKind: Record<BrushKind, string> = { ballpoint: t("tool.ballpointShort"), pen: t("tool.penShort"), highlighter: t("tool.highlighterShort") };
     for (const preset of this.settings.favoriteBrushes) {
       const chip = presetRow.createEl("button", {
         cls: "infinite-board-preset-chip",
         attr: {
           type: "button",
-          "aria-label": `切换预设：${shortKind[preset.kind]} ${preset.size}px ${preset.color}`,
+          "aria-label": t("brush.presetAria", { kind: shortKind[preset.kind], size: preset.size, color: preset.color }),
           "data-preset-id": preset.id
         }
       });
@@ -302,7 +303,7 @@ export class BrushSettingsPanel {
       chip.createSpan({ cls: "infinite-board-preset-label", text: `${shortKind[preset.kind]} ${preset.size}` });
       const remove = chip.createSpan({
         cls: "infinite-board-preset-remove",
-        attr: { role: "button", "aria-label": "删除常用笔刷", title: "移除" }
+        attr: { role: "button", "aria-label": t("brush.presetRemoveAria"), title: t("common.remove") }
       });
       setIcon(remove, "x");
       remove.addEventListener("click", (event) => {
@@ -318,8 +319,8 @@ export class BrushSettingsPanel {
     if (this.settings.favoriteBrushes.length < 6) {
       const addPreset = presetRow.createEl("button", {
         cls: "infinite-board-preset-add",
-        text: "+ 收藏",
-        attr: { type: "button", "aria-label": "收藏当前笔刷为常用预设" }
+        text: t("brush.presetAdd"),
+        attr: { type: "button", "aria-label": t("brush.presetAddAria") }
       });
       addPreset.addEventListener("click", () => {
         const id = `preset-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
@@ -330,26 +331,26 @@ export class BrushSettingsPanel {
     }
 
     const maximumSize = tool === "highlighter" ? 64 : 16;
-    this.panel.createDiv({ cls: "infinite-board-freeform-section-label", text: "笔迹参数" });
+    this.panel.createDiv({ cls: "infinite-board-freeform-section-label", text: t("brush.params") });
     const paramCard = this.panel.createDiv({ cls: "infinite-board-freeform-card infinite-board-brush-card" });
-    addRange("粗细", 1, maximumSize, 0.5, brush.size, (value) => `${value} px`, (value) => brush.size = value, paramCard);
+    addRange(t("brush.thickness"), 1, maximumSize, 0.5, brush.size, (value) => `${value} px`, (value) => brush.size = value, paramCard);
     paramCard.createDiv({ cls: "infinite-board-freeform-divider", attr: { role: "separator" } });
-    addRange("透明度", 10, 100, 1, Math.round(brush.opacity * 100), (value) => `${Math.round(value)}%`, (value) => brush.opacity = value / 100, paramCard);
+    addRange(t("brush.alpha"), 10, 100, 1, Math.round(brush.opacity * 100), (value) => `${Math.round(value)}%`, (value) => brush.opacity = value / 100, paramCard);
     if (tool !== "highlighter") {
       const pressureValues: PressureMode[] = ["off", "soft", "standard", "strong"];
       const index = Math.max(0, pressureValues.indexOf(brush.pressure));
       paramCard.createDiv({ cls: "infinite-board-freeform-divider", attr: { role: "separator" } });
-      addRange("压感强度", 0, 3, 1, index, (value) => `${Math.round(value / 3 * 100)}%`, (value) => {
+      addRange(t("brush.pressure"), 0, 3, 1, index, (value) => `${Math.round(value / 3 * 100)}%`, (value) => {
         brush.pressure = pressureValues[Math.max(0, Math.min(3, Math.round(value)))];
       }, paramCard);
       const currentEngine: InkEngine = brush.inkEngine === "classic" ? "classic" : "calligraphy";
-      this.panel.createDiv({ cls: "infinite-board-freeform-section-label", text: "笔锋引擎" });
+      this.panel.createDiv({ cls: "infinite-board-freeform-section-label", text: t("brush.engineSection") });
       const engineCard = this.panel.createDiv({ cls: "infinite-board-freeform-card infinite-board-brush-card" });
       addNamedOptions<InkEngine>(
-        "笔迹风格",
+        t("brush.engineLabel"),
         ["calligraphy", "classic"],
         currentEngine,
-        { calligraphy: "书法笔锋", classic: "经典原版" },
+        { calligraphy: t("brush.engineCalligraphy"), classic: t("brush.engineClassic") },
         (value) => { brush.inkEngine = value; },
         "data-ink-engine",
         engineCard
@@ -358,11 +359,11 @@ export class BrushSettingsPanel {
         const defaultStab = tool === "pen" ? 0.38 : 0.48;
         const defaultTaper = tool === "pen" ? 0.65 : 0.15;
         engineCard.createDiv({ cls: "infinite-board-freeform-divider", attr: { role: "separator" } });
-        addRange("稳笔防抖", 0, 100, 5, Math.round((brush.stabilization ?? defaultStab) * 100), (value) => `${Math.round(value)}%`, (value) => {
+        addRange(t("brush.stabilization"), 0, 100, 5, Math.round((brush.stabilization ?? defaultStab) * 100), (value) => `${Math.round(value)}%`, (value) => {
           brush.stabilization = value / 100;
         }, engineCard);
         engineCard.createDiv({ cls: "infinite-board-freeform-divider", attr: { role: "separator" } });
-        addRange("笔锋出锋", 0, 100, 5, Math.round((brush.taper ?? defaultTaper) * 100), (value) => `${Math.round(value)}%`, (value) => {
+        addRange(t("brush.taper"), 0, 100, 5, Math.round((brush.taper ?? defaultTaper) * 100), (value) => `${Math.round(value)}%`, (value) => {
           brush.taper = value / 100;
         }, engineCard);
       }

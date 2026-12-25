@@ -1,4 +1,5 @@
 import { Component, Platform, setIcon } from "obsidian";
+import { t } from "../i18n";
 import { BoardElement, BoardShape, Camera, ConnectorRouting, ShapeLineStyle, Tool } from "../model/types";
 import { ImageEditMode } from "../selection/controller";
 import { Bounds, isBoxElement, isLineLikeShape, supportsQuickAddHandles } from "../selection/geometry";
@@ -98,7 +99,7 @@ function currentFontSummary(elements: readonly BoardElement[]): { uniform: numbe
   if (sizes.length === 0) return { uniform: null, label: "—" };
   const first = Math.round(sizes[0]);
   const allSame = sizes.every((size) => Math.abs(size - sizes[0]) < 0.25);
-  return allSame ? { uniform: first, label: `${first}px` } : { uniform: null, label: "混合" };
+  return allSame ? { uniform: first, label: `${first}px` } : { uniform: null, label: t("common.mixed") };
 }
 
 export class SelectionToolbarView {
@@ -133,6 +134,26 @@ export class SelectionToolbarView {
   private readonly separators: Array<{ el: HTMLElement; before: ActionGroup; after: ActionGroup }> = [];
 
   constructor(private readonly callbacks: SelectionToolbarCallbacks) {}
+
+  rebuild(parent: HTMLElement, uiEvents: Component): void {
+    const prevPopover = this.activePopover;
+    this.el?.remove();
+    this.stylePopover?.remove();
+    this.arrangePopover?.remove();
+    this.morePopover?.remove();
+    this.el = null;
+    this.stylePopover = null;
+    this.arrangePopover = null;
+    this.morePopover = null;
+    this.cachedToolbarW = 0;
+    this.cachedToolbarH = 0;
+    this.lastLayoutSig = "";
+    this.lastToolbarPosKey = "";
+    this.lastPopoverPosKey = "";
+    this.build(parent, uiEvents);
+    this.activePopover = prevPopover;
+    this.update();
+  }
 
   get styleOpen(): boolean {
     return this.activePopover === "style";
@@ -174,16 +195,16 @@ export class SelectionToolbarView {
     uiEvents.registerDomEvent(toolbar, "touchstart", (event) => event.stopPropagation(), { passive: true });
 
     const actions: Array<[string, string, string, () => void]> = [
-      ["open-note", "external-link", "打开关联笔记", () => this.callbacks.openNote()],
-      ["crop", "crop", "裁剪", () => this.callbacks.toggleImageEditMode("crop")],
-      ["stroke-style", "palette", "颜色、粗细与字号", () => this.togglePopover("style")],
-      ["arrange-menu", "layout-grid", "对齐与排列", () => this.togglePopover("arrange")],
-      ["connect-arrow", "arrow-right", "连接箭头", () => this.callbacks.connectArrow()],
-      ["group", "group", "组合选中元素", () => this.callbacks.groupSelection()],
-      ["ungroup", "ungroup", "取消组合", () => this.callbacks.ungroupSelection()],
-      ["duplicate", "copy-plus", "建立副本", () => this.callbacks.duplicate()],
-      ["delete", "trash-2", "删除", () => this.callbacks.deleteSelection()],
-      ["more-menu", "more-horizontal", "更多操作", () => this.togglePopover("more")]
+      ["open-note", "external-link", t("selection.openNote"), () => this.callbacks.openNote()],
+      ["crop", "crop", t("selection.crop"), () => this.callbacks.toggleImageEditMode("crop")],
+      ["stroke-style", "palette", t("selection.style"), () => this.togglePopover("style")],
+      ["arrange-menu", "layout-grid", t("selection.arrange"), () => this.togglePopover("arrange")],
+      ["connect-arrow", "arrow-right", t("selection.connect"), () => this.callbacks.connectArrow()],
+      ["group", "group", t("selection.group"), () => this.callbacks.groupSelection()],
+      ["ungroup", "ungroup", t("selection.ungroup"), () => this.callbacks.ungroupSelection()],
+      ["duplicate", "copy-plus", t("selection.duplicate"), () => this.callbacks.duplicate()],
+      ["delete", "trash-2", t("selection.delete"), () => this.callbacks.deleteSelection()],
+      ["more-menu", "more-horizontal", t("selection.more"), () => this.togglePopover("more")]
     ];
 
     let lastGroup: ActionGroup | null = null;
@@ -214,41 +235,41 @@ export class SelectionToolbarView {
     // 1. Style popover (color, stroke width, fill, font size, connector/line style)
     const popover = parent.createDiv({
       cls: "infinite-board-style-popover",
-      attr: { role: "dialog", "aria-label": "调整选中元素样式" }
+      attr: { role: "dialog", "aria-label": t("selection.styleDialog") }
     });
     popover.hidden = true;
     bindPopoverGuards(popover);
     const styleCard = popover.createDiv({ cls: "infinite-board-freeform-card infinite-board-popover-card" });
 
     const inkRow = styleCard.createDiv({ cls: "infinite-board-style-row" });
-    inkRow.createSpan({ cls: "infinite-board-style-row-label", text: "颜色" });
+    inkRow.createSpan({ cls: "infinite-board-style-row-label", text: t("selection.color") });
     const inkSwatchesWrap = inkRow.createDiv({ cls: "infinite-board-style-swatches" });
     for (const color of INK_STYLE_COLORS) {
       const swatch = inkSwatchesWrap.createEl("button", {
         cls: "infinite-board-style-swatch",
-        attr: { type: "button", "aria-label": `改为颜色 ${color}`, "data-recolor": color }
+        attr: { type: "button", "aria-label": t("selection.recolorAria", { color }), "data-recolor": color }
       });
       swatch.style.setProperty("--swatch-color", color);
       uiEvents.registerDomEvent(swatch, "click", () => this.callbacks.recolorSelection(color, "ink"));
       this.inkSwatches.set(color.toLowerCase(), swatch);
     }
-    const stepper = inkRow.createDiv({ cls: "infinite-board-style-stepper", attr: { role: "group", "aria-label": "线条粗细" } });
+    const stepper = inkRow.createDiv({ cls: "infinite-board-style-stepper", attr: { role: "group", "aria-label": t("selection.strokeWidthAria") } });
     const thinner = stepper.createEl("button", {
       cls: "infinite-board-style-size-btn",
       text: "−",
-      attr: { type: "button", "aria-label": "变细", title: "变细", "data-size-action": "thinner" }
+      attr: { type: "button", "aria-label": t("selection.thinner"), title: t("selection.thinner"), "data-size-action": "thinner" }
     });
     const readout = stepper.createSpan({ cls: "infinite-board-style-size-value", text: "—" });
     const thicker = stepper.createEl("button", {
       cls: "infinite-board-style-size-btn",
       text: "+",
-      attr: { type: "button", "aria-label": "变粗", title: "变粗", "data-size-action": "thicker" }
+      attr: { type: "button", "aria-label": t("selection.thicker"), title: t("selection.thicker"), "data-size-action": "thicker" }
     });
     uiEvents.registerDomEvent(thinner, "click", () => this.callbacks.scaleStrokeSize(0.8));
     uiEvents.registerDomEvent(thicker, "click", () => this.callbacks.scaleStrokeSize(1.25));
 
     const fillRow = styleCard.createDiv({ cls: "infinite-board-style-row infinite-board-style-fill-row" });
-    fillRow.createSpan({ cls: "infinite-board-style-row-label", text: "底色" });
+    fillRow.createSpan({ cls: "infinite-board-style-row-label", text: t("selection.fill") });
     const fillSwatchesWrap = fillRow.createDiv({ cls: "infinite-board-style-swatches" });
     for (const fill of FILL_STYLE_COLORS) {
       const isClear = fill === "transparent";
@@ -256,8 +277,8 @@ export class SelectionToolbarView {
         cls: `infinite-board-style-swatch${isClear ? " is-transparent" : ""}`,
         attr: {
           type: "button",
-          "aria-label": isClear ? "清除底色" : `设置底色 ${fill}`,
-          title: isClear ? "清除底色" : fill,
+          "aria-label": isClear ? t("selection.fillClear") : t("selection.fillSet", { color: fill }),
+          title: isClear ? t("selection.fillClear") : fill,
           "data-refill": fill
         }
       });
@@ -267,57 +288,57 @@ export class SelectionToolbarView {
     }
 
     const fontRow = styleCard.createDiv({ cls: "infinite-board-style-row infinite-board-font-row" });
-    fontRow.createSpan({ cls: "infinite-board-style-row-label", text: "字号" });
-    const fontGroup = fontRow.createDiv({ cls: "infinite-board-style-extra-group infinite-board-font-presets", attr: { role: "group", "aria-label": "统一选择字号" } });
+    fontRow.createSpan({ cls: "infinite-board-style-row-label", text: t("selection.fontSize") });
+    const fontGroup = fontRow.createDiv({ cls: "infinite-board-style-extra-group infinite-board-font-presets", attr: { role: "group", "aria-label": t("selection.fontGroupAria") } });
     for (const preset of FONT_SIZE_PRESETS) {
       const chip = fontGroup.createEl("button", {
         cls: "infinite-board-font-chip",
         text: String(preset),
-        attr: { type: "button", "aria-label": `字号设为 ${preset}`, title: `${preset}px`, "data-font-size": String(preset) }
+        attr: { type: "button", "aria-label": t("selection.fontPresetAria", { size: preset }), title: `${preset}px`, "data-font-size": String(preset) }
       });
       uiEvents.registerDomEvent(chip, "click", () => this.callbacks.setFontSize(preset));
       this.fontChips.set(preset, chip);
     }
-    const fontStepper = fontRow.createDiv({ cls: "infinite-board-style-stepper infinite-board-font-stepper", attr: { role: "group", "aria-label": "加大或缩小字号" } });
+    const fontStepper = fontRow.createDiv({ cls: "infinite-board-style-stepper infinite-board-font-stepper", attr: { role: "group", "aria-label": t("selection.fontStepAria") } });
     const fontDown = fontStepper.createEl("button", {
       cls: "infinite-board-font-step",
       text: "A−",
-      attr: { type: "button", "aria-label": "缩小字号", title: "缩小字号 (Cmd/Ctrl+Shift+<)", "data-font-step": "down" }
+      attr: { type: "button", "aria-label": t("selection.fontDown"), title: t("selection.fontDownTitle"), "data-font-step": "down" }
     });
     const fontReadout = fontStepper.createSpan({ cls: "infinite-board-style-size-value infinite-board-font-value", text: "—" });
     const fontUp = fontStepper.createEl("button", {
       cls: "infinite-board-font-step",
       text: "A+",
-      attr: { type: "button", "aria-label": "加大字号", title: "加大字号 (Cmd/Ctrl+Shift+>)", "data-font-step": "up" }
+      attr: { type: "button", "aria-label": t("selection.fontUp"), title: t("selection.fontUpTitle"), "data-font-step": "up" }
     });
     uiEvents.registerDomEvent(fontDown, "click", () => this.callbacks.stepFontSize(-1));
     uiEvents.registerDomEvent(fontUp, "click", () => this.callbacks.stepFontSize(1));
 
     const extraRow = styleCard.createDiv({ cls: "infinite-board-style-row infinite-board-style-extra-row" });
     extraRow.hidden = true;
-    const routingGroup = extraRow.createDiv({ cls: "infinite-board-style-extra-group", attr: { role: "group", "aria-label": "连线方式" } });
-    for (const [routing, label] of [["straight", "直线"], ["orthogonal", "折线"]] as const) {
+    const routingGroup = extraRow.createDiv({ cls: "infinite-board-style-extra-group", attr: { role: "group", "aria-label": t("selection.routingAria") } });
+    for (const [routing, label] of [["straight", t("selection.routingStraight")], ["orthogonal", t("selection.routingOrthogonal")]] as const) {
       const button = routingGroup.createEl("button", {
         cls: "infinite-board-style-chip",
         text: label,
-        attr: { type: "button", "aria-label": `${label}连线`, title: label, "data-routing": routing }
+        attr: { type: "button", "aria-label": t("selection.routingItemAria", { label }), title: label, "data-routing": routing }
       });
       uiEvents.registerDomEvent(button, "click", () => this.callbacks.setRouting(routing));
       this.routingButtons.set(routing, button);
     }
     const flipButton = routingGroup.createEl("button", {
       cls: "infinite-board-style-chip",
-      text: "⇄ 反转",
-      attr: { type: "button", "aria-label": "反转连线方向", title: "反转连线方向", "data-action": "flip-connector" }
+      text: t("selection.flip"),
+      attr: { type: "button", "aria-label": t("selection.flipAria"), title: t("selection.flipAria"), "data-action": "flip-connector" }
     });
     uiEvents.registerDomEvent(flipButton, "click", () => this.callbacks.flipConnector());
 
-    const styleGroup = extraRow.createDiv({ cls: "infinite-board-style-extra-group", attr: { role: "group", "aria-label": "线条样式" } });
-    for (const [style, label] of [["solid", "实线"], ["dashed", "虚线"]] as const) {
+    const styleGroup = extraRow.createDiv({ cls: "infinite-board-style-extra-group", attr: { role: "group", "aria-label": t("selection.lineStyleAria") } });
+    for (const [style, label] of [["solid", t("selection.lineSolid")], ["dashed", t("selection.lineDashed")]] as const) {
       const button = styleGroup.createEl("button", {
         cls: "infinite-board-style-chip",
         text: label,
-        attr: { type: "button", "aria-label": `${label}描边`, title: label, "data-line-style": style }
+        attr: { type: "button", "aria-label": t("selection.lineStyleItemAria", { label }), title: label, "data-line-style": style }
       });
       uiEvents.registerDomEvent(button, "click", () => this.callbacks.setLineStyle(style));
       this.lineStyleButtons.set(style, button);
@@ -326,7 +347,7 @@ export class SelectionToolbarView {
     // 2. Arrange popover (alignment & distribution grouped cleanly in 3 rows)
     const arrangePopover = parent.createDiv({
       cls: "infinite-board-arrange-popover",
-      attr: { role: "dialog", "aria-label": "对齐与排列" }
+      attr: { role: "dialog", "aria-label": t("selection.arrange") }
     });
     arrangePopover.hidden = true;
     bindPopoverGuards(arrangePopover);
@@ -346,42 +367,42 @@ export class SelectionToolbarView {
         this.arrangeButtons.set(key, btn);
       }
     };
-    addArrangeRow("水平", [
-      ["align-left", "align-start-vertical", "左对齐", () => this.callbacks.align("left")],
-      ["align-center-x", "align-center-vertical", "水平居中", () => this.callbacks.align("center-x")],
-      ["align-right", "align-end-vertical", "右对齐", () => this.callbacks.align("right")]
+    addArrangeRow(t("selection.arrangeHorizontal"), [
+      ["align-left", "align-start-vertical", t("selection.alignLeft"), () => this.callbacks.align("left")],
+      ["align-center-x", "align-center-vertical", t("selection.alignCenterX"), () => this.callbacks.align("center-x")],
+      ["align-right", "align-end-vertical", t("selection.alignRight"), () => this.callbacks.align("right")]
     ]);
-    addArrangeRow("垂直", [
-      ["align-top", "align-start-horizontal", "顶对齐", () => this.callbacks.align("top")],
-      ["align-center-y", "align-center-horizontal", "垂直居中", () => this.callbacks.align("center-y")],
-      ["align-bottom", "align-end-horizontal", "底对齐", () => this.callbacks.align("bottom")]
+    addArrangeRow(t("selection.arrangeVertical"), [
+      ["align-top", "align-start-horizontal", t("selection.alignTop"), () => this.callbacks.align("top")],
+      ["align-center-y", "align-center-horizontal", t("selection.alignCenterY"), () => this.callbacks.align("center-y")],
+      ["align-bottom", "align-end-horizontal", t("selection.alignBottom"), () => this.callbacks.align("bottom")]
     ]);
-    addArrangeRow("分布", [
-      ["distribute-horizontal", "columns-3", "水平等距分布", () => this.callbacks.distribute("horizontal")],
-      ["distribute-vertical", "rows-3", "垂直等距分布", () => this.callbacks.distribute("vertical")],
-      ["grid-arrange", "layout-grid", "网格式整理", () => this.callbacks.gridArrange()]
+    addArrangeRow(t("selection.arrangeDistribute"), [
+      ["distribute-horizontal", "columns-3", t("selection.distHorizontal"), () => this.callbacks.distribute("horizontal")],
+      ["distribute-vertical", "rows-3", t("selection.distVertical"), () => this.callbacks.distribute("vertical")],
+      ["grid-arrange", "layout-grid", t("selection.gridArrange"), () => this.callbacks.gridArrange()]
     ]);
 
     // 3. More popover (secondary context actions)
     const morePopover = parent.createDiv({
       cls: "infinite-board-more-popover",
-      attr: { role: "menu", "aria-label": "更多操作" }
+      attr: { role: "menu", "aria-label": t("selection.more") }
     });
     morePopover.hidden = true;
     bindPopoverGuards(morePopover);
     const moreCard = morePopover.createDiv({ cls: "infinite-board-freeform-card infinite-board-more-card" });
 
     const moreActions: Array<[string, string, string, () => void]> = [
-      ["edit-text", "pencil", "编辑文字", () => this.callbacks.editText()],
-      ["rotate", "rotate-cw", "顺时针旋转 90°", () => this.callbacks.rotate90()],
-      ["open", "image", "打开图片查看", () => this.callbacks.openImage()],
-      ["reset-crop", "rotate-ccw", "还原裁剪", () => this.callbacks.resetImageCrop?.()],
-      ["layer-front", "bring-to-front", "置于顶层", () => this.callbacks.reorderLayer("front")],
-      ["layer-back", "send-to-back", "置于底层", () => this.callbacks.reorderLayer("back")],
-      ["duplicate-more", "copy-plus", "建立副本", () => this.callbacks.duplicate()],
-      ["ungroup-more", "ungroup", "取消组合", () => this.callbacks.ungroupSelection()],
-      ["lock", "lock-keyhole", "锁定", () => this.callbacks.toggleLock()],
-      ["copy-image", "clipboard-copy", "复制为高清图片", () => this.callbacks.copySelectionAsImage()]
+      ["edit-text", "pencil", t("selection.editText"), () => this.callbacks.editText()],
+      ["rotate", "rotate-cw", t("selection.rotate90"), () => this.callbacks.rotate90()],
+      ["open", "image", t("selection.openImage"), () => this.callbacks.openImage()],
+      ["reset-crop", "rotate-ccw", t("selection.resetCrop"), () => this.callbacks.resetImageCrop?.()],
+      ["layer-front", "bring-to-front", t("selection.layerFront"), () => this.callbacks.reorderLayer("front")],
+      ["layer-back", "send-to-back", t("selection.layerBack"), () => this.callbacks.reorderLayer("back")],
+      ["duplicate-more", "copy-plus", t("selection.duplicate"), () => this.callbacks.duplicate()],
+      ["ungroup-more", "ungroup", t("selection.ungroup"), () => this.callbacks.ungroupSelection()],
+      ["lock", "lock-keyhole", t("selection.lock"), () => this.callbacks.toggleLock()],
+      ["copy-image", "clipboard-copy", t("selection.copyImage"), () => this.callbacks.copySelectionAsImage()]
     ];
     for (const [key, icon, label, action] of moreActions) {
       const row = moreCard.createEl("button", {
@@ -641,7 +662,7 @@ export class SelectionToolbarView {
           visible = true;
           const allLocked = selected.every((el) => el.locked);
           const labelEl = row.querySelector(".infinite-board-more-label");
-          const label = allLocked ? "解锁" : "锁定";
+          const label = allLocked ? t("selection.unlock") : t("selection.lock");
           row.setAttribute("aria-label", label);
           if (labelEl) labelEl.textContent = label;
           const iconSlot = row.querySelector<HTMLElement>(".infinite-board-more-icon");
