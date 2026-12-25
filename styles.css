@@ -4532,18 +4532,56 @@ body .infinite-board-view.is-desktop.is-win:not(.is-ui-standard) button.infinite
   margin-bottom: 10px;
 }
 
+body.is-phone:not(.is-floating-nav) .workspace-leaf-content[data-type="infinite-board-view"] .view-header {
+  margin-top: 0;
+}
+
+body.is-phone .workspace-leaf-content[data-type="infinite-board-view"] .view-header {
+  display: flex;
+  align-items: center;
+  padding-bottom: 4px;
+  box-sizing: border-box;
+}
+
+body.is-phone .workspace-leaf-content[data-type="infinite-board-view"] .view-header-left,
+body.is-phone .workspace-leaf-content[data-type="infinite-board-view"] .view-header-title-container,
+body.is-phone .workspace-leaf-content[data-type="infinite-board-view"] .view-actions {
+  display: flex;
+  align-items: center;
+  height: var(--view-header-height, 44px);
+  margin-top: 0;
+  margin-bottom: 0;
+  padding-top: 0;
+  padding-bottom: 0;
+}
+
+body.is-phone .workspace-leaf-content[data-type="infinite-board-view"] .view-header-title {
+  display: block;
+  margin: 0;
+  padding: 0;
+  line-height: 1.25;
+  align-self: center;
+}
+
+body.is-phone .workspace-leaf-content[data-type="infinite-board-view"] .view-actions > .clickable-icon.view-action.infinite-board-header-action {
+  flex: 0 0 34px;
+  width: 34px;
+  height: 34px;
+  margin-inline: 1px;
+}
+
 .is-mobile .infinite-board-view.is-phone,
 .infinite-board-view.is-phone {
   --infinite-board-phone-top: 94px;
   --infinite-board-host-bottom: calc(var(--mobile-navbar-height, 56px) + max(env(safe-area-inset-bottom, 0px), 16px));
-  --infinite-board-bottom-edge: calc(var(--infinite-board-host-bottom) + 14px);
+  --infinite-board-bottom-edge: max(120px, calc(var(--infinite-board-host-bottom) + 28px));
 }
 
 .is-phone.is-floating-nav .infinite-board-view.is-phone,
 .is-phone.auto-full-screen .infinite-board-view.is-phone {
-  --infinite-board-phone-top: calc(var(--safe-area-inset-top, 0px) + var(--view-header-height, 44px) + 8px);
+  --infinite-board-phone-top: calc(var(--safe-area-inset-top, 0px) + var(--view-header-height, 44px) + 12px);
   --infinite-board-host-bottom: calc(max(0px, var(--safe-area-inset-bottom, 0px) - var(--keyboard-height, 0px)) + var(--navbar-height, 56px));
-  --infinite-board-bottom-edge: calc(var(--infinite-board-host-bottom) + 14px);
+  --infinite-board-bottom-edge: max(120px, calc(var(--infinite-board-host-bottom) + 28px));
 }
 
 .infinite-board-view.is-phone .infinite-board-zoom-pill {
@@ -4551,42 +4589,58 @@ body .infinite-board-view.is-desktop.is-win:not(.is-ui-standard) button.infinite
   left: 12px;
   right: auto;
   bottom: auto;
-  height: 34px;
+  height: 32px;
+  padding: 0 3px;
+}
+
+.infinite-board-view.is-phone .infinite-board-zoom-btn {
+  min-width: 24px;
+  height: 24px;
+  padding: 0 3px;
+}
+
+.infinite-board-view.is-phone .infinite-board-zoom-value {
+  min-width: 38px;
+  font-size: 11.5px;
 }
 
 body .infinite-board-view.is-phone button.infinite-board-minimap-toggle {
   top: var(--infinite-board-phone-top);
   right: 12px;
   bottom: auto;
-  width: 34px;
-  min-width: 34px;
-  max-width: 34px;
-  height: 34px;
-  min-height: 34px;
-  max-height: 34px;
+  width: 32px;
+  min-width: 32px;
+  max-width: 32px;
+  height: 32px;
+  min-height: 32px;
+  max-height: 32px;
 }
 
 .infinite-board-view.is-phone .infinite-board-save-status {
   top: var(--infinite-board-phone-top);
-  right: 54px;
+  right: 50px;
   left: auto;
-  height: 34px;
-  padding: 0 10px;
-  font-size: 12px;
+  height: 32px;
+  padding: 0 9px;
+  font-size: 11.5px;
   box-sizing: border-box;
 }
 
+.infinite-board-view.is-phone .infinite-board-save-status:not(.is-unsaved):not(.is-saving):not(.is-error):not(.is-conflict) {
+  opacity: 0.72;
+}
+
 .infinite-board-view.is-phone .infinite-board-minimap {
-  top: calc(var(--infinite-board-phone-top) + 42px);
+  top: calc(var(--infinite-board-phone-top) + 40px);
   right: 12px;
   bottom: auto;
 }
 
 body .infinite-board-view.is-phone .infinite-board-toolbar:not(.is-collapsed) {
   bottom: var(--infinite-board-bottom-edge);
-  transform: translateX(-50%) scale(0.84);
+  transform: translateX(-50%) scale(0.80);
   transform-origin: center bottom;
-  max-width: calc((100% - 20px) / 0.84);
+  max-width: calc((100% - 20px) / 0.80);
 }
 
 body .infinite-board-view.is-phone .infinite-board-toolbar.is-collapsed {
@@ -4596,12 +4650,12 @@ body .infinite-board-view.is-phone .infinite-board-toolbar.is-collapsed {
 
 .infinite-board-view.is-phone .infinite-board-brush-panel,
 .infinite-board-view.is-phone .infinite-board-diagnostics {
-  bottom: calc(var(--infinite-board-bottom-edge) + 92px);
-  max-height: calc(100% - var(--infinite-board-phone-top) - var(--infinite-board-bottom-edge) - 136px);
+  bottom: calc(var(--infinite-board-bottom-edge) + 86px);
+  max-height: calc(100% - var(--infinite-board-phone-top) - var(--infinite-board-bottom-edge) - 130px);
 }
 
 .infinite-board-view.is-phone .infinite-board-canvas-menu {
-  top: calc(var(--infinite-board-phone-top) + 42px);
+  top: calc(var(--infinite-board-phone-top) + 40px);
   right: 12px;
   width: min(328px, calc(100% - 24px));
   max-height: calc(100% - var(--infinite-board-phone-top) - var(--infinite-board-bottom-edge) - 56px);

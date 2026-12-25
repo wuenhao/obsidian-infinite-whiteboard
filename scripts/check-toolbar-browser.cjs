@@ -390,7 +390,7 @@ const output = fs.mkdtempSync(path.join(os.tmpdir(), 'infinite-board-ui-'));
           assert.equal(overlaps(phoneBoxes.status, phoneBoxes.minimap), false, `phone save status overlaps minimap toggle: ${JSON.stringify(phoneBoxes)}`);
           assert.equal(overlaps(phoneBoxes.zoom, phoneBoxes.minimap), false, `phone zoom pill overlaps minimap toggle: ${JSON.stringify(phoneBoxes)}`);
           assert.ok(phoneBoxes.status.right <= phoneBoxes.minimap.x - 6, `phone save status must sit left of minimap with >=6px gap: ${JSON.stringify(phoneBoxes)}`);
-          assert.ok(phoneBoxes.toolbar.bottom <= phoneBoxes.vh - 78, `phone toolbar must clear 78px Obsidian floating bottom navbar: ${JSON.stringify(phoneBoxes)}`);
+          assert.ok(phoneBoxes.toolbar.bottom <= phoneBoxes.vh - 110, `phone toolbar must clear 101pt real-device floating bottom navbar: ${JSON.stringify(phoneBoxes)}`);
         }
         assert.ok(await page.locator('.infinite-board-brush-panel').evaluate(el => el.getBoundingClientRect().width <= 289));
         for (const slider of await page.locator('.infinite-board-range').all()) assert.ok(await slider.evaluate(el => el.clientWidth / el.parentElement.clientWidth > .98));
@@ -457,7 +457,7 @@ const output = fs.mkdtempSync(path.join(os.tmpdir(), 'infinite-board-ui-'));
           assert.ok(measurements.dock[2] >= 0 && measurements.dock[3] <= width);
           assert.equal(measurements.circles.length, 6);
           for (const r of measurements.circles) assert.ok(Math.abs(r[0]-r[1]) < .01);
-          for (const r of measurements.controls) for (const side of r.slice(0,2)) assert.ok(Math.abs(side-44*(mode === 'phone' ? .84 : 1)) < .01);
+          for (const r of measurements.controls) for (const side of r.slice(0,2)) assert.ok(Math.abs(side-44*(mode === 'phone' ? .80 : 1)) < .01);
           if (width <= 390) assert.ok(measurements.rail[1] > measurements.rail[0] * 2);
         }
         await page.screenshot({ path:path.join(output, `${mode}-${width}.png`) });

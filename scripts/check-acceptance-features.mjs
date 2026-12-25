@@ -1799,7 +1799,7 @@ try {
         assert.ok(Math.abs(bl.statusTop - bl.minimapTop) <= 2, `${theme}/phone save-status & minimap must align on same top row: ${JSON.stringify(bl)}`);
         assert.ok(bl.statusRight <= bl.minimapLeft - 4, `${theme}/phone save-status must sit left of minimap with >=4px gap: ${JSON.stringify(bl)}`);
         assert.ok(bl.zoomRight < bl.statusLeft, `${theme}/phone zoom pill must not overlap save-status: ${JSON.stringify(bl)}`);
-        assert.ok(bl.toolbarBottom <= vp.height - 78, `${theme}/phone toolbar must clear 78px Obsidian floating bottom navbar: ${JSON.stringify(bl)}`);
+        assert.ok(bl.toolbarBottom <= vp.height - 110, `${theme}/phone toolbar must clear 101pt real-device floating bottom navbar: ${JSON.stringify(bl)}`);
         if (theme === "theme-light") {
           const dc = check.darkCanvasChrome;
           assert.equal(dc.darkCanvasActive, true, "charcoal paper in theme-light must activate is-dark-canvas");
