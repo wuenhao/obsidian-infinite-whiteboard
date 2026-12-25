@@ -797,6 +797,77 @@ try {
         const swatches = [...document.querySelectorAll(".infinite-board-style-swatch")].map((btn) => ({
           w: btn.offsetWidth, h: btn.offsetHeight
         }));
+
+        // E2E: double-tap shape (with realistic 1.5px jitter) -> click wrapper padding stays open
+        // -> type text -> single-click canvas outside shape commits, clears selection, no move/drag.
+        const canvasEl = view.canvas;
+        const canvasRect = canvasEl.getBoundingClientRect();
+        const shapeCx = canvasRect.left + 200 + 80;
+        const shapeCy = canvasRect.top + 200 + 50;
+        const dispatchPointer = (target, type, x, y, pointerId) => {
+          target.dispatchEvent(new PointerEvent(type, {
+            bubbles: true,
+            cancelable: true,
+            composed: true,
+            pointerId,
+            pointerType: "mouse",
+            button: 0,
+            buttons: type === "pointerdown" || type === "pointermove" ? 1 : 0,
+            clientX: x,
+            clientY: y,
+            isPrimary: true
+          }));
+        };
+        view.spatialIndex.upsert(view.data.elements.find((e) => e.id === "hmi-rect"));
+        view.selection.clear();
+        dispatchPointer(canvasEl, "pointerdown", shapeCx, shapeCy, 101);
+        dispatchPointer(canvasEl, "pointerup", shapeCx, shapeCy, 101);
+        dispatchPointer(canvasEl, "pointerdown", shapeCx + 1.5, shapeCy + 1, 102);
+        dispatchPointer(canvasEl, "pointermove", shapeCx + 1.5, shapeCy + 1, 102);
+        dispatchPointer(canvasEl, "pointerup", shapeCx + 1.5, shapeCy + 1, 102);
+        // Also fire native dblclick right after pointerup #2 to verify no race steals focus
+        canvasEl.dispatchEvent(new MouseEvent("dblclick", {
+          bubbles: true,
+          cancelable: true,
+          clientX: shapeCx + 1.5,
+          clientY: shapeCy + 1
+        }));
+        const editorEl = document.querySelector(".infinite-board-text-editor");
+        const editorInput = editorEl?.querySelector("textarea");
+        const editorOpened = Boolean(editorEl && editorInput);
+        const editorFocusedOnOpen = document.activeElement === editorInput;
+
+        // Clicking empty padding area inside the shape editor wrapper must keep editor open
+        let stayedOpenAfterPaddingClick = false;
+        if (editorEl && editorInput) {
+          editorEl.dispatchEvent(new PointerEvent("pointerdown", {
+            bubbles: true, cancelable: true, pointerId: 103, pointerType: "mouse", clientX: shapeCx, clientY: shapeCy - 35
+          }));
+          stayedOpenAfterPaddingClick = document.querySelector(".infinite-board-text-editor") !== null;
+          editorInput.value = "流程节点A";
+          editorInput.dispatchEvent(new Event("input", { bubbles: true }));
+        }
+
+        // Single-click blank canvas OUTSIDE the shape must commit, close editor, deselect, and not move/drag
+        const outX = canvasRect.left + 80;
+        const outY = canvasRect.top + 80;
+        dispatchPointer(canvasEl, "pointerdown", outX, outY, 104);
+        dispatchPointer(canvasEl, "pointermove", outX + 20, outY + 20, 104);
+        dispatchPointer(canvasEl, "pointerup", outX + 20, outY + 20, 104);
+        const rectAfter = view.data.elements.find((e) => e.id === "hmi-rect");
+        const textEditFlow = {
+          editorOpened,
+          editorFocusedOnOpen,
+          stayedOpenAfterPaddingClick,
+          closedAfterOutsideClick: document.querySelector(".infinite-board-text-editor") === null,
+          label: rectAfter?.label ?? null,
+          x: rectAfter?.x ?? null,
+          y: rectAfter?.y ?? null,
+          selectedCount: view.selection.selectedIds.size,
+          hasActiveDrag: view.selection.dragView !== null,
+          elementCount: view.data.elements.length
+        };
+
         return {
           menu,
           zoom: inViewport(".infinite-board-zoom-pill"),
@@ -810,7 +881,8 @@ try {
           minimap: { w: minimapRect.width, h: minimapRect.height, sw: minimapSvg.width, sh: minimapSvg.height },
           zoomSvgs,
           quickBtns,
-          swatches
+          swatches,
+          textEditFlow
         };
       });
       assert.deepEqual(errs, [], `${theme}/${vp.mode} page errors: ${errs.join("; ")}`);
@@ -837,6 +909,16 @@ try {
       for (const sw of check.swatches) {
         assert.ok(sw.w >= 20 && sw.w <= 26 && Math.abs(sw.w - sw.h) <= 2, `${theme}/${vp.mode} style swatch squashed into oval: ${JSON.stringify(sw)}`);
       }
+      assert.ok(check.textEditFlow.editorOpened, `${theme}/${vp.mode} double-tap shape must open text editor: ${JSON.stringify(check.textEditFlow)}`);
+      assert.ok(check.textEditFlow.editorFocusedOnOpen, `${theme}/${vp.mode} text editor textarea must be focused synchronously on open: ${JSON.stringify(check.textEditFlow)}`);
+      assert.ok(check.textEditFlow.stayedOpenAfterPaddingClick, `${theme}/${vp.mode} clicking padding inside shape editor must keep editor open: ${JSON.stringify(check.textEditFlow)}`);
+      assert.ok(check.textEditFlow.closedAfterOutsideClick, `${theme}/${vp.mode} single-click outside shape must close editor: ${JSON.stringify(check.textEditFlow)}`);
+      assert.equal(check.textEditFlow.label, "流程节点A", `${theme}/${vp.mode} shape label must persist after outside click`);
+      assert.equal(check.textEditFlow.x, 200, `${theme}/${vp.mode} double-tap jitter must not move shape x`);
+      assert.equal(check.textEditFlow.y, 200, `${theme}/${vp.mode} double-tap jitter must not move shape y`);
+      assert.equal(check.textEditFlow.selectedCount, 0, `${theme}/${vp.mode} outside canvas click must clear selection`);
+      assert.equal(check.textEditFlow.hasActiveDrag, false, `${theme}/${vp.mode} outside canvas click must not start marquee/lasso drag`);
+      assert.equal(check.textEditFlow.elementCount, 1, `${theme}/${vp.mode} outside canvas click must not create stray elements`);
       await vpCtx.close();
     }
   }

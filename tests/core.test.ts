@@ -2472,3 +2472,34 @@ test("Enter and F2 trigger inline text editing when a shape or text is selected"
   handleBoardKeyDown(mk("F2"), actions);
   assert.equal(edited, 2);
 });
+
+test("move drag deadzone ignores tap jitter for desktop and touch so double-tap stays reliable", () => {
+  const now = "2026-12-25T00:00:00.000Z";
+  const box: BoardShape = {
+    id: "tap-box", type: "shape", kind: "rectangle", createdAt: now, updatedAt: now,
+    x: 100, y: 100, width: 140, height: 90, rotation: 0, strokeColor: "#007aff", strokeWidth: 2
+  };
+  const elements = [box];
+  const controller = new SelectionController();
+
+  // Desktop: 2px jitter must NOT start a move drag
+  controller.start(elements, elements, 1, { x: 170, y: 145 }, 1, false, "lasso", false);
+  assert.equal(controller.update(elements, { x: 172, y: 145 }, 1, elements), false);
+  assert.equal(controller.finish(elements, { x: 172, y: 145 }, 1, elements), null);
+  assert.equal(box.x, 100);
+  assert.equal(box.y, 100);
+
+  // Touch: 5px jitter must NOT start a move drag
+  controller.start(elements, elements, 2, { x: 170, y: 145 }, 1, false, "lasso", true);
+  assert.equal(controller.update(elements, { x: 175, y: 145 }, 1, elements), false);
+  assert.equal(controller.finish(elements, { x: 175, y: 145 }, 1, elements), null);
+  assert.equal(box.x, 100);
+
+  // Real drag (>= 8px) moves cleanly on both
+  controller.start(elements, elements, 3, { x: 170, y: 145 }, 1, false, "lasso", true);
+  assert.equal(controller.update(elements, { x: 182, y: 155 }, 1, elements), true);
+  const edit = controller.finish(elements, { x: 182, y: 155 }, 1, elements);
+  assert.ok(edit !== null);
+  assert.equal(box.x, 112);
+  assert.equal(box.y, 110);
+});

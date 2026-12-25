@@ -40,6 +40,8 @@ export interface BoardUiHost {
   getTool(): Tool;
   getZoom(): number;
   isEditingAllowed(): boolean;
+  isTextEditing(): boolean;
+  commitTextEditor(clearSelection?: boolean): void;
   isPenActive(): boolean;
   isPhoneFingerActive(): boolean;
   getTouchPointers(): Map<number, ScreenPoint>;
@@ -324,6 +326,11 @@ export function buildBoardUi(host: BoardUiHost): BoardUiRefs {
     close: () => host.hideShapeBar()
   });
   shapeBarView.render();
+  host.uiEvents.registerDomEvent(host.contentEl, "pointerdown", (event) => {
+    if (!host.isTextEditing() || !(event.target instanceof Node)) return;
+    const insideEditor = event.target instanceof Element && Boolean(event.target.closest(".infinite-board-text-editor"));
+    if (!insideEditor) host.commitTextEditor(false);
+  }, { capture: true });
   host.uiEvents.registerDomEvent(host.contentEl, "pointerdown", (event) => {
     if (!insertMenuEl.hidden && event.target instanceof Node && !insertMenuEl.contains(event.target)) {
       const target = event.target instanceof Element ? event.target.closest(".infinite-board-header-action, .view-action") : null;

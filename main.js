@@ -4695,6 +4695,60 @@ function registerInputWindowEvents(host) {
   const inputWindow = canvas.ownerDocument.defaultView;
   if (!inputWindow) throw new Error("Drawing input window is unavailable");
   const inputDocument = canvas.ownerDocument;
+  const swallowedPointers = /* @__PURE__ */ new Set();
+  const swallowedTouches = /* @__PURE__ */ new Set();
+  host.uiEvents.registerDomEvent(inputWindow, "pointerdown", (event) => {
+    if (!host.isTextEditing() || !host.isCanvasInputEvent(event)) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    swallowedPointers.add(event.pointerId);
+    host.commitTextEditor(true);
+  }, { capture: true, passive: false });
+  host.uiEvents.registerDomEvent(inputWindow, "pointermove", (event) => {
+    if (!swallowedPointers.has(event.pointerId)) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }, { capture: true, passive: false });
+  host.uiEvents.registerDomEvent(inputWindow, "pointerup", (event) => {
+    if (!swallowedPointers.delete(event.pointerId)) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }, { capture: true, passive: false });
+  host.uiEvents.registerDomEvent(inputWindow, "pointercancel", (event) => {
+    if (!swallowedPointers.delete(event.pointerId)) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }, { capture: true, passive: false });
+  host.uiEvents.registerDomEvent(inputWindow, "touchstart", (event) => {
+    if (!host.isTextEditing() || !host.isCanvasInputEvent(event)) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    for (const touch of Array.from(event.changedTouches)) swallowedTouches.add(touch.identifier);
+    host.commitTextEditor(true);
+  }, { capture: true, passive: false });
+  host.uiEvents.registerDomEvent(inputWindow, "touchmove", (event) => {
+    if (!Array.from(event.changedTouches).some((touch) => swallowedTouches.has(touch.identifier))) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }, { capture: true, passive: false });
+  host.uiEvents.registerDomEvent(inputWindow, "touchend", (event) => {
+    let matched = false;
+    for (const touch of Array.from(event.changedTouches)) {
+      if (swallowedTouches.delete(touch.identifier)) matched = true;
+    }
+    if (!matched) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }, { capture: true, passive: false });
+  host.uiEvents.registerDomEvent(inputWindow, "touchcancel", (event) => {
+    let matched = false;
+    for (const touch of Array.from(event.changedTouches)) {
+      if (swallowedTouches.delete(touch.identifier)) matched = true;
+    }
+    if (!matched) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }, { capture: true, passive: false });
   registerScribbleGuard(inputDocument, "input", host);
   host.uiEvents.registerDomEvent(inputDocument, "selectstart", (event) => {
     var _a;
@@ -5358,7 +5412,8 @@ var SelectionController = class {
       originals,
       baseSelection: additive ? new Set(this.ids) : /* @__PURE__ */ new Set(),
       lasso: [world],
-      changed: false
+      changed: false,
+      touchFriendly
     };
     if (!hit && !additive) this.ids.clear();
   }
@@ -5385,7 +5440,8 @@ var SelectionController = class {
       this.ids = selected;
       return false;
     }
-    if (!drag.changed && Math.hypot(point.x - drag.start.x, point.y - drag.start.y) < 0.4 / zoom) return false;
+    const deadzone = drag.kind === "move" ? (drag.touchFriendly ? 6 : 3) / zoom : 0.4 / zoom;
+    if (!drag.changed && Math.hypot(point.x - drag.start.x, point.y - drag.start.y) < deadzone) return false;
     const editable = this.selected(elements).filter((element) => !element.locked);
     if (!editable.length) return false;
     drag.changed = true;
@@ -7812,7 +7868,13 @@ var TextEditorOverlay = class {
     this.wrapper = wrapper;
     this.textarea = textarea;
     this.reposition(camera);
-    wrapper.addEventListener("pointerdown", (event) => event.stopPropagation(), { signal });
+    wrapper.addEventListener("pointerdown", (event) => {
+      event.stopPropagation();
+      if (event.target !== textarea && event.target !== doneBtn) {
+        event.preventDefault();
+        textarea.focus({ preventScroll: true });
+      }
+    }, { signal });
     wrapper.addEventListener("touchstart", (event) => event.stopPropagation(), { signal, passive: true });
     wrapper.addEventListener("dblclick", (event) => event.stopPropagation(), { signal });
     doneBtn.addEventListener("pointerdown", (event) => event.preventDefault(), { signal });
@@ -7842,9 +7904,11 @@ var TextEditorOverlay = class {
     }, { signal });
     this.autoSizeTextarea();
     (_e = (_d = this.callbacks).onChange) == null ? void 0 : _e.call(_d);
+    textarea.focus({ preventScroll: true });
+    textarea.setSelectionRange(textarea.value.length, textarea.value.length);
     window.setTimeout(() => {
-      if (!this.closed && this.textarea === textarea) {
-        textarea.focus();
+      if (!this.closed && this.textarea === textarea && document.activeElement !== textarea) {
+        textarea.focus({ preventScroll: true });
         textarea.setSelectionRange(textarea.value.length, textarea.value.length);
       }
     }, 0);
@@ -7908,10 +7972,14 @@ var TextEditorOverlay = class {
     var _a, _b;
     if (this.closed || !this.activeElement || !this.textarea) return;
     const id = this.activeElement.id;
-    const nextText = this.textarea.value;
+    const textarea = this.textarea;
+    this.closed = true;
+    if (document.activeElement === textarea) {
+      textarea.blur();
+    }
+    const nextText = textarea.value;
     this.teardown();
     this.callbacks.onCommit(id, nextText);
-    this.autoSizeTextarea();
     (_b = (_a = this.callbacks).onChange) == null ? void 0 : _b.call(_a);
   }
   cancel() {
@@ -10734,6 +10802,11 @@ function buildBoardUi(host) {
   });
   shapeBarView.render();
   host.uiEvents.registerDomEvent(host.contentEl, "pointerdown", (event) => {
+    if (!host.isTextEditing() || !(event.target instanceof Node)) return;
+    const insideEditor = event.target instanceof Element && Boolean(event.target.closest(".infinite-board-text-editor"));
+    if (!insideEditor) host.commitTextEditor(false);
+  }, { capture: true });
+  host.uiEvents.registerDomEvent(host.contentEl, "pointerdown", (event) => {
     if (!insertMenuEl.hidden && event.target instanceof Node && !insertMenuEl.contains(event.target)) {
       const target = event.target instanceof Element ? event.target.closest(".infinite-board-header-action, .view-action") : null;
       if (!target) host.hideInsertMenu();
@@ -11912,8 +11985,8 @@ var SelectionActionsController = class {
     if (!committed && !wasDragging && tapStart && this.host.isEditingAllowed()) {
       const now = Date.now();
       const prev = this.lastTap;
-      const tapDistLimit = 18 / Math.max(0.1, data.camera.zoom);
-      const isDoubleTap = prev !== null && now - prev.time <= 340 && Math.hypot(tapStart.world.x - prev.world.x, tapStart.world.y - prev.world.y) <= tapDistLimit;
+      const tapDistLimit = 24 / Math.max(0.1, data.camera.zoom);
+      const isDoubleTap = prev !== null && now - prev.time <= 400 && Math.hypot(tapStart.world.x - prev.world.x, tapStart.world.y - prev.world.y) <= tapDistLimit;
       if (isDoubleTap && prev) {
         this.lastTap = null;
         if (tapStart.onRotateHandle && prev.onRotateHandle && tapStart.elementId) {
@@ -13229,6 +13302,11 @@ var InfiniteBoardView = class extends import_obsidian24.FileView {
       insertShape: (kind) => {
         this.selectionActions.insertShape(kind);
       },
+      isTextEditing: () => {
+        var _a;
+        return Boolean((_a = this.textEditorOverlay) == null ? void 0 : _a.isActive());
+      },
+      commitTextEditor: (clearSelection) => this.commitTextEditor(clearSelection),
       onCanvasDoubleClick: (event) => this.onCanvasDoubleClick(event),
       fitContent: () => this.viewport.fitContent(),
       openImagePicker: () => this.openImagePicker(),
@@ -13411,6 +13489,11 @@ var InfiniteBoardView = class extends import_obsidian24.FileView {
       getPasteProxy: () => this.canvasPasteProxy,
       getTool: () => this.tool,
       isEditingAllowed: () => this.editingAllowed,
+      isTextEditing: () => {
+        var _a;
+        return Boolean((_a = this.textEditorOverlay) == null ? void 0 : _a.isActive());
+      },
+      commitTextEditor: (clearSelection) => this.commitTextEditor(clearSelection),
       usesCanvasPointerInput: () => this.usesCanvasPointerInput(),
       isCanvasInputEvent: (event) => this.isCanvasInputEvent(event),
       pointInsideView: (x, y) => this.pointInsideView(x, y),
@@ -13713,18 +13796,35 @@ var InfiniteBoardView = class extends import_obsidian24.FileView {
     this.selectionActions.insertShape(kind);
   }
   openTextEditorFor(element) {
+    var _a;
     if (!this.textEditorOverlay || element.locked) return;
     this.hideInsertMenu();
     this.hideBoardMenu();
+    if (this.brushPanel && !this.brushPanel.hidden) {
+      this.brushPanel.hidden = true;
+      this.brushPanelColorOnly = false;
+      (_a = this.brushPanelView) == null ? void 0 : _a.dispose();
+    }
     const anchor = element.type === "shape" && isLineLikeShape(element) ? (() => {
       const pts = this.orthoPointsFor(element);
       return pts && pts.length >= 2 ? polylineMidpoint(pts) : null;
     })() : null;
     this.textEditorOverlay.open(element, this.data.camera, anchor);
   }
-  onCanvasDoubleClick(event) {
+  commitTextEditor(clearSelection = false) {
     var _a;
+    if (!((_a = this.textEditorOverlay) == null ? void 0 : _a.isActive())) return;
+    this.textEditorOverlay.commitAndClose();
+    if (clearSelection && this.selection.selectedIds.size > 0) {
+      this.selection.clear();
+      this.invalidateSceneCache();
+      this.scheduleRender();
+    }
+  }
+  onCanvasDoubleClick(event) {
+    var _a, _b;
     if (!this.editingAllowed) return;
+    if ((_a = this.textEditorOverlay) == null ? void 0 : _a.isActive()) return;
     const world = this.screenToWorld(this.eventPoint(event));
     const tolerance = 10 / this.data.camera.zoom;
     const candidates = this.spatialIndex.query(this.data.elements, {
@@ -13735,7 +13835,7 @@ var InfiniteBoardView = class extends import_obsidian24.FileView {
     });
     for (let i = candidates.length - 1; i >= 0; i--) {
       const el = candidates[i];
-      if (((_a = this.textEditorOverlay) == null ? void 0 : _a.activeElementId()) === el.id) continue;
+      if (((_b = this.textEditorOverlay) == null ? void 0 : _b.activeElementId()) === el.id) continue;
       const poly = el.type === "shape" && el.routing === "orthogonal" ? this.orthoPointsFor(el) : null;
       if (!hitTestElement(el, world, tolerance, poly)) continue;
       if (el.type === "note") {

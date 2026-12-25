@@ -165,9 +165,9 @@ export class SelectionActionsController {
     if (!committed && !wasDragging && tapStart && this.host.isEditingAllowed()) {
       const now = Date.now();
       const prev = this.lastTap;
-      const tapDistLimit = 18 / Math.max(0.1, data.camera.zoom);
+      const tapDistLimit = 24 / Math.max(0.1, data.camera.zoom);
       const isDoubleTap = prev !== null
-        && (now - prev.time) <= 340
+        && (now - prev.time) <= 400
         && Math.hypot(tapStart.world.x - prev.world.x, tapStart.world.y - prev.world.y) <= tapDistLimit;
       if (isDoubleTap && prev) {
         this.lastTap = null;

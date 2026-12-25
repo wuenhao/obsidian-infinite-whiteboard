@@ -59,6 +59,7 @@ type SelectionDrag = {
   baseSelection: Set<string>;
   lasso: ScreenPoint[];
   changed: boolean;
+  touchFriendly: boolean;
 };
 
 export class SelectionController {
@@ -220,7 +221,8 @@ export class SelectionController {
       originals,
       baseSelection: additive ? new Set(this.ids) : new Set<string>(),
       lasso: [world],
-      changed: false
+      changed: false,
+      touchFriendly
     };
     if (!hit && !additive) this.ids.clear();
   }
@@ -248,7 +250,10 @@ export class SelectionController {
       this.ids = selected;
       return false;
     }
-    if (!drag.changed && Math.hypot(point.x - drag.start.x, point.y - drag.start.y) < 0.4 / zoom) return false;
+    const deadzone = drag.kind === "move"
+      ? (drag.touchFriendly ? 6 : 3) / zoom
+      : 0.4 / zoom;
+    if (!drag.changed && Math.hypot(point.x - drag.start.x, point.y - drag.start.y) < deadzone) return false;
     const editable = this.selected(elements).filter((element) => !element.locked);
     if (!editable.length) return false;
     drag.changed = true;

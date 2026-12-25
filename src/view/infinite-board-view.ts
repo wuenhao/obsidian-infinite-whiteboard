@@ -728,6 +728,8 @@ export class InfiniteBoardView extends FileView {
       insertText: (variant) => { this.selectionActions.insertTextBox(variant, true); },
       openNotePicker: () => this.openNotePicker(),
       insertShape: (kind) => { this.selectionActions.insertShape(kind); },
+      isTextEditing: () => Boolean(this.textEditorOverlay?.isActive()),
+      commitTextEditor: (clearSelection) => this.commitTextEditor(clearSelection),
       onCanvasDoubleClick: (event) => this.onCanvasDoubleClick(event),
       fitContent: () => this.viewport.fitContent(),
       openImagePicker: () => this.openImagePicker(),
@@ -888,6 +890,8 @@ export class InfiniteBoardView extends FileView {
       getPasteProxy: () => this.canvasPasteProxy,
       getTool: () => this.tool,
       isEditingAllowed: () => this.editingAllowed,
+      isTextEditing: () => Boolean(this.textEditorOverlay?.isActive()),
+      commitTextEditor: (clearSelection) => this.commitTextEditor(clearSelection),
       usesCanvasPointerInput: () => this.usesCanvasPointerInput(),
       isCanvasInputEvent: (event) => this.isCanvasInputEvent(event),
       pointInsideView: (x, y) => this.pointInsideView(x, y),
@@ -1143,6 +1147,11 @@ export class InfiniteBoardView extends FileView {
     if (!this.textEditorOverlay || element.locked) return;
     this.hideInsertMenu();
     this.hideBoardMenu();
+    if (this.brushPanel && !this.brushPanel.hidden) {
+      this.brushPanel.hidden = true;
+      this.brushPanelColorOnly = false;
+      this.brushPanelView?.dispose();
+    }
     const anchor = element.type === "shape" && isLineLikeShape(element)
       ? (() => {
         const pts = this.orthoPointsFor(element);
@@ -1152,8 +1161,19 @@ export class InfiniteBoardView extends FileView {
     this.textEditorOverlay.open(element, this.data.camera, anchor);
   }
 
+  private commitTextEditor(clearSelection = false): void {
+    if (!this.textEditorOverlay?.isActive()) return;
+    this.textEditorOverlay.commitAndClose();
+    if (clearSelection && this.selection.selectedIds.size > 0) {
+      this.selection.clear();
+      this.invalidateSceneCache();
+      this.scheduleRender();
+    }
+  }
+
   private onCanvasDoubleClick(event: MouseEvent): void {
     if (!this.editingAllowed) return;
+    if (this.textEditorOverlay?.isActive()) return;
     const world = this.screenToWorld(this.eventPoint(event));
     const tolerance = 10 / this.data.camera.zoom;
     const candidates = this.spatialIndex.query(this.data.elements, {

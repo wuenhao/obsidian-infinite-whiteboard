@@ -89,7 +89,13 @@ export class TextEditorOverlay {
     this.textarea = textarea;
     this.reposition(camera);
 
-    wrapper.addEventListener("pointerdown", (event) => event.stopPropagation(), { signal });
+    wrapper.addEventListener("pointerdown", (event) => {
+      event.stopPropagation();
+      if (event.target !== textarea && event.target !== doneBtn) {
+        event.preventDefault();
+        textarea.focus({ preventScroll: true });
+      }
+    }, { signal });
     wrapper.addEventListener("touchstart", (event) => event.stopPropagation(), { signal, passive: true });
     wrapper.addEventListener("dblclick", (event) => event.stopPropagation(), { signal });
     doneBtn.addEventListener("pointerdown", (event) => event.preventDefault(), { signal });
@@ -117,9 +123,11 @@ export class TextEditorOverlay {
 
     this.autoSizeTextarea();
     this.callbacks.onChange?.();
+    textarea.focus({ preventScroll: true });
+    textarea.setSelectionRange(textarea.value.length, textarea.value.length);
     window.setTimeout(() => {
-      if (!this.closed && this.textarea === textarea) {
-        textarea.focus();
+      if (!this.closed && this.textarea === textarea && document.activeElement !== textarea) {
+        textarea.focus({ preventScroll: true });
         textarea.setSelectionRange(textarea.value.length, textarea.value.length);
       }
     }, 0);
@@ -192,10 +200,14 @@ export class TextEditorOverlay {
   commitAndClose(): void {
     if (this.closed || !this.activeElement || !this.textarea) return;
     const id = this.activeElement.id;
-    const nextText = this.textarea.value;
+    const textarea = this.textarea;
+    this.closed = true;
+    if (document.activeElement === textarea) {
+      textarea.blur();
+    }
+    const nextText = textarea.value;
     this.teardown();
     this.callbacks.onCommit(id, nextText);
-    this.autoSizeTextarea();
     this.callbacks.onChange?.();
   }
 

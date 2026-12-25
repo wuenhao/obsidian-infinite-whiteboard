@@ -15,6 +15,8 @@ export interface InputHostSetupCallbacks {
   getPasteProxy(): HTMLElement | null;
   getTool(): Tool;
   isEditingAllowed(): boolean;
+  isTextEditing(): boolean;
+  commitTextEditor(clearSelection?: boolean): void;
   usesCanvasPointerInput(): boolean;
   isCanvasInputEvent(event: Event): boolean;
   pointInsideView(clientX: number, clientY: number): boolean;
@@ -125,6 +127,60 @@ export function registerInputWindowEvents(host: InputHostSetupCallbacks): void {
   const inputWindow = canvas.ownerDocument.defaultView;
   if (!inputWindow) throw new Error("Drawing input window is unavailable");
   const inputDocument = canvas.ownerDocument;
+  const swallowedPointers = new Set<number>();
+  const swallowedTouches = new Set<number>();
+  host.uiEvents.registerDomEvent(inputWindow, "pointerdown", (event) => {
+    if (!host.isTextEditing() || !host.isCanvasInputEvent(event)) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    swallowedPointers.add(event.pointerId);
+    host.commitTextEditor(true);
+  }, { capture: true, passive: false });
+  host.uiEvents.registerDomEvent(inputWindow, "pointermove", (event) => {
+    if (!swallowedPointers.has(event.pointerId)) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }, { capture: true, passive: false });
+  host.uiEvents.registerDomEvent(inputWindow, "pointerup", (event) => {
+    if (!swallowedPointers.delete(event.pointerId)) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }, { capture: true, passive: false });
+  host.uiEvents.registerDomEvent(inputWindow, "pointercancel", (event) => {
+    if (!swallowedPointers.delete(event.pointerId)) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }, { capture: true, passive: false });
+  host.uiEvents.registerDomEvent(inputWindow, "touchstart", (event) => {
+    if (!host.isTextEditing() || !host.isCanvasInputEvent(event)) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    for (const touch of Array.from(event.changedTouches)) swallowedTouches.add(touch.identifier);
+    host.commitTextEditor(true);
+  }, { capture: true, passive: false });
+  host.uiEvents.registerDomEvent(inputWindow, "touchmove", (event) => {
+    if (!Array.from(event.changedTouches).some((touch) => swallowedTouches.has(touch.identifier))) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }, { capture: true, passive: false });
+  host.uiEvents.registerDomEvent(inputWindow, "touchend", (event) => {
+    let matched = false;
+    for (const touch of Array.from(event.changedTouches)) {
+      if (swallowedTouches.delete(touch.identifier)) matched = true;
+    }
+    if (!matched) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }, { capture: true, passive: false });
+  host.uiEvents.registerDomEvent(inputWindow, "touchcancel", (event) => {
+    let matched = false;
+    for (const touch of Array.from(event.changedTouches)) {
+      if (swallowedTouches.delete(touch.identifier)) matched = true;
+    }
+    if (!matched) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }, { capture: true, passive: false });
   registerScribbleGuard(inputDocument, "input", host);
   host.uiEvents.registerDomEvent(inputDocument, "selectstart", (event) => {
     if (host.getPasteProxy()?.contains(event.target as Node)) return;
