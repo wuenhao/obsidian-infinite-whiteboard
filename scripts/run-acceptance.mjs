@@ -82,6 +82,8 @@ results.push({
 });
 if (circularCheck !== "") process.stdout.write(`\n[Gate 1] Circular imports detected:\n${circularCheck}\n`);
 
+runStep("Gate 1", "UI spec static contract (tokens, mobile perf, review hygiene)", "npm", ["run", "test:ui-spec"]);
+
 if (vaultPath) {
   runStep("Gate 1", "Dev/Release channel isolation check", "npm", ["run", "isolation:check", "--", vaultPath]);
 }

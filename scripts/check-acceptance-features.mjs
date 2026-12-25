@@ -1462,7 +1462,42 @@ try {
           moreRows,
           textEditFlow,
           zigzagCheck,
-          penTapCheck
+          penTapCheck,
+          tier1ActiveCheck: (() => {
+            const viewEl = document.querySelector(".infinite-board-view");
+            const probe = (cls) => {
+              const btn = document.createElement("button");
+              btn.className = `${cls} is-active`;
+              viewEl.appendChild(btn);
+              const cs = getComputedStyle(btn);
+              const res = { cls, bg: cs.backgroundColor, color: cs.color };
+              btn.remove();
+              return res;
+            };
+            const probeNested = (parentCls, childCls) => {
+              const wrap = document.createElement("div");
+              wrap.className = parentCls;
+              const btn = document.createElement("button");
+              btn.className = `${childCls} is-active`;
+              wrap.appendChild(btn);
+              viewEl.appendChild(wrap);
+              const cs = getComputedStyle(btn);
+              const res = { cls: `${parentCls} > ${childCls}`, bg: cs.backgroundColor, color: cs.color };
+              wrap.remove();
+              return res;
+            };
+            return [
+              probe("infinite-board-header-action"),
+              probeNested("infinite-board-toolbar", "infinite-board-navigation-tool"),
+              probeNested("infinite-board-canvas-menu", "infinite-board-density-chip"),
+              probeNested("infinite-board-brush-panel", "infinite-board-option"),
+              probe("infinite-board-selection-action"),
+              probe("infinite-board-font-chip"),
+              probe("infinite-board-style-chip"),
+              probe("infinite-board-shape-bar-item infinite-board-shape-bar-connect"),
+              probe("infinite-board-minimap-toggle")
+            ];
+          })()
         };
       });
       assert.deepEqual(errs, [], `${theme}/${vp.mode} page errors: ${errs.join("; ")}`);
@@ -1526,6 +1561,11 @@ try {
       assert.notEqual(check.penTapCheck.activeTransform, check.penTapCheck.inactiveTransform, `${theme}/${vp.mode} active pen transform must lift via GPU translate3d`);
       assert.equal(check.penTapCheck.panelHiddenAfterFirst, true, `${theme}/${vp.mode} 1st click must not open brush panel`);
       assert.equal(check.penTapCheck.panelOpenAfterSecond, true, `${theme}/${vp.mode} 2nd click must open brush panel`);
+      const expectedBlue = theme === "theme-dark" ? "rgb(10, 132, 255)" : "rgb(0, 122, 255)";
+      for (const item of check.tier1ActiveCheck) {
+        assert.equal(item.bg, expectedBlue, `${theme}/${vp.mode} Tier-1 active bg mismatch on ${item.cls}: got ${item.bg}`);
+        assert.equal(item.color, "rgb(255, 255, 255)", `${theme}/${vp.mode} Tier-1 active color mismatch on ${item.cls}: got ${item.color}`);
+      }
       await vpCtx.close();
     }
   }
