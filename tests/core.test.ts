@@ -9,7 +9,8 @@ import { buildSinglePagePdfFromJpeg, planExportDimensions } from "../src/export/
 import { nextPaperPattern } from "../src/rendering/paper-background";
 import { SCHEMA_VERSION } from "../src/model/types";
 import { mergeSettings } from "../src/plugin/settings";
-import { pressureScale, smoothCenterline, stabilizePressure } from "../src/rendering/stroke-geometry";
+import { getFoldedCapsuleGeometry, pressureOutline, pressureScale, smoothCenterline, stabilizePressure } from "../src/rendering/stroke-geometry";
+import { HoldToShapeScheduler } from "../src/tools/board-edit-helpers";
 import { strokeCompositeOperation } from "../src/rendering/stroke-paint";
 import { appendLaserPoint, createLaserStroke, isLaserExpired, laserAlpha } from "../src/tools/laser-state";
 import { SnapshotHistory } from "../src/history/snapshot-history";
@@ -2580,4 +2581,53 @@ test("ios viewport resync zeroes scrolled ancestors and runs 2-frame WKWebView n
   // Dispose cancels all pending timers and rAF
   ctrl.dispose();
   assert.ok(timers.every((t) => t.cleared));
+});
+
+test("pressureOutline attaches capsule geometry only for self-folding thick strokes", () => {
+  const gentle: Array<{ x: number; y: number; pressure: number; time: number }> = [];
+  for (let i = 0; i < 20; i++) {
+    gentle.push({ x: i * 10, y: 100 + Math.sin(i * 0.2) * 8, pressure: 0.4, time: i * 8 });
+  }
+  const gentleOutline = pressureOutline(gentle, 3.6, "strong");
+  assert.equal(getFoldedCapsuleGeometry(gentleOutline), undefined);
+
+  const zigzag: Array<{ x: number; y: number; pressure: number; time: number }> = [];
+  for (let i = 0; i < 40; i++) {
+    zigzag.push({ x: 50 + i * 2.2, y: 100 + (i % 6 < 3 ? -6 : 6), pressure: 0.5, time: i * 4 });
+  }
+  const foldedOutline = pressureOutline(zigzag, 14, "strong");
+  const capsule = getFoldedCapsuleGeometry(foldedOutline);
+  assert.ok(capsule !== undefined);
+  assert.equal(capsule.samples.length, capsule.radii.length);
+  assert.ok(capsule.samples.length > 20);
+});
+
+test("HoldToShapeScheduler throttles timer churn during rapid 240Hz samples", () => {
+  const scheduler = new HoldToShapeScheduler();
+  const prevWindow = globalThis.window;
+  let clearCount = 0;
+  let setCount = 0;
+  let timerFn: (() => void) | null = null;
+  let idSeq = 1;
+  (globalThis as unknown as { window: unknown }).window = {
+    setTimeout: (fn: () => void) => { setCount += 1; timerFn = fn; return idSeq++; },
+    clearTimeout: () => { clearCount += 1; timerFn = null; }
+  };
+  try {
+    const stroke: Stroke = {
+      id: "s-hold", type: "stroke", tool: "pen", color: "#000", size: 3,
+      createdAt: "2026-12-25T00:00:00.000Z", updatedAt: "2026-12-25T00:00:00.000Z",
+      points: []
+    };
+    for (let i = 0; i < 20; i++) {
+      stroke.points.push({ x: i * 10, y: 0, pressure: 0.5, time: i * 4 });
+      scheduler.schedule(stroke, 1, () => true, () => true, () => {});
+    }
+    assert.equal(setCount, 1);
+    assert.equal(clearCount, 0);
+    assert.ok(timerFn !== null);
+    scheduler.clear();
+  } finally {
+    (globalThis as unknown as { window: unknown }).window = prevWindow;
+  }
 });

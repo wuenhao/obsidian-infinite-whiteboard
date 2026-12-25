@@ -300,6 +300,14 @@ export class SelectionToolbarView {
   update(): void {
     const toolbar = this.el;
     if (!toolbar) return;
+    if (
+      this.callbacks.getTool() !== "select"
+      && toolbar.hidden
+      && (!this.stylePopover || this.stylePopover.hidden)
+      && this.lastSelectionSig === ""
+    ) {
+      return;
+    }
 
     const editingText = Boolean(this.callbacks.isTextEditing?.());
     const dragging = Boolean(this.callbacks.isDragging?.());

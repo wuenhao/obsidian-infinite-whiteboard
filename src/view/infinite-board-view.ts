@@ -1398,10 +1398,12 @@ export class InfiniteBoardView extends FileView {
       }
     });
     if (this.textEditorOverlay?.isActive()) this.textEditorOverlay.reposition(this.data.camera);
-    this.selectionToolbarView.update();
-    this.quickAddView?.update();
-    this.updateZoomPill();
-    this.minimapView?.scheduleUpdate();
+    if (!this.currentStroke) {
+      this.selectionToolbarView.update();
+      this.quickAddView?.update();
+      this.updateZoomPill();
+      this.minimapView?.scheduleUpdate();
+    }
   }
 
   private visibleElements(): BoardElement[] {

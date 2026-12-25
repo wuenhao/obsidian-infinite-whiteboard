@@ -130,57 +130,83 @@ export function registerInputWindowEvents(host: InputHostSetupCallbacks): void {
   const inputDocument = canvas.ownerDocument;
   const swallowedPointers = new Set<number>();
   const swallowedTouches = new Set<number>();
+  let swallowController: AbortController | null = null;
+  const releaseSwallowListeners = (): void => {
+    if (swallowedPointers.size > 0 || swallowedTouches.size > 0) return;
+    swallowController?.abort();
+    swallowController = null;
+  };
+  const ensureSwallowListeners = (): void => {
+    if (swallowController) return;
+    const controller = new AbortController();
+    swallowController = controller;
+    const opts: AddEventListenerOptions = { capture: true, passive: false, signal: controller.signal };
+    inputWindow.addEventListener("pointermove", (event) => {
+      if (!swallowedPointers.has(event.pointerId)) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    }, opts);
+    inputWindow.addEventListener("pointerup", (event) => {
+      if (!swallowedPointers.delete(event.pointerId)) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      releaseSwallowListeners();
+    }, opts);
+    inputWindow.addEventListener("pointercancel", (event) => {
+      if (!swallowedPointers.delete(event.pointerId)) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      releaseSwallowListeners();
+    }, opts);
+    inputWindow.addEventListener("touchmove", (event) => {
+      if (swallowedTouches.size === 0) return;
+      for (let i = 0; i < event.changedTouches.length; i++) {
+        if (swallowedTouches.has(event.changedTouches[i].identifier)) {
+          event.preventDefault();
+          event.stopImmediatePropagation();
+          return;
+        }
+      }
+    }, opts);
+    const finishTouch = (event: TouchEvent): void => {
+      if (swallowedTouches.size === 0) return;
+      let matched = false;
+      for (let i = 0; i < event.changedTouches.length; i++) {
+        if (swallowedTouches.delete(event.changedTouches[i].identifier)) matched = true;
+      }
+      if (!matched) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      releaseSwallowListeners();
+    };
+    inputWindow.addEventListener("touchend", finishTouch, opts);
+    inputWindow.addEventListener("touchcancel", finishTouch, opts);
+  };
+  host.uiEvents.register(() => {
+    swallowedPointers.clear();
+    swallowedTouches.clear();
+    swallowController?.abort();
+    swallowController = null;
+  });
   host.uiEvents.registerDomEvent(inputWindow, "pointerdown", (event) => {
-    if (!host.isTextEditing() || !host.isCanvasInputEvent(event)) return;
+    if (!host.isTextEditing()) return;
+    if (!host.isCanvasInputEvent(event)) return;
     event.preventDefault();
     event.stopImmediatePropagation();
     swallowedPointers.add(event.pointerId);
+    ensureSwallowListeners();
     host.commitTextEditor(true);
-  }, { capture: true, passive: false });
-  host.uiEvents.registerDomEvent(inputWindow, "pointermove", (event) => {
-    if (!swallowedPointers.has(event.pointerId)) return;
-    event.preventDefault();
-    event.stopImmediatePropagation();
-  }, { capture: true, passive: false });
-  host.uiEvents.registerDomEvent(inputWindow, "pointerup", (event) => {
-    if (!swallowedPointers.delete(event.pointerId)) return;
-    event.preventDefault();
-    event.stopImmediatePropagation();
-  }, { capture: true, passive: false });
-  host.uiEvents.registerDomEvent(inputWindow, "pointercancel", (event) => {
-    if (!swallowedPointers.delete(event.pointerId)) return;
-    event.preventDefault();
-    event.stopImmediatePropagation();
   }, { capture: true, passive: false });
   host.uiEvents.registerDomEvent(inputWindow, "touchstart", (event) => {
-    if (!host.isTextEditing() || !host.isCanvasInputEvent(event)) return;
+    if (!host.isTextEditing()) return;
+    if (!host.isCanvasInputEvent(event)) return;
     event.preventDefault();
     event.stopImmediatePropagation();
-    for (const touch of Array.from(event.changedTouches)) swallowedTouches.add(touch.identifier);
+    for (let i = 0; i < event.changedTouches.length; i++) {
+      swallowedTouches.add(event.changedTouches[i].identifier);
+    }
+    ensureSwallowListeners();
     host.commitTextEditor(true);
-  }, { capture: true, passive: false });
-  host.uiEvents.registerDomEvent(inputWindow, "touchmove", (event) => {
-    if (!Array.from(event.changedTouches).some((touch) => swallowedTouches.has(touch.identifier))) return;
-    event.preventDefault();
-    event.stopImmediatePropagation();
-  }, { capture: true, passive: false });
-  host.uiEvents.registerDomEvent(inputWindow, "touchend", (event) => {
-    let matched = false;
-    for (const touch of Array.from(event.changedTouches)) {
-      if (swallowedTouches.delete(touch.identifier)) matched = true;
-    }
-    if (!matched) return;
-    event.preventDefault();
-    event.stopImmediatePropagation();
-  }, { capture: true, passive: false });
-  host.uiEvents.registerDomEvent(inputWindow, "touchcancel", (event) => {
-    let matched = false;
-    for (const touch of Array.from(event.changedTouches)) {
-      if (swallowedTouches.delete(touch.identifier)) matched = true;
-    }
-    if (!matched) return;
-    event.preventDefault();
-    event.stopImmediatePropagation();
   }, { capture: true, passive: false });
   registerScribbleGuard(inputDocument, "input", host);
   host.uiEvents.registerDomEvent(inputDocument, "selectstart", (event) => {

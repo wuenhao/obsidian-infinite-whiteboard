@@ -857,6 +857,53 @@ try {
         const closedImmediately = document.querySelector(".infinite-board-text-editor:not(.is-closing)") === null;
         await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
         const rectAfter = view.data.elements.find((e) => e.id === "hmi-rect");
+        // Pixel test: thick tight-zigzag red stroke must have ZERO white crack pixels along interior
+        // AND high-pressure segment must be measurably wider than low-pressure segment.
+        const zzCanvas = document.createElement("canvas");
+        zzCanvas.width = 240;
+        zzCanvas.height = 140;
+        const zzCtx = zzCanvas.getContext("2d");
+        zzCtx.fillStyle = "#ffffff";
+        zzCtx.fillRect(0, 0, 240, 140);
+        const zzPoints = [];
+        for (let i = 0; i <= 60; i++) {
+          zzPoints.push({
+            x: 30 + i * 2.8,
+            y: 70 + Math.sin(i * 0.85) * 14,
+            pressure: i < 25 ? 0.12 : 0.9,
+            time: i * 4
+          });
+        }
+        view.drawStroke(zzCtx, {
+          id: "zz-crack-test",
+          type: "stroke",
+          tool: "pen",
+          color: "#ff3b30",
+          size: 14,
+          opacity: 1,
+          brush: { kind: "pen", color: "#ff3b30", size: 14, opacity: 1, pressure: "strong" },
+          points: zzPoints
+        });
+        const img = zzCtx.getImageData(0, 0, 240, 140).data;
+        const isWhite = (x, y) => {
+          const idx = (y * 240 + x) * 4;
+          return img[idx] > 240 && img[idx + 1] > 240 && img[idx + 2] > 240;
+        };
+        let whiteCracksOnCenterline = 0;
+        for (const p of zzPoints.slice(2, -2)) {
+          if (isWhite(Math.round(p.x), Math.round(p.y))) whiteCracksOnCenterline += 1;
+        }
+        const columnInkCount = (x) => {
+          let count = 0;
+          for (let y = 0; y < 140; y++) if (!isWhite(x, y)) count += 1;
+          return count;
+        };
+        let lowSum = 0;
+        let highSum = 0;
+        for (let x = 45; x < 85; x++) lowSum += columnInkCount(x);
+        for (let x = 135; x < 175; x++) highSum += columnInkCount(x);
+        const zigzagCheck = { whiteCracksOnCenterline, lowAvgHeight: lowSum / 40, highAvgHeight: highSum / 40 };
+
         const textEditFlow = {
           editorOpened,
           editorFocusedOnOpen,
@@ -885,7 +932,8 @@ try {
           zoomSvgs,
           quickBtns,
           swatches,
-          textEditFlow
+          textEditFlow,
+          zigzagCheck
         };
       });
       assert.deepEqual(errs, [], `${theme}/${vp.mode} page errors: ${errs.join("; ")}`);
@@ -923,6 +971,8 @@ try {
       assert.equal(check.textEditFlow.selectedCount, 0, `${theme}/${vp.mode} outside canvas click must clear selection`);
       assert.equal(check.textEditFlow.hasActiveDrag, false, `${theme}/${vp.mode} outside canvas click must not start marquee/lasso drag`);
       assert.equal(check.textEditFlow.elementCount, 1, `${theme}/${vp.mode} outside canvas click must not create stray elements`);
+      assert.equal(check.zigzagCheck.whiteCracksOnCenterline, 0, `${theme}/${vp.mode} thick zigzag stroke must have zero interior white cracks: ${JSON.stringify(check.zigzagCheck)}`);
+      assert.ok(check.zigzagCheck.highAvgHeight > check.zigzagCheck.lowAvgHeight * 1.15, `${theme}/${vp.mode} high-pressure stroke half must be wider than low-pressure half: ${JSON.stringify(check.zigzagCheck)}`);
       await vpCtx.close();
     }
   }

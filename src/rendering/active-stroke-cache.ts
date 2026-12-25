@@ -1,5 +1,5 @@
 import { BrushConfig, Point, Stroke } from "../model/types";
-import { pressureOutline, smoothCenterline } from "./stroke-geometry";
+import { getFoldedCapsuleGeometry, pressureOutline, smoothCenterline } from "./stroke-geometry";
 
 export function centerlineToPath(points: Point[]): Path2D {
   const path = new Path2D();
@@ -29,6 +29,57 @@ export function centerlineToPath(points: Point[]): Path2D {
 export function outlineToPath(points: Point[]): Path2D {
   const path = new Path2D();
   if (!points.length) return path;
+  const capsule = getFoldedCapsuleGeometry(points);
+  if (capsule) {
+    const { samples, radii } = capsule;
+    const lastIdx = samples.length - 1;
+    const kept: number[] = [];
+    let i = 0;
+    while (i < lastIdx) {
+      kept.push(i);
+      const r = radii[i];
+      const step = Math.max(1, Math.min(4, Math.floor((r * 0.25) / 0.9)));
+      i += step;
+    }
+    kept.push(lastIdx);
+
+    for (let k = 0; k < kept.length; k++) {
+      const idx = kept[k];
+      const p = samples[idx];
+      const r = radii[idx];
+      if (r <= 0) continue;
+      path.moveTo(p.x + r, p.y);
+      path.arc(p.x, p.y, r, 0, Math.PI * 2, false);
+      path.closePath();
+    }
+    for (let k = 0; k < kept.length - 1; k++) {
+      const i0 = kept[k];
+      const i1 = kept[k + 1];
+      const p0 = samples[i0];
+      const p1 = samples[i1];
+      const r0 = radii[i0];
+      const r1 = radii[i1];
+      const dx = p1.x - p0.x;
+      const dy = p1.y - p0.y;
+      const dist = Math.hypot(dx, dy);
+      if (dist > Math.abs(r1 - r0) + 1e-4) {
+        const ux = dx / dist;
+        const uy = dy / dist;
+        const sinA = Math.max(-1, Math.min(1, (r0 - r1) / dist));
+        const cosA = Math.sqrt(Math.max(0, 1 - sinA * sinA));
+        const n1x = ux * sinA - uy * cosA;
+        const n1y = uy * sinA + ux * cosA;
+        const n2x = ux * sinA + uy * cosA;
+        const n2y = uy * sinA - ux * cosA;
+        path.moveTo(p0.x + n2x * r0, p0.y + n2y * r0);
+        path.lineTo(p1.x + n2x * r1, p1.y + n2y * r1);
+        path.lineTo(p1.x + n1x * r1, p1.y + n1y * r1);
+        path.lineTo(p0.x + n1x * r0, p0.y + n1y * r0);
+        path.closePath();
+      }
+    }
+    return path;
+  }
   const last = points[points.length - 1];
   path.moveTo((last.x + points[0].x) / 2, (last.y + points[0].y) / 2);
   for (let index = 0; index < points.length; index++) {

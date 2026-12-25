@@ -81,12 +81,29 @@ export function resampleCenterline(points: Point[], spacing: number): Point[] {
   return result;
 }
 
+export interface StrokeCapsuleGeometry {
+  samples: readonly Point[];
+  radii: readonly number[];
+}
+
+const foldedCapsuleMap = new WeakMap<Point[], StrokeCapsuleGeometry>();
+
+/**
+ * Returns centerline capsule geometry when `pressureOutline` detected
+ * inner-edge self-folding (e.g. thick brush on tight bends), so path
+ * builders can emit a crack-free clockwise union with identical winding.
+ */
+export function getFoldedCapsuleGeometry(outline: Point[]): StrokeCapsuleGeometry | undefined {
+  return foldedCapsuleMap.get(outline);
+}
+
 export function pressureOutline(points: Point[], size: number, mode: PressureMode): Point[] {
   const samples = resampleCenterline(points, 0.9);
   if (samples.length < 2) return samples;
   const pressures = stabilizePressure(samples.map((point) => point.pressure), mode);
   const left: Point[] = [];
   const right: Point[] = [];
+  const radii: number[] = [];
   for (let index = 0; index < samples.length; index++) {
     const before = samples[Math.max(0, index - 1)];
     const after = samples[Math.min(samples.length - 1, index + 1)];
@@ -96,8 +113,23 @@ export function pressureOutline(points: Point[], size: number, mode: PressureMod
     const nx = -dy / length;
     const ny = dx / length;
     const radius = size * pressureScale(pressures[index], mode) / 2;
+    radii.push(radius);
     left.push({ ...samples[index], x: samples[index].x + nx * radius, y: samples[index].y + ny * radius });
     right.push({ ...samples[index], x: samples[index].x - nx * radius, y: samples[index].y - ny * radius });
+  }
+  let hasFold = false;
+  for (let index = 0; index < samples.length - 1; index++) {
+    const cx = samples[index + 1].x - samples[index].x;
+    const cy = samples[index + 1].y - samples[index].y;
+    if (cx * cx + cy * cy < 1e-8) continue;
+    const lx = left[index + 1].x - left[index].x;
+    const ly = left[index + 1].y - left[index].y;
+    const rx = right[index + 1].x - right[index].x;
+    const ry = right[index + 1].y - right[index].y;
+    if (lx * cx + ly * cy < 0 || rx * cx + ry * cy < 0) {
+      hasFold = true;
+      break;
+    }
   }
   const outline: Point[] = [...left];
   const capSteps = 8;
@@ -118,5 +150,6 @@ export function pressureOutline(points: Point[], size: number, mode: PressureMod
     const angle = startAngle - Math.PI / 2 - Math.PI * step / capSteps;
     outline.push({ ...start, x: start.x + Math.cos(angle) * startRadius, y: start.y + Math.sin(angle) * startRadius });
   }
+  if (hasFold) foldedCapsuleMap.set(outline, { samples, radii });
   return outline;
 }

@@ -14,6 +14,9 @@ import { BOARD_EXTENSION, InfiniteBoardView, VIEW_TYPE } from "./src/view/infini
 export default class InfiniteBoardPlugin extends Plugin {
   settings: PluginSettings = structuredClone(DEFAULT_SETTINGS);
   readonly unsavedRecovery = new UnsavedBoardRecovery();
+  private saveSettingsTimer = 0;
+  private pendingSettingsSave: Promise<void> | null = null;
+  private resolvePendingSettingsSave: (() => void) | null = null;
   private readonly welcomeService = new WelcomeGuideService(
     this.app,
     VIEW_TYPE,
@@ -44,6 +47,14 @@ export default class InfiniteBoardPlugin extends Plugin {
 
   onunload(): void {
     this.welcomeService.unloading = true;
+    if (this.saveSettingsTimer) {
+      window.clearTimeout(this.saveSettingsTimer);
+      this.saveSettingsTimer = 0;
+      const resolve = this.resolvePendingSettingsSave;
+      this.resolvePendingSettingsSave = null;
+      this.pendingSettingsSave = null;
+      void this.saveData(this.settings).finally(() => resolve?.());
+    }
     if (this.unsavedRecovery.size) {
       new Notice("插件内仍有未落盘的会话恢复内容。退出或重载可能丢失，请先保存恢复副本。", 15000);
     }
@@ -54,8 +65,21 @@ export default class InfiniteBoardPlugin extends Plugin {
     await saveEmergencyUnsavedSnapshot(this.app, this.unsavedRecovery, snapshot);
   }
 
-  async saveSettings(): Promise<void> {
-    await this.saveData(this.settings);
+  saveSettings(): Promise<void> {
+    if (!this.pendingSettingsSave) {
+      this.pendingSettingsSave = new Promise<void>((resolve) => {
+        this.resolvePendingSettingsSave = resolve;
+      });
+    }
+    if (this.saveSettingsTimer) window.clearTimeout(this.saveSettingsTimer);
+    this.saveSettingsTimer = window.setTimeout(() => {
+      this.saveSettingsTimer = 0;
+      const resolve = this.resolvePendingSettingsSave;
+      this.resolvePendingSettingsSave = null;
+      this.pendingSettingsSave = null;
+      void this.saveData(this.settings).finally(() => resolve?.());
+    }, 350);
+    return this.pendingSettingsSave;
   }
 
   private async loadSettings(): Promise<void> {

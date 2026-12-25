@@ -1508,12 +1508,17 @@ function resampleCenterline(points, spacing) {
   result.push({ ...base[base.length - 1] });
   return result;
 }
+var foldedCapsuleMap = /* @__PURE__ */ new WeakMap();
+function getFoldedCapsuleGeometry(outline) {
+  return foldedCapsuleMap.get(outline);
+}
 function pressureOutline(points, size, mode) {
   const samples = resampleCenterline(points, 0.9);
   if (samples.length < 2) return samples;
   const pressures = stabilizePressure(samples.map((point) => point.pressure), mode);
   const left = [];
   const right = [];
+  const radii = [];
   for (let index = 0; index < samples.length; index++) {
     const before = samples[Math.max(0, index - 1)];
     const after = samples[Math.min(samples.length - 1, index + 1)];
@@ -1523,8 +1528,23 @@ function pressureOutline(points, size, mode) {
     const nx = -dy / length;
     const ny = dx / length;
     const radius = size * pressureScale(pressures[index], mode) / 2;
+    radii.push(radius);
     left.push({ ...samples[index], x: samples[index].x + nx * radius, y: samples[index].y + ny * radius });
     right.push({ ...samples[index], x: samples[index].x - nx * radius, y: samples[index].y - ny * radius });
+  }
+  let hasFold = false;
+  for (let index = 0; index < samples.length - 1; index++) {
+    const cx = samples[index + 1].x - samples[index].x;
+    const cy = samples[index + 1].y - samples[index].y;
+    if (cx * cx + cy * cy < 1e-8) continue;
+    const lx = left[index + 1].x - left[index].x;
+    const ly = left[index + 1].y - left[index].y;
+    const rx = right[index + 1].x - right[index].x;
+    const ry = right[index + 1].y - right[index].y;
+    if (lx * cx + ly * cy < 0 || rx * cx + ry * cy < 0) {
+      hasFold = true;
+      break;
+    }
   }
   const outline = [...left];
   const capSteps = 8;
@@ -1545,6 +1565,7 @@ function pressureOutline(points, size, mode) {
     const angle = startAngle - Math.PI / 2 - Math.PI * step / capSteps;
     outline.push({ ...start, x: start.x + Math.cos(angle) * startRadius, y: start.y + Math.sin(angle) * startRadius });
   }
+  if (hasFold) foldedCapsuleMap.set(outline, { samples, radii });
   return outline;
 }
 
@@ -1581,6 +1602,56 @@ function centerlineToPath(points) {
 function outlineToPath(points) {
   const path = new Path2D();
   if (!points.length) return path;
+  const capsule = getFoldedCapsuleGeometry(points);
+  if (capsule) {
+    const { samples, radii } = capsule;
+    const lastIdx = samples.length - 1;
+    const kept = [];
+    let i = 0;
+    while (i < lastIdx) {
+      kept.push(i);
+      const r = radii[i];
+      const step = Math.max(1, Math.min(4, Math.floor(r * 0.25 / 0.9)));
+      i += step;
+    }
+    kept.push(lastIdx);
+    for (let k = 0; k < kept.length; k++) {
+      const idx = kept[k];
+      const p = samples[idx];
+      const r = radii[idx];
+      if (r <= 0) continue;
+      path.moveTo(p.x + r, p.y);
+      path.arc(p.x, p.y, r, 0, Math.PI * 2, false);
+      path.closePath();
+    }
+    for (let k = 0; k < kept.length - 1; k++) {
+      const i0 = kept[k];
+      const i1 = kept[k + 1];
+      const p0 = samples[i0];
+      const p1 = samples[i1];
+      const r0 = radii[i0];
+      const r1 = radii[i1];
+      const dx = p1.x - p0.x;
+      const dy = p1.y - p0.y;
+      const dist2 = Math.hypot(dx, dy);
+      if (dist2 > Math.abs(r1 - r0) + 1e-4) {
+        const ux = dx / dist2;
+        const uy = dy / dist2;
+        const sinA = Math.max(-1, Math.min(1, (r0 - r1) / dist2));
+        const cosA = Math.sqrt(Math.max(0, 1 - sinA * sinA));
+        const n1x = ux * sinA - uy * cosA;
+        const n1y = uy * sinA + ux * cosA;
+        const n2x = ux * sinA + uy * cosA;
+        const n2y = uy * sinA - ux * cosA;
+        path.moveTo(p0.x + n2x * r0, p0.y + n2y * r0);
+        path.lineTo(p1.x + n2x * r1, p1.y + n2y * r1);
+        path.lineTo(p1.x + n1x * r1, p1.y + n1y * r1);
+        path.lineTo(p0.x + n1x * r0, p0.y + n1y * r0);
+        path.closePath();
+      }
+    }
+    return path;
+  }
   const last = points[points.length - 1];
   path.moveTo((last.x + points[0].x) / 2, (last.y + points[0].y) / 2);
   for (let index = 0; index < points.length; index++) {
@@ -4697,57 +4768,83 @@ function registerInputWindowEvents(host) {
   const inputDocument = canvas.ownerDocument;
   const swallowedPointers = /* @__PURE__ */ new Set();
   const swallowedTouches = /* @__PURE__ */ new Set();
+  let swallowController = null;
+  const releaseSwallowListeners = () => {
+    if (swallowedPointers.size > 0 || swallowedTouches.size > 0) return;
+    swallowController == null ? void 0 : swallowController.abort();
+    swallowController = null;
+  };
+  const ensureSwallowListeners = () => {
+    if (swallowController) return;
+    const controller = new AbortController();
+    swallowController = controller;
+    const opts = { capture: true, passive: false, signal: controller.signal };
+    inputWindow.addEventListener("pointermove", (event) => {
+      if (!swallowedPointers.has(event.pointerId)) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    }, opts);
+    inputWindow.addEventListener("pointerup", (event) => {
+      if (!swallowedPointers.delete(event.pointerId)) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      releaseSwallowListeners();
+    }, opts);
+    inputWindow.addEventListener("pointercancel", (event) => {
+      if (!swallowedPointers.delete(event.pointerId)) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      releaseSwallowListeners();
+    }, opts);
+    inputWindow.addEventListener("touchmove", (event) => {
+      if (swallowedTouches.size === 0) return;
+      for (let i = 0; i < event.changedTouches.length; i++) {
+        if (swallowedTouches.has(event.changedTouches[i].identifier)) {
+          event.preventDefault();
+          event.stopImmediatePropagation();
+          return;
+        }
+      }
+    }, opts);
+    const finishTouch = (event) => {
+      if (swallowedTouches.size === 0) return;
+      let matched = false;
+      for (let i = 0; i < event.changedTouches.length; i++) {
+        if (swallowedTouches.delete(event.changedTouches[i].identifier)) matched = true;
+      }
+      if (!matched) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      releaseSwallowListeners();
+    };
+    inputWindow.addEventListener("touchend", finishTouch, opts);
+    inputWindow.addEventListener("touchcancel", finishTouch, opts);
+  };
+  host.uiEvents.register(() => {
+    swallowedPointers.clear();
+    swallowedTouches.clear();
+    swallowController == null ? void 0 : swallowController.abort();
+    swallowController = null;
+  });
   host.uiEvents.registerDomEvent(inputWindow, "pointerdown", (event) => {
-    if (!host.isTextEditing() || !host.isCanvasInputEvent(event)) return;
+    if (!host.isTextEditing()) return;
+    if (!host.isCanvasInputEvent(event)) return;
     event.preventDefault();
     event.stopImmediatePropagation();
     swallowedPointers.add(event.pointerId);
+    ensureSwallowListeners();
     host.commitTextEditor(true);
-  }, { capture: true, passive: false });
-  host.uiEvents.registerDomEvent(inputWindow, "pointermove", (event) => {
-    if (!swallowedPointers.has(event.pointerId)) return;
-    event.preventDefault();
-    event.stopImmediatePropagation();
-  }, { capture: true, passive: false });
-  host.uiEvents.registerDomEvent(inputWindow, "pointerup", (event) => {
-    if (!swallowedPointers.delete(event.pointerId)) return;
-    event.preventDefault();
-    event.stopImmediatePropagation();
-  }, { capture: true, passive: false });
-  host.uiEvents.registerDomEvent(inputWindow, "pointercancel", (event) => {
-    if (!swallowedPointers.delete(event.pointerId)) return;
-    event.preventDefault();
-    event.stopImmediatePropagation();
   }, { capture: true, passive: false });
   host.uiEvents.registerDomEvent(inputWindow, "touchstart", (event) => {
-    if (!host.isTextEditing() || !host.isCanvasInputEvent(event)) return;
+    if (!host.isTextEditing()) return;
+    if (!host.isCanvasInputEvent(event)) return;
     event.preventDefault();
     event.stopImmediatePropagation();
-    for (const touch of Array.from(event.changedTouches)) swallowedTouches.add(touch.identifier);
+    for (let i = 0; i < event.changedTouches.length; i++) {
+      swallowedTouches.add(event.changedTouches[i].identifier);
+    }
+    ensureSwallowListeners();
     host.commitTextEditor(true);
-  }, { capture: true, passive: false });
-  host.uiEvents.registerDomEvent(inputWindow, "touchmove", (event) => {
-    if (!Array.from(event.changedTouches).some((touch) => swallowedTouches.has(touch.identifier))) return;
-    event.preventDefault();
-    event.stopImmediatePropagation();
-  }, { capture: true, passive: false });
-  host.uiEvents.registerDomEvent(inputWindow, "touchend", (event) => {
-    let matched = false;
-    for (const touch of Array.from(event.changedTouches)) {
-      if (swallowedTouches.delete(touch.identifier)) matched = true;
-    }
-    if (!matched) return;
-    event.preventDefault();
-    event.stopImmediatePropagation();
-  }, { capture: true, passive: false });
-  host.uiEvents.registerDomEvent(inputWindow, "touchcancel", (event) => {
-    let matched = false;
-    for (const touch of Array.from(event.changedTouches)) {
-      if (swallowedTouches.delete(touch.identifier)) matched = true;
-    }
-    if (!matched) return;
-    event.preventDefault();
-    event.stopImmediatePropagation();
   }, { capture: true, passive: false });
   registerScribbleGuard(inputDocument, "input", host);
   host.uiEvents.registerDomEvent(inputDocument, "selectstart", (event) => {
@@ -6392,16 +6489,19 @@ var HoldToShapeScheduler = class {
     this.timer = 0;
     this.anchor = null;
     this.strokeId = null;
+    this.lastResetAt = 0;
   }
   clear() {
     if (this.timer) window.clearTimeout(this.timer);
     this.timer = 0;
     this.anchor = null;
     this.strokeId = null;
+    this.lastResetAt = 0;
   }
   setAnchor(strokeId, point) {
     this.strokeId = strokeId;
     this.anchor = { x: point.x, y: point.y };
+    this.lastResetAt = 0;
   }
   schedule(stroke, zoom, isEnabled, isStillActive, onSnapped) {
     if (!isEnabled() || stroke.points.length < 6) return;
@@ -6414,6 +6514,11 @@ var HoldToShapeScheduler = class {
       return;
     }
     this.anchor = { x: latest.x, y: latest.y };
+    const now = typeof performance !== "undefined" ? performance.now() : Date.now();
+    if (this.timer && now - this.lastResetAt < 80) {
+      return;
+    }
+    this.lastResetAt = now;
     if (this.timer) window.clearTimeout(this.timer);
     this.timer = window.setTimeout(() => {
       this.timer = 0;
@@ -9094,6 +9199,9 @@ var SelectionToolbarView = class {
     var _a, _b, _c, _d, _e;
     const toolbar = this.el;
     if (!toolbar) return;
+    if (this.callbacks.getTool() !== "select" && toolbar.hidden && (!this.stylePopover || this.stylePopover.hidden) && this.lastSelectionSig === "") {
+      return;
+    }
     const editingText = Boolean((_b = (_a = this.callbacks).isTextEditing) == null ? void 0 : _b.call(_a));
     const dragging = Boolean((_d = (_c = this.callbacks).isDragging) == null ? void 0 : _d.call(_c));
     const selected = this.callbacks.getTool() === "select" && !editingText && !dragging ? this.callbacks.getSelected() : [];
@@ -14224,10 +14332,12 @@ var InfiniteBoardView = class extends import_obsidian24.FileView {
       }
     });
     if ((_a = this.textEditorOverlay) == null ? void 0 : _a.isActive()) this.textEditorOverlay.reposition(this.data.camera);
-    this.selectionToolbarView.update();
-    (_b = this.quickAddView) == null ? void 0 : _b.update();
-    this.updateZoomPill();
-    (_c = this.minimapView) == null ? void 0 : _c.scheduleUpdate();
+    if (!this.currentStroke) {
+      this.selectionToolbarView.update();
+      (_b = this.quickAddView) == null ? void 0 : _b.update();
+      this.updateZoomPill();
+      (_c = this.minimapView) == null ? void 0 : _c.scheduleUpdate();
+    }
   }
   visibleElements() {
     const includeIds = new Set(this.selection.selectedIds);
@@ -15081,6 +15191,9 @@ var InfiniteBoardPlugin = class extends import_obsidian26.Plugin {
     super(...arguments);
     this.settings = structuredClone(DEFAULT_SETTINGS);
     this.unsavedRecovery = new UnsavedBoardRecovery();
+    this.saveSettingsTimer = 0;
+    this.pendingSettingsSave = null;
+    this.resolvePendingSettingsSave = null;
     this.welcomeService = new WelcomeGuideService(
       this.app,
       VIEW_TYPE,
@@ -15109,6 +15222,14 @@ var InfiniteBoardPlugin = class extends import_obsidian26.Plugin {
   }
   onunload() {
     this.welcomeService.unloading = true;
+    if (this.saveSettingsTimer) {
+      window.clearTimeout(this.saveSettingsTimer);
+      this.saveSettingsTimer = 0;
+      const resolve = this.resolvePendingSettingsSave;
+      this.resolvePendingSettingsSave = null;
+      this.pendingSettingsSave = null;
+      void this.saveData(this.settings).finally(() => resolve == null ? void 0 : resolve());
+    }
     if (this.unsavedRecovery.size) {
       new import_obsidian26.Notice("\u63D2\u4EF6\u5185\u4ECD\u6709\u672A\u843D\u76D8\u7684\u4F1A\u8BDD\u6062\u590D\u5185\u5BB9\u3002\u9000\u51FA\u6216\u91CD\u8F7D\u53EF\u80FD\u4E22\u5931\uFF0C\u8BF7\u5148\u4FDD\u5B58\u6062\u590D\u526F\u672C\u3002", 15e3);
     }
@@ -15117,8 +15238,21 @@ var InfiniteBoardPlugin = class extends import_obsidian26.Plugin {
   async saveUnsavedSnapshot(snapshot) {
     await saveEmergencyUnsavedSnapshot(this.app, this.unsavedRecovery, snapshot);
   }
-  async saveSettings() {
-    await this.saveData(this.settings);
+  saveSettings() {
+    if (!this.pendingSettingsSave) {
+      this.pendingSettingsSave = new Promise((resolve) => {
+        this.resolvePendingSettingsSave = resolve;
+      });
+    }
+    if (this.saveSettingsTimer) window.clearTimeout(this.saveSettingsTimer);
+    this.saveSettingsTimer = window.setTimeout(() => {
+      this.saveSettingsTimer = 0;
+      const resolve = this.resolvePendingSettingsSave;
+      this.resolvePendingSettingsSave = null;
+      this.pendingSettingsSave = null;
+      void this.saveData(this.settings).finally(() => resolve == null ? void 0 : resolve());
+    }, 350);
+    return this.pendingSettingsSave;
   }
   async loadSettings() {
     const loaded = await this.loadData();

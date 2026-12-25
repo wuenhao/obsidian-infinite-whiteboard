@@ -115,17 +115,20 @@ export class HoldToShapeScheduler {
   private timer = 0;
   private anchor: ScreenPoint | null = null;
   private strokeId: string | null = null;
+  private lastResetAt = 0;
 
   clear(): void {
     if (this.timer) window.clearTimeout(this.timer);
     this.timer = 0;
     this.anchor = null;
     this.strokeId = null;
+    this.lastResetAt = 0;
   }
 
   setAnchor(strokeId: string, point: ScreenPoint): void {
     this.strokeId = strokeId;
     this.anchor = { x: point.x, y: point.y };
+    this.lastResetAt = 0;
   }
 
   schedule(
@@ -145,6 +148,11 @@ export class HoldToShapeScheduler {
       return;
     }
     this.anchor = { x: latest.x, y: latest.y };
+    const now = typeof performance !== "undefined" ? performance.now() : Date.now();
+    if (this.timer && now - this.lastResetAt < 80) {
+      return;
+    }
+    this.lastResetAt = now;
     if (this.timer) window.clearTimeout(this.timer);
     this.timer = window.setTimeout(() => {
       this.timer = 0;

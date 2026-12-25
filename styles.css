@@ -3529,7 +3529,41 @@ body .infinite-board-view button.infinite-board-style-chip.is-active {
   box-shadow: 0 1px 4px rgba(0, 122, 255, 0.32) !important;
 }
 
-/* 移动端性能规范：禁用毛玻璃，保持精致实色底与多层阴影/高光描边 */
+/* 移动端性能规范：禁用毛玻璃，保持精致实色底与轻量阴影，避免 120Hz 书写时 CoreAnimation 反复模糊合成 */
+.infinite-board-view:is(.is-phone, .is-tablet) {
+  --freeform-blur: none;
+  --freeform-shadow: 0 4px 14px rgba(0, 0, 0, 0.12), 0 0 0 0.5px rgba(0, 0, 0, 0.08);
+  --freeform-pill-shadow: 0 2px 10px rgba(0, 0, 0, 0.10), 0 0 0 0.5px rgba(0, 0, 0, 0.07);
+}
+
+.theme-dark .infinite-board-view:is(.is-phone, .is-tablet) {
+  --freeform-blur: none;
+  --freeform-shadow: 0 4px 16px rgba(0, 0, 0, 0.36), 0 0 0 0.5px rgba(255, 255, 255, 0.12);
+  --freeform-pill-shadow: 0 2px 10px rgba(0, 0, 0, 0.30), 0 0 0 0.5px rgba(255, 255, 255, 0.12);
+}
+
+.infinite-board-view:is(.is-phone, .is-tablet) .infinite-board-style-popover:not([hidden]),
+.infinite-board-view:is(.is-phone, .is-tablet) .infinite-board-canvas-menu:not([hidden]),
+.infinite-board-view:is(.is-phone, .is-tablet) .infinite-board-minimap:not([hidden]),
+.infinite-board-view:is(.is-phone, .is-tablet) .infinite-board-shape-bar:not([hidden]),
+body .infinite-board-view:is(.is-phone, .is-tablet) button.infinite-board-shape-bar-connect.is-active {
+  animation: none !important;
+}
+
+body .infinite-board-view:is(.is-phone, .is-tablet) button.infinite-board-selection-action,
+body .infinite-board-view:is(.is-phone, .is-tablet) button.infinite-board-zoom-btn,
+body .infinite-board-view:is(.is-phone, .is-tablet) button.infinite-board-style-swatch,
+body .infinite-board-view:is(.is-phone, .is-tablet) button.infinite-board-style-size-btn,
+body .infinite-board-view:is(.is-phone, .is-tablet) button.infinite-board-minimap-toggle,
+body .infinite-board-view:is(.is-phone, .is-tablet) button.infinite-board-text-editor-done,
+body .infinite-board-view:is(.is-phone, .is-tablet) button.infinite-board-shape-bar-item,
+body .infinite-board-view:is(.is-phone, .is-tablet) button.infinite-board-shape-bar-control,
+body .infinite-board-view:is(.is-phone, .is-tablet) button.infinite-board-quick-add,
+body .infinite-board-view:is(.is-phone, .is-tablet) button.infinite-board-quick-add > svg,
+body .infinite-board-view:is(.is-phone, .is-tablet) button.infinite-board-style-chip {
+  transition: none !important;
+}
+
 .infinite-board-view:is(.is-phone, .is-tablet) .infinite-board-shape-bar,
 .infinite-board-view:is(.is-phone, .is-tablet) .infinite-board-quick-add,
 .infinite-board-view:is(.is-phone, .is-tablet) .infinite-board-brush-panel,
