@@ -806,13 +806,130 @@ try {
     const compactToolbarDetail = { singleBarCount, multiBarCount, styleOpenNow, unified24, stepped28, arrangeMutexOk, moreMutexOk };
     const compactToolbarOk = singleBarCount <= 4 && multiBarCount <= 6 && styleOpenNow && unified24 && stepped28 && arrangeMutexOk && moreMutexOk;
 
-    // 8e. 单选盒元素时四向 + 手柄浮层必须可见（放在最后，避免影响既有断言的渲染时机）
+    // 8e. 四向 + 仅对流程图节点图形显示；便利贴/文字/笔记卡/分组框均隐藏
     view.textEditorOverlay?.commitAndClose();
+    const quickHiddenFor = (el) => {
+      view.selection.setSelected([el.id]);
+      view.render();
+      const ql = document.querySelector('.infinite-board-quick-add-layer');
+      return Boolean(ql && ql.hidden);
+    };
+    const quickHiddenOnSticky = quickHiddenFor(sticky);
+    const plainTextBox = view.selectionActions.insertTextBox("text", false);
+    const movedPlainText = { ...structuredClone(plainTextBox), x: plainTextBox.x + 400 };
+    view.selectionActions.recordSelectionUpdate([plainTextBox], [movedPlainText], "移动文字框");
+    const quickHiddenOnText = quickHiddenFor(movedPlainText);
+    const quickHiddenOnNote = quickHiddenFor(noteCard);
+    const quickHiddenOnContainer = quickHiddenFor(containerBottom);
     const handleSource = view.selectionActions.insertShape('rectangle');
     view.selection.setSelected([handleSource.id]);
     view.render();
     const quickLayer = document.querySelector('.infinite-board-quick-add-layer');
     const quickLayerVisible = Boolean(quickLayer && !quickLayer.hidden);
+
+    // 8f. Regression #1: Sticky note double-click edit (with 4px micro-wobble + stays open > 200ms) + grouped sticky
+    view.textEditorOverlay?.commitAndClose();
+    view.setTool("select");
+    view.data.camera = { x: 0, y: 0, zoom: 1 };
+    const stickyCreated = view.selectionActions.insertTextBox("sticky", false);
+    const stickyRect = { ...structuredClone(stickyCreated), x: 640, y: 80 };
+    view.selectionActions.recordSelectionUpdate([stickyCreated], [stickyRect], "移动便利贴");
+    const cRect = view.canvas.getBoundingClientRect();
+    const sx = cRect.left + stickyRect.x + stickyRect.width / 2;
+    const sy = cRect.top + stickyRect.y + stickyRect.height / 2;
+    view.selection.clear();
+    const firePtr = (type, x, y, pointerId) => {
+      view.canvas.dispatchEvent(new PointerEvent(type, {
+        bubbles: true, cancelable: true, composed: true, pointerId, pointerType: "mouse",
+        button: 0, buttons: type === "pointerdown" || type === "pointermove" ? 1 : 0,
+        clientX: x, clientY: y, isPrimary: true
+      }));
+    };
+    firePtr("pointerdown", sx, sy, 201);
+    firePtr("pointerup", sx, sy, 201);
+    firePtr("pointerdown", sx + 4, sy + 2, 202);
+    firePtr("pointermove", sx + 4, sy + 2, 202);
+    firePtr("pointerup", sx + 4, sy + 2, 202);
+    const stickyEditorOpened = Boolean(document.querySelector(".infinite-board-text-editor"));
+    // Simulate spurious immediate blur during open window (<180ms)
+    document.querySelector(".infinite-board-text-editor-input")?.dispatchEvent(new FocusEvent("blur"));
+    await new Promise((r) => setTimeout(r, 210));
+    const stickyEditorStayedOpen = Boolean(document.querySelector(".infinite-board-text-editor"));
+    const seInput = document.querySelector(".infinite-board-text-editor-input");
+    if (seInput) seInput.value = "双击编辑成功";
+    view.textEditorOverlay?.commitAndClose();
+    const stickyDoubleEditOk = view.data.elements.find((e) => e.id === stickyRect.id)?.text === "双击编辑成功";
+
+    // Grouped sticky note double-click edit
+    view.selection.setSelected([stickyRect.id, plainTextBox.id]);
+    view.selectionActions.groupSelection();
+    view.selection.clear();
+    firePtr("pointerdown", sx, sy, 203);
+    firePtr("pointerup", sx, sy, 203);
+    firePtr("pointerdown", sx + 2, sy, 204);
+    firePtr("pointerup", sx + 2, sy, 204);
+    const groupedStickyEditorOpened = Boolean(document.querySelector(".infinite-board-text-editor"));
+    view.textEditorOverlay?.commitAndClose();
+    view.selection.setSelected([stickyRect.id, plainTextBox.id]);
+    view.selectionActions.ungroupSelection();
+
+    // Hand tool double-click edit
+    view.setTool("hand");
+    view.selection.clear();
+    const handDoubleEdited = view.selectionActions.handleDoubleTapAt({ x: stickyRect.x + stickyRect.width / 2, y: stickyRect.y + stickyRect.height / 2 });
+    view.textEditorOverlay?.commitAndClose();
+    view.setTool("select");
+
+    // 8g. Regression #3: Image crop end-to-end (crop mode stays alive during drag + crop rect changes + reset-crop restores)
+    const cropImg = {
+      id: "e2e-crop-img", type: "image", path: "Boards/Demo.assets/crop.png",
+      createdAt: "2026-12-25T00:00:00.000Z", updatedAt: "2026-12-25T00:00:00.000Z",
+      x: 640, y: 340, width: 200, height: 150, rotation: 0,
+      crop: { x: 0, y: 0, width: 1, height: 1 }
+    };
+    view.data.elements.push(cropImg);
+    view.spatialIndex.upsert(cropImg);
+    view.data.camera = { x: 0, y: 0, zoom: 1 };
+    view.selection.setSelected([cropImg.id]);
+    view.render();
+    document.querySelector('[data-action="crop"]')?.click();
+    const cropModeEntered = view.selection.editMode === "crop";
+    const seX = cRect.left + cropImg.x + cropImg.width;
+    const seY = cRect.top + cropImg.y + cropImg.height;
+    firePtr("pointerdown", seX, seY, 301);
+    firePtr("pointermove", seX - 60, seY - 40, 301);
+    view.selectionToolbarView.update();
+    const cropModeSurvivedDrag = view.selection.editMode === "crop";
+    firePtr("pointerup", seX - 60, seY - 40, 301);
+    const imgAfterCrop = view.data.elements.find((e) => e.id === cropImg.id);
+    const cropAppliedOk = Boolean(imgAfterCrop && imgAfterCrop.crop.width < 0.8 && imgAfterCrop.crop.height < 0.8 && imgAfterCrop.width < 150 && imgAfterCrop.height < 120);
+    // Open more menu and click reset-crop
+    view.selection.setSelected([cropImg.id]);
+    view.selectionToolbarView.update();
+    document.querySelector('[data-action="more-menu"]')?.click();
+    const resetCropBtn = document.querySelector('[data-action="reset-crop"]');
+    const resetCropVisible = Boolean(resetCropBtn && !resetCropBtn.hidden);
+    resetCropBtn?.click();
+    const imgAfterReset = view.data.elements.find((e) => e.id === cropImg.id);
+    const cropResetOk = Boolean(imgAfterReset && imgAfterReset.crop.x === 0 && imgAfterReset.crop.y === 0 && imgAfterReset.crop.width === 1 && imgAfterReset.crop.height === 1 && Math.abs(imgAfterReset.width - 200) < 0.1);
+
+    // 8h. Regression #4: Hold-to-Shape end-to-end via fast pointermoves + pause + pointerup (no tail spike!)
+    view.setTool("pen");
+    view.selection.clear();
+    const elemCountBeforeHold = view.data.elements.length;
+    firePtr("pointerdown", cRect.left + 80, cRect.top + 520, 401);
+    for (let i = 1; i <= 10; i++) {
+      firePtr("pointermove", cRect.left + 80 + i * 22, cRect.top + 520 + Math.sin(i * 0.7) * 3, 401);
+    }
+    await new Promise((r) => setTimeout(r, 580));
+    const heldStroke = view.currentStroke;
+    const heldSnappedBeforeUp = Boolean(heldStroke && view.holdShapeScheduler.isSnapped(heldStroke.id));
+    const heldLenBeforeUp = heldStroke?.points.length ?? 0;
+    // Slight pen lift wobble must NOT append a spike point after snap
+    firePtr("pointerup", cRect.left + 320, cRect.top + 560, 401);
+    const finalizedStroke = view.data.elements.at(-1);
+    const noTailSpikeAfterSnap = view.data.elements.length === elemCountBeforeHold + 1 && finalizedStroke?.points.length === heldLenBeforeUp;
+    view.setTool("select");
 
     return {
       paperAfterClick,
@@ -869,6 +986,22 @@ try {
       containerOk,
       quickHandleCount,
       quickLayerVisible,
+      quickHiddenOnSticky,
+      quickHiddenOnText,
+      quickHiddenOnNote,
+      quickHiddenOnContainer,
+      stickyEditorOpened,
+      stickyEditorStayedOpen,
+      stickyDoubleEditOk,
+      groupedStickyEditorOpened,
+      handDoubleEdited,
+      cropModeEntered,
+      cropModeSurvivedDrag,
+      cropAppliedOk,
+      resetCropVisible,
+      cropResetOk,
+      heldSnappedBeforeUp,
+      noTailSpikeAfterSnap,
       quickAddOk,
       quickAddUndone,
       routingStyleOk,
@@ -967,7 +1100,23 @@ try {
   assert.equal(featureResult.cylinderOk, true, "Shape bar must insert a cylinder shape");
   assert.equal(featureResult.containerOk, true, "Container frames must be inserted at the bottom layer (index 0)");
   assert.equal(featureResult.quickHandleCount, 4, "Single box selection must expose four quick-add handles");
-  assert.equal(featureResult.quickLayerVisible, true, "Quick-add handles must be visible for a single box selection");
+  assert.equal(featureResult.quickLayerVisible, true, "Quick-add handles must be visible for a flowchart node shape");
+  assert.equal(featureResult.quickHiddenOnSticky, true, "Quick-add handles must be hidden on sticky notes");
+  assert.equal(featureResult.quickHiddenOnText, true, "Quick-add handles must be hidden on text boxes");
+  assert.equal(featureResult.quickHiddenOnNote, true, "Quick-add handles must be hidden on note cards");
+  assert.equal(featureResult.quickHiddenOnContainer, true, "Quick-add handles must be hidden on containers");
+  assert.equal(featureResult.stickyEditorOpened, true, "Double-clicking sticky note with 4px wobble must open editor");
+  assert.equal(featureResult.stickyEditorStayedOpen, true, "Sticky note editor must stay open past spurious open-window blur");
+  assert.equal(featureResult.stickyDoubleEditOk, true, "Double-clicked sticky note edit must persist new text");
+  assert.equal(featureResult.groupedStickyEditorOpened, true, "Double-clicking a grouped sticky note must open editor");
+  assert.equal(featureResult.handDoubleEdited, true, "Double-clicking sticky note in hand tool must open editor");
+  assert.equal(featureResult.cropModeEntered, true, "Clicking crop button must enter crop mode");
+  assert.equal(featureResult.cropModeSurvivedDrag, true, "Crop mode must stay active during crop handle drag (never killed on frame 1)");
+  assert.equal(featureResult.cropAppliedOk, true, "Dragging se crop handle must shrink image bounds and crop rect");
+  assert.equal(featureResult.resetCropVisible, true, "More menu must expose 还原裁剪 when image is cropped");
+  assert.equal(featureResult.cropResetOk, true, "Clicking 还原裁剪 must restore full image bounds and crop {0,0,1,1}");
+  assert.equal(featureResult.heldSnappedBeforeUp, true, "Rapid pointermoves + hold pause must snap Hold-to-Shape before pointerup");
+  assert.equal(featureResult.noTailSpikeAfterSnap, true, "Lifting pointer after snap must not append a stray tail spike");
   assert.equal(featureResult.quickAddOk, true, "Quick add must insert a node plus an orthogonal arrow in one command");
   assert.equal(featureResult.quickAddUndone, true, "One undo must remove both the quick-added node and its arrow");
   assert.equal(featureResult.routingStyleOk, true, "Connector routing and line style must switch to orthogonal and dashed");

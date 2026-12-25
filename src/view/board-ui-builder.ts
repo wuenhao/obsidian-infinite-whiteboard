@@ -74,6 +74,8 @@ export interface BoardUiHost {
   openNotePicker(): void;
   insertShape(kind: ShapeKind): void;
   onCanvasDoubleClick(event: MouseEvent): void;
+  handleTabletFingerTap(screen: ScreenPoint, isDoubleTap: boolean): void;
+  handleHandDoubleTap(screen: ScreenPoint): void;
   fitContent(): void;
   openImagePicker(): void;
   undo(): void;
@@ -440,24 +442,88 @@ export function buildBoardUi(host: BoardUiHost): BoardUiRefs {
       host.scheduleRender();
     }
   });
+  // Track clean single-finger taps on tablet (select tool) and mouse double-clicks in hand tool
+  // so sticky notes, text boxes, shapes, and note cards stay effortlessly editable without touching
+  // the frozen Apple Pencil input block or interfering with pan/pinch gestures.
+  let tabletFingerTap: { pointerId: number; x: number; y: number; time: number; moved: boolean } | null = null;
+  let lastTabletTap: { x: number; y: number; time: number } | null = null;
+  let handTap: { pointerId: number; x: number; y: number; time: number; moved: boolean } | null = null;
+  let lastHandTap: { x: number; y: number; time: number } | null = null;
+  const canvasLocalPoint = (event: PointerEvent): ScreenPoint => {
+    const rect = canvas.getBoundingClientRect();
+    return { x: event.clientX - rect.left, y: event.clientY - rect.top };
+  };
+
   host.uiEvents.registerDomEvent(canvas, "pointerdown", (event) => {
     if (!host.isEditingAllowed()) return;
+    if (Platform.isTablet && !Platform.isPhone && event.pointerType === "touch" && !host.isPenActive() && host.getTool() === "select") {
+      if (host.getTouchPointers().size > 0 || tabletFingerTap) {
+        tabletFingerTap = null;
+      } else {
+        tabletFingerTap = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, time: performance.now(), moved: false };
+      }
+    } else if (event.pointerType === "touch") {
+      tabletFingerTap = null;
+    }
+    if (host.getTool() === "hand" && event.button === 0 && event.pointerType !== "touch") {
+      handTap = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, time: performance.now(), moved: false };
+    }
     if (host.hasCanvasPasteProxy()) host.releaseCanvasPasteProxy();
     host.beginCanvasLongPress(event);
     if (host.usesCanvasPointerInput()) host.onCanvasPointerDown(event);
   }, { passive: false });
   host.uiEvents.registerDomEvent(canvas, "pointermove", (event) => {
     if (!host.isEditingAllowed()) return;
+    if (tabletFingerTap && tabletFingerTap.pointerId === event.pointerId && !tabletFingerTap.moved) {
+      if (Math.hypot(event.clientX - tabletFingerTap.x, event.clientY - tabletFingerTap.y) > 10 || host.getTouchPointers().size > 1) {
+        tabletFingerTap.moved = true;
+      }
+    }
+    if (handTap && handTap.pointerId === event.pointerId && !handTap.moved) {
+      if (Math.hypot(event.clientX - handTap.x, event.clientY - handTap.y) > 5) {
+        handTap.moved = true;
+      }
+    }
     host.updateCanvasLongPress(event);
     if (host.usesCanvasPointerInput()) host.onCanvasPointerMove(event);
   }, { passive: false });
   host.uiEvents.registerDomEvent(canvas, "pointerup", (event) => {
     if (!host.isEditingAllowed()) return;
+    let pendingTabletTap: typeof tabletFingerTap = null;
+    if (tabletFingerTap && tabletFingerTap.pointerId === event.pointerId) {
+      pendingTabletTap = tabletFingerTap;
+      tabletFingerTap = null;
+    }
+    let pendingHandTap: typeof handTap = null;
+    if (handTap && handTap.pointerId === event.pointerId) {
+      pendingHandTap = handTap;
+      handTap = null;
+    }
     host.finishCanvasLongPress(event);
     if (host.usesCanvasPointerInput()) host.onCanvasPointerUp(event, "up");
+    const now = performance.now();
+    if (pendingTabletTap && !pendingTabletTap.moved && !host.isPenActive() && host.getTool() === "select" && (now - pendingTabletTap.time) <= 350) {
+      const screen = canvasLocalPoint(event);
+      const prev = lastTabletTap;
+      const isDouble = prev !== null && (now - prev.time) <= 500 && Math.hypot(event.clientX - prev.x, event.clientY - prev.y) <= 32;
+      lastTabletTap = isDouble ? null : { x: event.clientX, y: event.clientY, time: now };
+      host.handleTabletFingerTap(screen, isDouble);
+    }
+    if (pendingHandTap && !pendingHandTap.moved && host.getTool() === "hand" && (now - pendingHandTap.time) <= 350) {
+      const prev = lastHandTap;
+      const isDouble = prev !== null && (now - prev.time) <= 500 && Math.hypot(event.clientX - prev.x, event.clientY - prev.y) <= 28;
+      if (isDouble) {
+        lastHandTap = null;
+        host.handleHandDoubleTap(canvasLocalPoint(event));
+      } else {
+        lastHandTap = { x: event.clientX, y: event.clientY, time: now };
+      }
+    }
   }, { passive: false });
   host.uiEvents.registerDomEvent(canvas, "pointercancel", (event) => {
     if (!host.isEditingAllowed()) return;
+    if (tabletFingerTap && tabletFingerTap.pointerId === event.pointerId) tabletFingerTap = null;
+    if (handTap && handTap.pointerId === event.pointerId) handTap = null;
     host.cancelCanvasLongPress(event.pointerId);
     if (host.usesCanvasPointerInput()) host.onCanvasPointerUp(event, "cancel");
   }, { passive: false });

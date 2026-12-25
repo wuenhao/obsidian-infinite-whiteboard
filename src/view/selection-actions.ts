@@ -5,11 +5,11 @@ import { Command } from "../history/command-history";
 import { DeleteElementsCommand, InsertElementsCommand, ReorderElementsCommand, UpdateElementsCommand } from "../history/element-commands";
 import { ElementSpatialIndex } from "../rendering/spatial-index";
 import { ImageEditMode, SelectionController } from "../selection/controller";
-import { Bounds, hitTestElement, isBoxElement, isLineLikeShape, pointBounds, syncConnectedShapes, translateElement } from "../selection/geometry";
+import { Bounds, hitTestElement, isBoxElement, isLineLikeShape, pointBounds, supportsQuickAddHandles, syncConnectedShapes, translateElement } from "../selection/geometry";
 import { AlignmentGuide, computeAlignmentGuides } from "../selection/alignment-guides";
 import { createConnectorElement, createShapeElement, flipConnectorDirection, planQuickAdd, QuickAddDirection } from "../selection/flowchart";
 import { arrangeElementsInGrid } from "../selection/grid-arrange";
-import { Alignment, alignElements, Distribution, distributeElements, reorderElements, rotateBox } from "../selection/operations";
+import { Alignment, alignElements, Distribution, distributeElements, reorderElements, resetImageCrop, rotateBox } from "../selection/operations";
 import { adjustSelectedFontOrWidth, recolorSelectedElements, setSelectedFontSize, stepSelectedFontSize } from "../selection/stroke-style";
 import {
   BoardGroupsMap,
@@ -95,7 +95,20 @@ export class SelectionActionsController {
       const expanded = expandIdsWithGroups(this.host.selection.selectedIds, groups, liveIds);
       this.host.selection.expandSelected(data.elements, expanded);
     }
-    const tappedId = this.host.selection.selectedIds.size === 1 ? [...this.host.selection.selectedIds][0] : null;
+    let tappedId: string | null = null;
+    if (!additive) {
+      const hitTol = 10 / Math.max(0.1, data.camera.zoom);
+      for (let i = candidates.length - 1; i >= 0; i--) {
+        const cand = candidates[i];
+        if (hitTestElement(cand, world, hitTol)) {
+          tappedId = cand.id;
+          break;
+        }
+      }
+      if (!tappedId && this.host.selection.selectedIds.size === 1) {
+        tappedId = [...this.host.selection.selectedIds][0];
+      }
+    }
     this.activeTapStart = additive ? null : {
       world,
       elementId: tappedId,
@@ -165,9 +178,9 @@ export class SelectionActionsController {
     if (!committed && !wasDragging && tapStart && this.host.isEditingAllowed()) {
       const now = Date.now();
       const prev = this.lastTap;
-      const tapDistLimit = 24 / Math.max(0.1, data.camera.zoom);
+      const tapDistLimit = 28 / Math.max(0.1, data.camera.zoom);
       const isDoubleTap = prev !== null
-        && (now - prev.time) <= 400
+        && (now - prev.time) <= 500
         && Math.hypot(tapStart.world.x - prev.world.x, tapStart.world.y - prev.world.y) <= tapDistLimit;
       if (isDoubleTap && prev) {
         this.lastTap = null;
@@ -315,6 +328,68 @@ export class SelectionActionsController {
     this.host.scheduleRender();
   }
 
+  handleSingleTapAt(screen: ScreenPoint): boolean {
+    if (!this.host.isEditingAllowed()) return false;
+    const data = this.host.getData();
+    const world = this.host.screenToWorld(screen);
+    const tolerance = 14 / Math.max(0.1, data.camera.zoom);
+    const candidates = this.host.spatialIndex.query(data.elements, {
+      minX: world.x - tolerance,
+      minY: world.y - tolerance,
+      maxX: world.x + tolerance,
+      maxY: world.y + tolerance
+    });
+    for (let i = candidates.length - 1; i >= 0; i--) {
+      const el = candidates[i];
+      if (!hitTestElement(el, world, tolerance)) continue;
+      const groups = this.host.getBoardGroups();
+      if (groups) {
+        const liveIds = new Set(data.elements.map((item) => item.id));
+        const expanded = expandIdsWithGroups(new Set([el.id]), groups, liveIds);
+        this.host.selection.setSelected(expanded);
+      } else {
+        this.host.selection.setSelected([el.id]);
+      }
+      this.host.scheduleRender();
+      return true;
+    }
+    if (this.host.selection.selectedIds.size > 0) {
+      this.host.selection.clear();
+      this.host.scheduleRender();
+    }
+    return false;
+  }
+
+  handleDoubleTapAt(screen: ScreenPoint): boolean {
+    if (!this.host.isEditingAllowed()) return false;
+    const data = this.host.getData();
+    const world = this.host.screenToWorld(screen);
+    const tolerance = 14 / Math.max(0.1, data.camera.zoom);
+    const candidates = this.host.spatialIndex.query(data.elements, {
+      minX: world.x - tolerance,
+      minY: world.y - tolerance,
+      maxX: world.x + tolerance,
+      maxY: world.y + tolerance
+    });
+    for (let i = candidates.length - 1; i >= 0; i--) {
+      const el = candidates[i];
+      if (!hitTestElement(el, world, tolerance)) continue;
+      if (el.type === "note") {
+        this.host.selection.setSelected([el.id]);
+        this.host.setToolSelect();
+        void this.openSelectedNote();
+        return true;
+      }
+      if ((el.type === "text" || el.type === "shape") && !el.locked) {
+        this.host.selection.setSelected([el.id]);
+        this.host.setToolSelect();
+        this.host.openTextEditor?.(el);
+        return true;
+      }
+    }
+    return false;
+  }
+
   toggleSelectedImageEditMode(mode: Exclude<ImageEditMode, null>): void {
     if (!this.host.isEditingAllowed()) return;
     this.host.settleInputForCommand();
@@ -324,6 +399,17 @@ export class SelectionActionsController {
     if (mode === "rotate" && !isBoxElement(selected[0])) return;
     this.host.selection.toggleImageEditMode(mode);
     this.host.scheduleRender();
+  }
+
+  resetSelectedImageCrop(): void {
+    if (!this.host.isEditingAllowed()) return;
+    this.host.settleInputForCommand();
+    const selected = this.selectedElements();
+    if (selected.length !== 1 || selected[0].type !== "image" || selected[0].locked) return;
+    const before = selected[0];
+    if (before.crop.x === 0 && before.crop.y === 0 && before.crop.width === 1 && before.crop.height === 1) return;
+    const after = resetImageCrop(before);
+    this.recordSelectionUpdate([before], [after], "还原图片裁剪");
   }
 
   async openSelectedImage(): Promise<void> {
@@ -640,7 +726,7 @@ export class SelectionActionsController {
     const selected = this.selectedElements();
     if (selected.length !== 1) return null;
     const source = selected[0];
-    if (source.locked || isLineLikeShape(source)) return null;
+    if (source.locked || !supportsQuickAddHandles(source)) return null;
     this.host.settleInputForCommand();
     const now = new Date().toISOString();
     const plan = planQuickAdd(source, direction, now, () => makeId("shape"));

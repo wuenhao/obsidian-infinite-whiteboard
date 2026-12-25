@@ -19,6 +19,11 @@ export function isLineLikeShape(element: BoardElement): element is BoardShape {
   return element.type === "shape" && (element.kind === "line" || element.kind === "arrow");
 }
 
+/** True only for flowchart node shapes that support 4-way "+" quick-add extension handles. */
+export function supportsQuickAddHandles(element: BoardElement): element is BoardShape {
+  return element.type === "shape" && element.kind !== "line" && element.kind !== "arrow" && element.kind !== "container";
+}
+
 export function boxLocalToWorld(box: BoxElement, point: ScreenPoint): ScreenPoint {
   const centerX = box.x + box.width / 2;
   const centerY = box.y + box.height / 2;

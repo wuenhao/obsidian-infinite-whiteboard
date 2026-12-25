@@ -81,11 +81,16 @@ function tryLine(points: readonly Point[], pressure: number): RecognizedShape | 
   const chord = dist(start, end);
   if (chord < 24) return null;
   const totalLen = pathLength(points);
-  if (totalLen > chord * 1.25) return null;
-  const maxAllowed = Math.max(6, chord * 0.06);
+  if (totalLen > chord * 1.28) return null;
+  const maxAllowed = Math.max(10, chord * 0.10);
+  const meanAllowed = Math.max(6, chord * 0.055);
+  let sum = 0;
   for (let i = 1; i < points.length - 1; i++) {
-    if (pointToSegmentDist(points[i], start, end) > maxAllowed) return null;
+    const d = pointToSegmentDist(points[i], start, end);
+    if (d > maxAllowed) return null;
+    sum += d;
   }
+  if (points.length > 2 && sum / (points.length - 2) > meanAllowed) return null;
   return {
     kind: "line",
     points: sampleSegment(start, end, pressure, points[0].time, 12, 3)

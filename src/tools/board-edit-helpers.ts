@@ -111,24 +111,34 @@ export function applyIncrementalIndexAndCacheDiff(
   }
 }
 
+const HOLD_DELAY_MS = 450;
+const STILLNESS_RADIUS_PX = 10;
+
 export class HoldToShapeScheduler {
   private timer = 0;
   private anchor: ScreenPoint | null = null;
   private strokeId: string | null = null;
-  private lastResetAt = 0;
+  private lastMovedAt = 0;
+  private snappedStrokeId: string | null = null;
 
   clear(): void {
     if (this.timer) window.clearTimeout(this.timer);
     this.timer = 0;
     this.anchor = null;
     this.strokeId = null;
-    this.lastResetAt = 0;
+    this.lastMovedAt = 0;
+    this.snappedStrokeId = null;
+  }
+
+  isSnapped(strokeId: string): boolean {
+    return this.snappedStrokeId === strokeId;
   }
 
   setAnchor(strokeId: string, point: ScreenPoint): void {
     this.strokeId = strokeId;
     this.anchor = { x: point.x, y: point.y };
-    this.lastResetAt = 0;
+    this.lastMovedAt = typeof performance !== "undefined" ? performance.now() : Date.now();
+    this.snappedStrokeId = null;
   }
 
   schedule(
@@ -138,27 +148,43 @@ export class HoldToShapeScheduler {
     isStillActive: (target: Stroke) => boolean,
     onSnapped: (target: Stroke) => void
   ): void {
-    if (!isEnabled() || stroke.points.length < 6) return;
+    if (!isEnabled() || stroke.points.length < 6 || this.snappedStrokeId === stroke.id) return;
+    const now = typeof performance !== "undefined" ? performance.now() : Date.now();
     const latest = stroke.points[stroke.points.length - 1];
     if (this.strokeId !== stroke.id) {
       this.strokeId = stroke.id;
       this.anchor = { x: latest.x, y: latest.y };
+      this.lastMovedAt = now;
+      this.snappedStrokeId = null;
     }
-    if (this.anchor && Math.hypot(latest.x - this.anchor.x, latest.y - this.anchor.y) <= 6 / Math.max(0.1, zoom) && this.timer) {
-      return;
+    const stillnessRadius = STILLNESS_RADIUS_PX / Math.max(0.1, zoom);
+    if (!this.anchor || Math.hypot(latest.x - this.anchor.x, latest.y - this.anchor.y) > stillnessRadius) {
+      this.anchor = { x: latest.x, y: latest.y };
+      this.lastMovedAt = now;
     }
-    this.anchor = { x: latest.x, y: latest.y };
-    const now = typeof performance !== "undefined" ? performance.now() : Date.now();
-    if (this.timer && now - this.lastResetAt < 80) {
-      return;
-    }
-    this.lastResetAt = now;
-    if (this.timer) window.clearTimeout(this.timer);
+    if (this.timer) return;
+    this.armTimer(Math.max(40, HOLD_DELAY_MS - (now - this.lastMovedAt)), stroke, isEnabled, isStillActive, onSnapped);
+  }
+
+  private armTimer(
+    delayMs: number,
+    stroke: Stroke,
+    isEnabled: () => boolean,
+    isStillActive: (target: Stroke) => boolean,
+    onSnapped: (target: Stroke) => void
+  ): void {
     this.timer = window.setTimeout(() => {
       this.timer = 0;
-      if (!isEnabled() || !isStillActive(stroke)) return;
+      if (!isEnabled() || !isStillActive(stroke) || this.snappedStrokeId === stroke.id) return;
+      const now = typeof performance !== "undefined" ? performance.now() : Date.now();
+      const elapsed = now - this.lastMovedAt;
+      if (elapsed < HOLD_DELAY_MS - 15) {
+        this.armTimer(Math.max(30, HOLD_DELAY_MS - elapsed), stroke, isEnabled, isStillActive, onSnapped);
+        return;
+      }
       const recognized = recognizeHoldShape(stroke.points);
       if (!recognized) return;
+      this.snappedStrokeId = stroke.id;
       stroke.points = recognized.points;
       if (stroke.brush?.inkEngine === "calligraphy") {
         stroke.brush.taper = 0;
@@ -166,6 +192,6 @@ export class HoldToShapeScheduler {
       }
       stroke.updatedAt = new Date().toISOString();
       onSnapped(stroke);
-    }, 520);
+    }, delayMs);
   }
 }

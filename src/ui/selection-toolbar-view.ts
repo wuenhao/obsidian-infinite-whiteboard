@@ -1,7 +1,7 @@
 import { Component, Platform, setIcon } from "obsidian";
 import { BoardElement, BoardShape, Camera, ConnectorRouting, ShapeLineStyle, Tool } from "../model/types";
 import { ImageEditMode } from "../selection/controller";
-import { Bounds, isBoxElement, isLineLikeShape } from "../selection/geometry";
+import { Bounds, isBoxElement, isLineLikeShape, supportsQuickAddHandles } from "../selection/geometry";
 import { Alignment, Distribution } from "../selection/operations";
 import { elementFontSize, FONT_SIZE_PRESETS } from "../selection/stroke-style";
 
@@ -9,6 +9,7 @@ export interface SelectionToolbarCallbacks {
   duplicate(): void;
   rotate90(): void;
   toggleImageEditMode(mode: Exclude<ImageEditMode, null>): void;
+  resetImageCrop?(): void;
   toggleLock(): void;
   openImage(): void;
   openNote(): void;
@@ -371,6 +372,7 @@ export class SelectionToolbarView {
       ["edit-text", "pencil", "编辑文字", () => this.callbacks.editText()],
       ["rotate", "rotate-cw", "顺时针旋转 90°", () => this.callbacks.rotate90()],
       ["open", "image", "打开图片查看", () => this.callbacks.openImage()],
+      ["reset-crop", "rotate-ccw", "还原裁剪", () => this.callbacks.resetImageCrop?.()],
       ["layer-front", "bring-to-front", "置于顶层", () => this.callbacks.reorderLayer("front")],
       ["layer-back", "send-to-back", "置于底层", () => this.callbacks.reorderLayer("back")],
       ["duplicate-more", "copy-plus", "建立副本", () => this.callbacks.duplicate()],
@@ -422,7 +424,15 @@ export class SelectionToolbarView {
 
     const editingText = Boolean(this.callbacks.isTextEditing?.());
     const dragging = Boolean(this.callbacks.isDragging?.());
-    const selected = this.callbacks.getTool() === "select" && !editingText && !dragging ? this.callbacks.getSelected() : [];
+    const rawSelected = this.callbacks.getTool() === "select" ? this.callbacks.getSelected() : [];
+    const rawSingleBox = rawSelected.length === 1 && isBoxElement(rawSelected[0]) ? rawSelected[0] : null;
+    if (!dragging && !editingText) {
+      if (!rawSingleBox && this.callbacks.getEditMode()) this.callbacks.setImageEditMode(null);
+      if (rawSingleBox && rawSingleBox.type !== "image" && this.callbacks.getEditMode() === "crop") {
+        this.callbacks.setImageEditMode(null);
+      }
+    }
+    const selected = this.callbacks.getTool() === "select" && !editingText && !dragging ? rawSelected : [];
     const sig = selected.map((el) => el.id).join(",");
     if (sig !== this.lastSelectionSig) {
       this.lastSelectionSig = sig;
@@ -445,10 +455,6 @@ export class SelectionToolbarView {
     const anyUnlocked = selected.some((element) => !element.locked);
     const shapes = selected.filter((element): element is BoardShape => element.type === "shape" && !element.locked);
 
-    if (!singleBox && this.callbacks.getEditMode()) this.callbacks.setImageEditMode(null);
-    if (singleItem && singleItem.type !== "image" && this.callbacks.getEditMode() === "crop") {
-      this.callbacks.setImageEditMode(null);
-    }
     if (!hasStylable && this.activePopover === "style") this.activePopover = "none";
     if (!multipleBoxes && this.activePopover === "arrange") this.activePopover = "none";
 
@@ -544,7 +550,7 @@ export class SelectionToolbarView {
     const toolbarLeft = Math.round(Math.max(halfWidth + 8, Math.min(canvasSize.width - halfWidth - 8, screenX)) * 2) / 2;
     const bottomReserve = Platform.isMobile && window.matchMedia("(max-width: 700px)").matches ? 124 : 76;
     const toolbarHeight = this.cachedToolbarH;
-    const hasQuickAddAbove = singleBox && selected[0].type !== "image" && !selected[0].locked && !isLineLikeShape(selected[0]) && !this.callbacks.getEditMode();
+    const hasQuickAddAbove = singleBox && !selected[0].locked && supportsQuickAddHandles(selected[0]) && !this.callbacks.getEditMode();
     const selectionToolbarOffset = toolbarHeight + (hasQuickAddAbove ? 54 : 18);
     const toolbarTop = Math.round(Math.max(12, Math.min(canvasSize.height - bottomReserve, screenY - selectionToolbarOffset)) * 2) / 2;
     const tbPosKey = `${toolbarLeft},${toolbarTop}`;
@@ -621,6 +627,10 @@ export class SelectionToolbarView {
         if (key === "edit-text") visible = Boolean(singleItem && (singleItem.type === "text" || singleItem.type === "shape") && !singleLocked);
         else if (key === "rotate") visible = Boolean(singleItem && isBoxElement(singleItem) && !isLineLikeShape(singleItem) && !singleLocked);
         else if (key === "open") visible = Boolean(singleItem?.type === "image");
+        else if (key === "reset-crop") visible = Boolean(
+          singleItem?.type === "image" && !singleLocked
+          && (singleItem.crop.x !== 0 || singleItem.crop.y !== 0 || singleItem.crop.width !== 1 || singleItem.crop.height !== 1)
+        );
         else if (key === "layer-front" || key === "layer-back") visible = shapes.length > 0;
         else if (key === "duplicate-more") visible = multipleBoxes;
         else if (key === "ungroup-more") visible = grouped && !multipleBoxes;
@@ -661,7 +671,8 @@ export class SelectionToolbarView {
     const aboveTop = toolbarTop - dims.h - 8;
     const belowTop = toolbarTop + toolbarHeight + 8;
     const elementBottom = camera.y + bounds.maxY * camera.zoom;
-    const belowCardTop = elementBottom + 12;
+    const hasBottomRotateKnob = singleBox && !isLineLikeShape(selected[0]) && !selected[0].locked && !this.callbacks.getEditMode();
+    const belowCardTop = elementBottom + (hasBottomRotateKnob ? 48 : 12);
     const popTop = Math.round((aboveTop >= 8
       ? aboveTop
       : belowCardTop + dims.h <= canvasSize.height - 104

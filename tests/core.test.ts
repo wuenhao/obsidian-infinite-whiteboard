@@ -17,7 +17,7 @@ import { SnapshotHistory } from "../src/history/snapshot-history";
 import { Command, CommandHistory } from "../src/history/command-history";
 import { BoardHistory, HISTORY_MEMORY_BUDGET_BYTES } from "../src/history/board-history";
 import { isExternalContent, serializeBoard } from "../src/persistence/serialization";
-import { boundsIntersect, boxBottomRotationHandlePoint, boxHandlePoints, boxLocalToWorld, computeOrthogonalConnectorPoints, elementBounds, elementIntersectsBounds, elementIntersectsLasso, hitTestElement, imageCropHandlePoints, imageRotationHandlePoint, lineEndpoints, orthogonalConnectorPolylines, resizeBoxFromHandle, resizeImageFromHandle, scaleElementFromAnchor, syncConnectedShapes, syncConnectorGeometry, translateElement, updateLineEndpoint } from "../src/selection/geometry";
+import { boundsIntersect, boxBottomRotationHandlePoint, boxHandlePoints, boxLocalToWorld, computeOrthogonalConnectorPoints, elementBounds, elementIntersectsBounds, elementIntersectsLasso, hitTestElement, imageCropHandlePoints, imageRotationHandlePoint, lineEndpoints, orthogonalConnectorPolylines, resizeBoxFromHandle, resizeImageFromHandle, scaleElementFromAnchor, supportsQuickAddHandles, syncConnectedShapes, syncConnectorGeometry, translateElement, updateLineEndpoint } from "../src/selection/geometry";
 import { computeAlignmentGuides } from "../src/selection/alignment-guides";
 import { createConnectorElement, createShapeElement, flipConnectorDirection, planQuickAdd } from "../src/selection/flowchart";
 import { BoardImage, BoardNoteCard, BoardShape, BoardText, Stroke } from "../src/model/types";
@@ -2685,4 +2685,73 @@ test("BoardShape.labelFontSize round-trips safely and font-size ops support sing
   handleBoardKeyDown({ key: ">", ctrlKey: false, metaKey: true, shiftKey: true, isComposing: false, target: null, preventDefault() {} } as unknown as KeyboardEvent, baseActions);
   handleBoardKeyDown({ key: "<", ctrlKey: false, metaKey: true, shiftKey: true, isComposing: false, target: null, preventDefault() {} } as unknown as KeyboardEvent, baseActions);
   assert.deepEqual(steps, [1, -1]);
+});
+
+test("supportsQuickAddHandles enables 4-way + only on flowchart node shapes", () => {
+  const now = "2026-12-25T00:00:00.000Z";
+  for (const kind of ["rectangle", "ellipse", "diamond", "pill", "cylinder"] as const) {
+    assert.equal(supportsQuickAddHandles(createShapeElement(kind, { x: 0, y: 0 }, now, `s-${kind}`)), true);
+  }
+  for (const kind of ["container", "line", "arrow"] as const) {
+    assert.equal(supportsQuickAddHandles(createShapeElement(kind, { x: 0, y: 0 }, now, `s-${kind}`)), false);
+  }
+  const sticky: BoardText = {
+    id: "st", type: "text", variant: "sticky", createdAt: now, updatedAt: now,
+    x: 0, y: 0, width: 200, height: 180, rotation: 0, text: "", fontSize: 18, color: "#1c1c1e", backgroundColor: "#fff3a3"
+  };
+  const text: BoardText = { ...sticky, id: "tx", variant: "text", backgroundColor: undefined };
+  const note: BoardNoteCard = {
+    id: "nt", type: "note", createdAt: now, updatedAt: now, path: "a.md", title: "A",
+    x: 0, y: 0, width: 260, height: 156, rotation: 0
+  };
+  assert.equal(supportsQuickAddHandles(sticky), false);
+  assert.equal(supportsQuickAddHandles(text), false);
+  assert.equal(supportsQuickAddHandles(note), false);
+  assert.equal(supportsQuickAddHandles(imageElement("im", 0)), false);
+});
+
+test("recognizeHoldShape accepts slightly bowed natural freehand lines while rejecting arcs", () => {
+  const bowed = Array.from({ length: 16 }, (_, i) => {
+    const t = i / 15;
+    return { x: t * 200, y: Math.sin(t * Math.PI) * 14, pressure: 0.5, time: i * 12 };
+  });
+  assert.equal(recognizeHoldShape(bowed)?.kind, "line");
+
+  const arc = Array.from({ length: 16 }, (_, i) => {
+    const a = (i / 15) * Math.PI;
+    return { x: 100 + Math.cos(a) * 80, y: 100 - Math.sin(a) * 80, pressure: 0.5, time: i * 12 };
+  });
+  assert.equal(recognizeHoldShape(arc), null);
+});
+
+test("HoldToShapeScheduler snaps reliably after rapid moves within 80ms and locks snapped stroke", async () => {
+  const prevWindow = (globalThis as { window?: unknown }).window;
+  (globalThis as { window?: unknown }).window = {
+    setTimeout: globalThis.setTimeout.bind(globalThis),
+    clearTimeout: globalThis.clearTimeout.bind(globalThis)
+  };
+  try {
+    const scheduler = new HoldToShapeScheduler();
+    const stroke: Stroke = {
+      id: "hs-1", type: "stroke", tool: "pen", color: "#111111", size: 3, opacity: 1,
+      createdAt: "2026-12-25T00:00:00.000Z", updatedAt: "2026-12-25T00:00:00.000Z",
+      brush: { kind: "pen", color: "#111111", size: 3, opacity: 1, pressure: "standard", inkEngine: "calligraphy", stabilization: 0.4, taper: 0.6 },
+      points: [{ x: 0, y: 0, pressure: 0.5, time: 0 }]
+    };
+    scheduler.setAnchor(stroke.id, stroke.points[0]);
+    let snappedCount = 0;
+    for (let i = 1; i <= 10; i++) {
+      stroke.points.push({ x: i * 20, y: Math.sin(i * 0.6) * 2, pressure: 0.5, time: i * 5 });
+      scheduler.schedule(stroke, 1, () => true, () => true, () => { snappedCount += 1; });
+    }
+    assert.equal(scheduler.isSnapped(stroke.id), false);
+    await new Promise((r) => setTimeout(r, 560));
+    assert.equal(snappedCount, 1);
+    assert.equal(scheduler.isSnapped(stroke.id), true);
+    assert.equal(stroke.brush?.taper, 0);
+    assert.equal(stroke.brush?.stabilization, 0);
+    scheduler.clear();
+  } finally {
+    (globalThis as { window?: unknown }).window = prevWindow;
+  }
 });

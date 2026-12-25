@@ -24,6 +24,7 @@ export class TextEditorOverlay {
   private darkCanvas = false;
   private composing = false;
   private closed = false;
+  private openedAt = 0;
 
   constructor(
     private readonly parent: HTMLElement,
@@ -51,6 +52,7 @@ export class TextEditorOverlay {
 
     this.closed = false;
     this.composing = false;
+    this.openedAt = typeof performance !== "undefined" ? performance.now() : Date.now();
     this.activeElement = element;
     this.anchorWorld = anchorWorld;
     this.darkCanvas = darkCanvas;
@@ -122,6 +124,15 @@ export class TextEditorOverlay {
     }, { signal });
     textarea.addEventListener("blur", () => {
       if (this.closed || this.composing) return;
+      const now = typeof performance !== "undefined" ? performance.now() : Date.now();
+      if (now - this.openedAt < 180) {
+        window.requestAnimationFrame(() => {
+          if (!this.closed && this.textarea === textarea) {
+            textarea.focus({ preventScroll: true });
+          }
+        });
+        return;
+      }
       this.commitAndClose();
     }, { signal });
 

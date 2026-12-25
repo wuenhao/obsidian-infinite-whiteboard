@@ -53,7 +53,7 @@ import { serializeBoard } from "../persistence/serialization";
 import { BoardSession, BoardSessionToken } from "../persistence/board-session";
 import { UnsavedBoardRecovery } from "../persistence/unsaved-recovery";
 import { SelectionController } from "../selection/controller";
-import { Bounds, computeOrthogonalConnectorPoints, elementBounds, hitTestElement, isBoxElement, isLineLikeShape, orthogonalConnectorPolylines, polylineMidpoint, unionBounds } from "../selection/geometry";
+import { Bounds, computeOrthogonalConnectorPoints, elementBounds, hitTestElement, isLineLikeShape, orthogonalConnectorPolylines, polylineMidpoint, supportsQuickAddHandles, unionBounds } from "../selection/geometry";
 import { planToolTransition, ToolControllerRegistry, ToolInput } from "../tools/registry";
 import { LaserController } from "../tools/laser-controller";
 import { applyIncrementalIndexAndCacheDiff, eraseStrokeSamplesBatch, HoldToShapeScheduler } from "../tools/board-edit-helpers";
@@ -394,6 +394,7 @@ export class InfiniteBoardView extends FileView {
       duplicate: () => this.duplicateSelection(),
       rotate90: () => this.selectionActions.rotateSelectedBy90(),
       toggleImageEditMode: (mode) => this.selectionActions.toggleSelectedImageEditMode(mode),
+      resetImageCrop: () => this.selectionActions.resetSelectedImageCrop(),
       toggleLock: () => this.selectionActions.toggleSelectionLock(),
       openImage: () => void this.selectionActions.openSelectedImage(),
       openNote: () => void this.selectionActions.openSelectedNote(),
@@ -758,6 +759,11 @@ export class InfiniteBoardView extends FileView {
       isTextEditing: () => Boolean(this.textEditorOverlay?.isActive()),
       commitTextEditor: (clearSelection) => this.commitTextEditor(clearSelection),
       onCanvasDoubleClick: (event) => this.onCanvasDoubleClick(event),
+      handleTabletFingerTap: (screen, isDoubleTap) => {
+        if (isDoubleTap) this.selectionActions.handleDoubleTapAt(screen);
+        else this.selectionActions.handleSingleTapAt(screen);
+      },
+      handleHandDoubleTap: (screen) => { this.selectionActions.handleDoubleTapAt(screen); },
       fitContent: () => this.viewport.fitContent(),
       openImagePicker: () => this.openImagePicker(),
       undo: () => this.undo(),
@@ -1311,8 +1317,7 @@ export class InfiniteBoardView extends FileView {
     const selected = this.selectionActions.selectedElements();
     if (selected.length !== 1) return null;
     const element = selected[0];
-    if (element.locked || element.type === "image") return null;
-    if (!isBoxElement(element) || isLineLikeShape(element)) return null;
+    if (element.locked || !supportsQuickAddHandles(element)) return null;
     return elementBounds(element);
   }
 
@@ -1489,7 +1494,10 @@ export class InfiniteBoardView extends FileView {
             drawShapeElement(context, element, editingId === element.id, this.orthoPointsFor(element), darkCanvas);
           }
         }
-        if (this.currentStroke) this.drawStroke(context, this.currentStroke, darkCanvas);
+        if (this.currentStroke) {
+          this.drawStroke(context, this.currentStroke, darkCanvas);
+          this.observeHoldToShape(this.currentStroke);
+        }
         this.toolControllers.renderOverlays(context);
         this.drawEraserPreview(context);
         this.drawSelection(context);
@@ -2156,9 +2164,24 @@ export class InfiniteBoardView extends FileView {
     return samples.sort((a, b) => a.timeStamp - b.timeStamp);
   }
 
+  private observeHoldToShape(stroke: Stroke): void {
+    this.holdShapeScheduler.schedule(
+      stroke,
+      this.data.camera.zoom,
+      () => this.plugin.settings.holdToShape,
+      (target) => this.currentStroke === target && (this.drawingPointer !== null || this.penPointer !== null || this.stylusTouchId !== null),
+      (target) => {
+        this.activeStrokeCache.invalidate(target.id);
+        this.strokePathCache.delete(target.id);
+        this.spatialIndex.upsert(target);
+        this.scheduleRender();
+      }
+    );
+  }
+
   private appendStrokeSamples(samples: PointerEvent[]): void {
     const stroke = this.currentStroke;
-    if (!stroke) return;
+    if (!stroke || this.holdShapeScheduler.isSnapped(stroke.id)) return;
     let appended = false;
     const minStep = Math.max(0.05, Math.min(0.45, 0.24 / Math.max(0.25, this.data.camera.zoom)));
     for (const sample of samples) {
@@ -2169,20 +2192,7 @@ export class InfiniteBoardView extends FileView {
         appended = true;
       }
     }
-    if (appended) {
-      this.holdShapeScheduler.schedule(
-        stroke,
-        this.data.camera.zoom,
-        () => this.plugin.settings.holdToShape,
-        (target) => this.currentStroke === target && (this.drawingPointer !== null || this.penPointer !== null || this.stylusTouchId !== null),
-        (target) => {
-          this.activeStrokeCache.invalidate(target.id);
-          this.strokePathCache.delete(target.id);
-          this.spatialIndex.upsert(target);
-          this.scheduleRender();
-        }
-      );
-    }
+    if (appended) this.observeHoldToShape(stroke);
   }
 
   private resetTouchGesture(): void { this.viewport.resetTouchGesture(this.touchPointers); }

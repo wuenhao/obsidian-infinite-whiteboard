@@ -906,6 +906,9 @@ function isBoxElement(element) {
 function isLineLikeShape(element) {
   return element.type === "shape" && (element.kind === "line" || element.kind === "arrow");
 }
+function supportsQuickAddHandles(element) {
+  return element.type === "shape" && element.kind !== "line" && element.kind !== "arrow" && element.kind !== "container";
+}
 function boxLocalToWorld(box, point) {
   const centerX = box.x + box.width / 2;
   const centerY = box.y + box.height / 2;
@@ -2494,16 +2497,70 @@ function drawSelectionOverlay(ctx, selected, bounds, editMode, dragView, zoom, e
     if (selected.length > 0 && selected.every((element) => !element.locked)) {
       if (editableImage && activeEditMode === "crop") {
         ctx.save();
-        ctx.shadowColor = "rgba(0, 0, 0, 0.18)";
-        ctx.shadowBlur = 4;
-        ctx.shadowOffsetY = 1;
-        ctx.lineWidth = 1.75 / zoom;
-        for (const point of Object.values(imageCropHandlePoints(editableImage))) {
+        const cx = editableImage.x + editableImage.width / 2;
+        const cy = editableImage.y + editableImage.height / 2;
+        const hw = editableImage.width / 2;
+        const hh = editableImage.height / 2;
+        ctx.translate(cx, cy);
+        ctx.rotate(editableImage.rotation * Math.PI / 180);
+        if ((dragView == null ? void 0 : dragView.kind) === "crop") {
+          ctx.strokeStyle = "rgba(255, 255, 255, 0.72)";
+          ctx.lineWidth = 1 / zoom;
           ctx.beginPath();
-          ctx.arc(point.x, point.y, 6 / zoom, 0, Math.PI * 2);
-          ctx.fill();
+          for (const f of [-1 / 6, 1 / 6]) {
+            ctx.moveTo(editableImage.width * f, -hh);
+            ctx.lineTo(editableImage.width * f, hh);
+            ctx.moveTo(-hw, editableImage.height * f);
+            ctx.lineTo(hw, editableImage.height * f);
+          }
           ctx.stroke();
         }
+        ctx.strokeStyle = "#007aff";
+        ctx.lineWidth = 2 / zoom;
+        ctx.setLineDash([6 / zoom, 4 / zoom]);
+        ctx.strokeRect(-hw, -hh, editableImage.width, editableImage.height);
+        ctx.setLineDash([]);
+        const arm = Math.min(22 / zoom, hw * 0.45, hh * 0.45);
+        const edgeBar = Math.min(22 / zoom, Math.min(editableImage.width, editableImage.height) * 0.35);
+        const drawBrackets = (stroke, width) => {
+          ctx.strokeStyle = stroke;
+          ctx.lineWidth = width;
+          ctx.lineCap = "round";
+          ctx.lineJoin = "round";
+          ctx.beginPath();
+          ctx.moveTo(-hw, -hh + arm);
+          ctx.lineTo(-hw, -hh);
+          ctx.lineTo(-hw + arm, -hh);
+          ctx.moveTo(hw - arm, -hh);
+          ctx.lineTo(hw, -hh);
+          ctx.lineTo(hw, -hh + arm);
+          ctx.moveTo(hw, hh - arm);
+          ctx.lineTo(hw, hh);
+          ctx.lineTo(hw - arm, hh);
+          ctx.moveTo(-hw + arm, hh);
+          ctx.lineTo(-hw, hh);
+          ctx.lineTo(-hw, hh - arm);
+          if (editableImage.width * zoom >= 56) {
+            ctx.moveTo(-edgeBar / 2, -hh);
+            ctx.lineTo(edgeBar / 2, -hh);
+            ctx.moveTo(-edgeBar / 2, hh);
+            ctx.lineTo(edgeBar / 2, hh);
+          }
+          if (editableImage.height * zoom >= 56) {
+            ctx.moveTo(-hw, -edgeBar / 2);
+            ctx.lineTo(-hw, edgeBar / 2);
+            ctx.moveTo(hw, -edgeBar / 2);
+            ctx.lineTo(hw, edgeBar / 2);
+          }
+          ctx.stroke();
+        };
+        ctx.shadowColor = "rgba(0, 0, 0, 0.25)";
+        ctx.shadowBlur = 4;
+        ctx.shadowOffsetY = 1;
+        drawBrackets("#ffffff", 6 / zoom);
+        ctx.shadowColor = "transparent";
+        ctx.shadowBlur = 0;
+        drawBrackets("#007aff", 3 / zoom);
         ctx.restore();
       } else if (rotatableBox && !activeEditMode) {
         const pts = boxHandlePoints(rotatableBox);
@@ -6261,6 +6318,28 @@ function cropImage(image, margins) {
   result.updatedAt = (/* @__PURE__ */ new Date()).toISOString();
   return result;
 }
+function resetImageCrop(image) {
+  if (image.crop.x === 0 && image.crop.y === 0 && image.crop.width === 1 && image.crop.height === 1) return structuredClone(image);
+  const fullWidth = image.width / image.crop.width;
+  const fullHeight = image.height / image.crop.height;
+  const visibleSourceCenterX = image.crop.x + image.crop.width / 2;
+  const visibleSourceCenterY = image.crop.y + image.crop.height / 2;
+  const localShiftX = (0.5 - visibleSourceCenterX) * fullWidth;
+  const localShiftY = (0.5 - visibleSourceCenterY) * fullHeight;
+  const radians = image.rotation * Math.PI / 180;
+  const currentCenterX = image.x + image.width / 2;
+  const currentCenterY = image.y + image.height / 2;
+  const fullCenterX = currentCenterX + localShiftX * Math.cos(radians) - localShiftY * Math.sin(radians);
+  const fullCenterY = currentCenterY + localShiftX * Math.sin(radians) + localShiftY * Math.cos(radians);
+  const result = structuredClone(image);
+  result.x = fullCenterX - fullWidth / 2;
+  result.y = fullCenterY - fullHeight / 2;
+  result.width = fullWidth;
+  result.height = fullHeight;
+  result.crop = { x: 0, y: 0, width: 1, height: 1 };
+  result.updatedAt = (/* @__PURE__ */ new Date()).toISOString();
+  return result;
+}
 
 // src/selection/controller.ts
 var SelectionController = class {
@@ -6427,7 +6506,7 @@ var SelectionController = class {
       this.ids = selected;
       return false;
     }
-    const deadzone = drag.kind === "move" ? (drag.touchFriendly ? 6 : 3) / zoom : 0.4 / zoom;
+    const deadzone = drag.kind === "move" ? (drag.touchFriendly ? 8 : 5) / zoom : 0.4 / zoom;
     if (!drag.changed && Math.hypot(point.x - drag.start.x, point.y - drag.start.y) < deadzone) return false;
     const editable = this.selected(elements).filter((element) => !element.locked);
     if (!editable.length) return false;
@@ -6981,11 +7060,16 @@ function tryLine(points, pressure) {
   const chord = dist(start, end);
   if (chord < 24) return null;
   const totalLen = pathLength(points);
-  if (totalLen > chord * 1.25) return null;
-  const maxAllowed = Math.max(6, chord * 0.06);
+  if (totalLen > chord * 1.28) return null;
+  const maxAllowed = Math.max(10, chord * 0.1);
+  const meanAllowed = Math.max(6, chord * 0.055);
+  let sum = 0;
   for (let i = 1; i < points.length - 1; i++) {
-    if (pointToSegmentDist(points[i], start, end) > maxAllowed) return null;
+    const d = pointToSegmentDist(points[i], start, end);
+    if (d > maxAllowed) return null;
+    sum += d;
   }
+  if (points.length > 2 && sum / (points.length - 2) > meanAllowed) return null;
   return {
     kind: "line",
     points: sampleSegment(start, end, pressure, points[0].time, 12, 3)
@@ -7218,48 +7302,65 @@ function applyIncrementalIndexAndCacheDiff(previous, updated, spatialIndex, stro
     for (const element of toUpsert) spatialIndex.upsert(element);
   }
 }
+var HOLD_DELAY_MS = 450;
+var STILLNESS_RADIUS_PX = 10;
 var HoldToShapeScheduler = class {
   constructor() {
     this.timer = 0;
     this.anchor = null;
     this.strokeId = null;
-    this.lastResetAt = 0;
+    this.lastMovedAt = 0;
+    this.snappedStrokeId = null;
   }
   clear() {
     if (this.timer) window.clearTimeout(this.timer);
     this.timer = 0;
     this.anchor = null;
     this.strokeId = null;
-    this.lastResetAt = 0;
+    this.lastMovedAt = 0;
+    this.snappedStrokeId = null;
+  }
+  isSnapped(strokeId) {
+    return this.snappedStrokeId === strokeId;
   }
   setAnchor(strokeId, point) {
     this.strokeId = strokeId;
     this.anchor = { x: point.x, y: point.y };
-    this.lastResetAt = 0;
+    this.lastMovedAt = typeof performance !== "undefined" ? performance.now() : Date.now();
+    this.snappedStrokeId = null;
   }
   schedule(stroke, zoom, isEnabled, isStillActive, onSnapped) {
-    if (!isEnabled() || stroke.points.length < 6) return;
+    if (!isEnabled() || stroke.points.length < 6 || this.snappedStrokeId === stroke.id) return;
+    const now = typeof performance !== "undefined" ? performance.now() : Date.now();
     const latest = stroke.points[stroke.points.length - 1];
     if (this.strokeId !== stroke.id) {
       this.strokeId = stroke.id;
       this.anchor = { x: latest.x, y: latest.y };
+      this.lastMovedAt = now;
+      this.snappedStrokeId = null;
     }
-    if (this.anchor && Math.hypot(latest.x - this.anchor.x, latest.y - this.anchor.y) <= 6 / Math.max(0.1, zoom) && this.timer) {
-      return;
+    const stillnessRadius = STILLNESS_RADIUS_PX / Math.max(0.1, zoom);
+    if (!this.anchor || Math.hypot(latest.x - this.anchor.x, latest.y - this.anchor.y) > stillnessRadius) {
+      this.anchor = { x: latest.x, y: latest.y };
+      this.lastMovedAt = now;
     }
-    this.anchor = { x: latest.x, y: latest.y };
-    const now = typeof performance !== "undefined" ? performance.now() : Date.now();
-    if (this.timer && now - this.lastResetAt < 80) {
-      return;
-    }
-    this.lastResetAt = now;
-    if (this.timer) window.clearTimeout(this.timer);
+    if (this.timer) return;
+    this.armTimer(Math.max(40, HOLD_DELAY_MS - (now - this.lastMovedAt)), stroke, isEnabled, isStillActive, onSnapped);
+  }
+  armTimer(delayMs, stroke, isEnabled, isStillActive, onSnapped) {
     this.timer = window.setTimeout(() => {
       var _a;
       this.timer = 0;
-      if (!isEnabled() || !isStillActive(stroke)) return;
+      if (!isEnabled() || !isStillActive(stroke) || this.snappedStrokeId === stroke.id) return;
+      const now = typeof performance !== "undefined" ? performance.now() : Date.now();
+      const elapsed = now - this.lastMovedAt;
+      if (elapsed < HOLD_DELAY_MS - 15) {
+        this.armTimer(Math.max(30, HOLD_DELAY_MS - elapsed), stroke, isEnabled, isStillActive, onSnapped);
+        return;
+      }
       const recognized = recognizeHoldShape(stroke.points);
       if (!recognized) return;
+      this.snappedStrokeId = stroke.id;
       stroke.points = recognized.points;
       if (((_a = stroke.brush) == null ? void 0 : _a.inkEngine) === "calligraphy") {
         stroke.brush.taper = 0;
@@ -7267,7 +7368,7 @@ var HoldToShapeScheduler = class {
       }
       stroke.updatedAt = (/* @__PURE__ */ new Date()).toISOString();
       onSnapped(stroke);
-    }, 520);
+    }, delayMs);
   }
 };
 
@@ -8694,8 +8795,8 @@ var BrushSettingsPanel = class {
     close.addEventListener("click", this.actions.close, { signal });
     let refreshPreview = () => {
     };
-    const addRange = (label, minimum, maximum, step, current, format, apply) => {
-      const section = this.panel.createDiv({ cls: "infinite-board-brush-section infinite-board-range-section" });
+    const addRange = (label, minimum, maximum, step, current, format, apply, parent = this.panel) => {
+      const section = parent.createDiv({ cls: "infinite-board-brush-section infinite-board-range-section" });
       const heading = section.createDiv({ cls: "infinite-board-range-heading" });
       heading.createSpan({ text: label });
       const output = heading.createEl("output", { text: format(current) });
@@ -8718,8 +8819,8 @@ var BrushSettingsPanel = class {
         this.render(tool, colorOnlyRequested);
       }, { signal });
     };
-    const addNamedOptions = (label, values, current, labels, apply, dataAttr) => {
-      const section = this.panel.createDiv({ cls: "infinite-board-brush-section" });
+    const addNamedOptions = (label, values, current, labels, apply, dataAttr, parent = this.panel) => {
+      const section = parent.createDiv({ cls: "infinite-board-brush-section" });
       section.createDiv({ cls: "infinite-board-brush-label", text: label });
       const options = section.createDiv({ cls: "infinite-board-options" });
       for (const value of values) {
@@ -8775,12 +8876,15 @@ var BrushSettingsPanel = class {
     }
     if (tool === "eraser") {
       const eraser = this.settings.eraser;
-      addNamedOptions("\u64E6\u9664\u65B9\u5F0F", ["partial", "stroke"], eraser.mode, { partial: "\u5C40\u90E8\u64E6\u9664", stroke: "\u6574\u7B14\u64E6\u9664" }, (value) => eraser.mode = value);
-      addRange("\u5927\u5C0F", 12, 96, 1, eraser.size, (value) => `${Math.round(value)} px`, (value) => eraser.size = value);
+      const card = this.panel.createDiv({ cls: "infinite-board-freeform-card infinite-board-brush-card" });
+      addNamedOptions("\u64E6\u9664\u65B9\u5F0F", ["partial", "stroke"], eraser.mode, { partial: "\u5C40\u90E8\u64E6\u9664", stroke: "\u6574\u7B14\u64E6\u9664" }, (value) => eraser.mode = value, void 0, card);
+      card.createDiv({ cls: "infinite-board-freeform-divider", attr: { role: "separator" } });
+      addRange("\u5927\u5C0F", 12, 96, 1, eraser.size, (value) => `${Math.round(value)} px`, (value) => eraser.size = value, card);
       return;
     }
     if (tool === "select") {
-      addNamedOptions("\u9009\u62E9\u65B9\u5F0F", ["lasso", "rectangle"], this.settings.selectionMode, { lasso: "\u81EA\u7531\u5957\u7D22", rectangle: "\u77E9\u5F62\u6846\u9009" }, (value) => this.settings.selectionMode = value);
+      const card = this.panel.createDiv({ cls: "infinite-board-freeform-card infinite-board-brush-card" });
+      addNamedOptions("\u9009\u62E9\u65B9\u5F0F", ["lasso", "rectangle"], this.settings.selectionMode, { lasso: "\u81EA\u7531\u5957\u7D22", rectangle: "\u77E9\u5F62\u6846\u9009" }, (value) => this.settings.selectionMode = value, void 0, card);
       return;
     }
     const colorConfig = activeColorConfig();
@@ -8821,15 +8925,18 @@ var BrushSettingsPanel = class {
     }
     if (tool === "laser") {
       const laser2 = this.settings.laser;
-      addRange("\u7C97\u7EC6", 1, 16, 0.5, laser2.size, (value) => `${value} px`, (value) => laser2.size = value);
-      addRange("\u505C\u7559\u65F6\u95F4", 1, 10, 1, laser2.holdMs / 1e3, (value) => `${value} \u79D2`, (value) => laser2.holdMs = value * 1e3);
-      addRange("\u5149\u6655", 0, 24, 1, laser2.glow, (value) => value === 0 ? "\u5173\u95ED" : `${value} px`, (value) => laser2.glow = value);
+      const laserCard = this.panel.createDiv({ cls: "infinite-board-freeform-card infinite-board-brush-card" });
+      addRange("\u7C97\u7EC6", 1, 16, 0.5, laser2.size, (value) => `${value} px`, (value) => laser2.size = value, laserCard);
+      laserCard.createDiv({ cls: "infinite-board-freeform-divider", attr: { role: "separator" } });
+      addRange("\u505C\u7559\u65F6\u95F4", 1, 10, 1, laser2.holdMs / 1e3, (value) => `${value} \u79D2`, (value) => laser2.holdMs = value * 1e3, laserCard);
+      laserCard.createDiv({ cls: "infinite-board-freeform-divider", attr: { role: "separator" } });
+      addRange("\u5149\u6655", 0, 24, 1, laser2.glow, (value) => value === 0 ? "\u5173\u95ED" : `${value} px`, (value) => laser2.glow = value, laserCard);
       return;
     }
     const brush2 = this.settings.brushes[tool];
-    const presetSection = this.panel.createDiv({ cls: "infinite-board-brush-section infinite-board-preset-section" });
-    presetSection.createDiv({ cls: "infinite-board-brush-label", text: "\u5E38\u7528\u7B14\u5237" });
-    const presetRow = presetSection.createDiv({ cls: "infinite-board-preset-row", attr: { role: "group", "aria-label": "\u5E38\u7528\u7B14\u5237\u6536\u85CF" } });
+    this.panel.createDiv({ cls: "infinite-board-freeform-section-label", text: "\u5E38\u7528\u7B14\u5237" });
+    const presetCard = this.panel.createDiv({ cls: "infinite-board-freeform-card infinite-board-brush-card" });
+    const presetRow = presetCard.createDiv({ cls: "infinite-board-preset-row", attr: { role: "group", "aria-label": "\u5E38\u7528\u7B14\u5237\u6536\u85CF" } });
     const shortKind = { ballpoint: "\u5706\u73E0", pen: "\u94A2\u7B14", highlighter: "\u8367\u5149" };
     for (const preset of this.settings.favoriteBrushes) {
       const chip = presetRow.createEl("button", {
@@ -8872,15 +8979,21 @@ var BrushSettingsPanel = class {
       }, { signal });
     }
     const maximumSize = tool === "highlighter" ? 64 : 16;
-    addRange("\u7C97\u7EC6", 1, maximumSize, 0.5, brush2.size, (value) => `${value} px`, (value) => brush2.size = value);
-    addRange("\u900F\u660E\u5EA6", 10, 100, 1, Math.round(brush2.opacity * 100), (value) => `${Math.round(value)}%`, (value) => brush2.opacity = value / 100);
+    this.panel.createDiv({ cls: "infinite-board-freeform-section-label", text: "\u7B14\u8FF9\u53C2\u6570" });
+    const paramCard = this.panel.createDiv({ cls: "infinite-board-freeform-card infinite-board-brush-card" });
+    addRange("\u7C97\u7EC6", 1, maximumSize, 0.5, brush2.size, (value) => `${value} px`, (value) => brush2.size = value, paramCard);
+    paramCard.createDiv({ cls: "infinite-board-freeform-divider", attr: { role: "separator" } });
+    addRange("\u900F\u660E\u5EA6", 10, 100, 1, Math.round(brush2.opacity * 100), (value) => `${Math.round(value)}%`, (value) => brush2.opacity = value / 100, paramCard);
     if (tool !== "highlighter") {
       const pressureValues = ["off", "soft", "standard", "strong"];
       const index = Math.max(0, pressureValues.indexOf(brush2.pressure));
+      paramCard.createDiv({ cls: "infinite-board-freeform-divider", attr: { role: "separator" } });
       addRange("\u538B\u611F\u5F3A\u5EA6", 0, 3, 1, index, (value) => `${Math.round(value / 3 * 100)}%`, (value) => {
         brush2.pressure = pressureValues[Math.max(0, Math.min(3, Math.round(value)))];
-      });
+      }, paramCard);
       const currentEngine = brush2.inkEngine === "classic" ? "classic" : "calligraphy";
+      this.panel.createDiv({ cls: "infinite-board-freeform-section-label", text: "\u7B14\u950B\u5F15\u64CE" });
+      const engineCard = this.panel.createDiv({ cls: "infinite-board-freeform-card infinite-board-brush-card" });
       addNamedOptions(
         "\u7B14\u8FF9\u98CE\u683C",
         ["calligraphy", "classic"],
@@ -8889,17 +9002,20 @@ var BrushSettingsPanel = class {
         (value) => {
           brush2.inkEngine = value;
         },
-        "data-ink-engine"
+        "data-ink-engine",
+        engineCard
       );
       if (currentEngine === "calligraphy") {
         const defaultStab = tool === "pen" ? 0.38 : 0.48;
         const defaultTaper = tool === "pen" ? 0.65 : 0.15;
+        engineCard.createDiv({ cls: "infinite-board-freeform-divider", attr: { role: "separator" } });
         addRange("\u7A33\u7B14\u9632\u6296", 0, 100, 5, Math.round(((_e = brush2.stabilization) != null ? _e : defaultStab) * 100), (value) => `${Math.round(value)}%`, (value) => {
           brush2.stabilization = value / 100;
-        });
+        }, engineCard);
+        engineCard.createDiv({ cls: "infinite-board-freeform-divider", attr: { role: "separator" } });
         addRange("\u7B14\u950B\u51FA\u950B", 0, 100, 5, Math.round(((_f = brush2.taper) != null ? _f : defaultTaper) * 100), (value) => `${Math.round(value)}%`, (value) => {
           brush2.taper = value / 100;
-        });
+        }, engineCard);
       }
     }
   }
@@ -8939,6 +9055,7 @@ var TextEditorOverlay = class {
     this.darkCanvas = false;
     this.composing = false;
     this.closed = false;
+    this.openedAt = 0;
   }
   isActive() {
     return this.activeElement !== null && this.wrapper !== null;
@@ -8960,6 +9077,7 @@ var TextEditorOverlay = class {
     }
     this.closed = false;
     this.composing = false;
+    this.openedAt = typeof performance !== "undefined" ? performance.now() : Date.now();
     this.activeElement = element;
     this.anchorWorld = anchorWorld;
     this.darkCanvas = darkCanvas;
@@ -9022,6 +9140,15 @@ var TextEditorOverlay = class {
     }, { signal });
     textarea.addEventListener("blur", () => {
       if (this.closed || this.composing) return;
+      const now = typeof performance !== "undefined" ? performance.now() : Date.now();
+      if (now - this.openedAt < 180) {
+        window.requestAnimationFrame(() => {
+          if (!this.closed && this.textarea === textarea) {
+            textarea.focus({ preventScroll: true });
+          }
+        });
+        return;
+      }
       this.commitAndClose();
     }, { signal });
     this.autoSizeTextarea();
@@ -10256,6 +10383,10 @@ var SelectionToolbarView = class {
       ["edit-text", "pencil", "\u7F16\u8F91\u6587\u5B57", () => this.callbacks.editText()],
       ["rotate", "rotate-cw", "\u987A\u65F6\u9488\u65CB\u8F6C 90\xB0", () => this.callbacks.rotate90()],
       ["open", "image", "\u6253\u5F00\u56FE\u7247\u67E5\u770B", () => this.callbacks.openImage()],
+      ["reset-crop", "rotate-ccw", "\u8FD8\u539F\u88C1\u526A", () => {
+        var _a, _b;
+        return (_b = (_a = this.callbacks).resetImageCrop) == null ? void 0 : _b.call(_a);
+      }],
       ["layer-front", "bring-to-front", "\u7F6E\u4E8E\u9876\u5C42", () => this.callbacks.reorderLayer("front")],
       ["layer-back", "send-to-back", "\u7F6E\u4E8E\u5E95\u5C42", () => this.callbacks.reorderLayer("back")],
       ["duplicate-more", "copy-plus", "\u5EFA\u7ACB\u526F\u672C", () => this.callbacks.duplicate()],
@@ -10298,7 +10429,15 @@ var SelectionToolbarView = class {
     }
     const editingText = Boolean((_b = (_a = this.callbacks).isTextEditing) == null ? void 0 : _b.call(_a));
     const dragging = Boolean((_d = (_c = this.callbacks).isDragging) == null ? void 0 : _d.call(_c));
-    const selected = this.callbacks.getTool() === "select" && !editingText && !dragging ? this.callbacks.getSelected() : [];
+    const rawSelected = this.callbacks.getTool() === "select" ? this.callbacks.getSelected() : [];
+    const rawSingleBox = rawSelected.length === 1 && isBoxElement(rawSelected[0]) ? rawSelected[0] : null;
+    if (!dragging && !editingText) {
+      if (!rawSingleBox && this.callbacks.getEditMode()) this.callbacks.setImageEditMode(null);
+      if (rawSingleBox && rawSingleBox.type !== "image" && this.callbacks.getEditMode() === "crop") {
+        this.callbacks.setImageEditMode(null);
+      }
+    }
+    const selected = this.callbacks.getTool() === "select" && !editingText && !dragging ? rawSelected : [];
     const sig = selected.map((el) => el.id).join(",");
     if (sig !== this.lastSelectionSig) {
       this.lastSelectionSig = sig;
@@ -10318,10 +10457,6 @@ var SelectionToolbarView = class {
     const canGroup = selected.filter((element) => !element.locked).length >= 2;
     const anyUnlocked = selected.some((element) => !element.locked);
     const shapes = selected.filter((element) => element.type === "shape" && !element.locked);
-    if (!singleBox && this.callbacks.getEditMode()) this.callbacks.setImageEditMode(null);
-    if (singleItem && singleItem.type !== "image" && this.callbacks.getEditMode() === "crop") {
-      this.callbacks.setImageEditMode(null);
-    }
     if (!hasStylable && this.activePopover === "style") this.activePopover = "none";
     if (!multipleBoxes && this.activePopover === "arrange") this.activePopover = "none";
     toolbar.hidden = selected.length === 0;
@@ -10410,7 +10545,7 @@ var SelectionToolbarView = class {
     const toolbarLeft = Math.round(Math.max(halfWidth + 8, Math.min(canvasSize.width - halfWidth - 8, screenX)) * 2) / 2;
     const bottomReserve = import_obsidian16.Platform.isMobile && window.matchMedia("(max-width: 700px)").matches ? 124 : 76;
     const toolbarHeight = this.cachedToolbarH;
-    const hasQuickAddAbove = singleBox && selected[0].type !== "image" && !selected[0].locked && !isLineLikeShape(selected[0]) && !this.callbacks.getEditMode();
+    const hasQuickAddAbove = singleBox && !selected[0].locked && supportsQuickAddHandles(selected[0]) && !this.callbacks.getEditMode();
     const selectionToolbarOffset = toolbarHeight + (hasQuickAddAbove ? 54 : 18);
     const toolbarTop = Math.round(Math.max(12, Math.min(canvasSize.height - bottomReserve, screenY - selectionToolbarOffset)) * 2) / 2;
     const tbPosKey = `${toolbarLeft},${toolbarTop}`;
@@ -10486,6 +10621,9 @@ var SelectionToolbarView = class {
         if (key === "edit-text") visible = Boolean(singleItem && (singleItem.type === "text" || singleItem.type === "shape") && !singleLocked);
         else if (key === "rotate") visible = Boolean(singleItem && isBoxElement(singleItem) && !isLineLikeShape(singleItem) && !singleLocked);
         else if (key === "open") visible = Boolean((singleItem == null ? void 0 : singleItem.type) === "image");
+        else if (key === "reset-crop") visible = Boolean(
+          (singleItem == null ? void 0 : singleItem.type) === "image" && !singleLocked && (singleItem.crop.x !== 0 || singleItem.crop.y !== 0 || singleItem.crop.width !== 1 || singleItem.crop.height !== 1)
+        );
         else if (key === "layer-front" || key === "layer-back") visible = shapes.length > 0;
         else if (key === "duplicate-more") visible = multipleBoxes;
         else if (key === "ungroup-more") visible = grouped && !multipleBoxes;
@@ -10520,7 +10658,8 @@ var SelectionToolbarView = class {
     const aboveTop = toolbarTop - dims.h - 8;
     const belowTop = toolbarTop + toolbarHeight + 8;
     const elementBottom = camera.y + bounds.maxY * camera.zoom;
-    const belowCardTop = elementBottom + 12;
+    const hasBottomRotateKnob = singleBox && !isLineLikeShape(selected[0]) && !selected[0].locked && !this.callbacks.getEditMode();
+    const belowCardTop = elementBottom + (hasBottomRotateKnob ? 48 : 12);
     const popTop = Math.round((aboveTop >= 8 ? aboveTop : belowCardTop + dims.h <= canvasSize.height - 104 ? belowCardTop : Math.max(8, Math.min(canvasSize.height - dims.h - 8, belowTop))) * 2) / 2;
     const popPosKey = `${this.activePopover}:${popLeft},${popTop}`;
     if (popPosKey !== this.lastPopoverPosKey) {
@@ -12432,24 +12571,84 @@ function buildBoardUi(host) {
       host.scheduleRender();
     }
   });
+  let tabletFingerTap = null;
+  let lastTabletTap = null;
+  let handTap = null;
+  let lastHandTap = null;
+  const canvasLocalPoint = (event) => {
+    const rect = canvas.getBoundingClientRect();
+    return { x: event.clientX - rect.left, y: event.clientY - rect.top };
+  };
   host.uiEvents.registerDomEvent(canvas, "pointerdown", (event) => {
     if (!host.isEditingAllowed()) return;
+    if (import_obsidian23.Platform.isTablet && !import_obsidian23.Platform.isPhone && event.pointerType === "touch" && !host.isPenActive() && host.getTool() === "select") {
+      if (host.getTouchPointers().size > 0 || tabletFingerTap) {
+        tabletFingerTap = null;
+      } else {
+        tabletFingerTap = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, time: performance.now(), moved: false };
+      }
+    } else if (event.pointerType === "touch") {
+      tabletFingerTap = null;
+    }
+    if (host.getTool() === "hand" && event.button === 0 && event.pointerType !== "touch") {
+      handTap = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, time: performance.now(), moved: false };
+    }
     if (host.hasCanvasPasteProxy()) host.releaseCanvasPasteProxy();
     host.beginCanvasLongPress(event);
     if (host.usesCanvasPointerInput()) host.onCanvasPointerDown(event);
   }, { passive: false });
   host.uiEvents.registerDomEvent(canvas, "pointermove", (event) => {
     if (!host.isEditingAllowed()) return;
+    if (tabletFingerTap && tabletFingerTap.pointerId === event.pointerId && !tabletFingerTap.moved) {
+      if (Math.hypot(event.clientX - tabletFingerTap.x, event.clientY - tabletFingerTap.y) > 10 || host.getTouchPointers().size > 1) {
+        tabletFingerTap.moved = true;
+      }
+    }
+    if (handTap && handTap.pointerId === event.pointerId && !handTap.moved) {
+      if (Math.hypot(event.clientX - handTap.x, event.clientY - handTap.y) > 5) {
+        handTap.moved = true;
+      }
+    }
     host.updateCanvasLongPress(event);
     if (host.usesCanvasPointerInput()) host.onCanvasPointerMove(event);
   }, { passive: false });
   host.uiEvents.registerDomEvent(canvas, "pointerup", (event) => {
     if (!host.isEditingAllowed()) return;
+    let pendingTabletTap = null;
+    if (tabletFingerTap && tabletFingerTap.pointerId === event.pointerId) {
+      pendingTabletTap = tabletFingerTap;
+      tabletFingerTap = null;
+    }
+    let pendingHandTap = null;
+    if (handTap && handTap.pointerId === event.pointerId) {
+      pendingHandTap = handTap;
+      handTap = null;
+    }
     host.finishCanvasLongPress(event);
     if (host.usesCanvasPointerInput()) host.onCanvasPointerUp(event, "up");
+    const now = performance.now();
+    if (pendingTabletTap && !pendingTabletTap.moved && !host.isPenActive() && host.getTool() === "select" && now - pendingTabletTap.time <= 350) {
+      const screen2 = canvasLocalPoint(event);
+      const prev = lastTabletTap;
+      const isDouble = prev !== null && now - prev.time <= 500 && Math.hypot(event.clientX - prev.x, event.clientY - prev.y) <= 32;
+      lastTabletTap = isDouble ? null : { x: event.clientX, y: event.clientY, time: now };
+      host.handleTabletFingerTap(screen2, isDouble);
+    }
+    if (pendingHandTap && !pendingHandTap.moved && host.getTool() === "hand" && now - pendingHandTap.time <= 350) {
+      const prev = lastHandTap;
+      const isDouble = prev !== null && now - prev.time <= 500 && Math.hypot(event.clientX - prev.x, event.clientY - prev.y) <= 28;
+      if (isDouble) {
+        lastHandTap = null;
+        host.handleHandDoubleTap(canvasLocalPoint(event));
+      } else {
+        lastHandTap = { x: event.clientX, y: event.clientY, time: now };
+      }
+    }
   }, { passive: false });
   host.uiEvents.registerDomEvent(canvas, "pointercancel", (event) => {
     if (!host.isEditingAllowed()) return;
+    if (tabletFingerTap && tabletFingerTap.pointerId === event.pointerId) tabletFingerTap = null;
+    if (handTap && handTap.pointerId === event.pointerId) handTap = null;
     host.cancelCanvasLongPress(event.pointerId);
     if (host.usesCanvasPointerInput()) host.onCanvasPointerUp(event, "cancel");
   }, { passive: false });
@@ -13405,7 +13604,20 @@ var SelectionActionsController = class {
       const expanded = expandIdsWithGroups(this.host.selection.selectedIds, groups, liveIds);
       this.host.selection.expandSelected(data.elements, expanded);
     }
-    const tappedId = this.host.selection.selectedIds.size === 1 ? [...this.host.selection.selectedIds][0] : null;
+    let tappedId = null;
+    if (!additive) {
+      const hitTol = 10 / Math.max(0.1, data.camera.zoom);
+      for (let i = candidates.length - 1; i >= 0; i--) {
+        const cand = candidates[i];
+        if (hitTestElement(cand, world, hitTol)) {
+          tappedId = cand.id;
+          break;
+        }
+      }
+      if (!tappedId && this.host.selection.selectedIds.size === 1) {
+        tappedId = [...this.host.selection.selectedIds][0];
+      }
+    }
     this.activeTapStart = additive ? null : {
       world,
       elementId: tappedId,
@@ -13475,8 +13687,8 @@ var SelectionActionsController = class {
     if (!committed && !wasDragging && tapStart && this.host.isEditingAllowed()) {
       const now = Date.now();
       const prev = this.lastTap;
-      const tapDistLimit = 24 / Math.max(0.1, data.camera.zoom);
-      const isDoubleTap = prev !== null && now - prev.time <= 400 && Math.hypot(tapStart.world.x - prev.world.x, tapStart.world.y - prev.world.y) <= tapDistLimit;
+      const tapDistLimit = 28 / Math.max(0.1, data.camera.zoom);
+      const isDoubleTap = prev !== null && now - prev.time <= 500 && Math.hypot(tapStart.world.x - prev.world.x, tapStart.world.y - prev.world.y) <= tapDistLimit;
       if (isDoubleTap && prev) {
         this.lastTap = null;
         if (tapStart.onRotateHandle && prev.onRotateHandle && tapStart.elementId) {
@@ -13613,6 +13825,67 @@ var SelectionActionsController = class {
     this.host.scheduleSave();
     this.host.scheduleRender();
   }
+  handleSingleTapAt(screen2) {
+    if (!this.host.isEditingAllowed()) return false;
+    const data = this.host.getData();
+    const world = this.host.screenToWorld(screen2);
+    const tolerance = 14 / Math.max(0.1, data.camera.zoom);
+    const candidates = this.host.spatialIndex.query(data.elements, {
+      minX: world.x - tolerance,
+      minY: world.y - tolerance,
+      maxX: world.x + tolerance,
+      maxY: world.y + tolerance
+    });
+    for (let i = candidates.length - 1; i >= 0; i--) {
+      const el = candidates[i];
+      if (!hitTestElement(el, world, tolerance)) continue;
+      const groups = this.host.getBoardGroups();
+      if (groups) {
+        const liveIds = new Set(data.elements.map((item) => item.id));
+        const expanded = expandIdsWithGroups(/* @__PURE__ */ new Set([el.id]), groups, liveIds);
+        this.host.selection.setSelected(expanded);
+      } else {
+        this.host.selection.setSelected([el.id]);
+      }
+      this.host.scheduleRender();
+      return true;
+    }
+    if (this.host.selection.selectedIds.size > 0) {
+      this.host.selection.clear();
+      this.host.scheduleRender();
+    }
+    return false;
+  }
+  handleDoubleTapAt(screen2) {
+    var _a, _b;
+    if (!this.host.isEditingAllowed()) return false;
+    const data = this.host.getData();
+    const world = this.host.screenToWorld(screen2);
+    const tolerance = 14 / Math.max(0.1, data.camera.zoom);
+    const candidates = this.host.spatialIndex.query(data.elements, {
+      minX: world.x - tolerance,
+      minY: world.y - tolerance,
+      maxX: world.x + tolerance,
+      maxY: world.y + tolerance
+    });
+    for (let i = candidates.length - 1; i >= 0; i--) {
+      const el = candidates[i];
+      if (!hitTestElement(el, world, tolerance)) continue;
+      if (el.type === "note") {
+        this.host.selection.setSelected([el.id]);
+        this.host.setToolSelect();
+        void this.openSelectedNote();
+        return true;
+      }
+      if ((el.type === "text" || el.type === "shape") && !el.locked) {
+        this.host.selection.setSelected([el.id]);
+        this.host.setToolSelect();
+        (_b = (_a = this.host).openTextEditor) == null ? void 0 : _b.call(_a, el);
+        return true;
+      }
+    }
+    return false;
+  }
   toggleSelectedImageEditMode(mode) {
     if (!this.host.isEditingAllowed()) return;
     this.host.settleInputForCommand();
@@ -13622,6 +13895,16 @@ var SelectionActionsController = class {
     if (mode === "rotate" && !isBoxElement(selected[0])) return;
     this.host.selection.toggleImageEditMode(mode);
     this.host.scheduleRender();
+  }
+  resetSelectedImageCrop() {
+    if (!this.host.isEditingAllowed()) return;
+    this.host.settleInputForCommand();
+    const selected = this.selectedElements();
+    if (selected.length !== 1 || selected[0].type !== "image" || selected[0].locked) return;
+    const before = selected[0];
+    if (before.crop.x === 0 && before.crop.y === 0 && before.crop.width === 1 && before.crop.height === 1) return;
+    const after = resetImageCrop(before);
+    this.recordSelectionUpdate([before], [after], "\u8FD8\u539F\u56FE\u7247\u88C1\u526A");
   }
   async openSelectedImage() {
     const selected = this.selectedElements();
@@ -13920,7 +14203,7 @@ var SelectionActionsController = class {
     const selected = this.selectedElements();
     if (selected.length !== 1) return null;
     const source = selected[0];
-    if (source.locked || isLineLikeShape(source)) return null;
+    if (source.locked || !supportsQuickAddHandles(source)) return null;
     this.host.settleInputForCommand();
     const now = (/* @__PURE__ */ new Date()).toISOString();
     const plan = planQuickAdd(source, direction, now, () => makeId("shape"));
@@ -14313,6 +14596,7 @@ var InfiniteBoardView = class extends import_obsidian25.FileView {
       duplicate: () => this.duplicateSelection(),
       rotate90: () => this.selectionActions.rotateSelectedBy90(),
       toggleImageEditMode: (mode) => this.selectionActions.toggleSelectedImageEditMode(mode),
+      resetImageCrop: () => this.selectionActions.resetSelectedImageCrop(),
       toggleLock: () => this.selectionActions.toggleSelectionLock(),
       openImage: () => void this.selectionActions.openSelectedImage(),
       openNote: () => void this.selectionActions.openSelectedNote(),
@@ -14836,6 +15120,13 @@ var InfiniteBoardView = class extends import_obsidian25.FileView {
       },
       commitTextEditor: (clearSelection) => this.commitTextEditor(clearSelection),
       onCanvasDoubleClick: (event) => this.onCanvasDoubleClick(event),
+      handleTabletFingerTap: (screen2, isDoubleTap) => {
+        if (isDoubleTap) this.selectionActions.handleDoubleTapAt(screen2);
+        else this.selectionActions.handleSingleTapAt(screen2);
+      },
+      handleHandDoubleTap: (screen2) => {
+        this.selectionActions.handleDoubleTapAt(screen2);
+      },
       fitContent: () => this.viewport.fitContent(),
       openImagePicker: () => this.openImagePicker(),
       undo: () => this.undo(),
@@ -15465,8 +15756,7 @@ var InfiniteBoardView = class extends import_obsidian25.FileView {
     const selected = this.selectionActions.selectedElements();
     if (selected.length !== 1) return null;
     const element = selected[0];
-    if (element.locked || element.type === "image") return null;
-    if (!isBoxElement(element) || isLineLikeShape(element)) return null;
+    if (element.locked || !supportsQuickAddHandles(element)) return null;
     return elementBounds(element);
   }
   toggleShapeBar() {
@@ -15642,7 +15932,10 @@ var InfiniteBoardView = class extends import_obsidian25.FileView {
             drawShapeElement(context, element, editingId === element.id, this.orthoPointsFor(element), darkCanvas);
           }
         }
-        if (this.currentStroke) this.drawStroke(context, this.currentStroke, darkCanvas);
+        if (this.currentStroke) {
+          this.drawStroke(context, this.currentStroke, darkCanvas);
+          this.observeHoldToShape(this.currentStroke);
+        }
         this.toolControllers.renderOverlays(context);
         this.drawEraserPreview(context);
         this.drawSelection(context);
@@ -16271,10 +16564,24 @@ var InfiniteBoardView = class extends import_obsidian25.FileView {
     }
     return samples.sort((a, b) => a.timeStamp - b.timeStamp);
   }
+  observeHoldToShape(stroke) {
+    this.holdShapeScheduler.schedule(
+      stroke,
+      this.data.camera.zoom,
+      () => this.plugin.settings.holdToShape,
+      (target) => this.currentStroke === target && (this.drawingPointer !== null || this.penPointer !== null || this.stylusTouchId !== null),
+      (target) => {
+        this.activeStrokeCache.invalidate(target.id);
+        this.strokePathCache.delete(target.id);
+        this.spatialIndex.upsert(target);
+        this.scheduleRender();
+      }
+    );
+  }
   appendStrokeSamples(samples) {
     var _a;
     const stroke = this.currentStroke;
-    if (!stroke) return;
+    if (!stroke || this.holdShapeScheduler.isSnapped(stroke.id)) return;
     let appended = false;
     const minStep = Math.max(0.05, Math.min(0.45, 0.24 / Math.max(0.25, this.data.camera.zoom)));
     for (const sample of samples) {
@@ -16285,20 +16592,7 @@ var InfiniteBoardView = class extends import_obsidian25.FileView {
         appended = true;
       }
     }
-    if (appended) {
-      this.holdShapeScheduler.schedule(
-        stroke,
-        this.data.camera.zoom,
-        () => this.plugin.settings.holdToShape,
-        (target) => this.currentStroke === target && (this.drawingPointer !== null || this.penPointer !== null || this.stylusTouchId !== null),
-        (target) => {
-          this.activeStrokeCache.invalidate(target.id);
-          this.strokePathCache.delete(target.id);
-          this.spatialIndex.upsert(target);
-          this.scheduleRender();
-        }
-      );
-    }
+    if (appended) this.observeHoldToShape(stroke);
   }
   resetTouchGesture() {
     this.viewport.resetTouchGesture(this.touchPointers);

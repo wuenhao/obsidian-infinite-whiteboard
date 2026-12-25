@@ -134,9 +134,10 @@ export class BrushSettingsPanel {
 
     const addRange = (
       label: string, minimum: number, maximum: number, step: number, current: number,
-      format: (value: number) => string, apply: (value: number) => void
+      format: (value: number) => string, apply: (value: number) => void,
+      parent: HTMLElement = this.panel
     ): void => {
-      const section = this.panel.createDiv({ cls: "infinite-board-brush-section infinite-board-range-section" });
+      const section = parent.createDiv({ cls: "infinite-board-brush-section infinite-board-range-section" });
       const heading = section.createDiv({ cls: "infinite-board-range-heading" });
       heading.createSpan({ text: label });
       const output = heading.createEl("output", { text: format(current) });
@@ -161,9 +162,10 @@ export class BrushSettingsPanel {
     };
 
     const addNamedOptions = <Value extends string>(
-      label: string, values: readonly Value[], current: Value, labels: Record<Value, string>, apply: (value: Value) => void, dataAttr?: string
+      label: string, values: readonly Value[], current: Value, labels: Record<Value, string>, apply: (value: Value) => void, dataAttr?: string,
+      parent: HTMLElement = this.panel
     ): void => {
-      const section = this.panel.createDiv({ cls: "infinite-board-brush-section" });
+      const section = parent.createDiv({ cls: "infinite-board-brush-section" });
       section.createDiv({ cls: "infinite-board-brush-label", text: label });
       const options = section.createDiv({ cls: "infinite-board-options" });
       for (const value of values) {
@@ -221,12 +223,15 @@ export class BrushSettingsPanel {
 
     if (tool === "eraser") {
       const eraser = this.settings.eraser;
-      addNamedOptions<EraserMode>("擦除方式", ["partial", "stroke"], eraser.mode, { partial: "局部擦除", stroke: "整笔擦除" }, (value) => eraser.mode = value);
-      addRange("大小", 12, 96, 1, eraser.size, (value) => `${Math.round(value)} px`, (value) => eraser.size = value);
+      const card = this.panel.createDiv({ cls: "infinite-board-freeform-card infinite-board-brush-card" });
+      addNamedOptions<EraserMode>("擦除方式", ["partial", "stroke"], eraser.mode, { partial: "局部擦除", stroke: "整笔擦除" }, (value) => eraser.mode = value, undefined, card);
+      card.createDiv({ cls: "infinite-board-freeform-divider", attr: { role: "separator" } });
+      addRange("大小", 12, 96, 1, eraser.size, (value) => `${Math.round(value)} px`, (value) => eraser.size = value, card);
       return;
     }
     if (tool === "select") {
-      addNamedOptions<SelectionMode>("选择方式", ["lasso", "rectangle"], this.settings.selectionMode, { lasso: "自由套索", rectangle: "矩形框选" }, (value) => this.settings.selectionMode = value);
+      const card = this.panel.createDiv({ cls: "infinite-board-freeform-card infinite-board-brush-card" });
+      addNamedOptions<SelectionMode>("选择方式", ["lasso", "rectangle"], this.settings.selectionMode, { lasso: "自由套索", rectangle: "矩形框选" }, (value) => this.settings.selectionMode = value, undefined, card);
       return;
     }
 
@@ -269,16 +274,19 @@ export class BrushSettingsPanel {
 
     if (tool === "laser") {
       const laser = this.settings.laser;
-      addRange("粗细", 1, 16, 0.5, laser.size, (value) => `${value} px`, (value) => laser.size = value);
-      addRange("停留时间", 1, 10, 1, laser.holdMs / 1000, (value) => `${value} 秒`, (value) => laser.holdMs = value * 1000);
-      addRange("光晕", 0, 24, 1, laser.glow, (value) => value === 0 ? "关闭" : `${value} px`, (value) => laser.glow = value);
+      const laserCard = this.panel.createDiv({ cls: "infinite-board-freeform-card infinite-board-brush-card" });
+      addRange("粗细", 1, 16, 0.5, laser.size, (value) => `${value} px`, (value) => laser.size = value, laserCard);
+      laserCard.createDiv({ cls: "infinite-board-freeform-divider", attr: { role: "separator" } });
+      addRange("停留时间", 1, 10, 1, laser.holdMs / 1000, (value) => `${value} 秒`, (value) => laser.holdMs = value * 1000, laserCard);
+      laserCard.createDiv({ cls: "infinite-board-freeform-divider", attr: { role: "separator" } });
+      addRange("光晕", 0, 24, 1, laser.glow, (value) => value === 0 ? "关闭" : `${value} px`, (value) => laser.glow = value, laserCard);
       return;
     }
 
     const brush = this.settings.brushes[tool];
-    const presetSection = this.panel.createDiv({ cls: "infinite-board-brush-section infinite-board-preset-section" });
-    presetSection.createDiv({ cls: "infinite-board-brush-label", text: "常用笔刷" });
-    const presetRow = presetSection.createDiv({ cls: "infinite-board-preset-row", attr: { role: "group", "aria-label": "常用笔刷收藏" } });
+    this.panel.createDiv({ cls: "infinite-board-freeform-section-label", text: "常用笔刷" });
+    const presetCard = this.panel.createDiv({ cls: "infinite-board-freeform-card infinite-board-brush-card" });
+    const presetRow = presetCard.createDiv({ cls: "infinite-board-preset-row", attr: { role: "group", "aria-label": "常用笔刷收藏" } });
     const shortKind: Record<BrushKind, string> = { ballpoint: "圆珠", pen: "钢笔", highlighter: "荧光" };
     for (const preset of this.settings.favoriteBrushes) {
       const chip = presetRow.createEl("button", {
@@ -322,32 +330,41 @@ export class BrushSettingsPanel {
     }
 
     const maximumSize = tool === "highlighter" ? 64 : 16;
-    addRange("粗细", 1, maximumSize, 0.5, brush.size, (value) => `${value} px`, (value) => brush.size = value);
-    addRange("透明度", 10, 100, 1, Math.round(brush.opacity * 100), (value) => `${Math.round(value)}%`, (value) => brush.opacity = value / 100);
+    this.panel.createDiv({ cls: "infinite-board-freeform-section-label", text: "笔迹参数" });
+    const paramCard = this.panel.createDiv({ cls: "infinite-board-freeform-card infinite-board-brush-card" });
+    addRange("粗细", 1, maximumSize, 0.5, brush.size, (value) => `${value} px`, (value) => brush.size = value, paramCard);
+    paramCard.createDiv({ cls: "infinite-board-freeform-divider", attr: { role: "separator" } });
+    addRange("透明度", 10, 100, 1, Math.round(brush.opacity * 100), (value) => `${Math.round(value)}%`, (value) => brush.opacity = value / 100, paramCard);
     if (tool !== "highlighter") {
       const pressureValues: PressureMode[] = ["off", "soft", "standard", "strong"];
       const index = Math.max(0, pressureValues.indexOf(brush.pressure));
+      paramCard.createDiv({ cls: "infinite-board-freeform-divider", attr: { role: "separator" } });
       addRange("压感强度", 0, 3, 1, index, (value) => `${Math.round(value / 3 * 100)}%`, (value) => {
         brush.pressure = pressureValues[Math.max(0, Math.min(3, Math.round(value)))];
-      });
+      }, paramCard);
       const currentEngine: InkEngine = brush.inkEngine === "classic" ? "classic" : "calligraphy";
+      this.panel.createDiv({ cls: "infinite-board-freeform-section-label", text: "笔锋引擎" });
+      const engineCard = this.panel.createDiv({ cls: "infinite-board-freeform-card infinite-board-brush-card" });
       addNamedOptions<InkEngine>(
         "笔迹风格",
         ["calligraphy", "classic"],
         currentEngine,
         { calligraphy: "书法笔锋", classic: "经典原版" },
         (value) => { brush.inkEngine = value; },
-        "data-ink-engine"
+        "data-ink-engine",
+        engineCard
       );
       if (currentEngine === "calligraphy") {
         const defaultStab = tool === "pen" ? 0.38 : 0.48;
         const defaultTaper = tool === "pen" ? 0.65 : 0.15;
+        engineCard.createDiv({ cls: "infinite-board-freeform-divider", attr: { role: "separator" } });
         addRange("稳笔防抖", 0, 100, 5, Math.round((brush.stabilization ?? defaultStab) * 100), (value) => `${Math.round(value)}%`, (value) => {
           brush.stabilization = value / 100;
-        });
+        }, engineCard);
+        engineCard.createDiv({ cls: "infinite-board-freeform-divider", attr: { role: "separator" } });
         addRange("笔锋出锋", 0, 100, 5, Math.round((brush.taper ?? defaultTaper) * 100), (value) => `${Math.round(value)}%`, (value) => {
           brush.taper = value / 100;
-        });
+        }, engineCard);
       }
     }
   }

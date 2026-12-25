@@ -1,5 +1,5 @@
 import { BoardElement, BoardImage, BrushConfig, BrushKind, PluginSettings, ScreenPoint, Stroke } from "../model/types";
-import { Bounds, boxBottomCenterPoint, boxBottomRotationHandlePoint, boxCorners, boxHandlePoints, boxRotationHandlePoint, boxTopCenterPoint, handlePoints, imageCropHandlePoints, isBoxElement, isLineLikeShape, lineEndpoints } from "../selection/geometry";
+import { Bounds, boxBottomCenterPoint, boxBottomRotationHandlePoint, boxCorners, boxHandlePoints, boxRotationHandlePoint, boxTopCenterPoint, handlePoints, isBoxElement, isLineLikeShape, lineEndpoints } from "../selection/geometry";
 import { ImageEditMode, SelectionDragHud } from "../selection/controller";
 import { AlignmentGuide } from "../selection/alignment-guides";
 import { pressureOutline, pressureScale, smoothCenterline } from "./stroke-geometry";
@@ -334,16 +334,66 @@ export function drawSelectionOverlay(
     if (selected.length > 0 && selected.every((element) => !element.locked)) {
       if (editableImage && activeEditMode === "crop") {
         ctx.save();
-        ctx.shadowColor = "rgba(0, 0, 0, 0.18)";
-        ctx.shadowBlur = 4;
-        ctx.shadowOffsetY = 1;
-        ctx.lineWidth = 1.75 / zoom;
-        for (const point of Object.values(imageCropHandlePoints(editableImage))) {
+        const cx = editableImage.x + editableImage.width / 2;
+        const cy = editableImage.y + editableImage.height / 2;
+        const hw = editableImage.width / 2;
+        const hh = editableImage.height / 2;
+        ctx.translate(cx, cy);
+        ctx.rotate(editableImage.rotation * Math.PI / 180);
+
+        // Rule-of-thirds composition grid while actively cropping
+        if (dragView?.kind === "crop") {
+          ctx.strokeStyle = "rgba(255, 255, 255, 0.72)";
+          ctx.lineWidth = 1 / zoom;
           ctx.beginPath();
-          ctx.arc(point.x, point.y, 6 / zoom, 0, Math.PI * 2);
-          ctx.fill();
+          for (const f of [-1 / 6, 1 / 6]) {
+            ctx.moveTo(editableImage.width * f, -hh);
+            ctx.lineTo(editableImage.width * f, hh);
+            ctx.moveTo(-hw, editableImage.height * f);
+            ctx.lineTo(hw, editableImage.height * f);
+          }
           ctx.stroke();
         }
+
+        // Dashed active crop frame
+        ctx.strokeStyle = "#007aff";
+        ctx.lineWidth = 2 / zoom;
+        ctx.setLineDash([6 / zoom, 4 / zoom]);
+        ctx.strokeRect(-hw, -hh, editableImage.width, editableImage.height);
+        ctx.setLineDash([]);
+
+        // Crisp Apple Photos / Freeform corner L-brackets & edge bars
+        const arm = Math.min(22 / zoom, hw * 0.45, hh * 0.45);
+        const edgeBar = Math.min(22 / zoom, Math.min(editableImage.width, editableImage.height) * 0.35);
+        const drawBrackets = (stroke: string, width: number): void => {
+          ctx.strokeStyle = stroke;
+          ctx.lineWidth = width;
+          ctx.lineCap = "round";
+          ctx.lineJoin = "round";
+          ctx.beginPath();
+          // 4 corner L-brackets
+          ctx.moveTo(-hw, -hh + arm); ctx.lineTo(-hw, -hh); ctx.lineTo(-hw + arm, -hh);
+          ctx.moveTo(hw - arm, -hh); ctx.lineTo(hw, -hh); ctx.lineTo(hw, -hh + arm);
+          ctx.moveTo(hw, hh - arm); ctx.lineTo(hw, hh); ctx.lineTo(hw - arm, hh);
+          ctx.moveTo(-hw + arm, hh); ctx.lineTo(-hw, hh); ctx.lineTo(-hw, hh - arm);
+          // 4 edge midpoint bars
+          if (editableImage.width * zoom >= 56) {
+            ctx.moveTo(-edgeBar / 2, -hh); ctx.lineTo(edgeBar / 2, -hh);
+            ctx.moveTo(-edgeBar / 2, hh); ctx.lineTo(edgeBar / 2, hh);
+          }
+          if (editableImage.height * zoom >= 56) {
+            ctx.moveTo(-hw, -edgeBar / 2); ctx.lineTo(-hw, edgeBar / 2);
+            ctx.moveTo(hw, -edgeBar / 2); ctx.lineTo(hw, edgeBar / 2);
+          }
+          ctx.stroke();
+        };
+        ctx.shadowColor = "rgba(0, 0, 0, 0.25)";
+        ctx.shadowBlur = 4;
+        ctx.shadowOffsetY = 1;
+        drawBrackets("#ffffff", 6 / zoom);
+        ctx.shadowColor = "transparent";
+        ctx.shadowBlur = 0;
+        drawBrackets("#007aff", 3 / zoom);
         ctx.restore();
       } else if (rotatableBox && !activeEditMode) {
         const pts = boxHandlePoints(rotatableBox);

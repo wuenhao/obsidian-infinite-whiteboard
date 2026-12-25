@@ -251,7 +251,7 @@ export class SelectionController {
       return false;
     }
     const deadzone = drag.kind === "move"
-      ? (drag.touchFriendly ? 6 : 3) / zoom
+      ? (drag.touchFriendly ? 8 : 5) / zoom
       : 0.4 / zoom;
     if (!drag.changed && Math.hypot(point.x - drag.start.x, point.y - drag.start.y) < deadzone) return false;
     const editable = this.selected(elements).filter((element) => !element.locked);
