@@ -762,6 +762,9 @@ try {
 
         const minimapBtn = document.querySelector(".infinite-board-minimap-toggle");
         const minimapRect = { width: minimapBtn?.offsetWidth ?? 0, height: minimapBtn?.offsetHeight ?? 0 };
+        const minimapBox = minimapBtn?.getBoundingClientRect() ?? { left: 0, right: 0, bottom: 0, height: 0 };
+        const zoomBox = document.querySelector(".infinite-board-zoom-pill")?.getBoundingClientRect() ?? { left: 0, right: 0, bottom: 0, height: 0 };
+        const toolbarBox = document.querySelector(".infinite-board-toolbar")?.getBoundingClientRect() ?? { left: 0, right: 0, bottom: 0, height: 0 };
         const minimapSvg = minimapBtn?.querySelector("svg")?.getBoundingClientRect() ?? { width: 0, height: 0 };
         const zoomSvgs = [...document.querySelectorAll(".infinite-board-zoom-btn svg")].map((svg) => {
           const r = svg.getBoundingClientRect();
@@ -929,6 +932,15 @@ try {
           shapeCtrls,
           collapsed: { w: collapsedRect.width, h: collapsedRect.height, sw: collapsedSvg.width, sh: collapsedSvg.height },
           minimap: { w: minimapRect.width, h: minimapRect.height, sw: minimapSvg.width, sh: minimapSvg.height },
+          bottomLayout: {
+            toolbarRight: toolbarBox.right,
+            toolbarBottom: toolbarBox.bottom,
+            zoomLeft: zoomBox.left,
+            zoomRight: zoomBox.right,
+            zoomBottom: zoomBox.bottom,
+            minimapLeft: minimapBox.left,
+            minimapBottom: minimapBox.bottom
+          },
           zoomSvgs,
           quickBtns,
           swatches,
@@ -949,6 +961,14 @@ try {
       }
       assert.ok(check.collapsed.w >= 38 && check.collapsed.h >= 38 && check.collapsed.sw >= 14 && check.collapsed.sh >= 14, `${theme}/${vp.mode} collapsed shape bar icon crushed: ${JSON.stringify(check.collapsed)}`);
       assert.ok(check.minimap.w >= 32 && Math.abs(check.minimap.w - check.minimap.h) <= 2 && check.minimap.sw >= 14 && check.minimap.sh >= 14, `${theme}/${vp.mode} minimap toggle distorted or icon crushed: ${JSON.stringify(check.minimap)}`);
+      if (vp.mode === "desktop" || vp.mode === "tablet") {
+        const bl = check.bottomLayout;
+        assert.ok(Math.abs(bl.toolbarBottom - bl.zoomBottom) <= 1, `${theme}/${vp.mode} toolbar & zoom pill bottom edges must align: ${JSON.stringify(bl)}`);
+        assert.ok(Math.abs(bl.toolbarBottom - bl.minimapBottom) <= 1, `${theme}/${vp.mode} toolbar & minimap bottom edges must align: ${JSON.stringify(bl)}`);
+        assert.ok(bl.zoomLeft > bl.toolbarRight, `${theme}/${vp.mode} zoom pill must sit to the right of bottom toolbar: ${JSON.stringify(bl)}`);
+        const gap = bl.minimapLeft - bl.zoomRight;
+        assert.ok(gap >= 6 && gap <= 12, `${theme}/${vp.mode} zoom pill must sit next to minimap with ~8px gap: gap=${gap} ${JSON.stringify(bl)}`);
+      }
       for (const s of check.zoomSvgs) {
         assert.ok(s.w >= 10 && s.h >= 10, `${theme}/${vp.mode} zoom icon crushed: ${JSON.stringify(s)}`);
       }

@@ -9,6 +9,7 @@
   --infinite-board-hairline: color-mix(in srgb, var(--background-modifier-border) 82%, transparent);
   --infinite-board-shadow: 0 12px 38px rgba(0, 0, 0, 0.16);
   --infinite-board-host-bottom: 0px;
+  --infinite-board-bottom-edge: calc(var(--infinite-board-host-bottom) + max(18px, env(safe-area-inset-bottom)));
   position: relative;
   width: 100%;
   height: 100%;
@@ -113,7 +114,7 @@
 
 .infinite-board-toolbar {
   left: 50%;
-  bottom: calc(var(--infinite-board-host-bottom) + max(18px, env(safe-area-inset-bottom)));
+  bottom: var(--infinite-board-bottom-edge);
   transform: translateX(-50%);
 }
 
@@ -901,8 +902,11 @@
 }
 
 @media (max-width: 1024px), (pointer: coarse) {
+  .infinite-board-view {
+    --infinite-board-bottom-edge: calc(var(--infinite-board-host-bottom) + max(18px, calc(env(safe-area-inset-bottom) + 10px)));
+  }
+
   .infinite-board-toolbar {
-    bottom: calc(var(--infinite-board-host-bottom) + max(18px, calc(env(safe-area-inset-bottom) + 10px)));
     padding: 5px;
     border-radius: 15px;
   }
@@ -951,6 +955,7 @@ body.infinite-board-mobile-focus .mobile-navbar {
 
 body.infinite-board-mobile-focus .infinite-board-view {
   --infinite-board-host-bottom: 0px;
+  --infinite-board-bottom-edge: calc(var(--infinite-board-host-bottom) + max(18px, env(safe-area-inset-bottom)));
 }
 
 body.infinite-board-mobile-focus .infinite-board-toolbar {
@@ -1833,12 +1838,13 @@ body .infinite-board-view button.infinite-board-selection-action:active {
   background: var(--freeform-hover);
 }
 
-/* Iconic Apple Freeform Bottom-Left Zoom Percentage Pill */
+/* Iconic Apple Freeform Bottom-Right Zoom Percentage Pill (paired next to Minimap) */
 .infinite-board-zoom-pill {
   position: absolute;
   z-index: 5;
-  left: 16px;
-  bottom: calc(var(--infinite-board-host-bottom) + max(18px, env(safe-area-inset-bottom)));
+  left: auto;
+  right: 64px;
+  bottom: var(--infinite-board-bottom-edge);
   display: inline-flex;
   align-items: center;
   height: 40px;
@@ -1894,6 +1900,7 @@ body .infinite-board-view button.infinite-board-zoom-btn > svg {
 .infinite-board-view.is-phone .infinite-board-zoom-pill {
   top: 94px;
   left: 12px;
+  right: auto;
   bottom: auto;
   height: 34px;
 }
@@ -1904,10 +1911,11 @@ body .infinite-board-view button.infinite-board-zoom-btn > svg {
   padding: 0 4px;
 }
 
-@container (max-width: 720px) {
+@container (max-width: 880px) {
   .infinite-board-view:not(.is-phone) .infinite-board-zoom-pill {
     top: max(10px, calc(env(safe-area-inset-top) + 10px));
     left: 12px;
+    right: auto;
     bottom: auto;
     height: 34px;
   }
@@ -2447,7 +2455,7 @@ body .infinite-board-view button.infinite-board-minimap-toggle {
   position: absolute;
   z-index: 5;
   right: 16px;
-  bottom: calc(var(--infinite-board-host-bottom) + max(18px, env(safe-area-inset-bottom)));
+  bottom: var(--infinite-board-bottom-edge);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -2497,7 +2505,7 @@ body .infinite-board-view.is-phone button.infinite-board-minimap-toggle {
   max-height: 34px;
 }
 
-@container (max-width: 720px) {
+@container (max-width: 880px) {
   body .infinite-board-view:not(.is-phone) button.infinite-board-minimap-toggle {
     top: max(10px, calc(env(safe-area-inset-top) + 10px));
     right: 12px;
@@ -2514,7 +2522,7 @@ body .infinite-board-view.is-phone button.infinite-board-minimap-toggle {
 .infinite-board-minimap {
   position: absolute;
   right: 16px;
-  bottom: calc(var(--infinite-board-host-bottom) + max(18px, env(safe-area-inset-bottom)) + 48px);
+  bottom: calc(var(--infinite-board-bottom-edge) + 48px);
   z-index: 18;
   width: 202px;
   padding: 11px 12px;

@@ -41,7 +41,7 @@ function createIconShell(): SVGSVGElement {
   svg.setAttribute("height", "20");
   svg.setAttribute("fill", "none");
   svg.setAttribute("stroke", "currentColor");
-  svg.setAttribute("stroke-width", "1.8");
+  svg.setAttribute("stroke-width", "1.75");
   svg.setAttribute("stroke-linecap", "round");
   svg.setAttribute("stroke-linejoin", "round");
   return svg;
@@ -56,34 +56,38 @@ function appendShape(svg: SVGSVGElement, tag: string, attributes: Record<string,
 export function createShapeIcon(kind: ShapeKind): SVGSVGElement {
   const svg = createIconShell();
   if (kind === "rectangle") {
-    appendShape(svg, "rect", { x: "3.5", y: "5", width: "17", height: "14", rx: "3", fill: "currentColor", "fill-opacity": "0.10" });
+    appendShape(svg, "rect", { x: "4", y: "5.5", width: "16", height: "13", rx: "3", fill: "currentColor", "fill-opacity": "0.09" });
   } else if (kind === "diamond") {
-    appendShape(svg, "polygon", { points: "12,3 21,12 12,21 3,12", fill: "currentColor", "fill-opacity": "0.10" });
+    appendShape(svg, "path", {
+      d: "M 10.9 4.5 Q 12 3.4 13.1 4.5 L 19.5 10.9 Q 20.6 12 19.5 13.1 L 13.1 19.5 Q 12 20.6 10.9 19.5 L 4.5 13.1 Q 3.4 12 4.5 10.9 Z",
+      fill: "currentColor",
+      "fill-opacity": "0.09"
+    });
   } else if (kind === "pill") {
-    appendShape(svg, "rect", { x: "2.5", y: "7", width: "19", height: "10", rx: "5", fill: "currentColor", "fill-opacity": "0.10" });
+    appendShape(svg, "rect", { x: "3.5", y: "7.25", width: "17", height: "9.5", rx: "4.75", fill: "currentColor", "fill-opacity": "0.09" });
   } else if (kind === "ellipse") {
-    appendShape(svg, "ellipse", { cx: "12", cy: "12", rx: "8.5", ry: "8.5", fill: "currentColor", "fill-opacity": "0.10" });
+    appendShape(svg, "circle", { cx: "12", cy: "12", r: "7.75", fill: "currentColor", "fill-opacity": "0.09" });
   } else if (kind === "cylinder") {
-    appendShape(svg, "path", { d: "M5 7.5 V16.5 A7 3 0 0 0 19 16.5 V7.5", fill: "currentColor", "fill-opacity": "0.10" });
-    appendShape(svg, "ellipse", { cx: "12", cy: "7.5", rx: "7", ry: "3" });
+    appendShape(svg, "path", { d: "M 5.5 7.5 V 16.5 A 6.5 2.6 0 0 0 18.5 16.5 V 7.5", fill: "currentColor", "fill-opacity": "0.09" });
+    appendShape(svg, "ellipse", { cx: "12", cy: "7.5", rx: "6.5", ry: "2.6" });
+    appendShape(svg, "path", { d: "M 5.5 12 A 6.5 2.6 0 0 0 18.5 12", "stroke-opacity": "0.42" });
   } else if (kind === "container") {
-    appendShape(svg, "rect", { x: "3.5", y: "5", width: "17", height: "14", rx: "3", "stroke-dasharray": "3 2.4" });
-    appendShape(svg, "rect", { x: "6.5", y: "8", width: "6", height: "2.6", rx: "1.3", fill: "currentColor", "fill-opacity": "0.35", stroke: "none" });
+    appendShape(svg, "rect", { x: "4", y: "5", width: "16", height: "14", rx: "3", "stroke-dasharray": "3 2.5" });
+    appendShape(svg, "rect", { x: "6.5", y: "7.5", width: "6.5", height: "2.4", rx: "1.2", fill: "currentColor", "fill-opacity": "0.42", stroke: "none" });
   } else if (kind === "line") {
-    appendShape(svg, "line", { x1: "4", y1: "18", x2: "20", y2: "6" });
+    appendShape(svg, "line", { x1: "5.5", y1: "18.5", x2: "18.5", y2: "5.5" });
   } else {
-    appendShape(svg, "line", { x1: "4", y1: "12", x2: "18.5", y2: "12" });
-    appendShape(svg, "polyline", { points: "13.5,7 19.5,12 13.5,17" });
+    appendShape(svg, "line", { x1: "5.5", y1: "18.5", x2: "18.2", y2: "5.8" });
+    appendShape(svg, "polyline", { points: "11.5,5.8 18.2,5.8 18.2,12.5" });
   }
   return svg;
 }
 
 function createConnectIcon(): SVGSVGElement {
   const svg = createIconShell();
-  appendShape(svg, "rect", { x: "2.5", y: "3.5", width: "7", height: "6", rx: "1.6" });
-  appendShape(svg, "rect", { x: "14.5", y: "14.5", width: "7", height: "6", rx: "1.6" });
-  appendShape(svg, "path", { d: "M9.5 6.5 H12 V17.5 H14.5" });
-  appendShape(svg, "polyline", { points: "12.5,15 14.8,17.5 12.5,20" });
+  appendShape(svg, "circle", { cx: "5.75", cy: "6.25", r: "2.35", fill: "currentColor", "fill-opacity": "0.16" });
+  appendShape(svg, "circle", { cx: "18.25", cy: "17.75", r: "2.35", fill: "currentColor", "fill-opacity": "0.22" });
+  appendShape(svg, "path", { d: "M 8.1 6.25 H 9.75 Q 12 6.25 12 8.5 V 15.5 Q 12 17.75 14.25 17.75 H 15.9" });
   return svg;
 }
 
