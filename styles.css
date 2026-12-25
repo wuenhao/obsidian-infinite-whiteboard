@@ -659,6 +659,10 @@ body .infinite-board-view .infinite-board-diagnostics-actions button[hidden] {
   min-height: 44px;
 }
 
+.infinite-board-export-folder-setting .setting-item-control input[type="text"] {
+  min-width: 180px;
+}
+
 .infinite-board-selection-action:hover {
   color: var(--freeform-blue, #007aff);
   background: var(--freeform-hover, var(--background-modifier-hover));
@@ -4019,36 +4023,51 @@ body .infinite-board-view button.infinite-board-shape-bar-connect.is-active {
   padding: 0;
   gap: 0;
   border-radius: 999px;
+  align-items: center;
   justify-content: center;
+  cursor: pointer;
   overflow: hidden;
 }
 
 .infinite-board-view .infinite-board-shape-bar.is-collapsed .infinite-board-shape-bar-head {
+  width: 100%;
+  height: 100%;
   padding: 0;
+  margin: 0;
+  gap: 0;
   border: 0;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
 }
 
-body .infinite-board-view .infinite-board-shape-bar.is-collapsed button.infinite-board-shape-bar-control {
+body .infinite-board-view .infinite-board-shape-bar.is-collapsed button.infinite-board-shape-bar-control[data-shape-bar-collapse] {
+  display: flex;
+  align-items: center;
+  justify-content: center;
   width: 40px;
   min-width: 40px;
   max-width: 40px;
   height: 40px;
   min-height: 40px;
   max-height: 40px;
+  margin: 0;
   padding: 0;
+  line-height: 0;
   border-radius: 999px;
   color: var(--freeform-blue);
 }
 
-body .infinite-board-view .infinite-board-shape-bar.is-collapsed button.infinite-board-shape-bar-control > svg {
+body .infinite-board-view .infinite-board-shape-bar.is-collapsed button.infinite-board-shape-bar-control[data-shape-bar-collapse] > svg {
+  display: block;
   width: 18px;
   height: 18px;
   flex: 0 0 auto;
 }
 
-.infinite-board-view .infinite-board-shape-bar.is-collapsed .infinite-board-shape-bar-body,
-.infinite-board-view .infinite-board-shape-bar.is-collapsed [data-shape-bar-dock],
-.infinite-board-view .infinite-board-shape-bar.is-collapsed [data-shape-bar-close] {
+body .infinite-board-view .infinite-board-shape-bar.is-collapsed .infinite-board-shape-bar-body,
+body .infinite-board-view .infinite-board-shape-bar.is-collapsed button[data-shape-bar-dock],
+body .infinite-board-view .infinite-board-shape-bar.is-collapsed button[data-shape-bar-close] {
   display: none;
 }
 
@@ -4465,8 +4484,8 @@ body .infinite-board-view.is-desktop.is-win:not(.is-ui-standard) button.infinite
   right: 60px;
 }
 
-.infinite-board-view .infinite-board-shape-bar.is-dock-left .infinite-board-shape-bar-grip,
-.infinite-board-view .infinite-board-shape-bar.is-dock-right .infinite-board-shape-bar-grip {
+.infinite-board-view .infinite-board-shape-bar.is-dock-left:not(.is-collapsed) .infinite-board-shape-bar-grip,
+.infinite-board-view .infinite-board-shape-bar.is-dock-right:not(.is-collapsed) .infinite-board-shape-bar-grip {
   display: block;
 }
 

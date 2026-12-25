@@ -5,7 +5,7 @@ import { recognizeHoldShape } from "../src/tools/hold-to-shape";
 import { arrangeElementsInGrid } from "../src/selection/grid-arrange";
 import { recolorSelectedStrokes, scaleSelectedStrokesSize, setSelectedFontSize, stepSelectedFontSize } from "../src/selection/stroke-style";
 import { expandIdsWithGroups, groupElementIds, hasGroupInSelection, pruneBoardGroups, ungroupElementIds } from "../src/selection/group-store";
-import { buildSinglePagePdfFromJpeg, planExportDimensions } from "../src/export/board-exporter";
+import { buildExportTargetPath, buildSinglePagePdfFromJpeg, DEFAULT_EXPORT_FOLDER, normalizeExportFolderPath, planExportDimensions } from "../src/export/board-exporter";
 import { nextPaperPattern } from "../src/rendering/paper-background";
 import { SCHEMA_VERSION } from "../src/model/types";
 import { mergeSettings } from "../src/plugin/settings";
@@ -2801,4 +2801,31 @@ test("mergeSettings validates shapeBarOffsetY and uiScale safely", () => {
   const clamped = mergeSettings({ shapeBarOffsetY: 2.5, uiScale: "bogus" as never });
   assert.equal(clamped.shapeBarOffsetY, 1);
   assert.equal(clamped.uiScale, "auto");
+});
+
+test("normalizeExportFolderPath and buildExportTargetPath validate vault destinations", () => {
+  assert.equal(normalizeExportFolderPath(undefined), DEFAULT_EXPORT_FOLDER);
+  assert.equal(normalizeExportFolderPath(null), DEFAULT_EXPORT_FOLDER);
+  assert.equal(normalizeExportFolderPath(""), "");
+  assert.equal(normalizeExportFolderPath("  /  "), "");
+  assert.equal(normalizeExportFolderPath(" /Projects//2026/Diagrams/ "), "Projects/2026/Diagrams");
+  assert.equal(normalizeExportFolderPath("../escape"), null);
+  assert.equal(normalizeExportFolderPath("a\\b"), null);
+  assert.equal(normalizeExportFolderPath("C:foo"), null);
+  assert.equal(buildExportTargetPath("", "demo.png"), "demo.png");
+  assert.equal(buildExportTargetPath("Projects/2026", "demo.pdf"), "Projects/2026/demo.pdf");
+});
+
+test("mergeSettings validates exportDestination and exportFolder safely", () => {
+  const defaults = mergeSettings(null);
+  assert.equal(defaults.exportDestination, "vault");
+  assert.equal(defaults.exportFolder, DEFAULT_EXPORT_FOLDER);
+  const custom = mergeSettings({ exportDestination: "system", exportFolder: "Exports/Board/" });
+  assert.equal(custom.exportDestination, "system");
+  assert.equal(custom.exportFolder, "Exports/Board");
+  const root = mergeSettings({ exportDestination: "invalid" as never, exportFolder: "/" });
+  assert.equal(root.exportDestination, "vault");
+  assert.equal(root.exportFolder, "");
+  const unsafe = mergeSettings({ exportFolder: "../secret" });
+  assert.equal(unsafe.exportFolder, DEFAULT_EXPORT_FOLDER);
 });

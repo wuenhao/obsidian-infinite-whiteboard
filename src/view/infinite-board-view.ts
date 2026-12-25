@@ -520,6 +520,7 @@ export class InfiniteBoardView extends FileView {
       getFile: () => this.file,
       getData: () => this.data,
       getSettings: () => this.plugin.settings,
+      saveSettings: () => this.plugin.saveSettings(),
       getCanvasSize: () => ({ width: this.canvas.clientWidth, height: this.canvas.clientHeight }),
       getLastSavedContent: () => this.syncController.lastSavedContent,
       getDamagedRawContent: () => this.syncController.damagedRawContent,

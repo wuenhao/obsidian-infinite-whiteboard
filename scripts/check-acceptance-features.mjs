@@ -585,6 +585,32 @@ try {
     const pdfText = pdfEntry ? new TextDecoder("latin1").decode(new Uint8Array(pdfEntry[1])) : "";
     const pdfOk = pdfText.startsWith("%PDF-1.4") && pdfText.trimEnd().endsWith("%%EOF");
 
+    // 3b. Custom export destination folders (nested path, vault root, unsafe rejection)
+    await view.ioController.exportBoard({ format: "png", scope: "all", scale: 1, includeBackground: true, backgroundColor: "#f7f7f5", destination: "vault", folderPath: "Custom Exports/Arch/2026" });
+    const nestedExport = [...binaries.entries()].find(([k]) => k.startsWith("Custom Exports/Arch/2026/") && k.endsWith(".png"));
+    const nestedBytes = nestedExport ? new Uint8Array(nestedExport[1]) : new Uint8Array();
+    const nestedExportOk = Boolean(
+      nestedExport &&
+      nestedBytes[0] === 0x89 && nestedBytes[1] === 0x50 && nestedBytes[2] === 0x4e && nestedBytes[3] === 0x47 &&
+      folders.has("Custom Exports") &&
+      folders.has("Custom Exports/Arch") &&
+      folders.has("Custom Exports/Arch/2026") &&
+      plugin.settings.exportFolder === "Custom Exports/Arch/2026"
+    );
+    await view.ioController.exportBoard({ format: "pdf", scope: "all", scale: 1, includeBackground: true, backgroundColor: "#f7f7f5", destination: "vault", folderPath: "" });
+    const rootExport = [...binaries.entries()].find(([k]) => !k.includes("/") && k.endsWith(".pdf"));
+    const rootPdfText = rootExport ? new TextDecoder("latin1").decode(new Uint8Array(rootExport[1])) : "";
+    const rootExportOk = Boolean(rootExport && rootPdfText.startsWith("%PDF-1.4") && rootPdfText.trimEnd().endsWith("%%EOF"));
+    const binariesBeforeBad = binaries.size;
+    let badFolderRejected = false;
+    try {
+      await view.ioController.exportBoard({ format: "png", scope: "all", scale: 1, includeBackground: true, backgroundColor: "#f7f7f5", destination: "vault", folderPath: "../escape" });
+    } catch {
+      badFolderRejected = true;
+    }
+    const badFolderClean = badFolderRejected && binaries.size === binariesBeforeBad;
+    plugin.settings.exportFolder = "Infinite Board Exports";
+
     // 4a. Grid Arrange + Undo
     const beforeGrid = view.data.elements.map((e) => ({ id: e.id, x: e.points[0].x, y: e.points[0].y }));
     view.selection.setSelected(["s1", "s2", "s3", "s4"]);
@@ -974,6 +1000,26 @@ try {
     const shapeBarNoStickyDrag = !view.shapeBarEl.classList.contains("is-dragging")
       && view.shapeBarEl.style.getPropertyValue("--ib-shape-y") === beforeReleaseY
       && plugin.settings.shapeBarOffsetY === beforeReleaseOffset;
+    // Collapsed shape palette icon centering check across left, right, and top docks
+    const collapsedCenterChecks = [];
+    for (const d of ["left", "right", "top"]) {
+      view.shapeBarView?.setDock(d);
+      view.shapeBarView?.setCollapsed(true);
+      const barRect = view.shapeBarEl.getBoundingClientRect();
+      const grip = view.shapeBarEl.querySelector(".infinite-board-shape-bar-grip");
+      const gripDisplay = grip ? getComputedStyle(grip).display : "none";
+      const dockBtn = view.shapeBarEl.querySelector("[data-shape-bar-dock]");
+      const closeBtn = view.shapeBarEl.querySelector("[data-shape-bar-close]");
+      const dockDisplay = dockBtn ? getComputedStyle(dockBtn).display : "none";
+      const closeDisplay = closeBtn ? getComputedStyle(closeBtn).display : "none";
+      const svg = view.shapeBarEl.querySelector("button[data-shape-bar-collapse] > svg");
+      const svgRect = svg?.getBoundingClientRect();
+      const dx = svgRect ? Math.abs((svgRect.left + svgRect.width / 2) - (barRect.left + barRect.width / 2)) : 99;
+      const dy = svgRect ? Math.abs((svgRect.top + svgRect.height / 2) - (barRect.top + barRect.height / 2)) : 99;
+      collapsedCenterChecks.push({ dock: d, gripDisplay, dockDisplay, closeDisplay, dx: Number(dx.toFixed(2)), dy: Number(dy.toFixed(2)) });
+    }
+    view.shapeBarView?.setCollapsed(false);
+    view.shapeBarView?.setDock("left");
     // Verify resting connect button and selection action are transparent (no nested white card / gray box)
     const connectRestingBg = getComputedStyle(view.shapeBarEl.querySelector(".infinite-board-shape-bar-connect")).backgroundColor;
     const selActionEl = document.querySelector(".infinite-board-selection-toolbar .infinite-board-selection-action");
@@ -1016,6 +1062,9 @@ try {
       pngChecks,
       pngBgDiffers,
       pdfOk,
+      nestedExportOk,
+      rootExportOk,
+      badFolderClean,
       gridChanged: JSON.stringify(beforeGrid) !== JSON.stringify(afterGrid),
       gridUndoRestored: JSON.stringify(beforeGrid) === JSON.stringify(afterGridUndo),
       trashed,
@@ -1078,6 +1127,7 @@ try {
       shapeBarSnappedTop,
       shapeBarBodySnappedBottom,
       shapeBarNoStickyDrag,
+      collapsedCenterChecks,
       connectRestingBg,
       selectionActionRestingBg,
       diagPanelOpen,
@@ -1146,6 +1196,9 @@ try {
   assert.deepEqual(featureResult.pngChecks, [true, true], "PNG exports must have valid PNG magic bytes");
   assert.equal(featureResult.pngBgDiffers, true, "PNG export with paper background must differ from transparent PNG");
   assert.equal(featureResult.pdfOk, true, "PDF export must have valid PDF 1.4 header and %%EOF trailer");
+  assert.equal(featureResult.nestedExportOk, true, "PNG export must create nested target folders and persist exportFolder");
+  assert.equal(featureResult.rootExportOk, true, "PDF export to vault root must save valid PDF at root path");
+  assert.equal(featureResult.badFolderClean, true, "Unsafe export folder path must be rejected without writing files");
   assert.equal(featureResult.gridChanged, true, "Grid arrange must move selected elements");
   assert.equal(featureResult.gridUndoRestored, true, "Undo must restore positions before grid arrange");
   assert.equal(featureResult.trashed.length, 1);
@@ -1209,6 +1262,12 @@ try {
   assert.equal(featureResult.shapeBarSnappedTop, true, "Dragging shape bar head to top must magnetically snap shapeBarOffsetY to 0");
   assert.equal(featureResult.shapeBarBodySnappedBottom, true, "Dragging anywhere on shape bar body to bottom must magnetically snap shapeBarOffsetY to 1");
   assert.equal(featureResult.shapeBarNoStickyDrag, true, "Releasing mouse outside the shape bar must terminate drag immediately with no sticky movement");
+  for (const check of featureResult.collapsedCenterChecks) {
+    assert.equal(check.gripDisplay, "none", `Collapsed shape bar (${check.dock}) must hide drag grip`);
+    assert.equal(check.dockDisplay, "none", `Collapsed shape bar (${check.dock}) must hide dock button`);
+    assert.equal(check.closeDisplay, "none", `Collapsed shape bar (${check.dock}) must hide close button`);
+    assert.ok(check.dx <= 1 && check.dy <= 1, `Collapsed shape bar icon (${check.dock}) must be centered: dx=${check.dx}, dy=${check.dy}`);
+  }
   assert.equal(featureResult.connectRestingBg, "rgba(0, 0, 0, 0)", "Resting connect button must match shape bar items with transparent background");
   assert.equal(featureResult.selectionActionRestingBg, "rgba(0, 0, 0, 0)", "Resting selection toolbar button must have transparent background (no gray box)");
   assert.equal(featureResult.diagPanelOpen, true, "BoardMenuPanel 诊断与日志 must open diagnostics panel");

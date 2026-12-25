@@ -1,4 +1,4 @@
-import { App, Notice, TFile, TFolder, normalizePath } from "obsidian";
+import { App, Notice, Platform, TFile, TFolder, normalizePath } from "obsidian";
 import { BoardData, BoardElement, PluginSettings, ScreenPoint } from "../model/types";
 import { makeId } from "../model/board";
 import { repairDamagedBoard } from "../model/board-repair";
@@ -15,7 +15,7 @@ import { boardHealthSnapshot, BoardHealthSnapshot } from "./board-health";
 import { ImageImportService } from "./image-import-service";
 import { ImageImportTask } from "./image-import-task";
 import { prepareImageRecovery } from "./image-recovery-service";
-import { buildSinglePagePdfFromJpeg, ExportOptions, planExportDimensions } from "../export/board-exporter";
+import { buildExportTargetPath, buildSinglePagePdfFromJpeg, DEFAULT_EXPORT_FOLDER, ExportDestination, ExportOptions, normalizeExportFolderPath, planExportDimensions } from "../export/board-exporter";
 import { drawImageElement, drawStrokeElement, resolveBrushForStroke } from "../rendering/canvas-painter";
 import { drawCalligraphyStroke, isCalligraphyBrush } from "../rendering/ink-engine";
 import { drawNoteCardElement, drawShapeElement, drawTextElement } from "../rendering/element-painter";
@@ -37,6 +37,7 @@ export interface BoardIoHost {
   getFile(): TFile | null;
   getData(): BoardData;
   getSettings(): PluginSettings;
+  saveSettings?(): Promise<void>;
   getCanvasSize(): { width: number; height: number };
   getLastSavedContent(): string;
   getDamagedRawContent(): string | null;
@@ -259,14 +260,36 @@ export class BoardIoController {
   }
 
   openExportModal(): void {
-    if (!this.host.getFile()) return;
+    const file = this.host.getFile();
+    if (!file) return;
     const hasSelection = this.host.getSelectedIds().size > 0;
+    const settings = this.host.getSettings();
+    const currentBoardFolder = file.parent?.path && file.parent.path !== "/" ? file.parent.path : "";
+    const initialDestination: ExportDestination = settings.exportDestination ?? "vault";
+    const initialFolder = settings.exportFolder ?? DEFAULT_EXPORT_FOLDER;
     new ExportBoardModal(
       this.host.app,
       hasSelection,
-      paperBackgroundColor(this.host.getSettings().paper),
-      (options) => this.exportBoard(options)
+      paperBackgroundColor(settings.paper),
+      (options) => this.exportBoard(options),
+      initialDestination,
+      initialFolder,
+      currentBoardFolder
     ).open();
+  }
+
+  private async ensureVaultFolder(folderPath: string): Promise<void> {
+    if (!folderPath) return;
+    const segments = folderPath.split("/").filter(Boolean);
+    let prefix = "";
+    for (const segment of segments) {
+      prefix = prefix ? `${prefix}/${segment}` : segment;
+      const existing = this.host.app.vault.getAbstractFileByPath(prefix);
+      if (existing && !(existing instanceof TFolder)) {
+        throw new Error(`导出目录被同名文件占用：${prefix}`);
+      }
+      if (!existing) await this.host.app.vault.createFolder(prefix);
+    }
   }
 
   private async renderElementsToBlob(
@@ -373,12 +396,10 @@ export class BoardIoController {
         console.error("Infinite Board: clipboard image write failed, falling back to export file", error);
       }
     }
-    const exportFolder = "Infinite Board Exports";
-    const existingFolder = this.host.app.vault.getAbstractFileByPath(exportFolder);
-    if (existingFolder && !(existingFolder instanceof TFolder)) throw new Error("导出目录被同名文件占用。");
-    if (!existingFolder) await this.host.app.vault.createFolder(exportFolder);
+    const fallbackFolder = normalizeExportFolderPath(this.host.getSettings().exportFolder) ?? DEFAULT_EXPORT_FOLDER;
+    await this.ensureVaultFolder(fallbackFolder);
     const stamp = window.moment().format("YYYY-MM-DD HH-mm-ss");
-    const targetPath = normalizePath(`${exportFolder}/${file.basename}-选区-${stamp}.png`);
+    const targetPath = normalizePath(buildExportTargetPath(fallbackFolder, `${file.basename}-选区-${stamp}.png`));
     await this.host.app.vault.createBinary(targetPath, await rendered.blob.arrayBuffer());
     new Notice(`当前环境不支持直接写入图片剪贴板，已另存为：${targetPath}`, 6000);
   }
@@ -386,6 +407,19 @@ export class BoardIoController {
   private async exportBoard(options: ExportOptions): Promise<void> {
     const file = this.host.getFile();
     if (!file) return;
+    const destination: ExportDestination = options.destination ?? "vault";
+    let normalizedFolder = "";
+    if (destination === "vault") {
+      const rawFolder = options.folderPath !== undefined
+        ? options.folderPath
+        : (this.host.getSettings().exportFolder ?? DEFAULT_EXPORT_FOLDER);
+      const checked = normalizeExportFolderPath(rawFolder);
+      if (checked === null) {
+        throw new Error("目标文件夹路径无效，请使用仓库相对路径（不能包含 ..、: 或 \\）。");
+      }
+      normalizedFolder = checked;
+    }
+
     const sourceElements = options.scope === "selection" ? this.host.getSelectedElements() : this.host.getData().elements;
     const drawBackground = options.includeBackground || options.format === "pdf";
     const rendered = await this.renderElementsToBlob(
@@ -398,14 +432,22 @@ export class BoardIoController {
       new Notice("当前范围没有可导出的内容。", 3500);
       return;
     }
-    const exportFolder = "Infinite Board Exports";
-    const existingFolder = this.host.app.vault.getAbstractFileByPath(exportFolder);
-    if (existingFolder && !(existingFolder instanceof TFolder)) throw new Error("导出目录被同名文件占用。");
-    if (!existingFolder) await this.host.app.vault.createFolder(exportFolder);
+
+    const settings = this.host.getSettings();
+    let settingsChanged = false;
+    if (options.destination !== undefined && settings.exportDestination !== destination) {
+      settings.exportDestination = destination;
+      settingsChanged = true;
+    }
+    if (destination === "vault" && options.folderPath !== undefined && settings.exportFolder !== normalizedFolder) {
+      settings.exportFolder = normalizedFolder;
+      settingsChanged = true;
+    }
+    if (settingsChanged) void this.host.saveSettings?.();
 
     const stamp = window.moment().format("YYYY-MM-DD HH-mm-ss");
     const ext = options.format === "pdf" ? "pdf" : "png";
-    const targetPath = normalizePath(`${exportFolder}/${file.basename}-${stamp}.${ext}`);
+    const fileName = `${file.basename}-${stamp}.${ext}`;
 
     let bytes: ArrayBuffer;
     if (options.format === "png") {
@@ -416,6 +458,28 @@ export class BoardIoController {
       bytes = pdf.buffer.slice(pdf.byteOffset, pdf.byteOffset + pdf.byteLength) as ArrayBuffer;
     }
 
+    if (destination === "system") {
+      const mime = options.format === "pdf" ? "application/pdf" : "image/png";
+      const exportBlob = options.format === "png" ? rendered.blob : new Blob([bytes], { type: mime });
+      const outcome = await saveBlobToSystem(exportBlob, fileName, options.format);
+      if (outcome === "cancelled") {
+        new Notice("已取消导出。", 2400);
+      } else if (outcome === "saved") {
+        new Notice(`已保存到你选择的本机位置：${fileName}（${rendered.pixelWidth}×${rendered.pixelHeight}）`, 5000);
+      } else if (outcome === "shared") {
+        new Notice(`已打开系统分享面板，可选择“存储到文件”或相册：${fileName}`, 5000);
+      } else {
+        new Notice(`已发起下载：${fileName}（${rendered.pixelWidth}×${rendered.pixelHeight}）`, 5000);
+      }
+      return;
+    }
+
+    await this.ensureVaultFolder(normalizedFolder);
+    let targetPath = normalizePath(buildExportTargetPath(normalizedFolder, fileName));
+    if (this.host.app.vault.getAbstractFileByPath(targetPath)) {
+      const uniqueName = `${file.basename}-${stamp}-${makeId("exp").slice(-4)}.${ext}`;
+      targetPath = normalizePath(buildExportTargetPath(normalizedFolder, uniqueName));
+    }
     await this.host.app.vault.createBinary(targetPath, bytes);
     new Notice(`已导出为：${targetPath}（${rendered.pixelWidth}×${rendered.pixelHeight}）`, 6000);
   }
@@ -468,6 +532,75 @@ export class BoardIoController {
       console.error("Infinite Board: complete backup failed", error);
       new Notice("完整备份失败，原画板及附件保持不变。请检查空间与同步状态。", 8000);
     }
+  }
+}
+
+interface SaveFilePickerWindow extends Window {
+  showSaveFilePicker?: (options: {
+    suggestedName: string;
+    types?: Array<{ description: string; accept: Record<string, string[]> }>;
+  }) => Promise<{
+    createWritable(): Promise<{
+      write(data: Blob): Promise<void>;
+      close(): Promise<void>;
+    }>;
+  }>;
+}
+
+async function saveBlobToSystem(
+  blob: Blob,
+  fileName: string,
+  format: "png" | "pdf"
+): Promise<"saved" | "shared" | "downloaded" | "cancelled"> {
+  const mime = format === "pdf" ? "application/pdf" : "image/png";
+  if (Platform.isMobileApp && typeof navigator.share === "function" && typeof File !== "undefined") {
+    try {
+      const shareFile = new File([blob], fileName, { type: mime });
+      const nav = navigator as Navigator & { canShare?: (data: ShareData) => boolean };
+      if (!nav.canShare || nav.canShare({ files: [shareFile] })) {
+        await navigator.share({ files: [shareFile], title: fileName });
+        return "shared";
+      }
+    } catch (error) {
+      if (error instanceof DOMException && error.name === "AbortError") return "cancelled";
+      console.error("Infinite Board: system share failed, falling back to download", error);
+    }
+  }
+
+  const picker = (window as SaveFilePickerWindow).showSaveFilePicker;
+  if (!Platform.isMobileApp && typeof picker === "function") {
+    try {
+      const handle = await picker({
+        suggestedName: fileName,
+        types: [
+          {
+            description: format === "pdf" ? "PDF Document" : "PNG Image",
+            accept: { [mime]: [format === "pdf" ? ".pdf" : ".png"] }
+          }
+        ]
+      });
+      const writable = await handle.createWritable();
+      await writable.write(blob);
+      await writable.close();
+      return "saved";
+    } catch (error) {
+      if (error instanceof DOMException && error.name === "AbortError") return "cancelled";
+      console.error("Infinite Board: showSaveFilePicker failed, falling back to download", error);
+    }
+  }
+
+  const url = URL.createObjectURL(blob);
+  try {
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = fileName;
+    link.rel = "noopener";
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    return "downloaded";
+  } finally {
+    window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
   }
 }
 

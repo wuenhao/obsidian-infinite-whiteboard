@@ -1,6 +1,6 @@
-import { App, Modal, Notice, Setting, TFile } from "obsidian";
+import { App, FuzzySuggestModal, Modal, Notice, Platform, Setting, TFile, TFolder } from "obsidian";
 import { BoardHealthSnapshot } from "../assets/board-health";
-import { ExportFormat, ExportOptions, ExportScope } from "../export/board-exporter";
+import { DEFAULT_EXPORT_FOLDER, ExportDestination, ExportFormat, ExportOptions, ExportScope, normalizeExportFolderPath } from "../export/board-exporter";
 import { BundleStorage } from "../persistence/board-bundle";
 import { FEEDBACK_EMAIL } from "../onboarding/guide-board";
 
@@ -261,19 +261,71 @@ export class RestoreBundleModal extends Modal {
   onClose(): void { this.contentEl.empty(); }
 }
 
+export class ExportFolderPickerModal extends FuzzySuggestModal<string> {
+  constructor(
+    app: App,
+    private readonly currentBoardFolder: string,
+    private readonly onSelect: (folder: string) => void
+  ) {
+    super(app);
+    this.setPlaceholder("搜索或选择导出目标文件夹…");
+    this.emptyStateText = "没有匹配的文件夹";
+  }
+
+  getItems(): string[] {
+    const allFiles = typeof this.app.vault.getAllLoadedFiles === "function"
+      ? this.app.vault.getAllLoadedFiles()
+      : [];
+    const vaultFolders = allFiles
+      .filter((entry): entry is TFolder => entry instanceof TFolder)
+      .map((folder) => (folder.path === "/" ? "" : folder.path))
+      .sort((a, b) => a.localeCompare(b));
+    const seen = new Set<string>();
+    const ordered: string[] = [];
+    const push = (value: string): void => {
+      if (seen.has(value)) return;
+      seen.add(value);
+      ordered.push(value);
+    };
+    if (this.currentBoardFolder) push(this.currentBoardFolder);
+    push(DEFAULT_EXPORT_FOLDER);
+    push("");
+    for (const folder of vaultFolders) push(folder);
+    return ordered;
+  }
+
+  getItemText(folder: string): string {
+    if (folder === "") return "/（仓库根目录）";
+    if (this.currentBoardFolder && folder === this.currentBoardFolder) return `${folder}（当前画板目录）`;
+    if (folder === DEFAULT_EXPORT_FOLDER) return `${folder}（默认导出目录）`;
+    return folder;
+  }
+
+  onChooseItem(folder: string): void {
+    this.onSelect(folder);
+  }
+}
+
 export class ExportBoardModal extends Modal {
   private format: ExportFormat = "png";
   private exportScope: ExportScope = "all";
   private scale: 1 | 2 | 3 = 2;
   private includeBackground = true;
+  private destination: ExportDestination;
+  private folderPath: string;
 
   constructor(
     app: App,
     private readonly hasSelection: boolean,
     private readonly defaultBackgroundColor: string,
-    private readonly onExport: (options: ExportOptions) => Promise<void>
+    private readonly onExport: (options: ExportOptions) => Promise<void>,
+    initialDestination: ExportDestination = "vault",
+    initialFolder: string = DEFAULT_EXPORT_FOLDER,
+    private readonly currentBoardFolder = ""
   ) {
     super(app);
+    this.destination = initialDestination;
+    this.folderPath = normalizeExportFolderPath(initialFolder) ?? DEFAULT_EXPORT_FOLDER;
   }
 
   onOpen(): void {
@@ -294,6 +346,38 @@ export class ExportBoardModal extends Modal {
         if (this.hasSelection) dropdown.addOption("selection", "仅当前选中元素");
         dropdown.setValue(this.exportScope).onChange(value => { this.exportScope = value as ExportScope; });
       });
+
+    let folderSetting: Setting | null = null;
+    new Setting(this.contentEl)
+      .setName("导出位置")
+      .setDesc("可保存到 Obsidian 仓库任意文件夹，或导出到本机系统目录。")
+      .addDropdown(dropdown => dropdown
+        .addOption("vault", "保存到 Obsidian 仓库文件夹")
+        .addOption("system", Platform.isMobileApp ? "通过系统分享 / 存储到文件" : "另存到本机文件夹（弹出系统目录选择）")
+        .setValue(this.destination)
+        .onChange(value => {
+          this.destination = value === "system" ? "system" : "vault";
+          if (folderSetting) folderSetting.settingEl.hidden = this.destination !== "vault";
+        }));
+
+    folderSetting = new Setting(this.contentEl)
+      .setClass("infinite-board-export-folder-setting")
+      .setName("目标文件夹")
+      .setDesc("留空或填 / 表示仓库根目录；输入新路径会自动创建多级文件夹。");
+    folderSetting.addText(text => {
+      text.setPlaceholder(DEFAULT_EXPORT_FOLDER)
+        .setValue(this.folderPath || "/")
+        .onChange(value => { this.folderPath = value; });
+      folderSetting!.addButton(button => button
+        .setButtonText("选择文件夹")
+        .onClick(() => {
+          new ExportFolderPickerModal(this.app, this.currentBoardFolder, (chosen) => {
+            this.folderPath = chosen;
+            text.setValue(chosen || "/");
+          }).open();
+        }));
+    });
+    folderSetting.settingEl.hidden = this.destination !== "vault";
 
     new Setting(this.contentEl)
       .setName("清晰度倍率")
@@ -317,13 +401,20 @@ export class ExportBoardModal extends Modal {
     cancel.addEventListener("click", () => this.close());
     const confirm = actions.createEl("button", { cls: "mod-cta", text: "立即导出", attr: { type: "button" } });
     confirm.addEventListener("click", () => {
+      const rawFolder = this.folderPath.trim() === "/" ? "" : this.folderPath;
+      if (this.destination === "vault" && normalizeExportFolderPath(rawFolder) === null) {
+        new Notice("目标文件夹路径无效，请使用仓库相对路径（不能包含 ..、: 或 \\）。", 4500);
+        return;
+      }
       confirm.disabled = true;
       void this.onExport({
         format: this.format,
         scope: this.exportScope,
         scale: this.scale,
         includeBackground: this.includeBackground,
-        backgroundColor: this.defaultBackgroundColor
+        backgroundColor: this.defaultBackgroundColor,
+        destination: this.destination,
+        folderPath: rawFolder
       }).then(() => this.close()).catch(error => {
         console.error("Infinite Board: export failed", error);
         confirm.disabled = false;

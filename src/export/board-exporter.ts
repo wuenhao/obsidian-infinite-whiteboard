@@ -1,8 +1,12 @@
 import { BoardElement } from "../model/types";
+import { isVaultRelativePath } from "../model/vault-path";
 import { Bounds, unionBounds } from "../selection/geometry";
 
 export type ExportFormat = "png" | "pdf";
 export type ExportScope = "all" | "selection";
+export type ExportDestination = "vault" | "system";
+
+export const DEFAULT_EXPORT_FOLDER = "Infinite Board Exports";
 
 export interface ExportOptions {
   format: ExportFormat;
@@ -10,6 +14,19 @@ export interface ExportOptions {
   scale: 1 | 2 | 3;
   includeBackground: boolean;
   backgroundColor: string;
+  destination?: ExportDestination;
+  folderPath?: string;
+}
+
+export function normalizeExportFolderPath(raw: string | undefined | null): string | null {
+  if (raw === undefined || raw === null) return DEFAULT_EXPORT_FOLDER;
+  const cleaned = raw.trim().replace(/\/+/g, "/").replace(/^\/+|\/+$/g, "");
+  if (cleaned === "") return "";
+  return isVaultRelativePath(cleaned) ? cleaned : null;
+}
+
+export function buildExportTargetPath(folderPath: string, fileName: string): string {
+  return folderPath ? `${folderPath}/${fileName}` : fileName;
 }
 
 export interface ExportPlan {

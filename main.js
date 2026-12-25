@@ -49,6 +49,8 @@ var DEFAULT_SETTINGS = {
   shapeBarDock: "left",
   shapeBarOffsetY: 0.5,
   uiScale: "auto",
+  exportDestination: "vault",
+  exportFolder: "Infinite Board Exports",
   onboarding: { welcomeGuideVersion: 0 }
 };
 
@@ -3718,6 +3720,109 @@ async function restoreBoardBundle(storage, folder, destination) {
 // src/ui/board-modals.ts
 var import_obsidian2 = require("obsidian");
 
+// src/export/board-exporter.ts
+var DEFAULT_EXPORT_FOLDER = "Infinite Board Exports";
+function normalizeExportFolderPath(raw) {
+  if (raw === void 0 || raw === null) return DEFAULT_EXPORT_FOLDER;
+  const cleaned = raw.trim().replace(/\/+/g, "/").replace(/^\/+|\/+$/g, "");
+  if (cleaned === "") return "";
+  return isVaultRelativePath(cleaned) ? cleaned : null;
+}
+function buildExportTargetPath(folderPath, fileName) {
+  return folderPath ? `${folderPath}/${fileName}` : fileName;
+}
+var MAX_EXPORT_DIMENSION = 8192;
+var EXPORT_PADDING = 40;
+function planExportDimensions(elements, requestedScale, padding = EXPORT_PADDING, maxDimension = MAX_EXPORT_DIMENSION) {
+  const raw = unionBounds(elements);
+  if (!raw) return null;
+  const bounds = {
+    minX: raw.minX - padding,
+    minY: raw.minY - padding,
+    maxX: raw.maxX + padding,
+    maxY: raw.maxY + padding
+  };
+  const cssWidth = Math.max(1, bounds.maxX - bounds.minX);
+  const cssHeight = Math.max(1, bounds.maxY - bounds.minY);
+  const maxAllowedScale = Math.min(requestedScale, maxDimension / cssWidth, maxDimension / cssHeight);
+  const effectiveScale = Math.max(0.05, maxAllowedScale);
+  return {
+    bounds,
+    cssWidth,
+    cssHeight,
+    pixelWidth: Math.max(1, Math.min(maxDimension, Math.round(cssWidth * effectiveScale))),
+    pixelHeight: Math.max(1, Math.min(maxDimension, Math.round(cssHeight * effectiveScale))),
+    effectiveScale
+  };
+}
+function buildSinglePagePdfFromJpeg(jpegBytes, imageWidthPx, imageHeightPx, pageWidthPt, pageHeightPt) {
+  const encoder = new TextEncoder();
+  const chunks = [];
+  let offset = 0;
+  const xref = [0];
+  const pushBytes = (bytes) => {
+    chunks.push(bytes);
+    offset += bytes.byteLength;
+  };
+  const pushText = (text) => pushBytes(encoder.encode(text));
+  pushText("%PDF-1.4\n%\xFF\xFF\xFF\xFF\n");
+  const startObj = (id) => {
+    xref[id] = offset;
+    pushText(`${id} 0 obj
+`);
+  };
+  const wPt = Number(pageWidthPt.toFixed(2));
+  const hPt = Number(pageHeightPt.toFixed(2));
+  startObj(1);
+  pushText("<< /Type /Catalog /Pages 2 0 R >>\nendobj\n");
+  startObj(2);
+  pushText("<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n");
+  startObj(3);
+  pushText(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${wPt} ${hPt}] /Resources << /XObject << /Im0 4 0 R >> >> /Contents 5 0 R >>
+endobj
+`);
+  startObj(4);
+  pushText(`<< /Type /XObject /Subtype /Image /Width ${imageWidthPx} /Height ${imageHeightPx} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${jpegBytes.byteLength} >>
+stream
+`);
+  pushBytes(jpegBytes);
+  pushText("\nendstream\nendobj\n");
+  const content = `q
+${wPt} 0 0 ${hPt} 0 0 cm
+/Im0 Do
+Q
+`;
+  const contentBytes = encoder.encode(content);
+  startObj(5);
+  pushText(`<< /Length ${contentBytes.byteLength} >>
+stream
+`);
+  pushBytes(contentBytes);
+  pushText("endstream\nendobj\n");
+  const xrefStart = offset;
+  pushText(`xref
+0 ${xref.length}
+0000000000 65535 f 
+`);
+  for (let i = 1; i < xref.length; i++) {
+    pushText(`${String(xref[i]).padStart(10, "0")} 00000 n 
+`);
+  }
+  pushText(`trailer
+<< /Size ${xref.length} /Root 1 0 R >>
+startxref
+${xrefStart}
+%%EOF
+`);
+  const result = new Uint8Array(offset);
+  let pos = 0;
+  for (const chunk of chunks) {
+    result.set(chunk, pos);
+    pos += chunk.byteLength;
+  }
+  return result;
+}
+
 // src/onboarding/guide-strokes.generated.ts
 var GUIDE_STYLES = [["highlighter", "#f4c542", 24, 0.5], ["ballpoint", "#2a3440", 3.6, 1], ["highlighter", "#9ed0e6", 48.36, 0.38], ["ballpoint", "#1f4e6b", 3, 1], ["ballpoint", "#1f4e6b", 2.6, 1], ["ballpoint", "#2a3440", 1.6, 1], ["ballpoint", "#d1432d", 2, 1], ["ballpoint", "#d1432d", 2.1, 1], ["ballpoint", "#d1432d", 1.8, 1], ["highlighter", "#f4c542", 21.08, 0.38], ["ballpoint", "#1f4e6b", 2.4, 1], ["highlighter", "#8fd0e6", 14, 0.5], ["ballpoint", "#1f4e6b", 2.2, 1], ["ballpoint", "#1f4e6b", 2.3, 1], ["ballpoint", "#8fa1b0", 1.8, 1], ["ballpoint", "#d1432d", 2.4, 1], ["highlighter", "#f4c542", 14, 0.5], ["highlighter", "#f4a7a0", 21.08, 0.38], ["highlighter", "#f4a7a0", 14, 0.5], ["ballpoint", "#d1432d", 3, 1], ["ballpoint", "#2a3440", 1.9, 1]];
 var GUIDE_META = { "width": 620, "height": 2804, "practice": { "x": 30, "y": 2225.2, "width": 560, "height": 210 }, "ids": { "0": "guide-cover", "4520": "guide-practice-box" } };
@@ -4077,16 +4182,54 @@ var RestoreBundleModal = class extends import_obsidian2.Modal {
     this.contentEl.empty();
   }
 };
+var ExportFolderPickerModal = class extends import_obsidian2.FuzzySuggestModal {
+  constructor(app, currentBoardFolder, onSelect) {
+    super(app);
+    this.currentBoardFolder = currentBoardFolder;
+    this.onSelect = onSelect;
+    this.setPlaceholder("\u641C\u7D22\u6216\u9009\u62E9\u5BFC\u51FA\u76EE\u6807\u6587\u4EF6\u5939\u2026");
+    this.emptyStateText = "\u6CA1\u6709\u5339\u914D\u7684\u6587\u4EF6\u5939";
+  }
+  getItems() {
+    const allFiles = typeof this.app.vault.getAllLoadedFiles === "function" ? this.app.vault.getAllLoadedFiles() : [];
+    const vaultFolders = allFiles.filter((entry) => entry instanceof import_obsidian2.TFolder).map((folder) => folder.path === "/" ? "" : folder.path).sort((a, b) => a.localeCompare(b));
+    const seen = /* @__PURE__ */ new Set();
+    const ordered = [];
+    const push = (value) => {
+      if (seen.has(value)) return;
+      seen.add(value);
+      ordered.push(value);
+    };
+    if (this.currentBoardFolder) push(this.currentBoardFolder);
+    push(DEFAULT_EXPORT_FOLDER);
+    push("");
+    for (const folder of vaultFolders) push(folder);
+    return ordered;
+  }
+  getItemText(folder) {
+    if (folder === "") return "/\uFF08\u4ED3\u5E93\u6839\u76EE\u5F55\uFF09";
+    if (this.currentBoardFolder && folder === this.currentBoardFolder) return `${folder}\uFF08\u5F53\u524D\u753B\u677F\u76EE\u5F55\uFF09`;
+    if (folder === DEFAULT_EXPORT_FOLDER) return `${folder}\uFF08\u9ED8\u8BA4\u5BFC\u51FA\u76EE\u5F55\uFF09`;
+    return folder;
+  }
+  onChooseItem(folder) {
+    this.onSelect(folder);
+  }
+};
 var ExportBoardModal = class extends import_obsidian2.Modal {
-  constructor(app, hasSelection, defaultBackgroundColor, onExport) {
+  constructor(app, hasSelection, defaultBackgroundColor, onExport, initialDestination = "vault", initialFolder = DEFAULT_EXPORT_FOLDER, currentBoardFolder = "") {
+    var _a;
     super(app);
     this.hasSelection = hasSelection;
     this.defaultBackgroundColor = defaultBackgroundColor;
     this.onExport = onExport;
+    this.currentBoardFolder = currentBoardFolder;
     this.format = "png";
     this.exportScope = "all";
     this.scale = 2;
     this.includeBackground = true;
+    this.destination = initialDestination;
+    this.folderPath = (_a = normalizeExportFolderPath(initialFolder)) != null ? _a : DEFAULT_EXPORT_FOLDER;
   }
   onOpen() {
     this.setTitle("\u5BFC\u51FA\u5F53\u524D\u753B\u677F");
@@ -4100,6 +4243,24 @@ var ExportBoardModal = class extends import_obsidian2.Modal {
         this.exportScope = value;
       });
     });
+    let folderSetting = null;
+    new import_obsidian2.Setting(this.contentEl).setName("\u5BFC\u51FA\u4F4D\u7F6E").setDesc("\u53EF\u4FDD\u5B58\u5230 Obsidian \u4ED3\u5E93\u4EFB\u610F\u6587\u4EF6\u5939\uFF0C\u6216\u5BFC\u51FA\u5230\u672C\u673A\u7CFB\u7EDF\u76EE\u5F55\u3002").addDropdown((dropdown) => dropdown.addOption("vault", "\u4FDD\u5B58\u5230 Obsidian \u4ED3\u5E93\u6587\u4EF6\u5939").addOption("system", import_obsidian2.Platform.isMobileApp ? "\u901A\u8FC7\u7CFB\u7EDF\u5206\u4EAB / \u5B58\u50A8\u5230\u6587\u4EF6" : "\u53E6\u5B58\u5230\u672C\u673A\u6587\u4EF6\u5939\uFF08\u5F39\u51FA\u7CFB\u7EDF\u76EE\u5F55\u9009\u62E9\uFF09").setValue(this.destination).onChange((value) => {
+      this.destination = value === "system" ? "system" : "vault";
+      if (folderSetting) folderSetting.settingEl.hidden = this.destination !== "vault";
+    }));
+    folderSetting = new import_obsidian2.Setting(this.contentEl).setClass("infinite-board-export-folder-setting").setName("\u76EE\u6807\u6587\u4EF6\u5939").setDesc("\u7559\u7A7A\u6216\u586B / \u8868\u793A\u4ED3\u5E93\u6839\u76EE\u5F55\uFF1B\u8F93\u5165\u65B0\u8DEF\u5F84\u4F1A\u81EA\u52A8\u521B\u5EFA\u591A\u7EA7\u6587\u4EF6\u5939\u3002");
+    folderSetting.addText((text) => {
+      text.setPlaceholder(DEFAULT_EXPORT_FOLDER).setValue(this.folderPath || "/").onChange((value) => {
+        this.folderPath = value;
+      });
+      folderSetting.addButton((button) => button.setButtonText("\u9009\u62E9\u6587\u4EF6\u5939").onClick(() => {
+        new ExportFolderPickerModal(this.app, this.currentBoardFolder, (chosen) => {
+          this.folderPath = chosen;
+          text.setValue(chosen || "/");
+        }).open();
+      }));
+    });
+    folderSetting.settingEl.hidden = this.destination !== "vault";
     new import_obsidian2.Setting(this.contentEl).setName("\u6E05\u6670\u5EA6\u500D\u7387").setDesc("\u8D85\u5927\u753B\u677F\u4F1A\u81EA\u52A8\u9650\u5236\u5728 8192px \u5185\u4EE5\u4FDD\u8BC1\u8BBE\u5907\u7A33\u5B9A\u3002").addDropdown((dropdown) => dropdown.addOption("1", "1\xD7 \u6807\u51C6").addOption("2", "2\xD7 \u9AD8\u6E05\uFF08\u63A8\u8350\uFF09").addOption("3", "3\xD7 \u8D85\u6E05").setValue(String(this.scale)).onChange((value) => {
       this.scale = Number(value);
     }));
@@ -4111,13 +4272,20 @@ var ExportBoardModal = class extends import_obsidian2.Modal {
     cancel.addEventListener("click", () => this.close());
     const confirm = actions.createEl("button", { cls: "mod-cta", text: "\u7ACB\u5373\u5BFC\u51FA", attr: { type: "button" } });
     confirm.addEventListener("click", () => {
+      const rawFolder = this.folderPath.trim() === "/" ? "" : this.folderPath;
+      if (this.destination === "vault" && normalizeExportFolderPath(rawFolder) === null) {
+        new import_obsidian2.Notice("\u76EE\u6807\u6587\u4EF6\u5939\u8DEF\u5F84\u65E0\u6548\uFF0C\u8BF7\u4F7F\u7528\u4ED3\u5E93\u76F8\u5BF9\u8DEF\u5F84\uFF08\u4E0D\u80FD\u5305\u542B ..\u3001: \u6216 \\\uFF09\u3002", 4500);
+        return;
+      }
       confirm.disabled = true;
       void this.onExport({
         format: this.format,
         scope: this.exportScope,
         scale: this.scale,
         includeBackground: this.includeBackground,
-        backgroundColor: this.defaultBackgroundColor
+        backgroundColor: this.defaultBackgroundColor,
+        destination: this.destination,
+        folderPath: rawFolder
       }).then(() => this.close()).catch((error) => {
         console.error("Infinite Board: export failed", error);
         confirm.disabled = false;
@@ -4399,7 +4567,7 @@ function mergeBoardBookmarks(loaded) {
   return out;
 }
 function mergeSettings(loaded) {
-  var _a, _b, _c, _d, _e, _f, _g, _h, _i, _j, _k;
+  var _a, _b, _c, _d, _e, _f, _g, _h, _i, _j, _k, _l;
   const activeTool = (loaded == null ? void 0 : loaded.activeTool) && TOOLS.includes(loaded.activeTool) ? loaded.activeTool : DEFAULT_SETTINGS.activeTool;
   return {
     ...structuredClone(DEFAULT_SETTINGS),
@@ -4430,9 +4598,11 @@ function mergeSettings(loaded) {
     shapeBarDock: (loaded == null ? void 0 : loaded.shapeBarDock) && SHAPE_BAR_DOCKS.includes(loaded.shapeBarDock) ? loaded.shapeBarDock : DEFAULT_SETTINGS.shapeBarDock,
     shapeBarOffsetY: numberInRange(loaded == null ? void 0 : loaded.shapeBarOffsetY, 0.5, 0, 1),
     uiScale: (loaded == null ? void 0 : loaded.uiScale) && UI_SCALES.includes(loaded.uiScale) ? loaded.uiScale : "auto",
+    exportDestination: (loaded == null ? void 0 : loaded.exportDestination) === "system" ? "system" : "vault",
+    exportFolder: typeof (loaded == null ? void 0 : loaded.exportFolder) === "string" ? (_k = normalizeExportFolderPath(loaded.exportFolder)) != null ? _k : DEFAULT_EXPORT_FOLDER : DEFAULT_EXPORT_FOLDER,
     onboarding: {
       welcomeGuideVersion: numberInRange(
-        (_k = loaded == null ? void 0 : loaded.onboarding) == null ? void 0 : _k.welcomeGuideVersion,
+        (_l = loaded == null ? void 0 : loaded.onboarding) == null ? void 0 : _l.welcomeGuideVersion,
         DEFAULT_SETTINGS.onboarding.welcomeGuideVersion,
         0,
         100
@@ -8099,99 +8269,6 @@ async function prepareImageRecovery(request) {
   return { images, cancelled: !request.active(), failedPaths };
 }
 
-// src/export/board-exporter.ts
-var MAX_EXPORT_DIMENSION = 8192;
-var EXPORT_PADDING = 40;
-function planExportDimensions(elements, requestedScale, padding = EXPORT_PADDING, maxDimension = MAX_EXPORT_DIMENSION) {
-  const raw = unionBounds(elements);
-  if (!raw) return null;
-  const bounds = {
-    minX: raw.minX - padding,
-    minY: raw.minY - padding,
-    maxX: raw.maxX + padding,
-    maxY: raw.maxY + padding
-  };
-  const cssWidth = Math.max(1, bounds.maxX - bounds.minX);
-  const cssHeight = Math.max(1, bounds.maxY - bounds.minY);
-  const maxAllowedScale = Math.min(requestedScale, maxDimension / cssWidth, maxDimension / cssHeight);
-  const effectiveScale = Math.max(0.05, maxAllowedScale);
-  return {
-    bounds,
-    cssWidth,
-    cssHeight,
-    pixelWidth: Math.max(1, Math.min(maxDimension, Math.round(cssWidth * effectiveScale))),
-    pixelHeight: Math.max(1, Math.min(maxDimension, Math.round(cssHeight * effectiveScale))),
-    effectiveScale
-  };
-}
-function buildSinglePagePdfFromJpeg(jpegBytes, imageWidthPx, imageHeightPx, pageWidthPt, pageHeightPt) {
-  const encoder = new TextEncoder();
-  const chunks = [];
-  let offset = 0;
-  const xref = [0];
-  const pushBytes = (bytes) => {
-    chunks.push(bytes);
-    offset += bytes.byteLength;
-  };
-  const pushText = (text) => pushBytes(encoder.encode(text));
-  pushText("%PDF-1.4\n%\xFF\xFF\xFF\xFF\n");
-  const startObj = (id) => {
-    xref[id] = offset;
-    pushText(`${id} 0 obj
-`);
-  };
-  const wPt = Number(pageWidthPt.toFixed(2));
-  const hPt = Number(pageHeightPt.toFixed(2));
-  startObj(1);
-  pushText("<< /Type /Catalog /Pages 2 0 R >>\nendobj\n");
-  startObj(2);
-  pushText("<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n");
-  startObj(3);
-  pushText(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${wPt} ${hPt}] /Resources << /XObject << /Im0 4 0 R >> >> /Contents 5 0 R >>
-endobj
-`);
-  startObj(4);
-  pushText(`<< /Type /XObject /Subtype /Image /Width ${imageWidthPx} /Height ${imageHeightPx} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${jpegBytes.byteLength} >>
-stream
-`);
-  pushBytes(jpegBytes);
-  pushText("\nendstream\nendobj\n");
-  const content = `q
-${wPt} 0 0 ${hPt} 0 0 cm
-/Im0 Do
-Q
-`;
-  const contentBytes = encoder.encode(content);
-  startObj(5);
-  pushText(`<< /Length ${contentBytes.byteLength} >>
-stream
-`);
-  pushBytes(contentBytes);
-  pushText("endstream\nendobj\n");
-  const xrefStart = offset;
-  pushText(`xref
-0 ${xref.length}
-0000000000 65535 f 
-`);
-  for (let i = 1; i < xref.length; i++) {
-    pushText(`${String(xref[i]).padStart(10, "0")} 00000 n 
-`);
-  }
-  pushText(`trailer
-<< /Size ${xref.length} /Root 1 0 R >>
-startxref
-${xrefStart}
-%%EOF
-`);
-  const result = new Uint8Array(offset);
-  let pos = 0;
-  for (const chunk of chunks) {
-    result.set(chunk, pos);
-    pos += chunk.byteLength;
-  }
-  return result;
-}
-
 // src/assets/board-io-controller.ts
 var BOARD_EXTENSION = "board";
 var BoardIoController = class {
@@ -8385,14 +8462,36 @@ var BoardIoController = class {
     );
   }
   openExportModal() {
-    if (!this.host.getFile()) return;
+    var _a, _b, _c;
+    const file = this.host.getFile();
+    if (!file) return;
     const hasSelection = this.host.getSelectedIds().size > 0;
+    const settings = this.host.getSettings();
+    const currentBoardFolder = ((_a = file.parent) == null ? void 0 : _a.path) && file.parent.path !== "/" ? file.parent.path : "";
+    const initialDestination = (_b = settings.exportDestination) != null ? _b : "vault";
+    const initialFolder = (_c = settings.exportFolder) != null ? _c : DEFAULT_EXPORT_FOLDER;
     new ExportBoardModal(
       this.host.app,
       hasSelection,
-      paperBackgroundColor(this.host.getSettings().paper),
-      (options) => this.exportBoard(options)
+      paperBackgroundColor(settings.paper),
+      (options) => this.exportBoard(options),
+      initialDestination,
+      initialFolder,
+      currentBoardFolder
     ).open();
+  }
+  async ensureVaultFolder(folderPath) {
+    if (!folderPath) return;
+    const segments = folderPath.split("/").filter(Boolean);
+    let prefix = "";
+    for (const segment of segments) {
+      prefix = prefix ? `${prefix}/${segment}` : segment;
+      const existing = this.host.app.vault.getAbstractFileByPath(prefix);
+      if (existing && !(existing instanceof import_obsidian9.TFolder)) {
+        throw new Error(`\u5BFC\u51FA\u76EE\u5F55\u88AB\u540C\u540D\u6587\u4EF6\u5360\u7528\uFF1A${prefix}`);
+      }
+      if (!existing) await this.host.app.vault.createFolder(prefix);
+    }
   }
   async renderElementsToBlob(sourceElements, scale, mime, drawBackground) {
     const plan = planExportDimensions(sourceElements, scale);
@@ -8478,6 +8577,7 @@ var BoardIoController = class {
     }
   }
   async copySelectionAsImage(scope = "selection") {
+    var _a;
     const file = this.host.getFile();
     if (!file) return;
     const selected = this.host.getSelectedElements();
@@ -8497,18 +8597,27 @@ var BoardIoController = class {
         console.error("Infinite Board: clipboard image write failed, falling back to export file", error);
       }
     }
-    const exportFolder = "Infinite Board Exports";
-    const existingFolder = this.host.app.vault.getAbstractFileByPath(exportFolder);
-    if (existingFolder && !(existingFolder instanceof import_obsidian9.TFolder)) throw new Error("\u5BFC\u51FA\u76EE\u5F55\u88AB\u540C\u540D\u6587\u4EF6\u5360\u7528\u3002");
-    if (!existingFolder) await this.host.app.vault.createFolder(exportFolder);
+    const fallbackFolder = (_a = normalizeExportFolderPath(this.host.getSettings().exportFolder)) != null ? _a : DEFAULT_EXPORT_FOLDER;
+    await this.ensureVaultFolder(fallbackFolder);
     const stamp = window.moment().format("YYYY-MM-DD HH-mm-ss");
-    const targetPath = (0, import_obsidian9.normalizePath)(`${exportFolder}/${file.basename}-\u9009\u533A-${stamp}.png`);
+    const targetPath = (0, import_obsidian9.normalizePath)(buildExportTargetPath(fallbackFolder, `${file.basename}-\u9009\u533A-${stamp}.png`));
     await this.host.app.vault.createBinary(targetPath, await rendered.blob.arrayBuffer());
     new import_obsidian9.Notice(`\u5F53\u524D\u73AF\u5883\u4E0D\u652F\u6301\u76F4\u63A5\u5199\u5165\u56FE\u7247\u526A\u8D34\u677F\uFF0C\u5DF2\u53E6\u5B58\u4E3A\uFF1A${targetPath}`, 6e3);
   }
   async exportBoard(options) {
+    var _a, _b, _c, _d;
     const file = this.host.getFile();
     if (!file) return;
+    const destination = (_a = options.destination) != null ? _a : "vault";
+    let normalizedFolder = "";
+    if (destination === "vault") {
+      const rawFolder = options.folderPath !== void 0 ? options.folderPath : (_b = this.host.getSettings().exportFolder) != null ? _b : DEFAULT_EXPORT_FOLDER;
+      const checked = normalizeExportFolderPath(rawFolder);
+      if (checked === null) {
+        throw new Error("\u76EE\u6807\u6587\u4EF6\u5939\u8DEF\u5F84\u65E0\u6548\uFF0C\u8BF7\u4F7F\u7528\u4ED3\u5E93\u76F8\u5BF9\u8DEF\u5F84\uFF08\u4E0D\u80FD\u5305\u542B ..\u3001: \u6216 \\\uFF09\u3002");
+      }
+      normalizedFolder = checked;
+    }
     const sourceElements = options.scope === "selection" ? this.host.getSelectedElements() : this.host.getData().elements;
     const drawBackground = options.includeBackground || options.format === "pdf";
     const rendered = await this.renderElementsToBlob(
@@ -8521,13 +8630,20 @@ var BoardIoController = class {
       new import_obsidian9.Notice("\u5F53\u524D\u8303\u56F4\u6CA1\u6709\u53EF\u5BFC\u51FA\u7684\u5185\u5BB9\u3002", 3500);
       return;
     }
-    const exportFolder = "Infinite Board Exports";
-    const existingFolder = this.host.app.vault.getAbstractFileByPath(exportFolder);
-    if (existingFolder && !(existingFolder instanceof import_obsidian9.TFolder)) throw new Error("\u5BFC\u51FA\u76EE\u5F55\u88AB\u540C\u540D\u6587\u4EF6\u5360\u7528\u3002");
-    if (!existingFolder) await this.host.app.vault.createFolder(exportFolder);
+    const settings = this.host.getSettings();
+    let settingsChanged = false;
+    if (options.destination !== void 0 && settings.exportDestination !== destination) {
+      settings.exportDestination = destination;
+      settingsChanged = true;
+    }
+    if (destination === "vault" && options.folderPath !== void 0 && settings.exportFolder !== normalizedFolder) {
+      settings.exportFolder = normalizedFolder;
+      settingsChanged = true;
+    }
+    if (settingsChanged) void ((_d = (_c = this.host).saveSettings) == null ? void 0 : _d.call(_c));
     const stamp = window.moment().format("YYYY-MM-DD HH-mm-ss");
     const ext = options.format === "pdf" ? "pdf" : "png";
-    const targetPath = (0, import_obsidian9.normalizePath)(`${exportFolder}/${file.basename}-${stamp}.${ext}`);
+    const fileName = `${file.basename}-${stamp}.${ext}`;
     let bytes;
     if (options.format === "png") {
       bytes = await rendered.blob.arrayBuffer();
@@ -8535,6 +8651,27 @@ var BoardIoController = class {
       const jpeg = new Uint8Array(await rendered.blob.arrayBuffer());
       const pdf = buildSinglePagePdfFromJpeg(jpeg, rendered.pixelWidth, rendered.pixelHeight, rendered.cssWidth, rendered.cssHeight);
       bytes = pdf.buffer.slice(pdf.byteOffset, pdf.byteOffset + pdf.byteLength);
+    }
+    if (destination === "system") {
+      const mime = options.format === "pdf" ? "application/pdf" : "image/png";
+      const exportBlob = options.format === "png" ? rendered.blob : new Blob([bytes], { type: mime });
+      const outcome = await saveBlobToSystem(exportBlob, fileName, options.format);
+      if (outcome === "cancelled") {
+        new import_obsidian9.Notice("\u5DF2\u53D6\u6D88\u5BFC\u51FA\u3002", 2400);
+      } else if (outcome === "saved") {
+        new import_obsidian9.Notice(`\u5DF2\u4FDD\u5B58\u5230\u4F60\u9009\u62E9\u7684\u672C\u673A\u4F4D\u7F6E\uFF1A${fileName}\uFF08${rendered.pixelWidth}\xD7${rendered.pixelHeight}\uFF09`, 5e3);
+      } else if (outcome === "shared") {
+        new import_obsidian9.Notice(`\u5DF2\u6253\u5F00\u7CFB\u7EDF\u5206\u4EAB\u9762\u677F\uFF0C\u53EF\u9009\u62E9\u201C\u5B58\u50A8\u5230\u6587\u4EF6\u201D\u6216\u76F8\u518C\uFF1A${fileName}`, 5e3);
+      } else {
+        new import_obsidian9.Notice(`\u5DF2\u53D1\u8D77\u4E0B\u8F7D\uFF1A${fileName}\uFF08${rendered.pixelWidth}\xD7${rendered.pixelHeight}\uFF09`, 5e3);
+      }
+      return;
+    }
+    await this.ensureVaultFolder(normalizedFolder);
+    let targetPath = (0, import_obsidian9.normalizePath)(buildExportTargetPath(normalizedFolder, fileName));
+    if (this.host.app.vault.getAbstractFileByPath(targetPath)) {
+      const uniqueName = `${file.basename}-${stamp}-${makeId("exp").slice(-4)}.${ext}`;
+      targetPath = (0, import_obsidian9.normalizePath)(buildExportTargetPath(normalizedFolder, uniqueName));
     }
     await this.host.app.vault.createBinary(targetPath, bytes);
     new import_obsidian9.Notice(`\u5DF2\u5BFC\u51FA\u4E3A\uFF1A${targetPath}\uFF08${rendered.pixelWidth}\xD7${rendered.pixelHeight}\uFF09`, 6e3);
@@ -8588,6 +8725,56 @@ var BoardIoController = class {
     }
   }
 };
+async function saveBlobToSystem(blob, fileName, format) {
+  const mime = format === "pdf" ? "application/pdf" : "image/png";
+  if (import_obsidian9.Platform.isMobileApp && typeof navigator.share === "function" && typeof File !== "undefined") {
+    try {
+      const shareFile = new File([blob], fileName, { type: mime });
+      const nav = navigator;
+      if (!nav.canShare || nav.canShare({ files: [shareFile] })) {
+        await navigator.share({ files: [shareFile], title: fileName });
+        return "shared";
+      }
+    } catch (error) {
+      if (error instanceof DOMException && error.name === "AbortError") return "cancelled";
+      console.error("Infinite Board: system share failed, falling back to download", error);
+    }
+  }
+  const picker = window.showSaveFilePicker;
+  if (!import_obsidian9.Platform.isMobileApp && typeof picker === "function") {
+    try {
+      const handle = await picker({
+        suggestedName: fileName,
+        types: [
+          {
+            description: format === "pdf" ? "PDF Document" : "PNG Image",
+            accept: { [mime]: [format === "pdf" ? ".pdf" : ".png"] }
+          }
+        ]
+      });
+      const writable = await handle.createWritable();
+      await writable.write(blob);
+      await writable.close();
+      return "saved";
+    } catch (error) {
+      if (error instanceof DOMException && error.name === "AbortError") return "cancelled";
+      console.error("Infinite Board: showSaveFilePicker failed, falling back to download", error);
+    }
+  }
+  const url = URL.createObjectURL(blob);
+  try {
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = fileName;
+    link.rel = "noopener";
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    return "downloaded";
+  } finally {
+    window.setTimeout(() => URL.revokeObjectURL(url), 1e4);
+  }
+}
 function loadTemporaryImage(url, timeoutMs) {
   return new Promise((resolve) => {
     const img = new Image();
@@ -15278,6 +15465,7 @@ var InfiniteBoardView = class extends import_obsidian25.FileView {
       getFile: () => this.file,
       getData: () => this.data,
       getSettings: () => this.plugin.settings,
+      saveSettings: () => this.plugin.saveSettings(),
       getCanvasSize: () => ({ width: this.canvas.clientWidth, height: this.canvas.clientHeight }),
       getLastSavedContent: () => this.syncController.lastSavedContent,
       getDamagedRawContent: () => this.syncController.damagedRawContent,

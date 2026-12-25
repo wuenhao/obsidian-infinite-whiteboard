@@ -64,6 +64,8 @@ export interface PluginSettings {
   shapeBarDock: ShapeBarDock;
   shapeBarOffsetY?: number;
   uiScale?: UiScale;
+  exportDestination?: "vault" | "system";
+  exportFolder?: string;
   onboarding: {
     welcomeGuideVersion: number;
   };
@@ -92,6 +94,8 @@ export const DEFAULT_SETTINGS: PluginSettings = {
   shapeBarDock: "left",
   shapeBarOffsetY: 0.5,
   uiScale: "auto",
+  exportDestination: "vault",
+  exportFolder: "Infinite Board Exports",
   onboarding: { welcomeGuideVersion: 0 }
 };
 

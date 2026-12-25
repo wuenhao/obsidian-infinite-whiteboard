@@ -1,3 +1,4 @@
+import { DEFAULT_EXPORT_FOLDER, normalizeExportFolderPath } from "../export/board-exporter";
 import { BoardBookmark, BrushConfig, BrushKind, BrushPreset, DarkPaperTone, DEFAULT_SETTINGS, EraserMode, InkEngine, LaserConfig, PaperDensity, PaperPattern, PaperTone, PluginSettings, PressureMode, SelectionMode, ShapeBarDock, Tool, UiScale } from "../model/types";
 
 const TOOLS: Tool[] = ["ballpoint", "pen", "highlighter", "laser", "eraser", "select", "hand"];
@@ -132,6 +133,10 @@ export function mergeSettings(loaded: Partial<PluginSettings> | null): PluginSet
     shapeBarDock: loaded?.shapeBarDock && SHAPE_BAR_DOCKS.includes(loaded.shapeBarDock) ? loaded.shapeBarDock : DEFAULT_SETTINGS.shapeBarDock,
     shapeBarOffsetY: numberInRange(loaded?.shapeBarOffsetY, 0.5, 0, 1),
     uiScale: loaded?.uiScale && UI_SCALES.includes(loaded.uiScale) ? loaded.uiScale : "auto",
+    exportDestination: loaded?.exportDestination === "system" ? "system" : "vault",
+    exportFolder: typeof loaded?.exportFolder === "string"
+      ? (normalizeExportFolderPath(loaded.exportFolder) ?? DEFAULT_EXPORT_FOLDER)
+      : DEFAULT_EXPORT_FOLDER,
     onboarding: {
       welcomeGuideVersion: numberInRange(
         loaded?.onboarding?.welcomeGuideVersion,
