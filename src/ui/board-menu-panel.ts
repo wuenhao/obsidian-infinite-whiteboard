@@ -5,6 +5,7 @@ import { FEEDBACK_EMAIL } from "../onboarding/guide-board";
 export interface BoardMenuPanelActions {
   close(): void;
   toggleHoldToShape(): void;
+  createNewBoard(): void;
   openExport(): void;
   openHealth(): void;
   createBackup(): void;
@@ -80,6 +81,7 @@ export class BoardMenuPanel {
     this.container.createDiv({ cls: "infinite-board-freeform-section-label", text: "画板工具" });
     const toolsCard = this.container.createDiv({ cls: "infinite-board-freeform-card" });
     const items: Array<{ icon: string; label: string; action: () => void }> = [
+      { icon: "file-plus-2", label: "新建无限画布", action: () => this.actions.createNewBoard() },
       { icon: "download", label: "导出画板（PNG / PDF）", action: () => this.actions.openExport() },
       { icon: "image", label: "画板健康与附件管理", action: () => this.actions.openHealth() },
       { icon: "archive", label: "完整备份当前画板", action: () => this.actions.createBackup() },

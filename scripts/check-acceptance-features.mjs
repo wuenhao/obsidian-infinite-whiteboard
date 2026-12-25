@@ -290,17 +290,35 @@ try {
     };
     const app = { vault, workspace, fileManager: { renameFile: async () => {} } };
     const settings = structuredClone(window.SettingsUnderTest);
+    let createdBoardFolder = null;
     const plugin = {
       manifest: { id: "infinite-board-dev", version: "0.4.84" },
       settings,
       unsavedRecovery: { list: () => [], complete: () => {}, capture: () => {}, size: 0 },
       saveSettings: async () => { savedSettingsCount += 1; },
       refreshOpenViews: () => { view.refreshPaperAppearance(); },
-      openWelcomeGuide: () => {}
+      openWelcomeGuide: () => {},
+      createBoard: async (folderPath) => { createdBoardFolder = folderPath ?? ""; }
     };
     const view = new window.ViewUnderTest({ app }, plugin);
     view.app = app;
     await view.onLoadFile(boardFile);
+
+    // 1a-extra. BoardMenuPanel "新建无限画布" quick action + scoped CSS hide rule for built-in "..." button
+    view.toggleBoardMenu();
+    const newBoardBtn = document.querySelector('[aria-label="新建无限画布"]');
+    newBoardBtn?.click();
+    const mockLeaf = document.createElement("div");
+    mockLeaf.className = "workspace-leaf-content";
+    mockLeaf.setAttribute("data-type", "infinite-board-view");
+    const mockActions = mockLeaf.createDiv({ cls: "view-actions" });
+    const mockMore = mockActions.createEl("button", { cls: "view-action" });
+    const mockOurs = mockActions.createEl("button", { cls: "view-action infinite-board-header-action" });
+    document.body.appendChild(mockLeaf);
+    const moreHidden = getComputedStyle(mockMore).display === "none";
+    const oursVisible = getComputedStyle(mockOurs).display !== "none";
+    mockLeaf.remove();
+    view.hideBoardMenu();
 
     // 1b. Paper tile & tone chip interaction inside standalone PaperMenuPanel + non-destructive dark ink check
     view.togglePaperMenu();
@@ -768,6 +786,7 @@ try {
 
     return {
       paperAfterClick,
+      newBoardCheck: { createdBoardFolder, moreHidden, oursVisible },
       darkInkCheck: { darkActive, rawStrokeColor, dkBg, brightPixels, exportIsDark },
       inkQualityCheck,
       snappedLineKind: snappedLine?.kind ?? null,
@@ -840,6 +859,9 @@ try {
   assert.equal(featureResult.paperAfterClick.tone, "warm");
   assert.equal(featureResult.paperAfterClick.density, "compact");
   assert.ok(featureResult.paperAfterClick.savedSettingsCount >= 3);
+  assert.equal(featureResult.newBoardCheck.createdBoardFolder, "Boards", "BoardMenuPanel 新建无限画布 must pass active board folder");
+  assert.equal(featureResult.newBoardCheck.moreHidden, true, "built-in more-options (...) button must be hidden on infinite board views");
+  assert.equal(featureResult.newBoardCheck.oursVisible, true, "custom infinite-board header actions must remain visible");
   assert.equal(featureResult.darkInkCheck.darkActive, true, "theme-dark must activate is-dark-canvas");
   assert.equal(featureResult.darkInkCheck.rawStrokeColor, "#111111", "dark wallpaper must NEVER mutate stored .board stroke color");
   assert.ok(featureResult.darkInkCheck.dkBg[0] < 50 && featureResult.darkInkCheck.dkBg[1] < 50 && featureResult.darkInkCheck.dkBg[2] < 50, `dark canvas bg must be dark: ${JSON.stringify(featureResult.darkInkCheck.dkBg)}`);

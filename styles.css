@@ -3,6 +3,10 @@
   overflow: hidden;
 }
 
+.workspace-leaf-content[data-type="infinite-board-view"] .view-actions > .view-action:not(.infinite-board-header-action) {
+  display: none;
+}
+
 .infinite-board-view {
   --infinite-board-panel: color-mix(in srgb, var(--background-primary) 92%, transparent);
   --infinite-board-panel-solid: color-mix(in srgb, var(--background-primary) 98%, var(--background-secondary));

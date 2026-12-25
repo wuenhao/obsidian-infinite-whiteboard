@@ -91,6 +91,7 @@ export interface BoardUiHost {
   saveSettings(): void;
   refreshOpenViews(): void;
   scheduleRender(): void;
+  createNewBoard(): void;
   openExportModal(): void;
   inspectAndRecoverImages(): Promise<void>;
   createCompleteBackup(): Promise<void>;
@@ -272,6 +273,10 @@ export function buildBoardUi(host: BoardUiHost): BoardUiRefs {
       host.settings.holdToShape = !host.settings.holdToShape;
       host.saveSettings();
       boardMenuView.render();
+    },
+    createNewBoard: () => {
+      host.hideBoardMenu();
+      host.createNewBoard();
     },
     openExport: () => {
       host.hideBoardMenu();

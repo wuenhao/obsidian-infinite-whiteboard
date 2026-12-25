@@ -1,4 +1,4 @@
-import { Notice, Platform, Plugin, WorkspaceLeaf, normalizePath } from "obsidian";
+import { Notice, Platform, Plugin, TFile, TFolder, WorkspaceLeaf, normalizePath } from "obsidian";
 import { emptyBoard } from "./src/model/board";
 import { DEFAULT_SETTINGS, PluginSettings } from "./src/model/types";
 import { serializeBoard } from "./src/persistence/serialization";
@@ -37,6 +37,23 @@ export default class InfiniteBoardPlugin extends Plugin {
     };
     this.registerEvent(this.app.workspace.on("active-leaf-change", syncMobileFocus));
     this.registerEvent(this.app.workspace.on("css-change", () => this.refreshOpenViews()));
+    this.registerEvent(this.app.workspace.on("file-menu", (menu, file) => {
+      if (file instanceof TFolder) {
+        menu.addItem((item) => {
+          item
+            .setTitle("新建无限画布")
+            .setIcon("pen-tool")
+            .onClick(() => void this.createBoard(file.path));
+        });
+      } else if (file instanceof TFile) {
+        menu.addItem((item) => {
+          item
+            .setTitle("在此文件夹新建无限画布")
+            .setIcon("pen-tool")
+            .onClick(() => void this.createBoard(file.parent?.path ?? ""));
+        });
+      }
+    }));
     this.app.workspace.onLayoutReady(() => syncMobileFocus(this.app.workspace.activeLeaf));
 
     this.addRibbonIcon("pen-tool", "新建无限画布", () => void this.createBoard());
@@ -88,14 +105,22 @@ export default class InfiniteBoardPlugin extends Plugin {
     this.settings = mergeSettings(loaded);
   }
 
-  async createBoard(): Promise<void> {
-    const folder = "Infinite Boards";
-    if (!this.app.vault.getAbstractFileByPath(folder)) {
+  async createBoard(targetFolderPath?: string): Promise<void> {
+    const folder = targetFolderPath === undefined
+      ? "Infinite Boards"
+      : (targetFolderPath ? normalizePath(targetFolderPath) : "");
+    if (folder && !this.app.vault.getAbstractFileByPath(folder)) {
       await this.app.vault.createFolder(folder);
     }
     const stamp = window.moment().format("YYYY-MM-DD HH-mm-ss");
-    const path = normalizePath(`${folder}/无限画布 ${stamp}.${BOARD_EXTENSION}`);
-    const file = await this.app.vault.create(path, serializeBoard(emptyBoard()));
+    const prefix = folder ? `${folder}/` : "";
+    let candidate = normalizePath(`${prefix}无限画布 ${stamp}.${BOARD_EXTENSION}`);
+    let suffix = 2;
+    while (this.app.vault.getAbstractFileByPath(candidate)) {
+      candidate = normalizePath(`${prefix}无限画布 ${stamp} ${suffix}.${BOARD_EXTENSION}`);
+      suffix += 1;
+    }
+    const file = await this.app.vault.create(candidate, serializeBoard(emptyBoard()));
     await this.app.workspace.getLeaf("tab").openFile(file);
   }
 

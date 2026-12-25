@@ -95,6 +95,7 @@ export interface InfiniteBoardPluginHost {
   saveSettings(): Promise<void>;
   refreshOpenViews(): void;
   openWelcomeGuide(): void;
+  createBoard?(folderPath?: string): Promise<void>;
 }
 
 export class InfiniteBoardView extends FileView {
@@ -774,6 +775,7 @@ export class InfiniteBoardView extends FileView {
       saveSettings: () => { void this.plugin.saveSettings(); },
       refreshOpenViews: () => this.plugin.refreshOpenViews(),
       scheduleRender: () => this.scheduleRender(),
+      createNewBoard: () => { void this.plugin.createBoard?.(this.file?.parent?.path); },
       openExportModal: () => this.openExportModal(),
       inspectAndRecoverImages: () => this.inspectAndRecoverImages(),
       createCompleteBackup: () => this.createCompleteBackup(),

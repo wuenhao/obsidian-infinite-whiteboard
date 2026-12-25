@@ -11643,6 +11643,7 @@ var BoardMenuPanel = class {
     this.container.createDiv({ cls: "infinite-board-freeform-section-label", text: "\u753B\u677F\u5DE5\u5177" });
     const toolsCard = this.container.createDiv({ cls: "infinite-board-freeform-card" });
     const items = [
+      { icon: "file-plus-2", label: "\u65B0\u5EFA\u65E0\u9650\u753B\u5E03", action: () => this.actions.createNewBoard() },
       { icon: "download", label: "\u5BFC\u51FA\u753B\u677F\uFF08PNG / PDF\uFF09", action: () => this.actions.openExport() },
       { icon: "image", label: "\u753B\u677F\u5065\u5EB7\u4E0E\u9644\u4EF6\u7BA1\u7406", action: () => this.actions.openHealth() },
       { icon: "archive", label: "\u5B8C\u6574\u5907\u4EFD\u5F53\u524D\u753B\u677F", action: () => this.actions.createBackup() },
@@ -12252,6 +12253,10 @@ function buildBoardUi(host) {
       host.settings.holdToShape = !host.settings.holdToShape;
       host.saveSettings();
       boardMenuView.render();
+    },
+    createNewBoard: () => {
+      host.hideBoardMenu();
+      host.createNewBoard();
     },
     openExport: () => {
       host.hideBoardMenu();
@@ -14836,6 +14841,10 @@ var InfiniteBoardView = class extends import_obsidian25.FileView {
       },
       refreshOpenViews: () => this.plugin.refreshOpenViews(),
       scheduleRender: () => this.scheduleRender(),
+      createNewBoard: () => {
+        var _a, _b, _c, _d;
+        void ((_d = (_c = this.plugin).createBoard) == null ? void 0 : _d.call(_c, (_b = (_a = this.file) == null ? void 0 : _a.parent) == null ? void 0 : _b.path));
+      },
       openExportModal: () => this.openExportModal(),
       inspectAndRecoverImages: () => this.inspectAndRecoverImages(),
       createCompleteBackup: () => this.createCompleteBackup(),
@@ -16524,6 +16533,20 @@ var InfiniteBoardPlugin = class extends import_obsidian27.Plugin {
     };
     this.registerEvent(this.app.workspace.on("active-leaf-change", syncMobileFocus));
     this.registerEvent(this.app.workspace.on("css-change", () => this.refreshOpenViews()));
+    this.registerEvent(this.app.workspace.on("file-menu", (menu, file) => {
+      if (file instanceof import_obsidian27.TFolder) {
+        menu.addItem((item) => {
+          item.setTitle("\u65B0\u5EFA\u65E0\u9650\u753B\u5E03").setIcon("pen-tool").onClick(() => void this.createBoard(file.path));
+        });
+      } else if (file instanceof import_obsidian27.TFile) {
+        menu.addItem((item) => {
+          item.setTitle("\u5728\u6B64\u6587\u4EF6\u5939\u65B0\u5EFA\u65E0\u9650\u753B\u5E03").setIcon("pen-tool").onClick(() => {
+            var _a, _b;
+            return void this.createBoard((_b = (_a = file.parent) == null ? void 0 : _a.path) != null ? _b : "");
+          });
+        });
+      }
+    }));
     this.app.workspace.onLayoutReady(() => syncMobileFocus(this.app.workspace.activeLeaf));
     this.addRibbonIcon("pen-tool", "\u65B0\u5EFA\u65E0\u9650\u753B\u5E03", () => void this.createBoard());
     registerPluginCommands(this, () => this.app.workspace.getActiveViewOfType(InfiniteBoardView));
@@ -16569,14 +16592,20 @@ var InfiniteBoardPlugin = class extends import_obsidian27.Plugin {
     const loaded = await this.loadData();
     this.settings = mergeSettings(loaded);
   }
-  async createBoard() {
-    const folder = "Infinite Boards";
-    if (!this.app.vault.getAbstractFileByPath(folder)) {
+  async createBoard(targetFolderPath) {
+    const folder = targetFolderPath === void 0 ? "Infinite Boards" : targetFolderPath ? (0, import_obsidian27.normalizePath)(targetFolderPath) : "";
+    if (folder && !this.app.vault.getAbstractFileByPath(folder)) {
       await this.app.vault.createFolder(folder);
     }
     const stamp = window.moment().format("YYYY-MM-DD HH-mm-ss");
-    const path = (0, import_obsidian27.normalizePath)(`${folder}/\u65E0\u9650\u753B\u5E03 ${stamp}.${BOARD_EXTENSION2}`);
-    const file = await this.app.vault.create(path, serializeBoard(emptyBoard()));
+    const prefix = folder ? `${folder}/` : "";
+    let candidate = (0, import_obsidian27.normalizePath)(`${prefix}\u65E0\u9650\u753B\u5E03 ${stamp}.${BOARD_EXTENSION2}`);
+    let suffix = 2;
+    while (this.app.vault.getAbstractFileByPath(candidate)) {
+      candidate = (0, import_obsidian27.normalizePath)(`${prefix}\u65E0\u9650\u753B\u5E03 ${stamp} ${suffix}.${BOARD_EXTENSION2}`);
+      suffix += 1;
+    }
+    const file = await this.app.vault.create(candidate, serializeBoard(emptyBoard()));
     await this.app.workspace.getLeaf("tab").openFile(file);
   }
   refreshOpenViews() {
