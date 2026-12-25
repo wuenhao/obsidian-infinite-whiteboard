@@ -12160,11 +12160,11 @@ var GROUP_LABELS = {
 function createIconShell() {
   const svg = document.createElementNS(SVG_NS2, "svg");
   svg.setAttribute("viewBox", "0 0 24 24");
-  svg.setAttribute("width", "20");
-  svg.setAttribute("height", "20");
+  svg.setAttribute("width", "18");
+  svg.setAttribute("height", "18");
   svg.setAttribute("fill", "none");
   svg.setAttribute("stroke", "currentColor");
-  svg.setAttribute("stroke-width", "1.75");
+  svg.setAttribute("stroke-width", "1.65");
   svg.setAttribute("stroke-linecap", "round");
   svg.setAttribute("stroke-linejoin", "round");
   return svg;
@@ -12177,24 +12177,24 @@ function appendShape(svg, tag, attributes) {
 function createShapeIcon(kind) {
   const svg = createIconShell();
   if (kind === "rectangle") {
-    appendShape(svg, "rect", { x: "4", y: "5.5", width: "16", height: "13", rx: "3", fill: "currentColor", "fill-opacity": "0.09" });
+    appendShape(svg, "rect", { x: "4", y: "5.5", width: "16", height: "13", rx: "3", fill: "currentColor", "fill-opacity": "0.05" });
   } else if (kind === "diamond") {
     appendShape(svg, "path", {
       d: "M 10.9 4.5 Q 12 3.4 13.1 4.5 L 19.5 10.9 Q 20.6 12 19.5 13.1 L 13.1 19.5 Q 12 20.6 10.9 19.5 L 4.5 13.1 Q 3.4 12 4.5 10.9 Z",
       fill: "currentColor",
-      "fill-opacity": "0.09"
+      "fill-opacity": "0.05"
     });
   } else if (kind === "pill") {
-    appendShape(svg, "rect", { x: "3.5", y: "7.25", width: "17", height: "9.5", rx: "4.75", fill: "currentColor", "fill-opacity": "0.09" });
+    appendShape(svg, "rect", { x: "3.5", y: "7.25", width: "17", height: "9.5", rx: "4.75", fill: "currentColor", "fill-opacity": "0.05" });
   } else if (kind === "ellipse") {
-    appendShape(svg, "circle", { cx: "12", cy: "12", r: "7.75", fill: "currentColor", "fill-opacity": "0.09" });
+    appendShape(svg, "circle", { cx: "12", cy: "12", r: "7.75", fill: "currentColor", "fill-opacity": "0.05" });
   } else if (kind === "cylinder") {
-    appendShape(svg, "path", { d: "M 5.5 7.5 V 16.5 A 6.5 2.6 0 0 0 18.5 16.5 V 7.5", fill: "currentColor", "fill-opacity": "0.09" });
+    appendShape(svg, "path", { d: "M 5.5 7.5 V 16.5 A 6.5 2.6 0 0 0 18.5 16.5 V 7.5", fill: "currentColor", "fill-opacity": "0.05" });
     appendShape(svg, "ellipse", { cx: "12", cy: "7.5", rx: "6.5", ry: "2.6" });
     appendShape(svg, "path", { d: "M 5.5 12 A 6.5 2.6 0 0 0 18.5 12", "stroke-opacity": "0.42" });
   } else if (kind === "container") {
     appendShape(svg, "rect", { x: "4", y: "5", width: "16", height: "14", rx: "3", "stroke-dasharray": "3 2.5" });
-    appendShape(svg, "rect", { x: "6.5", y: "7.5", width: "6.5", height: "2.4", rx: "1.2", fill: "currentColor", "fill-opacity": "0.42", stroke: "none" });
+    appendShape(svg, "rect", { x: "6.5", y: "7.5", width: "6.5", height: "2.4", rx: "1.2", fill: "currentColor", "fill-opacity": "0.38", stroke: "none" });
   } else if (kind === "line") {
     appendShape(svg, "line", { x1: "5.5", y1: "18.5", x2: "18.5", y2: "5.5" });
   } else {
@@ -12205,8 +12205,8 @@ function createShapeIcon(kind) {
 }
 function createConnectIcon() {
   const svg = createIconShell();
-  appendShape(svg, "circle", { cx: "5.75", cy: "6.25", r: "2.35", fill: "currentColor", "fill-opacity": "0.16" });
-  appendShape(svg, "circle", { cx: "18.25", cy: "17.75", r: "2.35", fill: "currentColor", "fill-opacity": "0.22" });
+  appendShape(svg, "circle", { cx: "5.75", cy: "6.25", r: "2.35", fill: "currentColor", "fill-opacity": "0.1" });
+  appendShape(svg, "circle", { cx: "18.25", cy: "17.75", r: "2.35", fill: "currentColor", "fill-opacity": "0.14" });
   appendShape(svg, "path", { d: "M 8.1 6.25 H 9.75 Q 12 6.25 12 8.5 V 15.5 Q 12 17.75 14.25 17.75 H 15.9" });
   return svg;
 }
@@ -12220,6 +12220,9 @@ var ShapePaletteBar = class {
     this.connectModeActive = false;
     this.offsetYRatio = 0.5;
     this.snapTimer = 0;
+    this.dragRafId = 0;
+    this.snapRafId = 0;
+    this.pendingTransform = null;
     this.dockButton = null;
     this.collapseButton = null;
     this.connectButton = null;
@@ -12234,81 +12237,150 @@ var ShapePaletteBar = class {
     this.container.empty();
     const head = this.container.createDiv({ cls: "infinite-board-shape-bar-head" });
     head.createDiv({ cls: "infinite-board-shape-bar-grip", attr: { "aria-hidden": "true", title: "\u4E0A\u4E0B\u62D6\u52A8\u4F4D\u7F6E" } });
-    const clampY = (y) => {
-      var _a;
-      const parentH = ((_a = this.container.parentElement) == null ? void 0 : _a.clientHeight) || window.innerHeight || 720;
-      const barH = this.container.offsetHeight || 360;
-      const minTop = 14;
-      const bottomReserve = parentH < 520 ? 20 : 122;
-      const maxTop = Math.max(minTop, parentH - barH - bottomReserve);
-      return { y: Math.max(minTop, Math.min(maxTop, y)), minTop, maxTop };
-    };
     let drag = null;
     let suppressNextClick = false;
-    head.addEventListener("pointerdown", (event) => {
+    let suppressTimer = 0;
+    const flushTransform = () => {
+      this.dragRafId = 0;
+      const pending = this.pendingTransform;
+      if (!pending) return;
+      this.pendingTransform = null;
+      this.container.style.setProperty("--ib-shape-x", `${pending.x.toFixed(1)}px`);
+      this.container.style.setProperty("--ib-shape-y", `${pending.y.toFixed(1)}px`);
+    };
+    const scheduleTransform = (x, y) => {
+      this.pendingTransform = { x, y };
+      if (!this.dragRafId) {
+        this.dragRafId = window.requestAnimationFrame(flushTransform);
+      }
+    };
+    const rubberBand = (val, min, max) => {
+      if (val < min) return min + (val - min) * 0.22;
+      if (val > max) return max + (val - max) * 0.22;
+      return val;
+    };
+    this.container.addEventListener("pointerdown", (event) => {
+      var _a;
       if (this.dock === "top" || this.collapsed || event.button !== 0) return;
-      if (this.container.parentElement && this.container.parentElement.clientWidth <= 720) return;
-      const currentRatio = Math.max(0, Math.min(1, this.offsetYRatio));
-      const { minTop, maxTop } = clampY(0);
-      const startY = minTop + (maxTop - minTop) * currentRatio;
-      drag = { pointerId: event.pointerId, startClientY: event.clientY, startY, currentY: startY, moved: false };
+      const parentW = ((_a = this.container.parentElement) == null ? void 0 : _a.clientWidth) || window.innerWidth || 1024;
+      if (parentW <= 720) return;
+      this.cancelSnapAnimations();
+      const { minTop, maxTop } = this.computeBounds();
+      const startY = minTop + (maxTop - minTop) * Math.max(0, Math.min(1, this.offsetYRatio));
+      drag = {
+        pointerId: event.pointerId,
+        startClientX: event.clientX,
+        startClientY: event.clientY,
+        startY,
+        currentX: 0,
+        currentY: startY,
+        minTop,
+        maxTop,
+        parentW,
+        dock: this.dock,
+        moved: false,
+        samples: [{ y: event.clientY, t: event.timeStamp || performance.now() }]
+      };
     }, { signal });
-    head.addEventListener("pointermove", (event) => {
+    this.container.addEventListener("pointermove", (event) => {
       if (!drag || drag.pointerId !== event.pointerId) return;
+      const dx = event.clientX - drag.startClientX;
       const dy = event.clientY - drag.startClientY;
-      if (!drag.moved && Math.abs(dy) < 6) return;
+      if (!drag.moved && Math.hypot(dx, dy) < 6) return;
       if (!drag.moved) {
         drag.moved = true;
         this.container.classList.add("is-dragging");
         try {
-          head.setPointerCapture(event.pointerId);
+          this.container.setPointerCapture(event.pointerId);
         } catch (e) {
         }
       }
-      const next = clampY(drag.startY + dy);
-      drag.currentY = next.y;
-      this.container.style.setProperty("--ib-shape-y", `${Math.round(next.y)}px`);
+      const now = event.timeStamp || performance.now();
+      drag.samples.push({ y: event.clientY, t: now });
+      while (drag.samples.length > 2 && now - drag.samples[0].t > 90) {
+        drag.samples.shift();
+      }
+      const rawY = drag.startY + dy;
+      drag.currentY = rubberBand(rawY, drag.minTop, drag.maxTop);
+      const pullTowardOpposite = drag.dock === "left" ? dx > 0 : dx < 0;
+      drag.currentX = pullTowardOpposite ? dx * 0.45 : dx * 0.14;
+      scheduleTransform(drag.currentX, drag.currentY);
       event.preventDefault();
     }, { signal });
     const finishDrag = (event) => {
-      var _a, _b;
+      var _a, _b, _c, _d;
       if (!drag || drag.pointerId !== event.pointerId) return;
       const active = drag;
       drag = null;
       this.container.classList.remove("is-dragging");
+      if (this.dragRafId) {
+        window.cancelAnimationFrame(this.dragRafId);
+        this.dragRafId = 0;
+      }
+      this.pendingTransform = null;
       if (!active.moved) return;
       suppressNextClick = true;
-      window.setTimeout(() => {
+      if (suppressTimer) window.clearTimeout(suppressTimer);
+      suppressTimer = window.setTimeout(() => {
         suppressNextClick = false;
-      }, 120);
-      const { minTop, maxTop } = clampY(active.currentY);
+      }, 140);
+      let vy = 0;
+      if (active.samples.length >= 2) {
+        const first = active.samples[0];
+        const last = active.samples[active.samples.length - 1];
+        const dt = Math.max(1, last.t - first.t);
+        vy = (last.y - first.y) / dt;
+      }
+      const dx = event.clientX - active.startClientX;
+      const flipThreshold = active.parentW * 0.36;
+      let dockChanged = false;
+      if (active.dock === "left" && dx > flipThreshold) {
+        this.dock = "right";
+        dockChanged = true;
+      } else if (active.dock === "right" && dx < -flipThreshold) {
+        this.dock = "left";
+        dockChanged = true;
+      }
+      const { minTop, maxTop } = dockChanged ? this.computeBounds() : { minTop: active.minTop, maxTop: active.maxTop };
       const span = maxTop - minTop;
-      let nextRatio = span > 1 ? (active.currentY - minTop) / span : 0.5;
+      const clampedCurrent = Math.max(minTop, Math.min(maxTop, active.currentY));
+      const projected = Math.max(minTop, Math.min(maxTop, clampedCurrent + Math.max(-140, Math.min(140, vy * 140))));
+      let nextRatio = span > 1 ? (projected - minTop) / span : 0.5;
       const detents = [0, 0.5, 1];
+      let snappedToDetent = false;
       for (const detent of detents) {
         const detentY = minTop + span * detent;
-        if (Math.abs(active.currentY - detentY) <= 44) {
+        if (Math.abs(projected - detentY) <= 56) {
           nextRatio = detent;
+          snappedToDetent = true;
           break;
         }
       }
-      this.offsetYRatio = Math.max(0, Math.min(1, Number(nextRatio.toFixed(3))));
-      this.container.classList.add("is-snapping");
-      if (this.snapTimer) window.clearTimeout(this.snapTimer);
-      this.snapTimer = window.setTimeout(() => {
-        this.snapTimer = 0;
-        this.container.classList.remove("is-snapping");
-      }, 220);
-      this.syncPosition();
-      (_b = (_a = this.actions).onOffsetYChange) == null ? void 0 : _b.call(_a, this.offsetYRatio);
+      if (!snappedToDetent && Math.abs(vy) > 0.35) {
+        nextRatio = vy < 0 ? nextRatio < 0.65 ? 0 : 0.5 : nextRatio > 0.35 ? 1 : 0.5;
+      }
+      const targetRatio = Math.max(0, Math.min(1, Number(nextRatio.toFixed(3))));
+      const targetY = minTop + span * targetRatio;
+      const fromY = active.currentY;
+      this.offsetYRatio = targetRatio;
+      if (dockChanged) {
+        this.container.style.setProperty("--ib-shape-x", "0px");
+        this.applyState();
+        (_b = (_a = this.actions).onDockChange) == null ? void 0 : _b.call(_a, this.dock);
+      }
+      this.animateSnap(active.currentX, fromY, targetY);
+      (_d = (_c = this.actions).onOffsetYChange) == null ? void 0 : _d.call(_c, this.offsetYRatio);
     };
-    head.addEventListener("pointerup", finishDrag, { signal });
-    head.addEventListener("pointercancel", finishDrag, { signal });
-    head.addEventListener("click", (event) => {
+    this.container.addEventListener("pointerup", finishDrag, { signal });
+    this.container.addEventListener("pointercancel", finishDrag, { signal });
+    this.container.addEventListener("click", (event) => {
       if (!suppressNextClick) return;
       event.preventDefault();
       event.stopImmediatePropagation();
     }, { capture: true, signal });
+    signal.addEventListener("abort", () => {
+      if (suppressTimer) window.clearTimeout(suppressTimer);
+    }, { once: true });
     const dockButton = head.createEl("button", {
       cls: "infinite-board-shape-bar-control",
       attr: {
@@ -12346,7 +12418,11 @@ var ShapePaletteBar = class {
     (0, import_obsidian22.setIcon)(closeButton, "x");
     closeButton.addEventListener("click", () => this.actions.close(), { signal });
     const body = this.container.createDiv({ cls: "infinite-board-shape-bar-body" });
-    for (const group of ["flow", "architecture", "connector"]) {
+    const groups = ["flow", "architecture", "connector"];
+    groups.forEach((group, index) => {
+      if (index > 0) {
+        body.createDiv({ cls: "infinite-board-shape-bar-sep", attr: { "aria-hidden": "true" } });
+      }
       const groupEl = body.createDiv({
         cls: `infinite-board-shape-bar-group is-${group}`,
         attr: { role: "group", "aria-label": GROUP_LABELS[group] }
@@ -12365,7 +12441,8 @@ var ShapePaletteBar = class {
         icon.appendChild(createShapeIcon(item.kind));
         button.addEventListener("click", () => this.actions.insertShape(item.kind), { signal });
       }
-    }
+    });
+    body.createDiv({ cls: "infinite-board-shape-bar-sep", attr: { "aria-hidden": "true" } });
     const connectButton = body.createEl("button", {
       cls: "infinite-board-shape-bar-item infinite-board-shape-bar-connect",
       attr: {
@@ -12386,31 +12463,82 @@ var ShapePaletteBar = class {
     var _a;
     (_a = this.controller) == null ? void 0 : _a.abort();
     this.controller = null;
+    this.cancelSnapAnimations();
+    if (this.dragRafId) {
+      window.cancelAnimationFrame(this.dragRafId);
+      this.dragRafId = 0;
+    }
+    this.pendingTransform = null;
+    this.dockButton = null;
+    this.collapseButton = null;
+    this.connectButton = null;
+  }
+  cancelSnapAnimations() {
     if (this.snapTimer) {
       window.clearTimeout(this.snapTimer);
       this.snapTimer = 0;
     }
-    this.dockButton = null;
-    this.collapseButton = null;
-    this.connectButton = null;
+    if (this.snapRafId) {
+      window.cancelAnimationFrame(this.snapRafId);
+      this.snapRafId = 0;
+    }
+    this.container.classList.remove("is-snapping");
+  }
+  computeBounds() {
+    var _a;
+    const parentH = ((_a = this.container.parentElement) == null ? void 0 : _a.clientHeight) || window.innerHeight || 720;
+    const barH = this.container.offsetHeight || (this.collapsed ? 40 : 410);
+    const minTop = 14;
+    const bottomReserve = parentH < 520 ? 16 : this.dock === "right" ? 76 : 24;
+    const maxTop = Math.max(minTop, parentH - barH - bottomReserve);
+    return { minTop, maxTop };
+  }
+  animateSnap(fromX, fromY, toY) {
+    var _a, _b;
+    this.cancelSnapAnimations();
+    const isTouchFormFactor = ((_a = this.container.parentElement) == null ? void 0 : _a.classList.contains("is-tablet")) || ((_b = this.container.parentElement) == null ? void 0 : _b.classList.contains("is-phone"));
+    if (isTouchFormFactor) {
+      const start = performance.now();
+      const duration = 220;
+      const tick = (now) => {
+        const t = Math.min(1, (now - start) / duration);
+        const eased = 1 - Math.pow(1 - t, 3);
+        const x = fromX * (1 - eased);
+        const y = fromY + (toY - fromY) * eased;
+        this.container.style.setProperty("--ib-shape-x", `${x.toFixed(1)}px`);
+        this.container.style.setProperty("--ib-shape-y", `${y.toFixed(1)}px`);
+        if (t < 1) {
+          this.snapRafId = window.requestAnimationFrame(tick);
+        } else {
+          this.snapRafId = 0;
+          this.container.style.setProperty("--ib-shape-x", "0px");
+        }
+      };
+      this.snapRafId = window.requestAnimationFrame(tick);
+      return;
+    }
+    this.container.classList.add("is-snapping");
+    this.container.style.setProperty("--ib-shape-x", "0px");
+    this.container.style.setProperty("--ib-shape-y", `${toY.toFixed(1)}px`);
+    this.snapTimer = window.setTimeout(() => {
+      this.snapTimer = 0;
+      this.container.classList.remove("is-snapping");
+    }, 300);
   }
   setOffsetY(ratio) {
     this.offsetYRatio = Number.isFinite(ratio) ? Math.max(0, Math.min(1, ratio)) : 0.5;
     this.syncPosition();
   }
   syncPosition() {
-    var _a;
     if (this.dock === "top") {
+      this.container.style.removeProperty("--ib-shape-x");
       this.container.style.removeProperty("--ib-shape-y");
       return;
     }
-    const parentH = ((_a = this.container.parentElement) == null ? void 0 : _a.clientHeight) || window.innerHeight || 720;
-    const barH = this.container.offsetHeight || (this.collapsed ? 40 : 380);
-    const minTop = 14;
-    const bottomReserve = parentH < 520 ? 20 : 122;
-    const maxTop = Math.max(minTop, parentH - barH - bottomReserve);
-    const y = Math.round(minTop + (maxTop - minTop) * this.offsetYRatio);
-    this.container.style.setProperty("--ib-shape-y", `${y}px`);
+    const { minTop, maxTop } = this.computeBounds();
+    const y = minTop + (maxTop - minTop) * this.offsetYRatio;
+    this.container.style.setProperty("--ib-shape-x", "0px");
+    this.container.style.setProperty("--ib-shape-y", `${y.toFixed(1)}px`);
   }
   setDock(dock) {
     this.dock = dock;
@@ -12690,6 +12818,7 @@ function buildBoardUi(host) {
     cycleDock: () => host.cycleShapeBarDock(),
     toggleCollapsed: () => host.toggleShapeBarCollapsed(),
     close: () => host.hideShapeBar(),
+    onDockChange: (dock) => host.setShapeBarDock(dock),
     onOffsetYChange: (ratio) => host.setShapeBarOffsetY(ratio)
   });
   shapeBarView.render();
@@ -15489,6 +15618,7 @@ var InfiniteBoardView = class extends import_obsidian25.FileView {
       hideShapeBar: () => this.hideShapeBar(),
       toggleShapeBarCollapsed: () => this.toggleShapeBarCollapsed(),
       cycleShapeBarDock: () => this.cycleShapeBarDock(),
+      setShapeBarDock: (dock) => this.setShapeBarDock(dock),
       setShapeBarOffsetY: (ratio) => this.setShapeBarOffsetY(ratio),
       toggleConnectMode: () => this.toggleConnectMode(),
       insertText: (variant) => {
@@ -16193,13 +16323,16 @@ var InfiniteBoardView = class extends import_obsidian25.FileView {
     (_a = this.shapeBarView) == null ? void 0 : _a.setCollapsed(this.shapeBarCollapsed);
   }
   cycleShapeBarDock() {
-    var _a;
     const order = ["left", "top", "right"];
     const current = this.plugin.settings.shapeBarDock;
     const next = order[(order.indexOf(current) + 1) % order.length];
-    this.plugin.settings.shapeBarDock = next;
-    (_a = this.shapeBarView) == null ? void 0 : _a.setDock(next);
-    this.diagnostics.logEvent("ui", "shape-bar-dock", next);
+    this.setShapeBarDock(next);
+  }
+  setShapeBarDock(dock) {
+    var _a;
+    this.plugin.settings.shapeBarDock = dock;
+    (_a = this.shapeBarView) == null ? void 0 : _a.setDock(dock);
+    this.diagnostics.logEvent("ui", "shape-bar-dock", dock);
     void this.plugin.saveSettings();
   }
   setShapeBarOffsetY(ratio) {

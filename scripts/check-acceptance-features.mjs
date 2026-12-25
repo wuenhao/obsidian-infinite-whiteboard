@@ -952,6 +952,20 @@ try {
     shapeBarHead.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, cancelable: true, pointerId: 501, button: 0, clientX: gripRect.left + 10, clientY: 20 }));
     shapeBarHead.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, cancelable: true, pointerId: 501, button: 0, clientX: gripRect.left + 10, clientY: 20 }));
     const shapeBarSnappedTop = plugin.settings.shapeBarOffsetY === 0;
+    // Also verify dragging from anywhere on .infinite-board-shape-bar-body snaps smoothly
+    const shapeBarBody = view.shapeBarEl.querySelector(".infinite-board-shape-bar-body");
+    const bodyRect = shapeBarBody.getBoundingClientRect();
+    shapeBarBody.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true, pointerId: 502, button: 0, clientX: bodyRect.left + 10, clientY: bodyRect.top + 40 }));
+    shapeBarBody.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, cancelable: true, pointerId: 502, button: 0, clientX: bodyRect.left + 10, clientY: window.innerHeight - 20 }));
+    shapeBarBody.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, cancelable: true, pointerId: 502, button: 0, clientX: bodyRect.left + 10, clientY: window.innerHeight - 20 }));
+    const shapeBarBodySnappedBottom = plugin.settings.shapeBarOffsetY === 1;
+    // Verify resting connect button and selection action are transparent (no nested white card / gray box)
+    const connectRestingBg = getComputedStyle(view.shapeBarEl.querySelector(".infinite-board-shape-bar-connect")).backgroundColor;
+    const selActionEl = document.querySelector(".infinite-board-selection-toolbar .infinite-board-selection-action");
+    const selActionWasActive = selActionEl?.classList.contains("is-active") ?? false;
+    selActionEl?.classList.remove("is-active");
+    const selectionActionRestingBg = selActionEl ? getComputedStyle(selActionEl).backgroundColor : "";
+    if (selActionWasActive) selActionEl?.classList.add("is-active");
     view.hideShapeBar();
     // #5 Plugin-wide diagnostics via BoardMenuPanel
     view.toggleBoardMenu();
@@ -1045,6 +1059,9 @@ try {
       popoverCardsOk,
       shapeBarWidth,
       shapeBarSnappedTop,
+      shapeBarBodySnappedBottom,
+      connectRestingBg,
+      selectionActionRestingBg,
       diagPanelOpen,
       diagTitle,
       diagEventsLogged,
@@ -1170,6 +1187,9 @@ try {
   assert.equal(featureResult.popoverCardsOk, true, "Style, arrange, and more popovers must wrap rows in unified .infinite-board-freeform-card");
   assert.ok(featureResult.shapeBarWidth > 30 && featureResult.shapeBarWidth <= 68, `Left/right shape bar must be slim single-column: width=${featureResult.shapeBarWidth}`);
   assert.equal(featureResult.shapeBarSnappedTop, true, "Dragging shape bar head to top must magnetically snap shapeBarOffsetY to 0");
+  assert.equal(featureResult.shapeBarBodySnappedBottom, true, "Dragging anywhere on shape bar body to bottom must magnetically snap shapeBarOffsetY to 1");
+  assert.equal(featureResult.connectRestingBg, "rgba(0, 0, 0, 0)", "Resting connect button must match shape bar items with transparent background");
+  assert.equal(featureResult.selectionActionRestingBg, "rgba(0, 0, 0, 0)", "Resting selection toolbar button must have transparent background (no gray box)");
   assert.equal(featureResult.diagPanelOpen, true, "BoardMenuPanel 诊断与日志 must open diagnostics panel");
   assert.equal(featureResult.diagTitle, "插件诊断与日志", "Diagnostics panel must use plugin-wide title");
   assert.equal(featureResult.diagEventsLogged, true, "Plugin-wide diagnostics log must capture non-pen events");
@@ -1545,6 +1565,17 @@ try {
               return res;
             };
             return [
+              (() => {
+                const leaf = document.querySelector('.workspace-leaf-content[data-type="infinite-board-view"]');
+                const actions = leaf?.querySelector(".view-actions") ?? viewEl;
+                const btn = document.createElement("button");
+                btn.className = "clickable-icon view-action infinite-board-header-action is-active";
+                actions.appendChild(btn);
+                const cs = getComputedStyle(btn);
+                const res = { cls: "real-header-action", bg: cs.backgroundColor, color: cs.color };
+                btn.remove();
+                return res;
+              })(),
               probe("infinite-board-header-action"),
               probeNested("infinite-board-toolbar", "infinite-board-navigation-tool"),
               probeNested("infinite-board-canvas-menu", "infinite-board-density-chip"),
@@ -1587,7 +1618,7 @@ try {
       }
       assert.equal(check.quickBtns.length, 4, `${theme}/${vp.mode} must render 4 quick-add handles`);
       for (const q of check.quickBtns) {
-        assert.ok(q.w >= 24 && q.w <= 30 && Math.abs(q.w - q.h) <= 2 && q.sw >= 10 && q.sh >= 10, `${theme}/${vp.mode} quick-add handle distorted or icon crushed: ${JSON.stringify(q)}`);
+        assert.ok(q.w >= 20 && q.w <= 30 && Math.abs(q.w - q.h) <= 2 && q.sw >= 12 && q.sh >= 12, `${theme}/${vp.mode} quick-add handle distorted or icon crushed: ${JSON.stringify(q)}`);
       }
       assert.ok(check.swatches.length >= 6, `${theme}/${vp.mode} must render style swatches`);
       for (const sw of check.swatches) {

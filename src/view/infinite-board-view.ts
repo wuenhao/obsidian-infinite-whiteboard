@@ -781,6 +781,7 @@ export class InfiniteBoardView extends FileView {
       hideShapeBar: () => this.hideShapeBar(),
       toggleShapeBarCollapsed: () => this.toggleShapeBarCollapsed(),
       cycleShapeBarDock: () => this.cycleShapeBarDock(),
+      setShapeBarDock: (dock) => this.setShapeBarDock(dock),
       setShapeBarOffsetY: (ratio) => this.setShapeBarOffsetY(ratio),
       toggleConnectMode: () => this.toggleConnectMode(),
       insertText: (variant) => { this.selectionActions.insertTextBox(variant, true); },
@@ -1406,9 +1407,13 @@ export class InfiniteBoardView extends FileView {
     const order: ShapeBarDock[] = ["left", "top", "right"];
     const current = this.plugin.settings.shapeBarDock;
     const next = order[(order.indexOf(current) + 1) % order.length];
-    this.plugin.settings.shapeBarDock = next;
-    this.shapeBarView?.setDock(next);
-    this.diagnostics.logEvent("ui", "shape-bar-dock", next);
+    this.setShapeBarDock(next);
+  }
+
+  private setShapeBarDock(dock: ShapeBarDock): void {
+    this.plugin.settings.shapeBarDock = dock;
+    this.shapeBarView?.setDock(dock);
+    this.diagnostics.logEvent("ui", "shape-bar-dock", dock);
     void this.plugin.saveSettings();
   }
 

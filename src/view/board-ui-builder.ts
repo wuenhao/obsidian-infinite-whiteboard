@@ -1,5 +1,5 @@
 import { Component, FileView, Notice, Platform, setIcon } from "obsidian";
-import { BrushKind, BrushPreset, PaperDensity, PaperPattern, PaperTone, PluginSettings, ScreenPoint, ShapeKind, TextVariant, Tool, UiScale } from "../model/types";
+import { BrushKind, BrushPreset, PaperDensity, PaperPattern, PaperTone, PluginSettings, ScreenPoint, ShapeBarDock, ShapeKind, TextVariant, Tool, UiScale } from "../model/types";
 import { FEEDBACK_EMAIL } from "../onboarding/guide-board";
 import { applyPaperToneSelection, toggleFollowObsidianTheme } from "../rendering/paper-background";
 import { ColorSource, isColorTool } from "../ui/creative-toolbar";
@@ -69,6 +69,7 @@ export interface BoardUiHost {
   hideShapeBar(): void;
   toggleShapeBarCollapsed(): void;
   cycleShapeBarDock(): void;
+  setShapeBarDock(dock: ShapeBarDock): void;
   setShapeBarOffsetY(ratio: number): void;
   toggleConnectMode(): void;
   insertText(variant: TextVariant): void;
@@ -383,6 +384,7 @@ export function buildBoardUi(host: BoardUiHost): BoardUiRefs {
     cycleDock: () => host.cycleShapeBarDock(),
     toggleCollapsed: () => host.toggleShapeBarCollapsed(),
     close: () => host.hideShapeBar(),
+    onDockChange: (dock) => host.setShapeBarDock(dock),
     onOffsetYChange: (ratio) => host.setShapeBarOffsetY(ratio)
   });
   shapeBarView.render();
