@@ -303,24 +303,25 @@
   font-size: 12px;
 }
 
+/* Redesigned Apple Freeform Plugin Diagnostics Sheet */
 .infinite-board-diagnostics {
   position: absolute;
-  z-index: 6;
-  top: max(50px, calc(env(safe-area-inset-top) + 50px));
+  z-index: 19;
+  top: max(48px, calc(env(safe-area-inset-top) + 48px));
   right: 12px;
-  width: min(260px, calc(100% - 24px));
-  bottom: max(76px, calc(env(safe-area-inset-bottom) + 68px));
+  width: min(326px, calc(100% - 24px));
+  max-height: calc(100% - 132px);
   display: flex;
   flex-direction: column;
-  max-height: none;
   overflow: hidden;
-  padding: 12px 12px 0;
-  border: 1px solid rgba(0, 0, 0, 0.1);
-  border-radius: 14px;
-  color: #262628;
-  background: rgba(255, 255, 255, 0.94);
-  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.14);
-  backdrop-filter: blur(18px);
+  padding: 14px 12px 12px;
+  border: 0;
+  border-radius: 22px;
+  color: var(--freeform-label);
+  background: var(--freeform-sheet-bg);
+  box-shadow: var(--freeform-shadow);
+  backdrop-filter: var(--freeform-blur);
+  -webkit-backdrop-filter: var(--freeform-blur);
   font-size: 12px;
   pointer-events: auto;
 }
@@ -339,19 +340,16 @@
   white-space: pre;
 }
 
-.infinite-board-diagnostics-title {
-  flex: 0 0 auto;
-  font-size: 13px;
-  font-weight: 650;
-}
-
 .infinite-board-diagnostics-header {
   display: flex;
   flex: 0 0 auto;
   align-items: center;
   justify-content: space-between;
-  min-height: 40px;
-  margin: -7px -5px 8px 0;
+  padding: 0 2px 6px 6px;
+}
+
+.infinite-board-diagnostics-title {
+  flex: 0 0 auto;
 }
 
 .infinite-board-diagnostics-close {
@@ -366,52 +364,100 @@
   touch-action: pan-y;
 }
 
-.infinite-board-diagnostics-row {
-  display: flex;
-  justify-content: space-between;
-  gap: 16px;
-  padding: 3px 0;
-  color: #68686c;
+.infinite-board-diagnostics-card {
+  padding: 4px 11px;
 }
 
-.infinite-board-diagnostics-row span:last-child {
-  color: #202022;
+.infinite-board-diagnostics-card .infinite-board-freeform-divider {
+  margin: 4px 0;
+}
+
+.infinite-board-diagnostics-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 3px 0;
+  font-size: 11.5px;
+  line-height: 1.35;
+}
+
+.infinite-board-diagnostics-key {
+  flex: 0 0 auto;
+  color: var(--freeform-secondary);
+}
+
+.infinite-board-diagnostics-val {
+  min-width: 0;
+  text-align: right;
+  color: var(--freeform-label);
+  font-weight: 500;
   font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.infinite-board-diagnostics-events-card {
+  padding: 8px 10px;
 }
 
 .infinite-board-diagnostics-events {
-  margin-top: 8px;
-  padding-top: 8px;
-  border-top: 1px solid rgba(0, 0, 0, 0.08);
-  color: #505054;
+  color: var(--freeform-secondary);
   font-family: var(--font-monospace);
   font-size: 10px;
-  line-height: 1.45;
-  white-space: pre-line;
+  line-height: 1.48;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .infinite-board-diagnostics-actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 6px;
   flex: 0 0 auto;
-  margin: 10px -12px 0;
-  padding: 10px 12px max(10px, env(safe-area-inset-bottom));
-  border-top: 1px solid rgba(0, 0, 0, 0.1);
-  background: rgba(255, 255, 255, 0.98);
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 0.5px solid var(--freeform-sep);
   pointer-events: auto;
 }
 
-.infinite-board-diagnostics-actions .infinite-board-diagnostics-copy {
-  flex-basis: 100%;
+body .infinite-board-view .infinite-board-diagnostics-actions button.infinite-board-diagnostics-copy {
+  box-sizing: border-box;
+  appearance: none;
+  flex: 1 1 100%;
+  height: 36px;
+  min-height: 36px;
+  margin: 0;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 12px;
+  background: var(--freeform-blue);
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 600;
+  box-shadow: 0 1px 4px rgba(0, 122, 255, 0.28) !important;
+  cursor: pointer;
 }
 
-.infinite-board-diagnostics-actions button {
-  min-height: 44px;
-  flex: 1 1 105px;
-  padding: 6px 8px;
+body .infinite-board-view .infinite-board-diagnostics-actions button.infinite-board-diagnostics-btn {
+  box-sizing: border-box;
+  appearance: none;
+  flex: 1 1 100px;
+  height: 32px;
+  min-height: 32px;
+  margin: 0;
+  padding: 0 10px;
+  border: 0;
   border-radius: 10px;
-  font-size: 11px;
+  background: var(--freeform-fill);
+  color: var(--freeform-label);
+  font-size: 12px;
+  font-weight: 500;
+  box-shadow: none !important;
+  cursor: pointer;
+}
+
+body .infinite-board-view .infinite-board-diagnostics-actions button[hidden] {
+  display: none !important;
 }
 
 .infinite-board-brush-panel {
@@ -1266,12 +1312,12 @@ body .infinite-board-view .infinite-board-toolbar .infinite-board-navigation-too
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .infinite-board-view:not(.is-phone):not(.is-tablet) .infinite-board-stationery:hover .infinite-board-stationery-object {
+  .infinite-board-view:not(.is-phone):not(.is-tablet) .infinite-board-stationery:not(.is-active):hover .infinite-board-stationery-object {
     transform: translate3d(-50%, -5px, 0);
   }
 }
-.infinite-board-stationery.is-active .infinite-board-stationery-object {
-  transform: translate3d(-50%, -15px, 0);
+.infinite-board-view .infinite-board-toolbar .infinite-board-stationery.is-active .infinite-board-stationery-object {
+  transform: translate3d(-50%, -16px, 0);
 }
 
 .infinite-board-stationery-body {
@@ -2530,7 +2576,16 @@ body .infinite-board-view .infinite-board-canvas-menu button.infinite-board-tone
   text-decoration: underline;
 }
 
-/* ===== Phase 2A/2B: Unclipped Sibling Format, Arrange & More Popovers ===== */
+.infinite-board-freeform-scale-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 44px;
+  padding: 8px 12px;
+}
+
+/* ===== Phase 2A/2B: Unified Apple Freeform Grouped-Inset Selection Popovers ===== */
 .infinite-board-style-popover,
 .infinite-board-arrange-popover,
 .infinite-board-more-popover {
@@ -2541,10 +2596,10 @@ body .infinite-board-view .infinite-board-canvas-menu button.infinite-board-tone
   display: flex;
   flex-direction: column;
   align-items: stretch;
-  gap: 8px;
-  padding: 10px 12px;
+  gap: 0;
+  padding: 8px;
   border: 0;
-  border-radius: 18px;
+  border-radius: 20px;
   color: var(--freeform-label);
   background: var(--freeform-sheet-bg);
   box-shadow: var(--freeform-shadow);
@@ -2553,15 +2608,38 @@ body .infinite-board-view .infinite-board-canvas-menu button.infinite-board-tone
   white-space: nowrap;
 }
 
-.infinite-board-arrange-popover {
-  gap: 6px;
-  padding: 10px;
+.infinite-board-popover-card {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  padding: 6px 10px;
+}
+
+.infinite-board-popover-card > .infinite-board-style-row {
+  padding: 6px 0;
+}
+
+.infinite-board-popover-card > .infinite-board-style-row:not([hidden]) ~ .infinite-board-style-row:not([hidden]) {
+  border-top: 0.5px solid var(--freeform-sep);
+}
+
+.infinite-board-popover-card > .infinite-board-arrange-row {
+  padding: 5px 0;
+}
+
+.infinite-board-popover-card > .infinite-board-arrange-row + .infinite-board-arrange-row {
+  border-top: 0.5px solid var(--freeform-sep);
 }
 
 .infinite-board-more-popover {
-  min-width: 176px;
-  gap: 2px;
-  padding: 6px;
+  min-width: 196px;
+}
+
+.infinite-board-more-card {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  overflow: hidden;
 }
 
 .infinite-board-style-popover[hidden],
@@ -2693,18 +2771,19 @@ body .infinite-board-view button.infinite-board-arrange-btn > svg {
 
 body .infinite-board-view button.infinite-board-more-row {
   box-sizing: border-box;
+  position: relative;
   appearance: none;
   display: flex;
   align-items: center;
   justify-content: flex-start;
-  gap: 9px;
+  gap: 10px;
   width: 100%;
-  min-height: 34px;
-  height: 34px;
+  min-height: 38px;
+  height: 38px;
   margin: 0;
-  padding: 0 10px;
+  padding: 0 12px;
   border: 0;
-  border-radius: 10px;
+  border-radius: 0;
   background: transparent;
   color: var(--freeform-label);
   font-size: 13px;
@@ -2718,24 +2797,35 @@ body .infinite-board-view button.infinite-board-more-row[hidden] {
   display: none !important;
 }
 
+body .infinite-board-view button.infinite-board-more-row:not([hidden]) ~ button.infinite-board-more-row:not([hidden])::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 38px;
+  right: 0;
+  height: 0.5px;
+  background: var(--freeform-sep);
+  pointer-events: none;
+}
+
 body .infinite-board-view button.infinite-board-more-row:hover {
   background: var(--freeform-hover);
-  color: var(--freeform-blue);
+  color: var(--freeform-label);
 }
 
 .infinite-board-more-icon {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  flex: 0 0 16px;
-  width: 16px;
-  height: 16px;
-  color: var(--freeform-secondary);
+  flex: 0 0 18px;
+  width: 18px;
+  height: 18px;
+  color: var(--freeform-blue);
 }
 
 .infinite-board-more-icon > svg {
-  width: 16px;
-  height: 16px;
+  width: 17px;
+  height: 17px;
   flex: 0 0 auto;
 }
 
@@ -3575,10 +3665,10 @@ body .infinite-board-view button.infinite-board-text-editor-done:active {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 6px;
-  padding: 7px;
-  max-height: calc(100% - 132px);
-  overflow-y: auto;
+  gap: 5px;
+  padding: 6px 5px;
+  max-height: calc(100% - 140px);
+  overflow: hidden;
   border: 0;
   border-radius: 20px;
   color: var(--freeform-label);
@@ -3588,6 +3678,7 @@ body .infinite-board-view button.infinite-board-text-editor-done:active {
   -webkit-backdrop-filter: var(--freeform-blur);
   user-select: none;
   -webkit-user-select: none;
+  touch-action: none;
 }
 
 .infinite-board-view .infinite-board-shape-bar[hidden] {
@@ -3596,13 +3687,23 @@ body .infinite-board-view button.infinite-board-text-editor-done:active {
 
 .infinite-board-view .infinite-board-shape-bar.is-dock-left {
   left: 12px;
-  top: 50%;
-  transform: translateY(-50%);
+  top: 0;
+  transform: translate3d(0, var(--ib-shape-y, 120px), 0);
 }
 
-.infinite-board-view .infinite-board-shape-bar.is-dock-left:not([hidden]),
-.infinite-board-view .infinite-board-shape-bar.is-dock-right:not([hidden]) {
-  animation: ib-shape-bar-enter-y 170ms cubic-bezier(0.22, 1, 0.36, 1) both;
+.infinite-board-view .infinite-board-shape-bar.is-dock-right {
+  right: 12px;
+  top: 0;
+  transform: translate3d(0, var(--ib-shape-y, 120px), 0);
+}
+
+.infinite-board-view .infinite-board-shape-bar.is-snapping {
+  transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.infinite-board-view .infinite-board-shape-bar.is-dragging {
+  cursor: grabbing;
+  transition: none !important;
 }
 
 .infinite-board-view .infinite-board-shape-bar.is-dock-top {
@@ -3615,54 +3716,84 @@ body .infinite-board-view button.infinite-board-text-editor-done:active {
   overflow-x: auto;
   overflow-y: visible;
   padding: 5px 7px;
+  touch-action: pan-x;
 }
 
 .infinite-board-view .infinite-board-shape-bar.is-dock-top:not([hidden]) {
   animation: ib-shape-bar-enter-x 170ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
-.infinite-board-view .infinite-board-shape-bar.is-dock-right {
-  right: 12px;
-  top: 50%;
-  transform: translateY(-50%);
+.infinite-board-shape-bar-grip {
+  width: 20px;
+  height: 3.5px;
+  border-radius: 999px;
+  background: var(--freeform-tertiary);
+  margin: 1px 0 3px;
+  flex: 0 0 auto;
+  cursor: grab;
+}
+
+.infinite-board-view .infinite-board-shape-bar.is-dock-top .infinite-board-shape-bar-grip,
+.infinite-board-view .infinite-board-shape-bar.is-collapsed .infinite-board-shape-bar-grip {
+  display: none;
 }
 
 .infinite-board-shape-bar-head {
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
   gap: 2px;
   flex-shrink: 0;
   padding-bottom: 5px;
   border-bottom: 0.5px solid var(--freeform-sep);
+  cursor: grab;
 }
 
 .infinite-board-view .infinite-board-shape-bar.is-dock-top .infinite-board-shape-bar-head {
+  flex-direction: row;
   padding-bottom: 0;
   padding-right: 6px;
   border-bottom: 0;
   border-right: 0.5px solid var(--freeform-sep);
+  cursor: default;
 }
 
 .infinite-board-shape-bar-body {
   display: flex;
   flex-direction: column;
-  align-items: stretch;
+  align-items: center;
   gap: 5px;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scroll-snap-type: y proximity;
+  overscroll-behavior-y: contain;
+  scrollbar-width: none;
+  touch-action: pan-y;
+}
+
+.infinite-board-shape-bar-body::-webkit-scrollbar {
+  display: none;
 }
 
 .infinite-board-view .infinite-board-shape-bar.is-dock-top .infinite-board-shape-bar-body {
   flex-direction: row;
   align-items: center;
+  overflow-y: visible;
+  overflow-x: auto;
+  scroll-snap-type: none;
 }
 
 .infinite-board-shape-bar-group {
-  display: grid;
-  grid-template-columns: repeat(2, 36px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
   gap: 2px;
   padding: 3px;
   border-radius: 13px;
   background: var(--freeform-fill);
+  scroll-snap-align: start;
 }
 
 .infinite-board-view .infinite-board-shape-bar.is-dock-top .infinite-board-shape-bar-group {
@@ -4058,7 +4189,10 @@ body .infinite-board-view:is(.is-phone, .is-tablet) button.infinite-board-densit
 body .infinite-board-view:is(.is-phone, .is-tablet) button.infinite-board-header-action,
 body .infinite-board-view:is(.is-phone, .is-tablet) button.infinite-board-option,
 body .infinite-board-view:is(.is-phone, .is-tablet) button.infinite-board-minimap-add,
-body .infinite-board-view:is(.is-phone, .is-tablet) button.infinite-board-minimap-close {
+body .infinite-board-view:is(.is-phone, .is-tablet) button.infinite-board-minimap-close,
+body .infinite-board-view:is(.is-phone, .is-tablet) button.infinite-board-diagnostics-copy,
+body .infinite-board-view:is(.is-phone, .is-tablet) button.infinite-board-diagnostics-btn,
+.infinite-board-view:is(.is-phone, .is-tablet) .infinite-board-shape-bar.is-snapping {
   transition: none !important;
 }
 
@@ -4082,6 +4216,7 @@ body .infinite-board-view:is(.is-phone, .is-tablet) button.infinite-board-minima
 .infinite-board-view:is(.is-phone, .is-tablet) .infinite-board-selection-toolbar,
 .infinite-board-view:is(.is-phone, .is-tablet) .infinite-board-canvas-paste-menu,
 .infinite-board-view:is(.is-phone, .is-tablet) .infinite-board-canvas-menu,
+.infinite-board-view:is(.is-phone, .is-tablet) .infinite-board-diagnostics,
 .infinite-board-view:is(.is-phone, .is-tablet) .infinite-board-style-popover,
 .infinite-board-view:is(.is-phone, .is-tablet) .infinite-board-arrange-popover,
 .infinite-board-view:is(.is-phone, .is-tablet) .infinite-board-more-popover,
@@ -4096,6 +4231,7 @@ body .infinite-board-view:is(.is-phone, .is-tablet) button.infinite-board-minima
 .infinite-board-view:is(.is-phone, .is-tablet) .infinite-board-shape-bar,
 .infinite-board-view:is(.is-phone, .is-tablet) .infinite-board-brush-panel,
 .infinite-board-view:is(.is-phone, .is-tablet) .infinite-board-canvas-menu,
+.infinite-board-view:is(.is-phone, .is-tablet) .infinite-board-diagnostics,
 .infinite-board-view:is(.is-phone, .is-tablet) .infinite-board-style-popover,
 .infinite-board-view:is(.is-phone, .is-tablet) .infinite-board-arrange-popover,
 .infinite-board-view:is(.is-phone, .is-tablet) .infinite-board-more-popover,
@@ -4142,5 +4278,90 @@ body .infinite-board-view:is(.is-phone, .is-tablet) button.infinite-board-minima
   body .infinite-board-view button.infinite-board-quick-add > svg,
   body .infinite-board-view button.infinite-board-style-chip {
     transition: none !important;
+  }
+}
+
+/* =====================================================================
+ * 自适应跨端控件与笔盒尺寸（Windows / 窄屏 / 低屏 / 手动紧凑模式）
+ * ===================================================================== */
+.infinite-board-view {
+  --ib-dock-scale: 1;
+}
+
+.infinite-board-view:not(.is-phone):not(.is-tablet) .infinite-board-toolbar:not(.is-collapsed) {
+  transform: translateX(-50%) scale(var(--ib-dock-scale, 1));
+  transform-origin: center bottom;
+}
+
+/* Windows 桌面端自动采用紧凑比例（0.84），14 寸 Mac 与 12.9 寸 iPad 保持舒适原尺寸 */
+.infinite-board-view.is-desktop.is-win:not(.is-ui-standard) {
+  --ib-dock-scale: 0.84;
+}
+
+@container (max-width: 960px) {
+  .infinite-board-view.is-desktop:not(.is-ui-standard) {
+    --ib-dock-scale: 0.88;
+  }
+}
+
+@media (max-height: 720px) {
+  .infinite-board-view.is-desktop:not(.is-ui-standard) {
+    --ib-dock-scale: 0.86;
+  }
+}
+
+.infinite-board-view.is-ui-compact {
+  --ib-dock-scale: 0.84;
+}
+
+.infinite-board-view.is-ui-standard {
+  --ib-dock-scale: 1;
+}
+
+.infinite-board-view.is-ui-compact .infinite-board-brush-panel,
+.infinite-board-view.is-desktop.is-win:not(.is-ui-standard) .infinite-board-brush-panel {
+  bottom: calc(var(--infinite-board-bottom-edge) + 104px * var(--ib-dock-scale, 1));
+}
+
+.infinite-board-view.is-ui-compact:not(.is-phone) .infinite-board-zoom-pill,
+.infinite-board-view.is-desktop.is-win:not(.is-ui-standard) .infinite-board-zoom-pill {
+  height: 36px;
+}
+
+body .infinite-board-view.is-ui-compact:not(.is-phone) button.infinite-board-minimap-toggle,
+body .infinite-board-view.is-desktop.is-win:not(.is-ui-standard) button.infinite-board-minimap-toggle {
+  width: 36px;
+  min-width: 36px;
+  max-width: 36px;
+  height: 36px;
+  min-height: 36px;
+  max-height: 36px;
+}
+
+.infinite-board-view.is-ui-compact:not(.is-phone) .infinite-board-zoom-pill,
+.infinite-board-view.is-desktop.is-win:not(.is-ui-standard) .infinite-board-zoom-pill {
+  right: 60px;
+}
+
+.infinite-board-view .infinite-board-shape-bar.is-dock-left .infinite-board-shape-bar-grip,
+.infinite-board-view .infinite-board-shape-bar.is-dock-right .infinite-board-shape-bar-grip {
+  display: block;
+}
+
+@container (max-width: 720px) {
+  .infinite-board-view .infinite-board-shape-bar:not(.is-collapsed) .infinite-board-shape-bar-grip {
+    display: none;
+  }
+  .infinite-board-view .infinite-board-shape-bar:not(.is-collapsed) .infinite-board-shape-bar-head {
+    flex-direction: row;
+  }
+}
+
+@media (max-width: 720px) {
+  .infinite-board-view .infinite-board-shape-bar:not(.is-collapsed) .infinite-board-shape-bar-grip {
+    display: none;
+  }
+  .infinite-board-view .infinite-board-shape-bar:not(.is-collapsed) .infinite-board-shape-bar-head {
+    flex-direction: row;
   }
 }

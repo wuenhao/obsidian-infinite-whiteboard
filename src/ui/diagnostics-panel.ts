@@ -7,6 +7,7 @@ import { InputToolMetrics } from "../platform/input-tool-metrics";
 import { RenderMetricsSnapshot } from "../rendering/render-metrics";
 import { BoardHealthSnapshot } from "../assets/board-health";
 import { ImageCacheStats } from "../assets/image-assets";
+import { PluginDiagnosticsLog } from "../platform/plugin-diagnostics-log";
 
 export function formatTraceNumber(value: number | undefined, digits: number): string {
   return Number.isFinite(value) ? Number(value).toFixed(digits) : "?";
@@ -52,6 +53,7 @@ export function diagnosticPlatformSummary(): string {
 
 export interface DiagnosticsSnapshotInput {
   manifestVersion: string;
+  channelId: string;
   useIosTouchEvents: boolean;
   iosInputMode: "pointer-capture" | "native-touch";
   iosStylusTouchConfirmed: boolean;
@@ -84,8 +86,23 @@ export interface DiagnosticsSnapshotInput {
   lastHitTarget: string;
   viewport: string;
   clientSize: string;
+  schemaVersion: number;
+  revisionGeneration: number;
   totalElements: number;
   totalPoints: number;
+  elementCounts: { stroke: number; image: number; text: number; note: number; shape: number };
+  saveState: string;
+  canSave: boolean;
+  editingAllowed: boolean;
+  conflictDetected: boolean;
+  obsidianTheme: string;
+  canvasTheme: string;
+  paperSummary: string;
+  activeTool: string;
+  brushEngine: string;
+  holdToShape: boolean;
+  uiScale: string;
+  shapeBarDock: string;
   renderMetrics: RenderMetricsSnapshot;
   recentPointerEvents: string[];
   historyUsage: { undoCount: number; redoCount: number; estimatedBytes: number };
@@ -93,14 +110,22 @@ export interface DiagnosticsSnapshotInput {
   health: BoardHealthSnapshot | null;
   inputTrace: InputFlightRecorder;
   inputToolMetrics: InputToolMetrics;
+  pluginLog: PluginDiagnosticsLog;
 }
 
-const DIAGNOSTIC_LABELS = [
-  "Apple Pencil", "iOS输入通道", "最近输入", "压感", "采样率", "合并采样", "原始点", "平滑轮廓",
-  "触摸点", "Pencil 双通道", "Touch 接管", "Pointer 后备完成", "触笔状态自动回收", "当前输入状态",
-  "主线程最大停顿", "最近/最长保存", "飞行记录", "输入隔离", "运行/清单版本", "滚动（输入/宿主）",
-  "宿主起笔", "Scribble 防护", "Move 恢复起笔", "Touch 后备起笔", "画笔起笔/完成", "呈现恢复帧",
-  "渲染帧/最慢帧", "场景缓存构建/命中", "最慢缓存构建", "最近命中", "画布尺寸", "像素倍率"
+const DIAGNOSTIC_GROUPS: ReadonlyArray<{ title: string; labels: readonly string[] }> = [
+  {
+    title: "环境与画板",
+    labels: ["运行/清单版本", "构建标识", "平台与外观", "当前工具/引擎", "画板元素", "编辑/保存状态"]
+  },
+  {
+    title: "存储与性能",
+    labels: ["保存计数/耗时", "错误计数", "渲染帧/慢帧", "场景缓存", "主线程最大停顿", "图片缓存/附件"]
+  },
+  {
+    title: "输入与 Pencil",
+    labels: ["输入通道", "Apple Pencil", "采样率/压感", "双通道/恢复", "画笔起笔/完成", "画布尺寸"]
+  }
 ];
 
 export class BoardDiagnosticsPanel {
@@ -123,75 +148,70 @@ export class BoardDiagnosticsPanel {
   build(uiEvents: Component): void {
     this.valueEls.clear();
     this.el.empty();
-    const header = this.el.createDiv({ cls: "infinite-board-diagnostics-header" });
-    header.createDiv({ cls: "infinite-board-diagnostics-title", text: "iPad 输入诊断" });
+    const header = this.el.createDiv({ cls: "infinite-board-freeform-header infinite-board-diagnostics-header" });
+    header.createDiv({ cls: "infinite-board-freeform-title infinite-board-diagnostics-title", text: "插件诊断与日志" });
     const close = header.createEl("button", {
-      cls: "infinite-board-panel-close infinite-board-diagnostics-close",
-      attr: { type: "button", "aria-label": "隐藏输入诊断", title: "隐藏输入诊断" }
+      cls: "infinite-board-panel-close infinite-board-freeform-close infinite-board-diagnostics-close",
+      attr: { type: "button", "aria-label": "关闭诊断与日志", title: "关闭" }
     });
     setIcon(close, "x");
     uiEvents.registerDomEvent(close, "click", () => this.callbacks.hide());
     this.bodyEl = this.el.createDiv({ cls: "infinite-board-diagnostics-body" });
-    for (const label of DIAGNOSTIC_LABELS) {
-      const row = this.bodyEl.createDiv({ cls: "infinite-board-diagnostics-row" });
-      row.createSpan({ text: label });
-      this.valueEls.set(label, row.createSpan({ text: "--" }));
+    for (const group of DIAGNOSTIC_GROUPS) {
+      this.bodyEl.createDiv({ cls: "infinite-board-freeform-section-label", text: group.title });
+      const card = this.bodyEl.createDiv({ cls: "infinite-board-freeform-card infinite-board-diagnostics-card" });
+      group.labels.forEach((label, idx) => {
+        if (idx > 0) card.createDiv({ cls: "infinite-board-freeform-divider", attr: { role: "separator" } });
+        const row = card.createDiv({ cls: "infinite-board-diagnostics-row" });
+        row.createSpan({ cls: "infinite-board-diagnostics-key", text: label });
+        this.valueEls.set(label, row.createSpan({ cls: "infinite-board-diagnostics-val", text: "--" }));
+      });
     }
-    this.eventsEl = this.bodyEl.createDiv({ cls: "infinite-board-diagnostics-events" });
+    this.bodyEl.createDiv({ cls: "infinite-board-freeform-section-label", text: "最近插件事件" });
+    const eventCard = this.bodyEl.createDiv({ cls: "infinite-board-freeform-card infinite-board-diagnostics-events-card" });
+    this.eventsEl = eventCard.createDiv({ cls: "infinite-board-diagnostics-events" });
     const actions = this.el.createDiv({ cls: "infinite-board-diagnostics-actions" });
-    const copy = actions.createEl("button", { cls: "mod-cta infinite-board-diagnostics-copy", text: "复制诊断日志", attr: { type: "button" } });
-    const reset = actions.createEl("button", { text: "开始新记录", attr: { type: "button" } });
-    const hide = actions.createEl("button", { text: "关闭诊断", attr: { type: "button", "aria-label": "关闭输入诊断" } });
-    this.inputModeButton = actions.createEl("button", { attr: { type: "button" } });
+    const copy = actions.createEl("button", { cls: "infinite-board-diagnostics-copy", text: "复制完整诊断日志", attr: { type: "button" } });
+    const reset = actions.createEl("button", { cls: "infinite-board-diagnostics-btn", text: "清空记录", attr: { type: "button" } });
+    this.inputModeButton = actions.createEl("button", { cls: "infinite-board-diagnostics-btn", attr: { type: "button" } });
     copy.addEventListener("click", () => void this.copyReport());
     reset.addEventListener("click", () => this.callbacks.reset());
-    hide.addEventListener("click", () => this.callbacks.hide());
     this.inputModeButton.addEventListener("click", () => this.callbacks.toggleInputMode());
   }
 
   update(): void {
     const s = this.callbacks.getSnapshot();
     if (s.activeInputSource !== null || !this.eventsEl) return;
+    const ec = s.elementCounts;
+    const hitTotal = s.renderMetrics.sceneCacheBuilds + s.renderMetrics.sceneCacheHits;
+    const hitRate = hitTotal > 0 ? `${Math.round(s.renderMetrics.sceneCacheHits / hitTotal * 100)}%` : "—";
     const rows: Array<[string, string]> = [
-      ["Apple Pencil", s.pencilDetected ? "已检测到" : "尚未检测到"],
-      ["iOS输入通道", s.useIosTouchEvents ? (s.iosInputMode === "pointer-capture" ? "Canvas Pointer Capture" : (s.iosStylusTouchConfirmed ? "原生 Stylus Touch（旧）" : "原生 Touch（旧）")) : "Pointer Events"],
-      ["最近输入", s.lastInputType],
-      ["压感", s.lastPressure.toFixed(3)],
-      ["采样率", `${s.sampleRate} 点/秒`],
-      ["合并采样", `${s.coalescedSamples} 点`],
-      ["原始点", `${s.currentStrokePoints}`],
-      ["平滑轮廓", `${s.lastOutlinePointCount} 点`],
-      ["触摸点", `${s.touchPointerCount}`],
-      ["Pencil 双通道", `P ${s.penPointerStarts} / T ${s.stylusTouchStarts}`],
-      ["Touch 接管", `${s.stylusHandoffs} 次`],
-      ["Pointer 后备完成", `${s.pointerFallbackStrokes} 笔`],
-      ["触笔状态自动回收", `${s.orphanedStylusRecoveries} 次`],
-      ["当前输入状态", `${s.activeInputSource ?? "空闲"} / ${s.stylusTouchId ?? "-"}`],
-      ["主线程最大停顿", `${Math.round(s.maxEventLoopDelay)} ms`],
-      ["最近/最长保存", `${Math.round(s.lastSaveDuration)} / ${Math.round(s.maxSaveDuration)} ms`],
-      ["飞行记录", `${s.inputTrace.size} 条`],
-      ["输入隔离", s.hasInputFrame ? "iPad 子文档" : "主文档"],
       ["运行/清单版本", `${RUNTIME_VERSION} / ${s.manifestVersion}`],
       ["构建标识", BUILD_FINGERPRINT],
-      ["滚动（输入/宿主）", `${s.inputDocumentScrolls} / ${s.hostDocumentScrolls}`],
-      ["宿主起笔", `${s.hostDocumentPenStarts} 次`],
-      ["Scribble 防护", `${s.scribbleTouchCancels} 个 Touch 阶段`],
-      ["Move 恢复起笔", `${s.recoveredPointerStarts} 次`],
-      ["Touch 后备起笔", `${s.stylusTouchFallbackStarts} 次`],
+      ["平台与外观", `${diagnosticPlatformSummary()} · ${s.obsidianTheme}/${s.canvasTheme}`],
+      ["当前工具/引擎", `${s.activeTool} · ${s.brushEngine}`],
+      ["画板元素", `${s.totalElements}（笔${ec.stroke}/图${ec.image}/文${ec.text}/卡${ec.note}/形${ec.shape}）`],
+      ["编辑/保存状态", `${s.saveState}${s.conflictDetected ? " · 冲突" : ""}`],
+      ["保存计数/耗时", `ok ${s.pluginLog.saveSuccessCount} / err ${s.pluginLog.saveErrorCount} · ${Math.round(s.lastSaveDuration)}/${Math.round(s.maxSaveDuration)}ms`],
+      ["错误计数", s.pluginLog.errorCount > 0 ? `${s.pluginLog.errorCount}（${s.pluginLog.lastError.slice(0, 22)}）` : "0"],
+      ["渲染帧/慢帧", `${s.renderMetrics.renderFrames} · max ${s.renderMetrics.maxRenderDurationMs.toFixed(1)}ms (>50:${s.renderMetrics.slowFrames50})`],
+      ["场景缓存", `${hitRate}（建${s.renderMetrics.sceneCacheBuilds}/命${s.renderMetrics.sceneCacheHits}）`],
+      ["主线程最大停顿", `${Math.round(s.maxEventLoopDelay)} ms`],
+      ["图片缓存/附件", `${s.imageCache.entries}张 · 缺${s.health?.missingImages ?? 0}`],
+      ["输入通道", s.useIosTouchEvents ? (s.iosInputMode === "pointer-capture" ? "iPad Pointer Capture" : "原生 Touch（旧）") : "Pointer Events"],
+      ["Apple Pencil", s.pencilDetected ? "已检测到" : "未检测到"],
+      ["采样率/压感", `${s.sampleRate}/s · ${s.lastPressure.toFixed(2)}`],
+      ["双通道/恢复", `P${s.penPointerStarts}/T${s.stylusTouchStarts} · 回${s.orphanedStylusRecoveries}`],
       ["画笔起笔/完成", s.inputToolMetrics.compactSummary()],
-      ["呈现恢复帧", `${s.presentationRecoveryFrames} 帧`],
-      ["渲染帧/最慢帧", `${s.renderMetrics.renderFrames} / ${s.renderMetrics.maxRenderDurationMs.toFixed(1)} ms`],
-      ["场景缓存构建/命中", `${s.renderMetrics.sceneCacheBuilds} / ${s.renderMetrics.sceneCacheHits}`],
-      ["最慢缓存构建", `${s.renderMetrics.maxSceneCacheBuildDurationMs.toFixed(1)} ms`],
-      ["最近命中", s.lastHitTarget],
-      ["画布尺寸", s.viewport],
-      ["像素倍率", `${Math.min(window.devicePixelRatio || 1, 3).toFixed(2)}×`]
+      ["画布尺寸", `${s.viewport} @${Math.min(window.devicePixelRatio || 1, 3).toFixed(1)}×`]
     ];
     for (const [label, value] of rows) {
       this.valueEls.get(label)?.setText(value);
     }
-    this.eventsEl.setText(s.recentPointerEvents.slice(-4).join("\n") || "尚无输入事件");
-    this.inputModeButton.setText(s.iosInputMode === "pointer-capture" ? "切换到原生 Touch（旧）" : "切换到新 Pointer");
+    const latest = s.pluginLog.orderedEntries(6).map((e) => `[${e.category}] ${e.event}${e.detail ? ` · ${e.detail}` : ""}`);
+    this.eventsEl.setText(latest.length ? latest.join("\n") : (s.recentPointerEvents.slice(-4).join("\n") || "尚无事件记录"));
+    this.inputModeButton.hidden = !s.useIosTouchEvents;
+    this.inputModeButton.setText(s.iosInputMode === "pointer-capture" ? "切换旧原生 Touch" : "切换 Pointer Capture");
   }
 
   private async copyReport(): Promise<void> {
@@ -209,45 +229,97 @@ export class BoardDiagnosticsPanel {
       lastSaveMs: s.lastSaveDuration,
       maxSaveMs: s.maxSaveDuration
     });
-    const report = s.inputTrace.report({
-      manifestVersion: s.manifestVersion,
-      runtimeVersion: RUNTIME_VERSION,
-      buildFingerprint: BUILD_FINGERPRINT,
-      iosApp: s.useIosTouchEvents,
-      iosInputMode: s.iosInputMode,
-      inputDocument: s.hasInputFrame ? "isolated-child" : "host",
-      runtimeMatchesManifest: runtimeMatchesManifest(s.manifestVersion),
-      platform: diagnosticPlatformSummary(),
-      viewport: s.clientSize,
-      pixelRatio: Math.min(window.devicePixelRatio || 1, 3),
-      visibility: document.visibilityState,
-      orientation: screen.orientation?.type ?? "unknown",
-      elements: s.totalElements,
-      points: s.totalPoints,
-      historyUndoCount: s.historyUsage.undoCount,
-      historyRedoCount: s.historyUsage.redoCount,
-      historyEstimatedBytes: s.historyUsage.estimatedBytes,
-      imageCacheEntries: s.imageCache.entries,
-      imageCacheEstimatedBytes: s.imageCache.estimatedBytes,
-      imageCacheVisibleEntries: s.imageCache.visibleEntries,
-      imagePendingRetries: s.imageCache.pendingRetries,
-      boardBytes: s.health?.boardBytes ?? 0,
-      referencedImages: s.health?.referencedImages ?? 0,
-      missingImages: s.health?.missingImages ?? 0,
-      unlinkedImages: s.health?.unlinkedPaths.length ?? 0,
-      pencilConfirmed: s.iosStylusTouchConfirmed,
-      ...counters,
-      renderFrames: s.renderMetrics.renderFrames,
-      maxRenderDurationMs: Number(s.renderMetrics.maxRenderDurationMs.toFixed(1)),
-      sceneCacheBuilds: s.renderMetrics.sceneCacheBuilds,
-      sceneCacheHits: s.renderMetrics.sceneCacheHits,
-      maxSceneCacheBuildDurationMs: Number(s.renderMetrics.maxSceneCacheBuildDurationMs.toFixed(1)),
-      toolInputMetrics: s.inputToolMetrics.reportSummary(),
-      lastHitTarget: s.lastHitTarget
+    const hitTotal = s.renderMetrics.sceneCacheBuilds + s.renderMetrics.sceneCacheHits;
+    const report = s.pluginLog.formatReport({
+      startedAt: s.pluginLog.startedAt,
+      environment: {
+        channelId: s.channelId,
+        manifestVersion: s.manifestVersion,
+        runtimeVersion: RUNTIME_VERSION,
+        buildFingerprint: BUILD_FINGERPRINT,
+        runtimeMatchesManifest: runtimeMatchesManifest(s.manifestVersion),
+        platform: diagnosticPlatformSummary(),
+        viewport: s.clientSize,
+        pixelRatio: Number(Math.min(window.devicePixelRatio || 1, 3).toFixed(2)),
+        visibility: document.visibilityState,
+        orientation: screen.orientation?.type ?? "unknown",
+        obsidianTheme: s.obsidianTheme,
+        canvasTheme: s.canvasTheme,
+        paper: s.paperSummary,
+        activeTool: s.activeTool,
+        brushEngine: s.brushEngine,
+        holdToShape: s.holdToShape,
+        uiScale: s.uiScale,
+        shapeBarDock: s.shapeBarDock
+      },
+      boardAndStorage: {
+        schemaVersion: s.schemaVersion,
+        revisionGeneration: s.revisionGeneration,
+        totalElements: s.totalElements,
+        strokes: s.elementCounts.stroke,
+        totalPoints: s.totalPoints,
+        images: s.elementCounts.image,
+        texts: s.elementCounts.text,
+        noteCards: s.elementCounts.note,
+        shapes: s.elementCounts.shape,
+        saveState: s.saveState,
+        canSave: s.canSave,
+        editingAllowed: s.editingAllowed,
+        conflictDetected: s.conflictDetected,
+        saveSuccessCount: s.pluginLog.saveSuccessCount,
+        saveErrorCount: s.pluginLog.saveErrorCount,
+        lastSaveError: s.pluginLog.lastSaveError,
+        lastSaveMs: counters.lastSaveMs,
+        maxSaveMs: counters.maxSaveMs,
+        undoCount: s.historyUsage.undoCount,
+        redoCount: s.historyUsage.redoCount,
+        historyEstimatedBytes: s.historyUsage.estimatedBytes,
+        boardBytes: s.health?.boardBytes ?? 0,
+        imageCacheEntries: s.imageCache.entries,
+        imageCacheEstimatedBytes: s.imageCache.estimatedBytes,
+        imageCacheVisibleEntries: s.imageCache.visibleEntries,
+        imagePendingRetries: s.imageCache.pendingRetries,
+        referencedImages: s.health?.referencedImages ?? 0,
+        missingImages: s.health?.missingImages ?? 0,
+        unlinkedImages: s.health?.unlinkedPaths.length ?? 0
+      },
+      performance: {
+        renderFrames: s.renderMetrics.renderFrames,
+        maxRenderDurationMs: Number(s.renderMetrics.maxRenderDurationMs.toFixed(1)),
+        slowFrames50ms: s.renderMetrics.slowFrames50,
+        slowFrames120ms: s.renderMetrics.slowFrames120,
+        sceneCacheBuilds: s.renderMetrics.sceneCacheBuilds,
+        sceneCacheHits: s.renderMetrics.sceneCacheHits,
+        sceneCacheHitRate: hitTotal > 0 ? `${Math.round(s.renderMetrics.sceneCacheHits / hitTotal * 100)}%` : "n/a",
+        maxSceneCacheBuildDurationMs: Number(s.renderMetrics.maxSceneCacheBuildDurationMs.toFixed(1)),
+        maxEventLoopDelayMs: counters.maxEventLoopDelayMs
+      },
+      input: {
+        iosApp: s.useIosTouchEvents,
+        iosInputMode: s.iosInputMode,
+        inputDocument: s.hasInputFrame ? "isolated-child" : "host",
+        pencilDetected: s.pencilDetected,
+        pencilConfirmed: s.iosStylusTouchConfirmed,
+        penPointerStarts: s.penPointerStarts,
+        stylusTouchStarts: s.stylusTouchStarts,
+        stylusHandoffs: s.stylusHandoffs,
+        pointerFallbackStrokes: s.pointerFallbackStrokes,
+        orphanRecoveries: counters.orphanRecoveries,
+        scribbleTouchCancels: counters.scribbleTouchCancels,
+        recoveredPointerStarts: counters.recoveredPointerStarts,
+        stylusTouchFallbackStarts: counters.stylusTouchFallbackStarts,
+        presentationRecoveryFrames: counters.presentationRecoveryFrames,
+        inputDocumentScrolls: counters.inputDocumentScrolls,
+        hostDocumentScrolls: counters.hostDocumentScrolls,
+        hostDocumentPenStarts: counters.hostDocumentPenStarts,
+        toolInputMetrics: s.inputToolMetrics.reportSummary(),
+        lastHitTarget: s.lastHitTarget
+      },
+      inputTraceLines: s.inputTrace.tailLines(80)
     });
     try {
       await navigator.clipboard.writeText(report);
-      new Notice("输入诊断日志已复制，请直接粘贴发给我。", 3500);
+      new Notice("完整诊断日志已复制，请直接粘贴发给我。", 3500);
     } catch (error) {
       console.error("Infinite Board: diagnostic copy failed", error);
       new DiagnosticReportModal(this.app, report).open();

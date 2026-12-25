@@ -24,7 +24,8 @@ import {
   ShapeBarDock,
   ShapeKind,
   Stroke,
-  Tool
+  Tool,
+  UiScale
 } from "../model/types";
 import { ActiveStrokeCache } from "../rendering/active-stroke-cache";
 import {
@@ -253,6 +254,7 @@ export class InfiniteBoardView extends FileView {
     this.diagnostics = new InputDiagnosticsTracker({
       app: this.app,
       getManifestVersion: () => this.plugin.manifest.version,
+      getChannelId: () => this.plugin.manifest.id,
       getUseIosTouchEvents: () => this.useIosTouchEvents,
       getIosInputMode: () => this.iosInputMode,
       getIosStylusTouchConfirmed: () => this.iosStylusTouchConfirmed,
@@ -268,6 +270,33 @@ export class InfiniteBoardView extends FileView {
       getTool: () => this.tool,
       isDirty: () => this.dirty,
       isSaving: () => this.syncController.isSaving,
+      getRuntimeMeta: () => {
+        const paper = this.plugin.settings.paper;
+        const brush = this.tool === "ballpoint" || this.tool === "pen" || this.tool === "highlighter"
+          ? (this.plugin.settings.brushes[this.tool].inkEngine ?? "calligraphy")
+          : "n/a";
+        return {
+          saveState: this.saveState.conflictDetected
+            ? "conflict"
+            : !this.canSave
+              ? "readonly"
+              : this.saveState.saving
+                ? "saving"
+                : this.saveState.dirty
+                  ? "unsaved"
+                  : "saved",
+          canSave: this.canSave,
+          editingAllowed: this.editingAllowed,
+          conflictDetected: this.conflictDetected,
+          obsidianTheme: document.body.classList.contains("theme-dark") ? "dark" : "light",
+          canvasTheme: isDarkPaper(paper) ? "dark" : "light",
+          paperSummary: `${paper.pattern}/${paper.tone}/${paper.density ?? "standard"}/follow=${paper.followObsidianTheme !== false}`,
+          brushEngine: brush,
+          holdToShape: this.plugin.settings.holdToShape,
+          uiScale: this.plugin.settings.uiScale ?? "auto",
+          shapeBarDock: this.plugin.settings.shapeBarDock
+        };
+      },
       getSceneRenderer: () => this.sceneRenderer,
       getHistory: () => this.history,
       getBoardAssets: () => this.boardAssets,
@@ -752,6 +781,7 @@ export class InfiniteBoardView extends FileView {
       hideShapeBar: () => this.hideShapeBar(),
       toggleShapeBarCollapsed: () => this.toggleShapeBarCollapsed(),
       cycleShapeBarDock: () => this.cycleShapeBarDock(),
+      setShapeBarOffsetY: (ratio) => this.setShapeBarOffsetY(ratio),
       toggleConnectMode: () => this.toggleConnectMode(),
       insertText: (variant) => { this.selectionActions.insertTextBox(variant, true); },
       openNotePicker: () => this.openNotePicker(),
@@ -785,6 +815,8 @@ export class InfiniteBoardView extends FileView {
       openExportModal: () => this.openExportModal(),
       inspectAndRecoverImages: () => this.inspectAndRecoverImages(),
       createCompleteBackup: () => this.createCompleteBackup(),
+      openDiagnostics: () => this.openDiagnostics(),
+      setUiScale: (scale) => this.setUiScale(scale),
       openWelcomeGuide: () => this.plugin.openWelcomeGuide(),
       zoomByStep: (factor) => this.viewport.zoomByStep(factor),
       handleSaveStatusClick: () => this.syncController.handleSaveStatusClick(),
@@ -871,6 +903,7 @@ export class InfiniteBoardView extends FileView {
     this.shapeBarView = refs.shapeBarView;
     this.shapeBarView.setDock(this.plugin.settings.shapeBarDock);
     this.shapeBarView.setCollapsed(this.shapeBarCollapsed);
+    this.shapeBarView.setOffsetY(this.plugin.settings.shapeBarOffsetY ?? 0.5);
     this.quickAddView = new QuickAddHandlesView(this.contentEl, {
       getCamera: () => this.data.camera,
       getTargetBounds: () => this.quickAddTargetBounds(),
@@ -1026,8 +1059,26 @@ export class InfiniteBoardView extends FileView {
   showNativePasteTarget(): void { this.pasteController.showNativeTarget(); }
   private hideCanvasPasteMenu(): void { this.pasteController.hide(); }
 
-  private setSaveState(state: SaveState, detail?: string): void { this.syncController.setSaveState(state, detail); }
+  private setSaveState(state: SaveState, detail?: string): void {
+    this.syncController.setSaveState(state, detail);
+    if (state === "saved") this.diagnostics.logEvent("save", "save-ok", detail ?? "");
+    else if (state === "error") this.diagnostics.logEvent("save", "save-fail", detail ?? "error");
+    else if (state === "conflict") this.diagnostics.logEvent("save", "conflict-detected", detail ?? "conflict");
+  }
   private toggleDiagnostics(): void { this.diagnostics.toggle(this.diagnosticsEl); }
+  private openDiagnostics(): void {
+    if (!this.diagnosticsEl) return;
+    this.diagnostics.setVisible(this.diagnosticsEl, true);
+  }
+  private setUiScale(scale: UiScale): void {
+    this.plugin.settings.uiScale = scale;
+    this.contentEl?.toggleClass("is-ui-compact", scale === "compact");
+    this.contentEl?.toggleClass("is-ui-standard", scale === "standard");
+    void this.plugin.saveSettings();
+    this.diagnostics.logEvent("ui", "ui-scale-change", scale);
+    this.shapeBarView?.syncPosition();
+    this.scheduleRender();
+  }
   private scheduleDiagnostics(): void { this.diagnostics.scheduleUpdate(); }
   private buildDiagnosticsPanel(): void { this.diagnostics.buildPanel(this.diagnosticsEl, this.uiEvents); }
   private updateDiagnostics(): void { this.diagnostics.update(); }
@@ -1079,6 +1130,7 @@ export class InfiniteBoardView extends FileView {
     if (transition.clearEraserPreview) this.eraserPreview = null;
     this.tool = tool;
     if (previousTool !== tool) {
+      this.diagnostics.logEvent("tool", "tool-switch", `${previousTool}->${tool}`);
       this.brushPanelColorOnly = false;
       if (this.brushPanel) this.brushPanel.hidden = true;
       this.brushPanelView?.dispose();
@@ -1244,6 +1296,7 @@ export class InfiniteBoardView extends FileView {
       })()
       : null;
     this.textEditorOverlay.open(element, this.data.camera, anchor, isDarkPaper(this.plugin.settings.paper));
+    this.diagnostics.logEvent("text", "editor-open", element.type === "text" ? element.variant : element.kind);
   }
 
   private commitTextEditor(clearSelection = false): void {
@@ -1331,6 +1384,7 @@ export class InfiniteBoardView extends FileView {
     this.hidePaperMenu();
     this.hideBoardMenu();
     this.shapeBarEl.hidden = false;
+    this.shapeBarView?.syncPosition();
     this.syncHeaderActionStates();
     this.scheduleRender();
   }
@@ -1354,6 +1408,12 @@ export class InfiniteBoardView extends FileView {
     const next = order[(order.indexOf(current) + 1) % order.length];
     this.plugin.settings.shapeBarDock = next;
     this.shapeBarView?.setDock(next);
+    this.diagnostics.logEvent("ui", "shape-bar-dock", next);
+    void this.plugin.saveSettings();
+  }
+
+  private setShapeBarOffsetY(ratio: number): void {
+    this.plugin.settings.shapeBarOffsetY = ratio;
     void this.plugin.saveSettings();
   }
 
@@ -1409,7 +1469,10 @@ export class InfiniteBoardView extends FileView {
     this.brushPanelView?.render(this.tool, this.brushPanelColorOnly);
   }
 
-  private resizeCanvas(): void { this.viewport.resizeCanvas(); }
+  private resizeCanvas(): void {
+    this.viewport.resizeCanvas();
+    this.shapeBarView?.syncPosition();
+  }
   private updateZoomPill(): void { this.viewport.updateZoomPill(); }
   refreshPaperAppearance(): void {
     this.syncCanvasSurfaceTheme();
@@ -2174,6 +2237,7 @@ export class InfiniteBoardView extends FileView {
         this.activeStrokeCache.invalidate(target.id);
         this.strokePathCache.delete(target.id);
         this.spatialIndex.upsert(target);
+        this.diagnostics.logEvent("shape", "hold-snap", target.tool);
         this.scheduleRender();
       }
     );

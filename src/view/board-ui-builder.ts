@@ -1,5 +1,5 @@
 import { Component, FileView, Notice, Platform, setIcon } from "obsidian";
-import { BrushKind, BrushPreset, PaperDensity, PaperPattern, PaperTone, PluginSettings, ScreenPoint, ShapeKind, TextVariant, Tool } from "../model/types";
+import { BrushKind, BrushPreset, PaperDensity, PaperPattern, PaperTone, PluginSettings, ScreenPoint, ShapeKind, TextVariant, Tool, UiScale } from "../model/types";
 import { FEEDBACK_EMAIL } from "../onboarding/guide-board";
 import { applyPaperToneSelection, toggleFollowObsidianTheme } from "../rendering/paper-background";
 import { ColorSource, isColorTool } from "../ui/creative-toolbar";
@@ -69,6 +69,7 @@ export interface BoardUiHost {
   hideShapeBar(): void;
   toggleShapeBarCollapsed(): void;
   cycleShapeBarDock(): void;
+  setShapeBarOffsetY(ratio: number): void;
   toggleConnectMode(): void;
   insertText(variant: TextVariant): void;
   openNotePicker(): void;
@@ -97,6 +98,8 @@ export interface BoardUiHost {
   openExportModal(): void;
   inspectAndRecoverImages(): Promise<void>;
   createCompleteBackup(): Promise<void>;
+  openDiagnostics(): void;
+  setUiScale(scale: UiScale): void;
   openWelcomeGuide(): void;
   zoomByStep(factor: number): void;
   handleSaveStatusClick(): void;
@@ -145,13 +148,18 @@ export function buildBoardUi(host: BoardUiHost): BoardUiRefs {
   host.contentEl.toggleClass("is-desktop", Platform.isDesktop);
   host.contentEl.toggleClass("is-phone", Platform.isPhone);
   host.contentEl.toggleClass("is-tablet", Platform.isTablet);
+  host.contentEl.toggleClass("is-win", Boolean(Platform.isWin));
+  host.contentEl.toggleClass("is-macos", Boolean(Platform.isMacOS));
+  const activeScale: UiScale = host.settings.uiScale ?? "auto";
+  host.contentEl.toggleClass("is-ui-compact", activeScale === "compact");
+  host.contentEl.toggleClass("is-ui-standard", activeScale === "standard");
 
   // Obsidian places newer ItemView actions to the visual left. Register in
   // reverse order so the title bar reads left-to-right as requested.
-  // Diagnostics is hidden from the title bar; five rapid taps on the save
-  // status open it without consuming another header action slot.
-  host.addHeaderAction("sliders-horizontal", "画板设置", () => host.toggleBoardMenu());
-  host.addHeaderAction("palette", "纸张与背景", () => host.togglePaperMenu());
+  // Diagnostics is hidden from the title bar; open via BoardMenuPanel or five
+  // rapid taps on the save status without consuming another header action slot.
+  host.addHeaderAction("settings", "画板设置", () => host.toggleBoardMenu());
+  host.addHeaderAction("sticky-note", "纸张与背景", () => host.togglePaperMenu());
   host.addHeaderAction("shapes", "图形工具条", () => host.toggleShapeBar());
   host.addHeaderAction("plus", "插入元素", () => host.toggleInsertMenu());
   host.addHeaderAction("redo-2", "重做", () => host.redo());
@@ -276,6 +284,10 @@ export function buildBoardUi(host: BoardUiHost): BoardUiRefs {
       host.saveSettings();
       boardMenuView.render();
     },
+    setUiScale: (scale: UiScale) => {
+      host.setUiScale(scale);
+      boardMenuView.render();
+    },
     createNewBoard: () => {
       host.hideBoardMenu();
       host.createNewBoard();
@@ -291,6 +303,10 @@ export function buildBoardUi(host: BoardUiHost): BoardUiRefs {
     createBackup: () => {
       host.hideBoardMenu();
       void host.createCompleteBackup();
+    },
+    openDiagnostics: () => {
+      host.hideBoardMenu();
+      host.openDiagnostics();
     },
     openWelcomeGuide: () => {
       host.hideBoardMenu();
@@ -366,7 +382,8 @@ export function buildBoardUi(host: BoardUiHost): BoardUiRefs {
     toggleConnectMode: () => host.toggleConnectMode(),
     cycleDock: () => host.cycleShapeBarDock(),
     toggleCollapsed: () => host.toggleShapeBarCollapsed(),
-    close: () => host.hideShapeBar()
+    close: () => host.hideShapeBar(),
+    onOffsetYChange: (ratio) => host.setShapeBarOffsetY(ratio)
   });
   shapeBarView.render();
   host.uiEvents.registerDomEvent(host.contentEl, "pointerdown", (event) => {

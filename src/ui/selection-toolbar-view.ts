@@ -218,8 +218,9 @@ export class SelectionToolbarView {
     });
     popover.hidden = true;
     bindPopoverGuards(popover);
+    const styleCard = popover.createDiv({ cls: "infinite-board-freeform-card infinite-board-popover-card" });
 
-    const inkRow = popover.createDiv({ cls: "infinite-board-style-row" });
+    const inkRow = styleCard.createDiv({ cls: "infinite-board-style-row" });
     inkRow.createSpan({ cls: "infinite-board-style-row-label", text: "颜色" });
     const inkSwatchesWrap = inkRow.createDiv({ cls: "infinite-board-style-swatches" });
     for (const color of INK_STYLE_COLORS) {
@@ -246,7 +247,7 @@ export class SelectionToolbarView {
     uiEvents.registerDomEvent(thinner, "click", () => this.callbacks.scaleStrokeSize(0.8));
     uiEvents.registerDomEvent(thicker, "click", () => this.callbacks.scaleStrokeSize(1.25));
 
-    const fillRow = popover.createDiv({ cls: "infinite-board-style-row infinite-board-style-fill-row" });
+    const fillRow = styleCard.createDiv({ cls: "infinite-board-style-row infinite-board-style-fill-row" });
     fillRow.createSpan({ cls: "infinite-board-style-row-label", text: "底色" });
     const fillSwatchesWrap = fillRow.createDiv({ cls: "infinite-board-style-swatches" });
     for (const fill of FILL_STYLE_COLORS) {
@@ -265,7 +266,7 @@ export class SelectionToolbarView {
       this.fillSwatches.set(fill.toLowerCase(), swatch);
     }
 
-    const fontRow = popover.createDiv({ cls: "infinite-board-style-row infinite-board-font-row" });
+    const fontRow = styleCard.createDiv({ cls: "infinite-board-style-row infinite-board-font-row" });
     fontRow.createSpan({ cls: "infinite-board-style-row-label", text: "字号" });
     const fontGroup = fontRow.createDiv({ cls: "infinite-board-style-extra-group infinite-board-font-presets", attr: { role: "group", "aria-label": "统一选择字号" } });
     for (const preset of FONT_SIZE_PRESETS) {
@@ -292,7 +293,7 @@ export class SelectionToolbarView {
     uiEvents.registerDomEvent(fontDown, "click", () => this.callbacks.stepFontSize(-1));
     uiEvents.registerDomEvent(fontUp, "click", () => this.callbacks.stepFontSize(1));
 
-    const extraRow = popover.createDiv({ cls: "infinite-board-style-row infinite-board-style-extra-row" });
+    const extraRow = styleCard.createDiv({ cls: "infinite-board-style-row infinite-board-style-extra-row" });
     extraRow.hidden = true;
     const routingGroup = extraRow.createDiv({ cls: "infinite-board-style-extra-group", attr: { role: "group", "aria-label": "连线方式" } });
     for (const [routing, label] of [["straight", "直线"], ["orthogonal", "折线"]] as const) {
@@ -329,9 +330,10 @@ export class SelectionToolbarView {
     });
     arrangePopover.hidden = true;
     bindPopoverGuards(arrangePopover);
+    const arrangeCard = arrangePopover.createDiv({ cls: "infinite-board-freeform-card infinite-board-popover-card" });
 
     const addArrangeRow = (label: string, items: Array<[string, string, string, () => void]>): void => {
-      const row = arrangePopover.createDiv({ cls: "infinite-board-arrange-row" });
+      const row = arrangeCard.createDiv({ cls: "infinite-board-arrange-row" });
       row.createSpan({ cls: "infinite-board-style-row-label", text: label });
       const group = row.createDiv({ cls: "infinite-board-arrange-group" });
       for (const [key, icon, title, action] of items) {
@@ -367,6 +369,7 @@ export class SelectionToolbarView {
     });
     morePopover.hidden = true;
     bindPopoverGuards(morePopover);
+    const moreCard = morePopover.createDiv({ cls: "infinite-board-freeform-card infinite-board-more-card" });
 
     const moreActions: Array<[string, string, string, () => void]> = [
       ["edit-text", "pencil", "编辑文字", () => this.callbacks.editText()],
@@ -381,7 +384,7 @@ export class SelectionToolbarView {
       ["copy-image", "clipboard-copy", "复制为高清图片", () => this.callbacks.copySelectionAsImage()]
     ];
     for (const [key, icon, label, action] of moreActions) {
-      const row = morePopover.createEl("button", {
+      const row = moreCard.createEl("button", {
         cls: "infinite-board-more-row",
         attr: { type: "button", role: "menuitem", "aria-label": label, "data-action": key }
       });

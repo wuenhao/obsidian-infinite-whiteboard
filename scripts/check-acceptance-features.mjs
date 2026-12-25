@@ -116,6 +116,7 @@ try {
       addAction(_icon, label) {
         const button = document.createElement("button");
         button.title = label;
+        button.dataset.icon = _icon;
         button.className = "clickable-icon";
         return button;
       }
@@ -931,6 +932,43 @@ try {
     const noTailSpikeAfterSnap = view.data.elements.length === elemCountBeforeHold + 1 && finalizedStroke?.points.length === heldLenBeforeUp;
     view.setTool("select");
 
+    // 8i. Verify all 7 new polish/spec requirements:
+    // #6 Header icons (paper = sticky-note, settings = settings)
+    const paperActionIcon = view.headerActionEls.find((el) => el.title === "纸张与背景")?.dataset.icon ?? "";
+    const settingsActionIcon = view.headerActionEls.find((el) => el.title === "画板设置")?.dataset.icon ?? "";
+    // #2 Unified Freeform card inside all 3 selection popovers
+    const popoverCardsOk = Boolean(
+      document.querySelector(".infinite-board-style-popover .infinite-board-freeform-card")
+      && document.querySelector(".infinite-board-arrange-popover .infinite-board-freeform-card")
+      && document.querySelector(".infinite-board-more-popover .infinite-board-freeform-card")
+    );
+    // #3 & #4 Single-column shape rail + vertical drag magnetic snap
+    view.shapeBarView?.setDock("left");
+    view.toggleShapeBar();
+    const shapeBarWidth = view.shapeBarEl.getBoundingClientRect().width;
+    const shapeBarHead = view.shapeBarEl.querySelector(".infinite-board-shape-bar-head");
+    const gripRect = shapeBarHead.getBoundingClientRect();
+    shapeBarHead.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true, pointerId: 501, button: 0, clientX: gripRect.left + 10, clientY: gripRect.top + 5 }));
+    shapeBarHead.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, cancelable: true, pointerId: 501, button: 0, clientX: gripRect.left + 10, clientY: 20 }));
+    shapeBarHead.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, cancelable: true, pointerId: 501, button: 0, clientX: gripRect.left + 10, clientY: 20 }));
+    const shapeBarSnappedTop = plugin.settings.shapeBarOffsetY === 0;
+    view.hideShapeBar();
+    // #5 Plugin-wide diagnostics via BoardMenuPanel
+    view.toggleBoardMenu();
+    document.querySelector('[data-action="open-diagnostics"]')?.click();
+    const diagPanelOpen = Boolean(view.diagnosticsEl && !view.diagnosticsEl.hidden);
+    const diagTitle = view.diagnosticsEl.querySelector(".infinite-board-diagnostics-title")?.textContent ?? "";
+    const diagEventsLogged = view.diagnostics.pluginLog.size > 0;
+    view.diagnostics.hide(view.diagnosticsEl);
+    // #7 Windows / compact UI scale keeps bottom dock compact & aligned
+    view.toggleBoardMenu();
+    document.querySelector('[data-ui-scale="compact"]')?.click();
+    const compactScaleClass = view.contentEl.classList.contains("is-ui-compact");
+    const compactDockScale = getComputedStyle(view.contentEl).getPropertyValue("--ib-dock-scale").trim();
+    view.hideBoardMenu();
+    document.body.classList.remove("is-ui-compact");
+    view.setUiScale("auto");
+
     return {
       paperAfterClick,
       newBoardCheck: { createdBoardFolder, moreHidden, oursVisible },
@@ -1002,6 +1040,16 @@ try {
       cropResetOk,
       heldSnappedBeforeUp,
       noTailSpikeAfterSnap,
+      paperActionIcon,
+      settingsActionIcon,
+      popoverCardsOk,
+      shapeBarWidth,
+      shapeBarSnappedTop,
+      diagPanelOpen,
+      diagTitle,
+      diagEventsLogged,
+      compactScaleClass,
+      compactDockScale,
       quickAddOk,
       quickAddUndone,
       routingStyleOk,
@@ -1117,6 +1165,16 @@ try {
   assert.equal(featureResult.cropResetOk, true, "Clicking 还原裁剪 must restore full image bounds and crop {0,0,1,1}");
   assert.equal(featureResult.heldSnappedBeforeUp, true, "Rapid pointermoves + hold pause must snap Hold-to-Shape before pointerup");
   assert.equal(featureResult.noTailSpikeAfterSnap, true, "Lifting pointer after snap must not append a stray tail spike");
+  assert.equal(featureResult.paperActionIcon, "sticky-note", "Paper header button must use sticky-note paper icon");
+  assert.equal(featureResult.settingsActionIcon, "settings", "Settings header button must use settings gear icon");
+  assert.equal(featureResult.popoverCardsOk, true, "Style, arrange, and more popovers must wrap rows in unified .infinite-board-freeform-card");
+  assert.ok(featureResult.shapeBarWidth > 30 && featureResult.shapeBarWidth <= 68, `Left/right shape bar must be slim single-column: width=${featureResult.shapeBarWidth}`);
+  assert.equal(featureResult.shapeBarSnappedTop, true, "Dragging shape bar head to top must magnetically snap shapeBarOffsetY to 0");
+  assert.equal(featureResult.diagPanelOpen, true, "BoardMenuPanel 诊断与日志 must open diagnostics panel");
+  assert.equal(featureResult.diagTitle, "插件诊断与日志", "Diagnostics panel must use plugin-wide title");
+  assert.equal(featureResult.diagEventsLogged, true, "Plugin-wide diagnostics log must capture non-pen events");
+  assert.equal(featureResult.compactScaleClass, true, "Selecting compact UI scale must apply is-ui-compact class");
+  assert.equal(featureResult.compactDockScale, "0.84", "Compact UI scale must set --ib-dock-scale to 0.84");
   assert.equal(featureResult.quickAddOk, true, "Quick add must insert a node plus an orthogonal arrow in one command");
   assert.equal(featureResult.quickAddUndone, true, "One undo must remove both the quick-added node and its arrow");
   assert.equal(featureResult.routingStyleOk, true, "Connector routing and line style must switch to orthogonal and dashed");

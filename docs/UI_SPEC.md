@@ -10,10 +10,10 @@
 
 | 区域 | 位置 | 常驻内容 | 硬性约束 |
 |---|---|---|---|
-| **① 顶部工具栏** | 视图标题栏右侧 | 固定 **6 槽位**：`撤销` · `重做` · `+ 插入元素` · `图形工具条` · `纸张与背景` · `画板设置` | 隐藏画板视图原生 `...` 更多按钮（仅隐藏 `.view-actions > .view-action:not(.infinite-board-header-action)`）；桌面按钮 `32×32px`（触控 `44×44px`），圆角 `9px` |
-| **② 浮层面板群** | 右上角 / 侧边 / 右下 | `InsertMenuPanel`、`PaperMenuPanel`、`BoardMenuPanel`（互斥）；`ShapePaletteBar`（左/上/右可停靠、可收起、可关闭）；`BrushSettingsPanel`；`BoardMinimapView` | 互斥弹窗宽度 `min(312px, calc(100% - 24px))`，圆角 `20–22px`；严禁遮挡中心书写区或溢出视口 |
-| **③ 底部常驻区** | 底部居中 + 右下配对 | 居中 PencilKit 文具 Dock（选择/抓手 + 画笔轨 + 颜色圆点 + 收起）；右下角配对 `[ − \| 100% \| + \| ⛶ ]`（`zoom-pill`）与 `[ 🗺 ]`（`minimap-toggle`） | 桌面与平板端三者**下边缘对齐（误差 ≤ 1px）**，`zoom-pill` 与 `minimap-toggle` 间距 `8px`（允许 `6–12px`）；窄屏/手机自动避让至顶部左右 |
-| **④ 上下文选择区** | 选中对象上方 + 兄弟浮层 | 紧凑主工具栏（**单选 ≤ 4 按钮、多选 ≤ 6 按钮**）+ 3 个互斥独立兄弟弹层（样式 / 排列 / 更多） | 弹层必须作为 `contentEl` 兄弟节点挂载（绝不放进滚动容器内裁剪）；行内编辑文字时自动隐藏选择工具栏 |
+| **① 顶部工具栏** | 视图标题栏右侧 | 固定 **6 槽位**：`撤销` · `重做` · `+ 插入元素` · `图形工具条` · `纸张与背景`（`sticky-note` 折角纸张图标）· `画板设置`（`settings` 齿轮图标） | 隐藏画板视图原生 `...` 更多按钮（仅隐藏 `.view-actions > .view-action:not(.infinite-board-header-action)`）；桌面按钮 `32×32px`（触控 `44×44px`），圆角 `9px` |
+| **② 浮层面板群** | 右上角 / 侧边 / 右下 | `InsertMenuPanel`、`PaperMenuPanel`、`BoardMenuPanel`（互斥，内含「诊断与日志」与「界面大小」）；`ShapePaletteBar`（左右停靠为**单列极窄竖条 `~50px`**，顶部带拖动手柄可上下滑动并磁吸顶/中/底三档，可切顶部、可收起、可关闭）；`BrushSettingsPanel`；`BoardMinimapView` | 互斥弹窗宽度 `min(312px, calc(100% - 24px))`，圆角 `20–22px`；严禁遮挡中心书写区或溢出视口 |
+| **③ 底部常驻区** | 底部居中 + 右下配对 | 居中 PencilKit 文具 Dock（选择/抓手 + 画笔轨 + 颜色圆点 + 收起；桌面端悬停预览 `-5px`，点击选中**立即完全伸出 `-16px`**，再点击打开笔刷设置）；右下角配对 `[ − \| 100% \| + \| ⛶ ]`（`zoom-pill`）与 `[ 🗺 ]`（`minimap-toggle`）；支持 `界面大小：自动 / 紧凑 / 舒适`（14 寸 Mac 与 12.9 寸 iPad 保持 `1.0`，Windows 与窄/低桌面窗口自动缩放至 `0.84–0.88`） | 桌面与平板端三者**下边缘对齐（误差 ≤ 1px）**，`zoom-pill` 与 `minimap-toggle` 间距 `8px`（允许 `6–12px`）；窄屏/手机自动避让至顶部左右 |
+| **④ 上下文选择区** | 选中对象上方 + 兄弟浮层 | 紧凑主工具栏（**单选 ≤ 4 按钮、多选 ≤ 6 按钮**）+ 3 个互斥独立兄弟弹层（样式 / 排列 / 更多，**内部统一使用 `.infinite-board-freeform-card` 圆角分组卡片 + `0.5px` 内缩分隔线 + 蓝色引导图标**） | 弹层必须作为 `contentEl` 兄弟节点挂载（绝不放进滚动容器内裁剪）；行内编辑文字时自动隐藏选择工具栏 |
 
 ---
 
@@ -84,7 +84,7 @@
 | **分段控制器** | 轨道 `border-radius: 9px; padding: 2px; background: var(--freeform-fill)` | 子项无边框、`border-radius: 7px; height: 26–28px; font-size: 12px`；激活态遵守 Tier 1 |
 | **滑块** | 轨道高 `4px`，全圆角 `--freeform-fill` | `accent-color: var(--freeform-blue)`，`20×20px` 圆形白色滑柄（轻阴影），右侧数值 `font-variant-numeric: tabular-nums` |
 | **iOS 拨动开关** | 轨道 `42×25px`，圆角 `999px` | 开启 `--freeform-green`，滑柄 `21×21px` 白圆平滑位移（移动端关闭过渡） |
-| **小地图操作** | `+ 书签` 高度 `24px` 胶囊 | `--freeform-blue-soft` 底 + `--freeform-blue` 字；关闭钮 `24×24px` 圆形 `--freeform-fill` |
+| **诊断面板** `.infinite-board-diagnostics` | 圆角 `22px`，宽 `min(326px, calc(100% - 24px))` | 统一 Freeform 弹窗与分组卡片（环境与画板 / 存储与性能 / 输入与 Pencil / 最近插件事件）+ 实底蓝钮「复制完整诊断日志」；覆盖全插件事件而非仅限 Pencil |
 | **画布选框与手柄** | `#007aff` 实线选框 + 白底蓝边圆角手柄 | 盒元素带 4 角圆点 + 4 边胶囊（边长 ≥ `56px` 显示）+ 底部单圆弧旋转抓手；**样式弹层开在元素下方时必须避让旋转抓手（`elementBottom + 48px`）** |
 | **四向 `+` 快捷延伸** | 圆形 `26×26px`，GPU `translate3d` 定位 | **仅限流程图节点图形**（`supportsQuickAddHandles`：`rectangle` / `ellipse` / `diamond` / `pill` / `cylinder`）；便利贴、文字框、笔记卡片、分组框、图片、连线严禁显示 |
 | **图片裁剪模式** | 白底蓝线 L 型四角标 + 四边短条 + 虚线边框 | 拖拽裁剪时显示三分法网格；「更多」菜单在 `crop !== {0,0,1,1}` 时提供「还原裁剪」 |

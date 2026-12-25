@@ -47,6 +47,8 @@ var DEFAULT_SETTINGS = {
   boardGroups: {},
   boardBookmarks: {},
   shapeBarDock: "left",
+  shapeBarOffsetY: 0.5,
+  uiScale: "auto",
   onboarding: { welcomeGuideVersion: 0 }
 };
 
@@ -4304,6 +4306,7 @@ var PAPER_DENSITIES2 = ["compact", "standard", "wide"];
 var PAPER_TONES2 = ["classic", "warm", "pure", "dark", "midnight"];
 var DARK_PAPER_TONES2 = ["dark", "midnight"];
 var SHAPE_BAR_DOCKS = ["left", "top", "right"];
+var UI_SCALES = ["auto", "compact", "standard"];
 function numberInRange(value, fallback, minimum, maximum) {
   return typeof value === "number" && Number.isFinite(value) ? Math.min(maximum, Math.max(minimum, value)) : fallback;
 }
@@ -4417,6 +4420,8 @@ function mergeSettings(loaded) {
     boardGroups: mergeBoardGroups(loaded == null ? void 0 : loaded.boardGroups),
     boardBookmarks: mergeBoardBookmarks(loaded == null ? void 0 : loaded.boardBookmarks),
     shapeBarDock: (loaded == null ? void 0 : loaded.shapeBarDock) && SHAPE_BAR_DOCKS.includes(loaded.shapeBarDock) ? loaded.shapeBarDock : DEFAULT_SETTINGS.shapeBarDock,
+    shapeBarOffsetY: numberInRange(loaded == null ? void 0 : loaded.shapeBarOffsetY, 0.5, 0, 1),
+    uiScale: (loaded == null ? void 0 : loaded.uiScale) && UI_SCALES.includes(loaded.uiScale) ? loaded.uiScale : "auto",
     onboarding: {
       welcomeGuideVersion: numberInRange(
         (_k = loaded == null ? void 0 : loaded.onboarding) == null ? void 0 : _k.welcomeGuideVersion,
@@ -4662,6 +4667,8 @@ var RenderMetrics = class {
   constructor() {
     this.renderFrames = 0;
     this.maxRenderDurationMs = 0;
+    this.slowFrames50 = 0;
+    this.slowFrames120 = 0;
     this.sceneCacheBuilds = 0;
     this.sceneCacheHits = 0;
     this.maxSceneCacheBuildDurationMs = 0;
@@ -4669,6 +4676,8 @@ var RenderMetrics = class {
   recordFrame(durationMs) {
     this.renderFrames += 1;
     this.maxRenderDurationMs = Math.max(this.maxRenderDurationMs, durationMs);
+    if (durationMs >= 50) this.slowFrames50 += 1;
+    if (durationMs >= 120) this.slowFrames120 += 1;
   }
   recordCacheBuild(durationMs) {
     this.sceneCacheBuilds += 1;
@@ -4681,6 +4690,8 @@ var RenderMetrics = class {
     return {
       renderFrames: this.renderFrames,
       maxRenderDurationMs: this.maxRenderDurationMs,
+      slowFrames50: this.slowFrames50,
+      slowFrames120: this.slowFrames120,
       sceneCacheBuilds: this.sceneCacheBuilds,
       sceneCacheHits: this.sceneCacheHits,
       maxSceneCacheBuildDurationMs: this.maxSceneCacheBuildDurationMs
@@ -4689,6 +4700,8 @@ var RenderMetrics = class {
   reset() {
     this.renderFrames = 0;
     this.maxRenderDurationMs = 0;
+    this.slowFrames50 = 0;
+    this.slowFrames120 = 0;
     this.sceneCacheBuilds = 0;
     this.sceneCacheHits = 0;
     this.maxSceneCacheBuildDurationMs = 0;
@@ -5294,39 +5307,19 @@ function diagnosticPlatformSummary() {
   const screen2 = import_obsidian7.Platform.isTablet ? "tablet" : import_obsidian7.Platform.isPhone ? "phone" : "screen";
   return `${mode}/${os}/${screen2}${import_obsidian7.Platform.isSafari ? "/safari" : ""}`;
 }
-var DIAGNOSTIC_LABELS = [
-  "Apple Pencil",
-  "iOS\u8F93\u5165\u901A\u9053",
-  "\u6700\u8FD1\u8F93\u5165",
-  "\u538B\u611F",
-  "\u91C7\u6837\u7387",
-  "\u5408\u5E76\u91C7\u6837",
-  "\u539F\u59CB\u70B9",
-  "\u5E73\u6ED1\u8F6E\u5ED3",
-  "\u89E6\u6478\u70B9",
-  "Pencil \u53CC\u901A\u9053",
-  "Touch \u63A5\u7BA1",
-  "Pointer \u540E\u5907\u5B8C\u6210",
-  "\u89E6\u7B14\u72B6\u6001\u81EA\u52A8\u56DE\u6536",
-  "\u5F53\u524D\u8F93\u5165\u72B6\u6001",
-  "\u4E3B\u7EBF\u7A0B\u6700\u5927\u505C\u987F",
-  "\u6700\u8FD1/\u6700\u957F\u4FDD\u5B58",
-  "\u98DE\u884C\u8BB0\u5F55",
-  "\u8F93\u5165\u9694\u79BB",
-  "\u8FD0\u884C/\u6E05\u5355\u7248\u672C",
-  "\u6EDA\u52A8\uFF08\u8F93\u5165/\u5BBF\u4E3B\uFF09",
-  "\u5BBF\u4E3B\u8D77\u7B14",
-  "Scribble \u9632\u62A4",
-  "Move \u6062\u590D\u8D77\u7B14",
-  "Touch \u540E\u5907\u8D77\u7B14",
-  "\u753B\u7B14\u8D77\u7B14/\u5B8C\u6210",
-  "\u5448\u73B0\u6062\u590D\u5E27",
-  "\u6E32\u67D3\u5E27/\u6700\u6162\u5E27",
-  "\u573A\u666F\u7F13\u5B58\u6784\u5EFA/\u547D\u4E2D",
-  "\u6700\u6162\u7F13\u5B58\u6784\u5EFA",
-  "\u6700\u8FD1\u547D\u4E2D",
-  "\u753B\u5E03\u5C3A\u5BF8",
-  "\u50CF\u7D20\u500D\u7387"
+var DIAGNOSTIC_GROUPS = [
+  {
+    title: "\u73AF\u5883\u4E0E\u753B\u677F",
+    labels: ["\u8FD0\u884C/\u6E05\u5355\u7248\u672C", "\u6784\u5EFA\u6807\u8BC6", "\u5E73\u53F0\u4E0E\u5916\u89C2", "\u5F53\u524D\u5DE5\u5177/\u5F15\u64CE", "\u753B\u677F\u5143\u7D20", "\u7F16\u8F91/\u4FDD\u5B58\u72B6\u6001"]
+  },
+  {
+    title: "\u5B58\u50A8\u4E0E\u6027\u80FD",
+    labels: ["\u4FDD\u5B58\u8BA1\u6570/\u8017\u65F6", "\u9519\u8BEF\u8BA1\u6570", "\u6E32\u67D3\u5E27/\u6162\u5E27", "\u573A\u666F\u7F13\u5B58", "\u4E3B\u7EBF\u7A0B\u6700\u5927\u505C\u987F", "\u56FE\u7247\u7F13\u5B58/\u9644\u4EF6"]
+  },
+  {
+    title: "\u8F93\u5165\u4E0E Pencil",
+    labels: ["\u8F93\u5165\u901A\u9053", "Apple Pencil", "\u91C7\u6837\u7387/\u538B\u611F", "\u53CC\u901A\u9053/\u6062\u590D", "\u753B\u7B14\u8D77\u7B14/\u5B8C\u6210", "\u753B\u5E03\u5C3A\u5BF8"]
+  }
 ];
 var BoardDiagnosticsPanel = class {
   constructor(el, app, callbacks) {
@@ -5338,75 +5331,70 @@ var BoardDiagnosticsPanel = class {
   build(uiEvents) {
     this.valueEls.clear();
     this.el.empty();
-    const header = this.el.createDiv({ cls: "infinite-board-diagnostics-header" });
-    header.createDiv({ cls: "infinite-board-diagnostics-title", text: "iPad \u8F93\u5165\u8BCA\u65AD" });
+    const header = this.el.createDiv({ cls: "infinite-board-freeform-header infinite-board-diagnostics-header" });
+    header.createDiv({ cls: "infinite-board-freeform-title infinite-board-diagnostics-title", text: "\u63D2\u4EF6\u8BCA\u65AD\u4E0E\u65E5\u5FD7" });
     const close = header.createEl("button", {
-      cls: "infinite-board-panel-close infinite-board-diagnostics-close",
-      attr: { type: "button", "aria-label": "\u9690\u85CF\u8F93\u5165\u8BCA\u65AD", title: "\u9690\u85CF\u8F93\u5165\u8BCA\u65AD" }
+      cls: "infinite-board-panel-close infinite-board-freeform-close infinite-board-diagnostics-close",
+      attr: { type: "button", "aria-label": "\u5173\u95ED\u8BCA\u65AD\u4E0E\u65E5\u5FD7", title: "\u5173\u95ED" }
     });
     (0, import_obsidian7.setIcon)(close, "x");
     uiEvents.registerDomEvent(close, "click", () => this.callbacks.hide());
     this.bodyEl = this.el.createDiv({ cls: "infinite-board-diagnostics-body" });
-    for (const label of DIAGNOSTIC_LABELS) {
-      const row = this.bodyEl.createDiv({ cls: "infinite-board-diagnostics-row" });
-      row.createSpan({ text: label });
-      this.valueEls.set(label, row.createSpan({ text: "--" }));
+    for (const group of DIAGNOSTIC_GROUPS) {
+      this.bodyEl.createDiv({ cls: "infinite-board-freeform-section-label", text: group.title });
+      const card = this.bodyEl.createDiv({ cls: "infinite-board-freeform-card infinite-board-diagnostics-card" });
+      group.labels.forEach((label, idx) => {
+        if (idx > 0) card.createDiv({ cls: "infinite-board-freeform-divider", attr: { role: "separator" } });
+        const row = card.createDiv({ cls: "infinite-board-diagnostics-row" });
+        row.createSpan({ cls: "infinite-board-diagnostics-key", text: label });
+        this.valueEls.set(label, row.createSpan({ cls: "infinite-board-diagnostics-val", text: "--" }));
+      });
     }
-    this.eventsEl = this.bodyEl.createDiv({ cls: "infinite-board-diagnostics-events" });
+    this.bodyEl.createDiv({ cls: "infinite-board-freeform-section-label", text: "\u6700\u8FD1\u63D2\u4EF6\u4E8B\u4EF6" });
+    const eventCard = this.bodyEl.createDiv({ cls: "infinite-board-freeform-card infinite-board-diagnostics-events-card" });
+    this.eventsEl = eventCard.createDiv({ cls: "infinite-board-diagnostics-events" });
     const actions = this.el.createDiv({ cls: "infinite-board-diagnostics-actions" });
-    const copy = actions.createEl("button", { cls: "mod-cta infinite-board-diagnostics-copy", text: "\u590D\u5236\u8BCA\u65AD\u65E5\u5FD7", attr: { type: "button" } });
-    const reset = actions.createEl("button", { text: "\u5F00\u59CB\u65B0\u8BB0\u5F55", attr: { type: "button" } });
-    const hide = actions.createEl("button", { text: "\u5173\u95ED\u8BCA\u65AD", attr: { type: "button", "aria-label": "\u5173\u95ED\u8F93\u5165\u8BCA\u65AD" } });
-    this.inputModeButton = actions.createEl("button", { attr: { type: "button" } });
+    const copy = actions.createEl("button", { cls: "infinite-board-diagnostics-copy", text: "\u590D\u5236\u5B8C\u6574\u8BCA\u65AD\u65E5\u5FD7", attr: { type: "button" } });
+    const reset = actions.createEl("button", { cls: "infinite-board-diagnostics-btn", text: "\u6E05\u7A7A\u8BB0\u5F55", attr: { type: "button" } });
+    this.inputModeButton = actions.createEl("button", { cls: "infinite-board-diagnostics-btn", attr: { type: "button" } });
     copy.addEventListener("click", () => void this.copyReport());
     reset.addEventListener("click", () => this.callbacks.reset());
-    hide.addEventListener("click", () => this.callbacks.hide());
     this.inputModeButton.addEventListener("click", () => this.callbacks.toggleInputMode());
   }
   update() {
     var _a, _b, _c;
     const s = this.callbacks.getSnapshot();
     if (s.activeInputSource !== null || !this.eventsEl) return;
+    const ec = s.elementCounts;
+    const hitTotal = s.renderMetrics.sceneCacheBuilds + s.renderMetrics.sceneCacheHits;
+    const hitRate = hitTotal > 0 ? `${Math.round(s.renderMetrics.sceneCacheHits / hitTotal * 100)}%` : "\u2014";
     const rows = [
-      ["Apple Pencil", s.pencilDetected ? "\u5DF2\u68C0\u6D4B\u5230" : "\u5C1A\u672A\u68C0\u6D4B\u5230"],
-      ["iOS\u8F93\u5165\u901A\u9053", s.useIosTouchEvents ? s.iosInputMode === "pointer-capture" ? "Canvas Pointer Capture" : s.iosStylusTouchConfirmed ? "\u539F\u751F Stylus Touch\uFF08\u65E7\uFF09" : "\u539F\u751F Touch\uFF08\u65E7\uFF09" : "Pointer Events"],
-      ["\u6700\u8FD1\u8F93\u5165", s.lastInputType],
-      ["\u538B\u611F", s.lastPressure.toFixed(3)],
-      ["\u91C7\u6837\u7387", `${s.sampleRate} \u70B9/\u79D2`],
-      ["\u5408\u5E76\u91C7\u6837", `${s.coalescedSamples} \u70B9`],
-      ["\u539F\u59CB\u70B9", `${s.currentStrokePoints}`],
-      ["\u5E73\u6ED1\u8F6E\u5ED3", `${s.lastOutlinePointCount} \u70B9`],
-      ["\u89E6\u6478\u70B9", `${s.touchPointerCount}`],
-      ["Pencil \u53CC\u901A\u9053", `P ${s.penPointerStarts} / T ${s.stylusTouchStarts}`],
-      ["Touch \u63A5\u7BA1", `${s.stylusHandoffs} \u6B21`],
-      ["Pointer \u540E\u5907\u5B8C\u6210", `${s.pointerFallbackStrokes} \u7B14`],
-      ["\u89E6\u7B14\u72B6\u6001\u81EA\u52A8\u56DE\u6536", `${s.orphanedStylusRecoveries} \u6B21`],
-      ["\u5F53\u524D\u8F93\u5165\u72B6\u6001", `${(_a = s.activeInputSource) != null ? _a : "\u7A7A\u95F2"} / ${(_b = s.stylusTouchId) != null ? _b : "-"}`],
-      ["\u4E3B\u7EBF\u7A0B\u6700\u5927\u505C\u987F", `${Math.round(s.maxEventLoopDelay)} ms`],
-      ["\u6700\u8FD1/\u6700\u957F\u4FDD\u5B58", `${Math.round(s.lastSaveDuration)} / ${Math.round(s.maxSaveDuration)} ms`],
-      ["\u98DE\u884C\u8BB0\u5F55", `${s.inputTrace.size} \u6761`],
-      ["\u8F93\u5165\u9694\u79BB", s.hasInputFrame ? "iPad \u5B50\u6587\u6863" : "\u4E3B\u6587\u6863"],
       ["\u8FD0\u884C/\u6E05\u5355\u7248\u672C", `${RUNTIME_VERSION} / ${s.manifestVersion}`],
       ["\u6784\u5EFA\u6807\u8BC6", BUILD_FINGERPRINT],
-      ["\u6EDA\u52A8\uFF08\u8F93\u5165/\u5BBF\u4E3B\uFF09", `${s.inputDocumentScrolls} / ${s.hostDocumentScrolls}`],
-      ["\u5BBF\u4E3B\u8D77\u7B14", `${s.hostDocumentPenStarts} \u6B21`],
-      ["Scribble \u9632\u62A4", `${s.scribbleTouchCancels} \u4E2A Touch \u9636\u6BB5`],
-      ["Move \u6062\u590D\u8D77\u7B14", `${s.recoveredPointerStarts} \u6B21`],
-      ["Touch \u540E\u5907\u8D77\u7B14", `${s.stylusTouchFallbackStarts} \u6B21`],
+      ["\u5E73\u53F0\u4E0E\u5916\u89C2", `${diagnosticPlatformSummary()} \xB7 ${s.obsidianTheme}/${s.canvasTheme}`],
+      ["\u5F53\u524D\u5DE5\u5177/\u5F15\u64CE", `${s.activeTool} \xB7 ${s.brushEngine}`],
+      ["\u753B\u677F\u5143\u7D20", `${s.totalElements}\uFF08\u7B14${ec.stroke}/\u56FE${ec.image}/\u6587${ec.text}/\u5361${ec.note}/\u5F62${ec.shape}\uFF09`],
+      ["\u7F16\u8F91/\u4FDD\u5B58\u72B6\u6001", `${s.saveState}${s.conflictDetected ? " \xB7 \u51B2\u7A81" : ""}`],
+      ["\u4FDD\u5B58\u8BA1\u6570/\u8017\u65F6", `ok ${s.pluginLog.saveSuccessCount} / err ${s.pluginLog.saveErrorCount} \xB7 ${Math.round(s.lastSaveDuration)}/${Math.round(s.maxSaveDuration)}ms`],
+      ["\u9519\u8BEF\u8BA1\u6570", s.pluginLog.errorCount > 0 ? `${s.pluginLog.errorCount}\uFF08${s.pluginLog.lastError.slice(0, 22)}\uFF09` : "0"],
+      ["\u6E32\u67D3\u5E27/\u6162\u5E27", `${s.renderMetrics.renderFrames} \xB7 max ${s.renderMetrics.maxRenderDurationMs.toFixed(1)}ms (>50:${s.renderMetrics.slowFrames50})`],
+      ["\u573A\u666F\u7F13\u5B58", `${hitRate}\uFF08\u5EFA${s.renderMetrics.sceneCacheBuilds}/\u547D${s.renderMetrics.sceneCacheHits}\uFF09`],
+      ["\u4E3B\u7EBF\u7A0B\u6700\u5927\u505C\u987F", `${Math.round(s.maxEventLoopDelay)} ms`],
+      ["\u56FE\u7247\u7F13\u5B58/\u9644\u4EF6", `${s.imageCache.entries}\u5F20 \xB7 \u7F3A${(_b = (_a = s.health) == null ? void 0 : _a.missingImages) != null ? _b : 0}`],
+      ["\u8F93\u5165\u901A\u9053", s.useIosTouchEvents ? s.iosInputMode === "pointer-capture" ? "iPad Pointer Capture" : "\u539F\u751F Touch\uFF08\u65E7\uFF09" : "Pointer Events"],
+      ["Apple Pencil", s.pencilDetected ? "\u5DF2\u68C0\u6D4B\u5230" : "\u672A\u68C0\u6D4B\u5230"],
+      ["\u91C7\u6837\u7387/\u538B\u611F", `${s.sampleRate}/s \xB7 ${s.lastPressure.toFixed(2)}`],
+      ["\u53CC\u901A\u9053/\u6062\u590D", `P${s.penPointerStarts}/T${s.stylusTouchStarts} \xB7 \u56DE${s.orphanedStylusRecoveries}`],
       ["\u753B\u7B14\u8D77\u7B14/\u5B8C\u6210", s.inputToolMetrics.compactSummary()],
-      ["\u5448\u73B0\u6062\u590D\u5E27", `${s.presentationRecoveryFrames} \u5E27`],
-      ["\u6E32\u67D3\u5E27/\u6700\u6162\u5E27", `${s.renderMetrics.renderFrames} / ${s.renderMetrics.maxRenderDurationMs.toFixed(1)} ms`],
-      ["\u573A\u666F\u7F13\u5B58\u6784\u5EFA/\u547D\u4E2D", `${s.renderMetrics.sceneCacheBuilds} / ${s.renderMetrics.sceneCacheHits}`],
-      ["\u6700\u6162\u7F13\u5B58\u6784\u5EFA", `${s.renderMetrics.maxSceneCacheBuildDurationMs.toFixed(1)} ms`],
-      ["\u6700\u8FD1\u547D\u4E2D", s.lastHitTarget],
-      ["\u753B\u5E03\u5C3A\u5BF8", s.viewport],
-      ["\u50CF\u7D20\u500D\u7387", `${Math.min(window.devicePixelRatio || 1, 3).toFixed(2)}\xD7`]
+      ["\u753B\u5E03\u5C3A\u5BF8", `${s.viewport} @${Math.min(window.devicePixelRatio || 1, 3).toFixed(1)}\xD7`]
     ];
     for (const [label, value] of rows) {
       (_c = this.valueEls.get(label)) == null ? void 0 : _c.setText(value);
     }
-    this.eventsEl.setText(s.recentPointerEvents.slice(-4).join("\n") || "\u5C1A\u65E0\u8F93\u5165\u4E8B\u4EF6");
-    this.inputModeButton.setText(s.iosInputMode === "pointer-capture" ? "\u5207\u6362\u5230\u539F\u751F Touch\uFF08\u65E7\uFF09" : "\u5207\u6362\u5230\u65B0 Pointer");
+    const latest = s.pluginLog.orderedEntries(6).map((e) => `[${e.category}] ${e.event}${e.detail ? ` \xB7 ${e.detail}` : ""}`);
+    this.eventsEl.setText(latest.length ? latest.join("\n") : s.recentPointerEvents.slice(-4).join("\n") || "\u5C1A\u65E0\u4E8B\u4EF6\u8BB0\u5F55");
+    this.inputModeButton.hidden = !s.useIosTouchEvents;
+    this.inputModeButton.setText(s.iosInputMode === "pointer-capture" ? "\u5207\u6362\u65E7\u539F\u751F Touch" : "\u5207\u6362 Pointer Capture");
   }
   async copyReport() {
     var _a, _b, _c, _d, _e, _f, _g, _h, _i, _j;
@@ -5424,45 +5412,97 @@ var BoardDiagnosticsPanel = class {
       lastSaveMs: s.lastSaveDuration,
       maxSaveMs: s.maxSaveDuration
     });
-    const report = s.inputTrace.report({
-      manifestVersion: s.manifestVersion,
-      runtimeVersion: RUNTIME_VERSION,
-      buildFingerprint: BUILD_FINGERPRINT,
-      iosApp: s.useIosTouchEvents,
-      iosInputMode: s.iosInputMode,
-      inputDocument: s.hasInputFrame ? "isolated-child" : "host",
-      runtimeMatchesManifest: runtimeMatchesManifest(s.manifestVersion),
-      platform: diagnosticPlatformSummary(),
-      viewport: s.clientSize,
-      pixelRatio: Math.min(window.devicePixelRatio || 1, 3),
-      visibility: document.visibilityState,
-      orientation: (_b = (_a = screen.orientation) == null ? void 0 : _a.type) != null ? _b : "unknown",
-      elements: s.totalElements,
-      points: s.totalPoints,
-      historyUndoCount: s.historyUsage.undoCount,
-      historyRedoCount: s.historyUsage.redoCount,
-      historyEstimatedBytes: s.historyUsage.estimatedBytes,
-      imageCacheEntries: s.imageCache.entries,
-      imageCacheEstimatedBytes: s.imageCache.estimatedBytes,
-      imageCacheVisibleEntries: s.imageCache.visibleEntries,
-      imagePendingRetries: s.imageCache.pendingRetries,
-      boardBytes: (_d = (_c = s.health) == null ? void 0 : _c.boardBytes) != null ? _d : 0,
-      referencedImages: (_f = (_e = s.health) == null ? void 0 : _e.referencedImages) != null ? _f : 0,
-      missingImages: (_h = (_g = s.health) == null ? void 0 : _g.missingImages) != null ? _h : 0,
-      unlinkedImages: (_j = (_i = s.health) == null ? void 0 : _i.unlinkedPaths.length) != null ? _j : 0,
-      pencilConfirmed: s.iosStylusTouchConfirmed,
-      ...counters,
-      renderFrames: s.renderMetrics.renderFrames,
-      maxRenderDurationMs: Number(s.renderMetrics.maxRenderDurationMs.toFixed(1)),
-      sceneCacheBuilds: s.renderMetrics.sceneCacheBuilds,
-      sceneCacheHits: s.renderMetrics.sceneCacheHits,
-      maxSceneCacheBuildDurationMs: Number(s.renderMetrics.maxSceneCacheBuildDurationMs.toFixed(1)),
-      toolInputMetrics: s.inputToolMetrics.reportSummary(),
-      lastHitTarget: s.lastHitTarget
+    const hitTotal = s.renderMetrics.sceneCacheBuilds + s.renderMetrics.sceneCacheHits;
+    const report = s.pluginLog.formatReport({
+      startedAt: s.pluginLog.startedAt,
+      environment: {
+        channelId: s.channelId,
+        manifestVersion: s.manifestVersion,
+        runtimeVersion: RUNTIME_VERSION,
+        buildFingerprint: BUILD_FINGERPRINT,
+        runtimeMatchesManifest: runtimeMatchesManifest(s.manifestVersion),
+        platform: diagnosticPlatformSummary(),
+        viewport: s.clientSize,
+        pixelRatio: Number(Math.min(window.devicePixelRatio || 1, 3).toFixed(2)),
+        visibility: document.visibilityState,
+        orientation: (_b = (_a = screen.orientation) == null ? void 0 : _a.type) != null ? _b : "unknown",
+        obsidianTheme: s.obsidianTheme,
+        canvasTheme: s.canvasTheme,
+        paper: s.paperSummary,
+        activeTool: s.activeTool,
+        brushEngine: s.brushEngine,
+        holdToShape: s.holdToShape,
+        uiScale: s.uiScale,
+        shapeBarDock: s.shapeBarDock
+      },
+      boardAndStorage: {
+        schemaVersion: s.schemaVersion,
+        revisionGeneration: s.revisionGeneration,
+        totalElements: s.totalElements,
+        strokes: s.elementCounts.stroke,
+        totalPoints: s.totalPoints,
+        images: s.elementCounts.image,
+        texts: s.elementCounts.text,
+        noteCards: s.elementCounts.note,
+        shapes: s.elementCounts.shape,
+        saveState: s.saveState,
+        canSave: s.canSave,
+        editingAllowed: s.editingAllowed,
+        conflictDetected: s.conflictDetected,
+        saveSuccessCount: s.pluginLog.saveSuccessCount,
+        saveErrorCount: s.pluginLog.saveErrorCount,
+        lastSaveError: s.pluginLog.lastSaveError,
+        lastSaveMs: counters.lastSaveMs,
+        maxSaveMs: counters.maxSaveMs,
+        undoCount: s.historyUsage.undoCount,
+        redoCount: s.historyUsage.redoCount,
+        historyEstimatedBytes: s.historyUsage.estimatedBytes,
+        boardBytes: (_d = (_c = s.health) == null ? void 0 : _c.boardBytes) != null ? _d : 0,
+        imageCacheEntries: s.imageCache.entries,
+        imageCacheEstimatedBytes: s.imageCache.estimatedBytes,
+        imageCacheVisibleEntries: s.imageCache.visibleEntries,
+        imagePendingRetries: s.imageCache.pendingRetries,
+        referencedImages: (_f = (_e = s.health) == null ? void 0 : _e.referencedImages) != null ? _f : 0,
+        missingImages: (_h = (_g = s.health) == null ? void 0 : _g.missingImages) != null ? _h : 0,
+        unlinkedImages: (_j = (_i = s.health) == null ? void 0 : _i.unlinkedPaths.length) != null ? _j : 0
+      },
+      performance: {
+        renderFrames: s.renderMetrics.renderFrames,
+        maxRenderDurationMs: Number(s.renderMetrics.maxRenderDurationMs.toFixed(1)),
+        slowFrames50ms: s.renderMetrics.slowFrames50,
+        slowFrames120ms: s.renderMetrics.slowFrames120,
+        sceneCacheBuilds: s.renderMetrics.sceneCacheBuilds,
+        sceneCacheHits: s.renderMetrics.sceneCacheHits,
+        sceneCacheHitRate: hitTotal > 0 ? `${Math.round(s.renderMetrics.sceneCacheHits / hitTotal * 100)}%` : "n/a",
+        maxSceneCacheBuildDurationMs: Number(s.renderMetrics.maxSceneCacheBuildDurationMs.toFixed(1)),
+        maxEventLoopDelayMs: counters.maxEventLoopDelayMs
+      },
+      input: {
+        iosApp: s.useIosTouchEvents,
+        iosInputMode: s.iosInputMode,
+        inputDocument: s.hasInputFrame ? "isolated-child" : "host",
+        pencilDetected: s.pencilDetected,
+        pencilConfirmed: s.iosStylusTouchConfirmed,
+        penPointerStarts: s.penPointerStarts,
+        stylusTouchStarts: s.stylusTouchStarts,
+        stylusHandoffs: s.stylusHandoffs,
+        pointerFallbackStrokes: s.pointerFallbackStrokes,
+        orphanRecoveries: counters.orphanRecoveries,
+        scribbleTouchCancels: counters.scribbleTouchCancels,
+        recoveredPointerStarts: counters.recoveredPointerStarts,
+        stylusTouchFallbackStarts: counters.stylusTouchFallbackStarts,
+        presentationRecoveryFrames: counters.presentationRecoveryFrames,
+        inputDocumentScrolls: counters.inputDocumentScrolls,
+        hostDocumentScrolls: counters.hostDocumentScrolls,
+        hostDocumentPenStarts: counters.hostDocumentPenStarts,
+        toolInputMetrics: s.inputToolMetrics.reportSummary(),
+        lastHitTarget: s.lastHitTarget
+      },
+      inputTraceLines: s.inputTrace.tailLines(80)
     });
     try {
       await navigator.clipboard.writeText(report);
-      new import_obsidian7.Notice("\u8F93\u5165\u8BCA\u65AD\u65E5\u5FD7\u5DF2\u590D\u5236\uFF0C\u8BF7\u76F4\u63A5\u7C98\u8D34\u53D1\u7ED9\u6211\u3002", 3500);
+      new import_obsidian7.Notice("\u5B8C\u6574\u8BCA\u65AD\u65E5\u5FD7\u5DF2\u590D\u5236\uFF0C\u8BF7\u76F4\u63A5\u7C98\u8D34\u53D1\u7ED9\u6211\u3002", 3500);
     } catch (error) {
       console.error("Infinite Board: diagnostic copy failed", error);
       new DiagnosticReportModal(this.app, report).open();
@@ -10240,7 +10280,8 @@ var SelectionToolbarView = class {
     });
     popover.hidden = true;
     bindPopoverGuards(popover);
-    const inkRow = popover.createDiv({ cls: "infinite-board-style-row" });
+    const styleCard = popover.createDiv({ cls: "infinite-board-freeform-card infinite-board-popover-card" });
+    const inkRow = styleCard.createDiv({ cls: "infinite-board-style-row" });
     inkRow.createSpan({ cls: "infinite-board-style-row-label", text: "\u989C\u8272" });
     const inkSwatchesWrap = inkRow.createDiv({ cls: "infinite-board-style-swatches" });
     for (const color2 of INK_STYLE_COLORS) {
@@ -10266,7 +10307,7 @@ var SelectionToolbarView = class {
     });
     uiEvents.registerDomEvent(thinner, "click", () => this.callbacks.scaleStrokeSize(0.8));
     uiEvents.registerDomEvent(thicker, "click", () => this.callbacks.scaleStrokeSize(1.25));
-    const fillRow = popover.createDiv({ cls: "infinite-board-style-row infinite-board-style-fill-row" });
+    const fillRow = styleCard.createDiv({ cls: "infinite-board-style-row infinite-board-style-fill-row" });
     fillRow.createSpan({ cls: "infinite-board-style-row-label", text: "\u5E95\u8272" });
     const fillSwatchesWrap = fillRow.createDiv({ cls: "infinite-board-style-swatches" });
     for (const fill of FILL_STYLE_COLORS) {
@@ -10284,7 +10325,7 @@ var SelectionToolbarView = class {
       uiEvents.registerDomEvent(swatch, "click", () => this.callbacks.recolorSelection(fill, "fill"));
       this.fillSwatches.set(fill.toLowerCase(), swatch);
     }
-    const fontRow = popover.createDiv({ cls: "infinite-board-style-row infinite-board-font-row" });
+    const fontRow = styleCard.createDiv({ cls: "infinite-board-style-row infinite-board-font-row" });
     fontRow.createSpan({ cls: "infinite-board-style-row-label", text: "\u5B57\u53F7" });
     const fontGroup = fontRow.createDiv({ cls: "infinite-board-style-extra-group infinite-board-font-presets", attr: { role: "group", "aria-label": "\u7EDF\u4E00\u9009\u62E9\u5B57\u53F7" } });
     for (const preset of FONT_SIZE_PRESETS) {
@@ -10310,7 +10351,7 @@ var SelectionToolbarView = class {
     });
     uiEvents.registerDomEvent(fontDown, "click", () => this.callbacks.stepFontSize(-1));
     uiEvents.registerDomEvent(fontUp, "click", () => this.callbacks.stepFontSize(1));
-    const extraRow = popover.createDiv({ cls: "infinite-board-style-row infinite-board-style-extra-row" });
+    const extraRow = styleCard.createDiv({ cls: "infinite-board-style-row infinite-board-style-extra-row" });
     extraRow.hidden = true;
     const routingGroup = extraRow.createDiv({ cls: "infinite-board-style-extra-group", attr: { role: "group", "aria-label": "\u8FDE\u7EBF\u65B9\u5F0F" } });
     for (const [routing, label] of [["straight", "\u76F4\u7EBF"], ["orthogonal", "\u6298\u7EBF"]]) {
@@ -10344,8 +10385,9 @@ var SelectionToolbarView = class {
     });
     arrangePopover.hidden = true;
     bindPopoverGuards(arrangePopover);
+    const arrangeCard = arrangePopover.createDiv({ cls: "infinite-board-freeform-card infinite-board-popover-card" });
     const addArrangeRow = (label, items) => {
-      const row = arrangePopover.createDiv({ cls: "infinite-board-arrange-row" });
+      const row = arrangeCard.createDiv({ cls: "infinite-board-arrange-row" });
       row.createSpan({ cls: "infinite-board-style-row-label", text: label });
       const group = row.createDiv({ cls: "infinite-board-arrange-group" });
       for (const [key, icon, title, action] of items) {
@@ -10379,6 +10421,7 @@ var SelectionToolbarView = class {
     });
     morePopover.hidden = true;
     bindPopoverGuards(morePopover);
+    const moreCard = morePopover.createDiv({ cls: "infinite-board-freeform-card infinite-board-more-card" });
     const moreActions = [
       ["edit-text", "pencil", "\u7F16\u8F91\u6587\u5B57", () => this.callbacks.editText()],
       ["rotate", "rotate-cw", "\u987A\u65F6\u9488\u65CB\u8F6C 90\xB0", () => this.callbacks.rotate90()],
@@ -10395,7 +10438,7 @@ var SelectionToolbarView = class {
       ["copy-image", "clipboard-copy", "\u590D\u5236\u4E3A\u9AD8\u6E05\u56FE\u7247", () => this.callbacks.copySelectionAsImage()]
     ];
     for (const [key, icon, label, action] of moreActions) {
-      const row = morePopover.createEl("button", {
+      const row = moreCard.createEl("button", {
         cls: "infinite-board-more-row",
         attr: { type: "button", role: "menuitem", "aria-label": label, "data-action": key }
       });
@@ -11755,6 +11798,7 @@ var BoardMenuPanel = class {
     this.listenerController = null;
   }
   render() {
+    var _a;
     this.dispose();
     const controller = new AbortController();
     this.listenerController = controller;
@@ -11793,6 +11837,28 @@ var BoardMenuPanel = class {
     });
     iosSwitch.createSpan({ cls: "infinite-board-ios-switch-thumb" });
     toggle.addEventListener("click", () => this.actions.toggleHoldToShape(), { signal });
+    assistCard.createDiv({ cls: "infinite-board-freeform-inset-sep", attr: { role: "separator" } });
+    const scaleRow = assistCard.createDiv({
+      cls: "infinite-board-freeform-scale-row",
+      attr: { role: "group", "aria-label": "\u754C\u9762\u5927\u5C0F" }
+    });
+    scaleRow.createSpan({ cls: "infinite-board-density-label", text: "\u754C\u9762\u5927\u5C0F" });
+    const scaleTrack = scaleRow.createDiv({ cls: "infinite-board-density-track" });
+    const activeScale = (_a = this.settings.uiScale) != null ? _a : "auto";
+    for (const [scale, label] of [["auto", "\u81EA\u52A8"], ["compact", "\u7D27\u51D1"], ["standard", "\u8212\u9002"]]) {
+      const selected = activeScale === scale;
+      const chip = scaleTrack.createEl("button", {
+        cls: `infinite-board-density-chip${selected ? " is-active" : ""}`,
+        text: label,
+        attr: {
+          type: "button",
+          "aria-pressed": selected ? "true" : "false",
+          "aria-label": `\u754C\u9762\u5927\u5C0F\uFF1A${label}`,
+          "data-ui-scale": scale
+        }
+      });
+      chip.addEventListener("click", () => this.actions.setUiScale(scale), { signal });
+    }
     this.container.createDiv({ cls: "infinite-board-freeform-section-label", text: "\u753B\u677F\u5DE5\u5177" });
     const toolsCard = this.container.createDiv({ cls: "infinite-board-freeform-card" });
     const items = [
@@ -11816,6 +11882,17 @@ var BoardMenuPanel = class {
       button.addEventListener("click", item.action, { signal });
     });
     const feedbackCard = this.container.createDiv({ cls: "infinite-board-freeform-card infinite-board-freeform-feedback-card" });
+    const diagBtn = feedbackCard.createEl("button", {
+      cls: "infinite-board-freeform-row",
+      attr: { type: "button", "aria-label": "\u6253\u5F00\u8BCA\u65AD\u4E0E\u65E5\u5FD7", "data-action": "open-diagnostics" }
+    });
+    const diagIcon = diagBtn.createSpan({ cls: "infinite-board-freeform-icon", attr: { "aria-hidden": "true" } });
+    (0, import_obsidian19.setIcon)(diagIcon, "activity");
+    diagBtn.createSpan({ cls: "infinite-board-freeform-row-title infinite-board-freeform-grow", text: "\u8BCA\u65AD\u4E0E\u65E5\u5FD7" });
+    const diagChevron = diagBtn.createSpan({ cls: "infinite-board-freeform-chevron", attr: { "aria-hidden": "true" } });
+    (0, import_obsidian19.setIcon)(diagChevron, "chevron-right");
+    diagBtn.addEventListener("click", () => this.actions.openDiagnostics(), { signal });
+    feedbackCard.createDiv({ cls: "infinite-board-freeform-inset-sep", attr: { role: "separator" } });
     const footer = feedbackCard.createEl("button", {
       cls: "infinite-board-freeform-row",
       attr: { type: "button", "aria-label": `\u590D\u5236\u53CD\u9988\u90AE\u7BB1 ${FEEDBACK_EMAIL}` }
@@ -12141,6 +12218,8 @@ var ShapePaletteBar = class {
     this.dock = "left";
     this.collapsed = false;
     this.connectModeActive = false;
+    this.offsetYRatio = 0.5;
+    this.snapTimer = 0;
     this.dockButton = null;
     this.collapseButton = null;
     this.connectButton = null;
@@ -12154,6 +12233,82 @@ var ShapePaletteBar = class {
     this.container.addEventListener("touchstart", (event) => event.stopPropagation(), { signal, passive: true });
     this.container.empty();
     const head = this.container.createDiv({ cls: "infinite-board-shape-bar-head" });
+    head.createDiv({ cls: "infinite-board-shape-bar-grip", attr: { "aria-hidden": "true", title: "\u4E0A\u4E0B\u62D6\u52A8\u4F4D\u7F6E" } });
+    const clampY = (y) => {
+      var _a;
+      const parentH = ((_a = this.container.parentElement) == null ? void 0 : _a.clientHeight) || window.innerHeight || 720;
+      const barH = this.container.offsetHeight || 360;
+      const minTop = 14;
+      const bottomReserve = parentH < 520 ? 20 : 122;
+      const maxTop = Math.max(minTop, parentH - barH - bottomReserve);
+      return { y: Math.max(minTop, Math.min(maxTop, y)), minTop, maxTop };
+    };
+    let drag = null;
+    let suppressNextClick = false;
+    head.addEventListener("pointerdown", (event) => {
+      if (this.dock === "top" || this.collapsed || event.button !== 0) return;
+      if (this.container.parentElement && this.container.parentElement.clientWidth <= 720) return;
+      const currentRatio = Math.max(0, Math.min(1, this.offsetYRatio));
+      const { minTop, maxTop } = clampY(0);
+      const startY = minTop + (maxTop - minTop) * currentRatio;
+      drag = { pointerId: event.pointerId, startClientY: event.clientY, startY, currentY: startY, moved: false };
+    }, { signal });
+    head.addEventListener("pointermove", (event) => {
+      if (!drag || drag.pointerId !== event.pointerId) return;
+      const dy = event.clientY - drag.startClientY;
+      if (!drag.moved && Math.abs(dy) < 6) return;
+      if (!drag.moved) {
+        drag.moved = true;
+        this.container.classList.add("is-dragging");
+        try {
+          head.setPointerCapture(event.pointerId);
+        } catch (e) {
+        }
+      }
+      const next = clampY(drag.startY + dy);
+      drag.currentY = next.y;
+      this.container.style.setProperty("--ib-shape-y", `${Math.round(next.y)}px`);
+      event.preventDefault();
+    }, { signal });
+    const finishDrag = (event) => {
+      var _a, _b;
+      if (!drag || drag.pointerId !== event.pointerId) return;
+      const active = drag;
+      drag = null;
+      this.container.classList.remove("is-dragging");
+      if (!active.moved) return;
+      suppressNextClick = true;
+      window.setTimeout(() => {
+        suppressNextClick = false;
+      }, 120);
+      const { minTop, maxTop } = clampY(active.currentY);
+      const span = maxTop - minTop;
+      let nextRatio = span > 1 ? (active.currentY - minTop) / span : 0.5;
+      const detents = [0, 0.5, 1];
+      for (const detent of detents) {
+        const detentY = minTop + span * detent;
+        if (Math.abs(active.currentY - detentY) <= 44) {
+          nextRatio = detent;
+          break;
+        }
+      }
+      this.offsetYRatio = Math.max(0, Math.min(1, Number(nextRatio.toFixed(3))));
+      this.container.classList.add("is-snapping");
+      if (this.snapTimer) window.clearTimeout(this.snapTimer);
+      this.snapTimer = window.setTimeout(() => {
+        this.snapTimer = 0;
+        this.container.classList.remove("is-snapping");
+      }, 220);
+      this.syncPosition();
+      (_b = (_a = this.actions).onOffsetYChange) == null ? void 0 : _b.call(_a, this.offsetYRatio);
+    };
+    head.addEventListener("pointerup", finishDrag, { signal });
+    head.addEventListener("pointercancel", finishDrag, { signal });
+    head.addEventListener("click", (event) => {
+      if (!suppressNextClick) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    }, { capture: true, signal });
     const dockButton = head.createEl("button", {
       cls: "infinite-board-shape-bar-control",
       attr: {
@@ -12231,9 +12386,31 @@ var ShapePaletteBar = class {
     var _a;
     (_a = this.controller) == null ? void 0 : _a.abort();
     this.controller = null;
+    if (this.snapTimer) {
+      window.clearTimeout(this.snapTimer);
+      this.snapTimer = 0;
+    }
     this.dockButton = null;
     this.collapseButton = null;
     this.connectButton = null;
+  }
+  setOffsetY(ratio) {
+    this.offsetYRatio = Number.isFinite(ratio) ? Math.max(0, Math.min(1, ratio)) : 0.5;
+    this.syncPosition();
+  }
+  syncPosition() {
+    var _a;
+    if (this.dock === "top") {
+      this.container.style.removeProperty("--ib-shape-y");
+      return;
+    }
+    const parentH = ((_a = this.container.parentElement) == null ? void 0 : _a.clientHeight) || window.innerHeight || 720;
+    const barH = this.container.offsetHeight || (this.collapsed ? 40 : 380);
+    const minTop = 14;
+    const bottomReserve = parentH < 520 ? 20 : 122;
+    const maxTop = Math.max(minTop, parentH - barH - bottomReserve);
+    const y = Math.round(minTop + (maxTop - minTop) * this.offsetYRatio);
+    this.container.style.setProperty("--ib-shape-y", `${y}px`);
   }
   setDock(dock) {
     this.dock = dock;
@@ -12275,11 +12452,13 @@ var ShapePaletteBar = class {
       this.connectButton.classList.toggle("is-active", this.connectModeActive);
       this.connectButton.setAttribute("aria-pressed", this.connectModeActive ? "true" : "false");
     }
+    this.syncPosition();
   }
 };
 
 // src/view/board-ui-builder.ts
 function buildBoardUi(host) {
+  var _a;
   host.uiEvents.unload();
   host.uiEvents.load();
   host.clearHeaderActions();
@@ -12289,8 +12468,13 @@ function buildBoardUi(host) {
   host.contentEl.toggleClass("is-desktop", import_obsidian23.Platform.isDesktop);
   host.contentEl.toggleClass("is-phone", import_obsidian23.Platform.isPhone);
   host.contentEl.toggleClass("is-tablet", import_obsidian23.Platform.isTablet);
-  host.addHeaderAction("sliders-horizontal", "\u753B\u677F\u8BBE\u7F6E", () => host.toggleBoardMenu());
-  host.addHeaderAction("palette", "\u7EB8\u5F20\u4E0E\u80CC\u666F", () => host.togglePaperMenu());
+  host.contentEl.toggleClass("is-win", Boolean(import_obsidian23.Platform.isWin));
+  host.contentEl.toggleClass("is-macos", Boolean(import_obsidian23.Platform.isMacOS));
+  const activeScale = (_a = host.settings.uiScale) != null ? _a : "auto";
+  host.contentEl.toggleClass("is-ui-compact", activeScale === "compact");
+  host.contentEl.toggleClass("is-ui-standard", activeScale === "standard");
+  host.addHeaderAction("settings", "\u753B\u677F\u8BBE\u7F6E", () => host.toggleBoardMenu());
+  host.addHeaderAction("sticky-note", "\u7EB8\u5F20\u4E0E\u80CC\u666F", () => host.togglePaperMenu());
   host.addHeaderAction("shapes", "\u56FE\u5F62\u5DE5\u5177\u6761", () => host.toggleShapeBar());
   host.addHeaderAction("plus", "\u63D2\u5165\u5143\u7D20", () => host.toggleInsertMenu());
   host.addHeaderAction("redo-2", "\u91CD\u505A", () => host.redo());
@@ -12407,6 +12591,10 @@ function buildBoardUi(host) {
       host.saveSettings();
       boardMenuView.render();
     },
+    setUiScale: (scale) => {
+      host.setUiScale(scale);
+      boardMenuView.render();
+    },
     createNewBoard: () => {
       host.hideBoardMenu();
       host.createNewBoard();
@@ -12423,13 +12611,17 @@ function buildBoardUi(host) {
       host.hideBoardMenu();
       void host.createCompleteBackup();
     },
+    openDiagnostics: () => {
+      host.hideBoardMenu();
+      host.openDiagnostics();
+    },
     openWelcomeGuide: () => {
       host.hideBoardMenu();
       host.openWelcomeGuide();
     },
     copyFeedbackEmail: () => {
-      var _a;
-      void ((_a = navigator.clipboard) == null ? void 0 : _a.writeText(FEEDBACK_EMAIL).then(
+      var _a2;
+      void ((_a2 = navigator.clipboard) == null ? void 0 : _a2.writeText(FEEDBACK_EMAIL).then(
         () => new import_obsidian23.Notice(`\u5DF2\u590D\u5236\u53CD\u9988\u90AE\u7BB1\uFF1A${FEEDBACK_EMAIL}`, 2800),
         () => new import_obsidian23.Notice(`\u8BF7\u624B\u52A8\u590D\u5236\u53CD\u9988\u90AE\u7BB1\uFF1A${FEEDBACK_EMAIL}`, 4e3)
       ));
@@ -12497,7 +12689,8 @@ function buildBoardUi(host) {
     toggleConnectMode: () => host.toggleConnectMode(),
     cycleDock: () => host.cycleShapeBarDock(),
     toggleCollapsed: () => host.toggleShapeBarCollapsed(),
-    close: () => host.hideShapeBar()
+    close: () => host.hideShapeBar(),
+    onOffsetYChange: (ratio) => host.setShapeBarOffsetY(ratio)
   });
   shapeBarView.render();
   host.uiEvents.registerDomEvent(host.contentEl, "pointerdown", (event) => {
@@ -12524,8 +12717,8 @@ function buildBoardUi(host) {
     attr: { type: "file", accept: "image/*", multiple: "", "aria-label": "\u9009\u62E9\u56FE\u7247" }
   });
   host.uiEvents.registerDomEvent(imageInput, "change", () => {
-    var _a;
-    const files = Array.from((_a = imageInput.files) != null ? _a : []);
+    var _a2;
+    const files = Array.from((_a2 = imageInput.files) != null ? _a2 : []);
     imageInput.value = "";
     if (files.length) void host.importImages(files);
   });
@@ -12936,8 +13129,132 @@ var InputFlightRecorder = class {
     ).join("\n");
     return ["Infinite Board input diagnostic", `startedAt: ${this.startedAt}`, header, "", events || "(no events)"].join("\n");
   }
+  tailLines(maxCount = 80) {
+    const ordered = this.entries.length < this.limit || this.nextIndex === 0 ? this.entries : this.entries.slice(this.nextIndex).concat(this.entries.slice(0, this.nextIndex));
+    const slice = maxCount > 0 && ordered.length > maxCount ? ordered.slice(ordered.length - maxCount) : ordered;
+    return slice.map(
+      (entry) => `${entry.sequence.toString().padStart(4, "0")} t=${entry.at.toFixed(1)}ms ${entry.event} | ${entry.details} | ${entry.state}`
+    );
+  }
   get size() {
     return this.entries.length;
+  }
+};
+
+// src/platform/plugin-diagnostics-log.ts
+function sanitizeDetail(raw) {
+  return raw.replace(/\s+/g, " ").trim().slice(0, 180);
+}
+var PluginDiagnosticsLog = class {
+  constructor(limit = 300) {
+    this.limit = limit;
+    this.entries = [];
+    this.nextIndex = 0;
+    this.sequence = 0;
+    this.startedAtIso = (/* @__PURE__ */ new Date()).toISOString();
+    this.startedAtMs = typeof performance !== "undefined" ? performance.now() : Date.now();
+    this.categoryCounts = /* @__PURE__ */ new Map();
+    this.errorCount = 0;
+    this.lastError = "none";
+    this.saveSuccessCount = 0;
+    this.saveErrorCount = 0;
+    this.lastSaveError = "none";
+  }
+  get size() {
+    return this.entries.length;
+  }
+  get startedAt() {
+    return this.startedAtIso;
+  }
+  record(category, event, detail = "") {
+    var _a;
+    const nowMs = typeof performance !== "undefined" ? performance.now() : Date.now();
+    const entry = {
+      seq: ++this.sequence,
+      atIso: (/* @__PURE__ */ new Date()).toISOString(),
+      relMs: Math.max(0, nowMs - this.startedAtMs),
+      category,
+      event: sanitizeDetail(event),
+      detail: sanitizeDetail(detail)
+    };
+    this.categoryCounts.set(category, ((_a = this.categoryCounts.get(category)) != null ? _a : 0) + 1);
+    if (category === "error") {
+      this.errorCount += 1;
+      this.lastError = entry.detail ? `${entry.event}: ${entry.detail}` : entry.event;
+    } else if (category === "save") {
+      if (event === "save-ok") this.saveSuccessCount += 1;
+      else if (event === "save-fail") {
+        this.saveErrorCount += 1;
+        this.lastSaveError = entry.detail || "save-fail";
+      }
+    }
+    if (this.entries.length < this.limit) {
+      this.entries.push(entry);
+      return;
+    }
+    this.entries[this.nextIndex] = entry;
+    this.nextIndex = (this.nextIndex + 1) % this.limit;
+  }
+  recordError(event, error) {
+    const msg = error instanceof Error ? `${error.name}: ${error.message}` : String(error != null ? error : "unknown");
+    this.record("error", event, msg);
+  }
+  orderedEntries(maxCount) {
+    const ordered = this.entries.length < this.limit || this.nextIndex === 0 ? [...this.entries] : this.entries.slice(this.nextIndex).concat(this.entries.slice(0, this.nextIndex));
+    if (maxCount !== void 0 && maxCount > 0 && ordered.length > maxCount) {
+      return ordered.slice(ordered.length - maxCount);
+    }
+    return ordered;
+  }
+  categorySummary() {
+    if (this.categoryCounts.size === 0) return "none";
+    return [...this.categoryCounts.entries()].sort((a, b) => b[1] - a[1]).map(([cat, count]) => `${cat}=${count}`).join(", ");
+  }
+  reset() {
+    this.entries = [];
+    this.nextIndex = 0;
+    this.sequence = 0;
+    this.startedAtIso = (/* @__PURE__ */ new Date()).toISOString();
+    this.startedAtMs = typeof performance !== "undefined" ? performance.now() : Date.now();
+    this.categoryCounts.clear();
+    this.errorCount = 0;
+    this.lastError = "none";
+    this.saveSuccessCount = 0;
+    this.saveErrorCount = 0;
+    this.lastSaveError = "none";
+  }
+  formatReport(sections) {
+    const fmt = (obj) => Object.entries(obj).map(([k, v]) => `${k}: ${v}`);
+    const timeline = this.orderedEntries(120).map((e) => {
+      const suffix = e.detail ? ` | ${e.detail}` : "";
+      return `${String(e.seq).padStart(4, "0")} +${(e.relMs / 1e3).toFixed(2)}s [${e.category}] ${e.event}${suffix}`;
+    });
+    const trace = sections.inputTraceLines.slice(-80);
+    return [
+      "Infinite Whiteboard Diagnostic Report (v2)",
+      `generatedAt: ${(/* @__PURE__ */ new Date()).toISOString()}`,
+      `sessionStartedAt: ${sections.startedAt}`,
+      `eventSummary: ${this.categorySummary()}`,
+      `errors: ${this.errorCount} (last=${this.lastError})`,
+      "",
+      "[Environment & Config]",
+      ...fmt(sections.environment),
+      "",
+      "[Board & Storage]",
+      ...fmt(sections.boardAndStorage),
+      "",
+      "[Render & Performance]",
+      ...fmt(sections.performance),
+      "",
+      "[Input & Apple Pencil]",
+      ...fmt(sections.input),
+      "",
+      "[Plugin Event Timeline]",
+      ...timeline.length ? timeline : ["(no plugin events)"],
+      "",
+      "[Input Flight Trace (tail)]",
+      ...trace.length ? trace : ["(no input trace)"]
+    ].join("\n");
   }
 };
 
@@ -13048,6 +13365,7 @@ var InputDiagnosticsTracker = class {
     this.presentationRecoveryFrames = 0;
     this.lastHitTarget = "--";
     this.inputTrace = new InputFlightRecorder();
+    this.pluginLog = new PluginDiagnosticsLog(300);
     this.inputToolMetrics = new InputToolMetrics();
     this.activeDiagnosticTool = null;
     this.lastTracedMoveAt = 0;
@@ -13058,13 +13376,33 @@ var InputDiagnosticsTracker = class {
       reset: () => this.reset(),
       toggleInputMode: () => this.host.toggleIosInputMode(),
       getSnapshot: () => {
-        var _a, _b, _c, _d;
+        var _a, _b, _c, _d, _e, _f, _g, _h, _i, _j;
         const canvas = this.host.getCanvas();
         const rect = canvas == null ? void 0 : canvas.getBoundingClientRect();
-        const elements = this.host.getData().elements;
-        const totalPoints = elements.reduce((sum, element) => sum + (element.type === "stroke" ? element.points.length : 0), 0);
+        const data = this.host.getData();
+        const elements = data.elements;
+        const elementCounts = { stroke: 0, image: 0, text: 0, note: 0, shape: 0 };
+        let totalPoints = 0;
+        for (const element of elements) {
+          elementCounts[element.type] += 1;
+          if (element.type === "stroke") totalPoints += element.points.length;
+        }
+        const meta = (_c = (_b = (_a = this.host).getRuntimeMeta) == null ? void 0 : _b.call(_a)) != null ? _c : {
+          saveState: this.host.isSaving() ? "saving" : this.host.isDirty() ? "unsaved" : "saved",
+          canSave: true,
+          editingAllowed: true,
+          conflictDetected: false,
+          obsidianTheme: document.body.classList.contains("theme-dark") ? "dark" : "light",
+          canvasTheme: "unknown",
+          paperSummary: "unknown",
+          brushEngine: "unknown",
+          holdToShape: true,
+          uiScale: "auto",
+          shapeBarDock: "left"
+        };
         return {
           manifestVersion: this.host.getManifestVersion(),
+          channelId: (_f = (_e = (_d = this.host).getChannelId) == null ? void 0 : _e.call(_d)) != null ? _f : "infinite-board-dev",
           useIosTouchEvents: this.host.getUseIosTouchEvents(),
           iosInputMode: this.host.getIosInputMode(),
           iosStylusTouchConfirmed: this.host.getIosStylusTouchConfirmed(),
@@ -13074,7 +13412,7 @@ var InputDiagnosticsTracker = class {
           lastPressure: this.lastPressure,
           sampleRate: this.sampleRate,
           coalescedSamples: this.coalescedSamples,
-          currentStrokePoints: (_b = (_a = this.host.getCurrentStroke()) == null ? void 0 : _a.points.length) != null ? _b : 0,
+          currentStrokePoints: (_h = (_g = this.host.getCurrentStroke()) == null ? void 0 : _g.points.length) != null ? _h : 0,
           lastOutlinePointCount: this.lastOutlinePointCount,
           touchPointerCount: this.host.getTouchPointerCount(),
           penPointerStarts: this.penPointerStarts,
@@ -13096,16 +13434,32 @@ var InputDiagnosticsTracker = class {
           presentationRecoveryFrames: this.presentationRecoveryFrames,
           lastHitTarget: this.lastHitTarget,
           viewport: rect ? `${Math.round(rect.width)} \xD7 ${Math.round(rect.height)}` : "--",
-          clientSize: `${(_c = canvas == null ? void 0 : canvas.clientWidth) != null ? _c : 0}x${(_d = canvas == null ? void 0 : canvas.clientHeight) != null ? _d : 0}`,
+          clientSize: `${(_i = canvas == null ? void 0 : canvas.clientWidth) != null ? _i : 0}x${(_j = canvas == null ? void 0 : canvas.clientHeight) != null ? _j : 0}`,
+          schemaVersion: data.schemaVersion,
+          revisionGeneration: data.revision.generation,
           totalElements: elements.length,
           totalPoints,
+          elementCounts,
+          saveState: meta.saveState,
+          canSave: meta.canSave,
+          editingAllowed: meta.editingAllowed,
+          conflictDetected: meta.conflictDetected,
+          obsidianTheme: meta.obsidianTheme,
+          canvasTheme: meta.canvasTheme,
+          paperSummary: meta.paperSummary,
+          activeTool: this.host.getTool(),
+          brushEngine: meta.brushEngine,
+          holdToShape: meta.holdToShape,
+          uiScale: meta.uiScale,
+          shapeBarDock: meta.shapeBarDock,
           renderMetrics: this.host.getSceneRenderer().metricsSnapshot(),
           recentPointerEvents: this.recentPointerEvents,
           historyUsage: this.host.getHistory().usage,
           imageCache: this.host.getBoardAssets().cacheStats,
           health: this.host.getBoardHealth(),
           inputTrace: this.inputTrace,
-          inputToolMetrics: this.inputToolMetrics
+          inputToolMetrics: this.inputToolMetrics,
+          pluginLog: this.pluginLog
         };
       }
     });
@@ -13153,6 +13507,14 @@ var InputDiagnosticsTracker = class {
       expectedHeartbeat = now + 250;
     }, 250));
   }
+  logEvent(category, event, detail = "") {
+    this.pluginLog.record(category, event, detail);
+    this.scheduleUpdate();
+  }
+  logError(event, error) {
+    this.pluginLog.recordError(event, error);
+    this.scheduleUpdate();
+  }
   traceInput(event, details) {
     var _a, _b, _c, _d, _e, _f;
     if (!this.host.getUseIosTouchEvents() && !this.diagnosticsVisible) return;
@@ -13191,6 +13553,7 @@ var InputDiagnosticsTracker = class {
   }
   reset() {
     this.inputTrace.reset();
+    this.pluginLog.reset();
     this.penPointerStarts = 0;
     this.stylusTouchStarts = 0;
     this.stylusHandoffs = 0;
@@ -14446,6 +14809,7 @@ var InfiniteBoardView = class extends import_obsidian25.FileView {
     this.diagnostics = new InputDiagnosticsTracker({
       app: this.app,
       getManifestVersion: () => this.plugin.manifest.version,
+      getChannelId: () => this.plugin.manifest.id,
       getUseIosTouchEvents: () => this.useIosTouchEvents,
       getIosInputMode: () => this.iosInputMode,
       getIosStylusTouchConfirmed: () => this.iosStylusTouchConfirmed,
@@ -14461,6 +14825,24 @@ var InfiniteBoardView = class extends import_obsidian25.FileView {
       getTool: () => this.tool,
       isDirty: () => this.dirty,
       isSaving: () => this.syncController.isSaving,
+      getRuntimeMeta: () => {
+        var _a, _b, _c;
+        const paper = this.plugin.settings.paper;
+        const brush2 = this.tool === "ballpoint" || this.tool === "pen" || this.tool === "highlighter" ? (_a = this.plugin.settings.brushes[this.tool].inkEngine) != null ? _a : "calligraphy" : "n/a";
+        return {
+          saveState: this.saveState.conflictDetected ? "conflict" : !this.canSave ? "readonly" : this.saveState.saving ? "saving" : this.saveState.dirty ? "unsaved" : "saved",
+          canSave: this.canSave,
+          editingAllowed: this.editingAllowed,
+          conflictDetected: this.conflictDetected,
+          obsidianTheme: document.body.classList.contains("theme-dark") ? "dark" : "light",
+          canvasTheme: isDarkPaper(paper) ? "dark" : "light",
+          paperSummary: `${paper.pattern}/${paper.tone}/${(_b = paper.density) != null ? _b : "standard"}/follow=${paper.followObsidianTheme !== false}`,
+          brushEngine: brush2,
+          holdToShape: this.plugin.settings.holdToShape,
+          uiScale: (_c = this.plugin.settings.uiScale) != null ? _c : "auto",
+          shapeBarDock: this.plugin.settings.shapeBarDock
+        };
+      },
       getSceneRenderer: () => this.sceneRenderer,
       getHistory: () => this.history,
       getBoardAssets: () => this.boardAssets,
@@ -15064,6 +15446,7 @@ var InfiniteBoardView = class extends import_obsidian25.FileView {
     }
   }
   buildUi() {
+    var _a;
     const refs = buildBoardUi({
       contentEl: this.contentEl,
       uiEvents: this.uiEvents,
@@ -15084,8 +15467,8 @@ var InfiniteBoardView = class extends import_obsidian25.FileView {
       clearHeaderActions: () => this.clearHeaderActions(),
       addHeaderAction: (icon, label, action) => this.addHeaderAction(icon, label, action),
       disposePreviousUi: () => {
-        var _a, _b, _c, _d, _e, _f, _g, _h, _i;
-        (_a = this.toolbarUi) == null ? void 0 : _a.dispose();
+        var _a2, _b, _c, _d, _e, _f, _g, _h, _i;
+        (_a2 = this.toolbarUi) == null ? void 0 : _a2.dispose();
         (_b = this.brushPanelView) == null ? void 0 : _b.dispose();
         (_c = this.boardMenuView) == null ? void 0 : _c.dispose();
         (_d = this.paperMenuView) == null ? void 0 : _d.dispose();
@@ -15106,6 +15489,7 @@ var InfiniteBoardView = class extends import_obsidian25.FileView {
       hideShapeBar: () => this.hideShapeBar(),
       toggleShapeBarCollapsed: () => this.toggleShapeBarCollapsed(),
       cycleShapeBarDock: () => this.cycleShapeBarDock(),
+      setShapeBarOffsetY: (ratio) => this.setShapeBarOffsetY(ratio),
       toggleConnectMode: () => this.toggleConnectMode(),
       insertText: (variant) => {
         this.selectionActions.insertTextBox(variant, true);
@@ -15115,8 +15499,8 @@ var InfiniteBoardView = class extends import_obsidian25.FileView {
         this.selectionActions.insertShape(kind);
       },
       isTextEditing: () => {
-        var _a;
-        return Boolean((_a = this.textEditorOverlay) == null ? void 0 : _a.isActive());
+        var _a2;
+        return Boolean((_a2 = this.textEditorOverlay) == null ? void 0 : _a2.isActive());
       },
       commitTextEditor: (clearSelection) => this.commitTextEditor(clearSelection),
       onCanvasDoubleClick: (event) => this.onCanvasDoubleClick(event),
@@ -15151,12 +15535,14 @@ var InfiniteBoardView = class extends import_obsidian25.FileView {
       refreshOpenViews: () => this.plugin.refreshOpenViews(),
       scheduleRender: () => this.scheduleRender(),
       createNewBoard: () => {
-        var _a, _b, _c, _d;
-        void ((_d = (_c = this.plugin).createBoard) == null ? void 0 : _d.call(_c, (_b = (_a = this.file) == null ? void 0 : _a.parent) == null ? void 0 : _b.path));
+        var _a2, _b, _c, _d;
+        void ((_d = (_c = this.plugin).createBoard) == null ? void 0 : _d.call(_c, (_b = (_a2 = this.file) == null ? void 0 : _a2.parent) == null ? void 0 : _b.path));
       },
       openExportModal: () => this.openExportModal(),
       inspectAndRecoverImages: () => this.inspectAndRecoverImages(),
       createCompleteBackup: () => this.createCompleteBackup(),
+      openDiagnostics: () => this.openDiagnostics(),
+      setUiScale: (scale) => this.setUiScale(scale),
       openWelcomeGuide: () => this.plugin.openWelcomeGuide(),
       zoomByStep: (factor) => this.viewport.zoomByStep(factor),
       handleSaveStatusClick: () => this.syncController.handleSaveStatusClick(),
@@ -15204,12 +15590,12 @@ var InfiniteBoardView = class extends import_obsidian25.FileView {
       getData: () => this.data,
       getPaper: () => this.plugin.settings.paper,
       getCanvasSize: () => {
-        var _a, _b, _c, _d;
-        return { width: (_b = (_a = this.canvas) == null ? void 0 : _a.clientWidth) != null ? _b : 0, height: (_d = (_c = this.canvas) == null ? void 0 : _c.clientHeight) != null ? _d : 0 };
+        var _a2, _b, _c, _d;
+        return { width: (_b = (_a2 = this.canvas) == null ? void 0 : _a2.clientWidth) != null ? _b : 0, height: (_d = (_c = this.canvas) == null ? void 0 : _c.clientHeight) != null ? _d : 0 };
       },
       getBookmarks: () => {
-        var _a;
-        return (_a = this.plugin.settings.boardBookmarks[this.data.revision.documentId]) != null ? _a : [];
+        var _a2;
+        return (_a2 = this.plugin.settings.boardBookmarks[this.data.revision.documentId]) != null ? _a2 : [];
       },
       setBookmarks: (next) => {
         const docId = this.data.revision.documentId;
@@ -15237,8 +15623,8 @@ var InfiniteBoardView = class extends import_obsidian25.FileView {
       }
     });
     this.minimapView.build(this.uiEvents, () => {
-      var _a;
-      return (_a = this.minimapView) == null ? void 0 : _a.hide();
+      var _a2;
+      return (_a2 = this.minimapView) == null ? void 0 : _a2.hide();
     });
     this.minimapView.attachToggleButton(refs.minimapToggleBtn);
     this.syncController.statusEl = refs.statusEl;
@@ -15256,6 +15642,7 @@ var InfiniteBoardView = class extends import_obsidian25.FileView {
     this.shapeBarView = refs.shapeBarView;
     this.shapeBarView.setDock(this.plugin.settings.shapeBarDock);
     this.shapeBarView.setCollapsed(this.shapeBarCollapsed);
+    this.shapeBarView.setOffsetY((_a = this.plugin.settings.shapeBarOffsetY) != null ? _a : 0.5);
     this.quickAddView = new QuickAddHandlesView(this.contentEl, {
       getCamera: () => this.data.camera,
       getTargetBounds: () => this.quickAddTargetBounds(),
@@ -15450,9 +15837,26 @@ var InfiniteBoardView = class extends import_obsidian25.FileView {
   }
   setSaveState(state, detail) {
     this.syncController.setSaveState(state, detail);
+    if (state === "saved") this.diagnostics.logEvent("save", "save-ok", detail != null ? detail : "");
+    else if (state === "error") this.diagnostics.logEvent("save", "save-fail", detail != null ? detail : "error");
+    else if (state === "conflict") this.diagnostics.logEvent("save", "conflict-detected", detail != null ? detail : "conflict");
   }
   toggleDiagnostics() {
     this.diagnostics.toggle(this.diagnosticsEl);
+  }
+  openDiagnostics() {
+    if (!this.diagnosticsEl) return;
+    this.diagnostics.setVisible(this.diagnosticsEl, true);
+  }
+  setUiScale(scale) {
+    var _a, _b, _c;
+    this.plugin.settings.uiScale = scale;
+    (_a = this.contentEl) == null ? void 0 : _a.toggleClass("is-ui-compact", scale === "compact");
+    (_b = this.contentEl) == null ? void 0 : _b.toggleClass("is-ui-standard", scale === "standard");
+    void this.plugin.saveSettings();
+    this.diagnostics.logEvent("ui", "ui-scale-change", scale);
+    (_c = this.shapeBarView) == null ? void 0 : _c.syncPosition();
+    this.scheduleRender();
   }
   scheduleDiagnostics() {
     this.diagnostics.scheduleUpdate();
@@ -15524,6 +15928,7 @@ var InfiniteBoardView = class extends import_obsidian25.FileView {
     if (transition.clearEraserPreview) this.eraserPreview = null;
     this.tool = tool;
     if (previousTool !== tool) {
+      this.diagnostics.logEvent("tool", "tool-switch", `${previousTool}->${tool}`);
       this.brushPanelColorOnly = false;
       if (this.brushPanel) this.brushPanel.hidden = true;
       (_b = this.brushPanelView) == null ? void 0 : _b.dispose();
@@ -15684,6 +16089,7 @@ var InfiniteBoardView = class extends import_obsidian25.FileView {
       return pts && pts.length >= 2 ? polylineMidpoint(pts) : null;
     })() : null;
     this.textEditorOverlay.open(element, this.data.camera, anchor, isDarkPaper(this.plugin.settings.paper));
+    this.diagnostics.logEvent("text", "editor-open", element.type === "text" ? element.variant : element.kind);
   }
   commitTextEditor(clearSelection = false) {
     var _a;
@@ -15760,6 +16166,7 @@ var InfiniteBoardView = class extends import_obsidian25.FileView {
     return elementBounds(element);
   }
   toggleShapeBar() {
+    var _a;
     if (!this.shapeBarEl) return;
     if (!this.shapeBarEl.hidden) {
       this.hideShapeBar();
@@ -15769,6 +16176,7 @@ var InfiniteBoardView = class extends import_obsidian25.FileView {
     this.hidePaperMenu();
     this.hideBoardMenu();
     this.shapeBarEl.hidden = false;
+    (_a = this.shapeBarView) == null ? void 0 : _a.syncPosition();
     this.syncHeaderActionStates();
     this.scheduleRender();
   }
@@ -15791,6 +16199,11 @@ var InfiniteBoardView = class extends import_obsidian25.FileView {
     const next = order[(order.indexOf(current) + 1) % order.length];
     this.plugin.settings.shapeBarDock = next;
     (_a = this.shapeBarView) == null ? void 0 : _a.setDock(next);
+    this.diagnostics.logEvent("ui", "shape-bar-dock", next);
+    void this.plugin.saveSettings();
+  }
+  setShapeBarOffsetY(ratio) {
+    this.plugin.settings.shapeBarOffsetY = ratio;
     void this.plugin.saveSettings();
   }
   toggleConnectMode() {
@@ -15844,7 +16257,9 @@ var InfiniteBoardView = class extends import_obsidian25.FileView {
     (_a = this.brushPanelView) == null ? void 0 : _a.render(this.tool, this.brushPanelColorOnly);
   }
   resizeCanvas() {
+    var _a;
     this.viewport.resizeCanvas();
+    (_a = this.shapeBarView) == null ? void 0 : _a.syncPosition();
   }
   updateZoomPill() {
     this.viewport.updateZoomPill();
@@ -16574,6 +16989,7 @@ var InfiniteBoardView = class extends import_obsidian25.FileView {
         this.activeStrokeCache.invalidate(target.id);
         this.strokePathCache.delete(target.id);
         this.spatialIndex.upsert(target);
+        this.diagnostics.logEvent("shape", "hold-snap", target.tool);
         this.scheduleRender();
       }
     );

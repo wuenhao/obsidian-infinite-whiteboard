@@ -1,14 +1,16 @@
 import { setIcon } from "obsidian";
-import { PluginSettings } from "../model/types";
+import { PluginSettings, UiScale } from "../model/types";
 import { FEEDBACK_EMAIL } from "../onboarding/guide-board";
 
 export interface BoardMenuPanelActions {
   close(): void;
   toggleHoldToShape(): void;
+  setUiScale(scale: UiScale): void;
   createNewBoard(): void;
   openExport(): void;
   openHealth(): void;
   createBackup(): void;
+  openDiagnostics(): void;
   openWelcomeGuide(): void;
   copyFeedbackEmail(): void;
 }
@@ -77,6 +79,29 @@ export class BoardMenuPanel {
     iosSwitch.createSpan({ cls: "infinite-board-ios-switch-thumb" });
     toggle.addEventListener("click", () => this.actions.toggleHoldToShape(), { signal });
 
+    assistCard.createDiv({ cls: "infinite-board-freeform-inset-sep", attr: { role: "separator" } });
+    const scaleRow = assistCard.createDiv({
+      cls: "infinite-board-freeform-scale-row",
+      attr: { role: "group", "aria-label": "界面大小" }
+    });
+    scaleRow.createSpan({ cls: "infinite-board-density-label", text: "界面大小" });
+    const scaleTrack = scaleRow.createDiv({ cls: "infinite-board-density-track" });
+    const activeScale: UiScale = this.settings.uiScale ?? "auto";
+    for (const [scale, label] of [["auto", "自动"], ["compact", "紧凑"], ["standard", "舒适"]] as const) {
+      const selected = activeScale === scale;
+      const chip = scaleTrack.createEl("button", {
+        cls: `infinite-board-density-chip${selected ? " is-active" : ""}`,
+        text: label,
+        attr: {
+          type: "button",
+          "aria-pressed": selected ? "true" : "false",
+          "aria-label": `界面大小：${label}`,
+          "data-ui-scale": scale
+        }
+      });
+      chip.addEventListener("click", () => this.actions.setUiScale(scale), { signal });
+    }
+
     // Group 2: Board Tools (Grouped Inset Rows with Leading Icons & Trailing Chevrons)
     this.container.createDiv({ cls: "infinite-board-freeform-section-label", text: "画板工具" });
     const toolsCard = this.container.createDiv({ cls: "infinite-board-freeform-card" });
@@ -101,8 +126,20 @@ export class BoardMenuPanel {
       button.addEventListener("click", item.action, { signal });
     });
 
-    // Group 3: Feedback & Support
+    // Group 3: Diagnostics & Feedback
     const feedbackCard = this.container.createDiv({ cls: "infinite-board-freeform-card infinite-board-freeform-feedback-card" });
+    const diagBtn = feedbackCard.createEl("button", {
+      cls: "infinite-board-freeform-row",
+      attr: { type: "button", "aria-label": "打开诊断与日志", "data-action": "open-diagnostics" }
+    });
+    const diagIcon = diagBtn.createSpan({ cls: "infinite-board-freeform-icon", attr: { "aria-hidden": "true" } });
+    setIcon(diagIcon, "activity");
+    diagBtn.createSpan({ cls: "infinite-board-freeform-row-title infinite-board-freeform-grow", text: "诊断与日志" });
+    const diagChevron = diagBtn.createSpan({ cls: "infinite-board-freeform-chevron", attr: { "aria-hidden": "true" } });
+    setIcon(diagChevron, "chevron-right");
+    diagBtn.addEventListener("click", () => this.actions.openDiagnostics(), { signal });
+
+    feedbackCard.createDiv({ cls: "infinite-board-freeform-inset-sep", attr: { role: "separator" } });
     const footer = feedbackCard.createEl("button", {
       cls: "infinite-board-freeform-row",
       attr: { type: "button", "aria-label": `复制反馈邮箱 ${FEEDBACK_EMAIL}` }

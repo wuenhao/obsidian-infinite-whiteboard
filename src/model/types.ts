@@ -62,6 +62,8 @@ export interface PluginSettings {
   boardGroups: Record<string, Record<string, string[]>>;
   boardBookmarks: Record<string, BoardBookmark[]>;
   shapeBarDock: ShapeBarDock;
+  shapeBarOffsetY?: number;
+  uiScale?: UiScale;
   onboarding: {
     welcomeGuideVersion: number;
   };
@@ -88,6 +90,8 @@ export const DEFAULT_SETTINGS: PluginSettings = {
   boardGroups: {},
   boardBookmarks: {},
   shapeBarDock: "left",
+  shapeBarOffsetY: 0.5,
+  uiScale: "auto",
   onboarding: { welcomeGuideVersion: 0 }
 };
 
@@ -169,6 +173,7 @@ export type ShapeKind = "rectangle" | "ellipse" | "diamond" | "pill" | "cylinder
 export type ShapeLineStyle = "solid" | "dashed";
 export type ConnectorRouting = "straight" | "orthogonal";
 export type ShapeBarDock = "left" | "top" | "right";
+export type UiScale = "auto" | "compact" | "standard";
 
 export interface BoardShape extends ElementBase {
   id: string;

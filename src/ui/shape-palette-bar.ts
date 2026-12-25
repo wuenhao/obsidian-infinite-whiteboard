@@ -7,6 +7,7 @@ export interface ShapePaletteBarActions {
   cycleDock(): void;
   toggleCollapsed(): void;
   close(): void;
+  onOffsetYChange?(ratio: number): void;
 }
 
 const SVG_NS = "http://www.w3.org/2000/svg";
@@ -101,6 +102,8 @@ export class ShapePaletteBar {
   private dock: ShapeBarDock = "left";
   private collapsed = false;
   private connectModeActive = false;
+  private offsetYRatio = 0.5;
+  private snapTimer = 0;
   private dockButton: HTMLButtonElement | null = null;
   private collapseButton: HTMLButtonElement | null = null;
   private connectButton: HTMLButtonElement | null = null;
@@ -121,6 +124,77 @@ export class ShapePaletteBar {
     this.container.empty();
 
     const head = this.container.createDiv({ cls: "infinite-board-shape-bar-head" });
+    head.createDiv({ cls: "infinite-board-shape-bar-grip", attr: { "aria-hidden": "true", title: "上下拖动位置" } });
+
+    const clampY = (y: number): { y: number; minTop: number; maxTop: number } => {
+      const parentH = this.container.parentElement?.clientHeight || window.innerHeight || 720;
+      const barH = this.container.offsetHeight || 360;
+      const minTop = 14;
+      const bottomReserve = parentH < 520 ? 20 : 122;
+      const maxTop = Math.max(minTop, parentH - barH - bottomReserve);
+      return { y: Math.max(minTop, Math.min(maxTop, y)), minTop, maxTop };
+    };
+    let drag: { pointerId: number; startClientY: number; startY: number; currentY: number; moved: boolean } | null = null;
+    let suppressNextClick = false;
+    head.addEventListener("pointerdown", (event) => {
+      if (this.dock === "top" || this.collapsed || event.button !== 0) return;
+      if (this.container.parentElement && this.container.parentElement.clientWidth <= 720) return;
+      const currentRatio = Math.max(0, Math.min(1, this.offsetYRatio));
+      const { minTop, maxTop } = clampY(0);
+      const startY = minTop + (maxTop - minTop) * currentRatio;
+      drag = { pointerId: event.pointerId, startClientY: event.clientY, startY, currentY: startY, moved: false };
+    }, { signal });
+    head.addEventListener("pointermove", (event) => {
+      if (!drag || drag.pointerId !== event.pointerId) return;
+      const dy = event.clientY - drag.startClientY;
+      if (!drag.moved && Math.abs(dy) < 6) return;
+      if (!drag.moved) {
+        drag.moved = true;
+        this.container.classList.add("is-dragging");
+        try { head.setPointerCapture(event.pointerId); } catch {}
+      }
+      const next = clampY(drag.startY + dy);
+      drag.currentY = next.y;
+      this.container.style.setProperty("--ib-shape-y", `${Math.round(next.y)}px`);
+      event.preventDefault();
+    }, { signal });
+    const finishDrag = (event: PointerEvent): void => {
+      if (!drag || drag.pointerId !== event.pointerId) return;
+      const active = drag;
+      drag = null;
+      this.container.classList.remove("is-dragging");
+      if (!active.moved) return;
+      suppressNextClick = true;
+      window.setTimeout(() => { suppressNextClick = false; }, 120);
+      const { minTop, maxTop } = clampY(active.currentY);
+      const span = maxTop - minTop;
+      let nextRatio = span > 1 ? (active.currentY - minTop) / span : 0.5;
+      // Magnetic snap to Apple detents: top (0), center (0.5), bottom (1.0)
+      const detents = [0, 0.5, 1];
+      for (const detent of detents) {
+        const detentY = minTop + span * detent;
+        if (Math.abs(active.currentY - detentY) <= 44) {
+          nextRatio = detent;
+          break;
+        }
+      }
+      this.offsetYRatio = Math.max(0, Math.min(1, Number(nextRatio.toFixed(3))));
+      this.container.classList.add("is-snapping");
+      if (this.snapTimer) window.clearTimeout(this.snapTimer);
+      this.snapTimer = window.setTimeout(() => {
+        this.snapTimer = 0;
+        this.container.classList.remove("is-snapping");
+      }, 220);
+      this.syncPosition();
+      this.actions.onOffsetYChange?.(this.offsetYRatio);
+    };
+    head.addEventListener("pointerup", finishDrag, { signal });
+    head.addEventListener("pointercancel", finishDrag, { signal });
+    head.addEventListener("click", (event) => {
+      if (!suppressNextClick) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    }, { capture: true, signal });
 
     const dockButton = head.createEl("button", {
       cls: "infinite-board-shape-bar-control",
@@ -205,9 +279,32 @@ export class ShapePaletteBar {
   dispose(): void {
     this.controller?.abort();
     this.controller = null;
+    if (this.snapTimer) {
+      window.clearTimeout(this.snapTimer);
+      this.snapTimer = 0;
+    }
     this.dockButton = null;
     this.collapseButton = null;
     this.connectButton = null;
+  }
+
+  setOffsetY(ratio: number): void {
+    this.offsetYRatio = Number.isFinite(ratio) ? Math.max(0, Math.min(1, ratio)) : 0.5;
+    this.syncPosition();
+  }
+
+  syncPosition(): void {
+    if (this.dock === "top") {
+      this.container.style.removeProperty("--ib-shape-y");
+      return;
+    }
+    const parentH = this.container.parentElement?.clientHeight || window.innerHeight || 720;
+    const barH = this.container.offsetHeight || (this.collapsed ? 40 : 380);
+    const minTop = 14;
+    const bottomReserve = parentH < 520 ? 20 : 122;
+    const maxTop = Math.max(minTop, parentH - barH - bottomReserve);
+    const y = Math.round(minTop + (maxTop - minTop) * this.offsetYRatio);
+    this.container.style.setProperty("--ib-shape-y", `${y}px`);
   }
 
   setDock(dock: ShapeBarDock): void {
@@ -253,5 +350,6 @@ export class ShapePaletteBar {
       this.connectButton.classList.toggle("is-active", this.connectModeActive);
       this.connectButton.setAttribute("aria-pressed", this.connectModeActive ? "true" : "false");
     }
+    this.syncPosition();
   }
 }

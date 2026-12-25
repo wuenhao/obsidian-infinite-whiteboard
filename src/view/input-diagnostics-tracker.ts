@@ -1,6 +1,7 @@
 import { App, Component } from "obsidian";
 import { IosInputMode } from "../platform/stylus";
 import { InputFlightRecorder } from "../platform/input-flight-recorder";
+import { DiagnosticCategory, PluginDiagnosticsLog } from "../platform/plugin-diagnostics-log";
 import { InputToolMetrics, TrackedInputTool } from "../platform/input-tool-metrics";
 import { BoardHealthSnapshot } from "../assets/board-health";
 import { BoardHistory } from "../history/board-history";
@@ -13,6 +14,7 @@ import { RapidTapSequence } from "../ui/rapid-tap-sequence";
 export interface InputDiagnosticsHost {
   readonly app: App;
   getManifestVersion(): string;
+  getChannelId?(): string;
   getUseIosTouchEvents(): boolean;
   getIosInputMode(): IosInputMode;
   getIosStylusTouchConfirmed(): boolean;
@@ -28,6 +30,19 @@ export interface InputDiagnosticsHost {
   getTool(): Tool;
   isDirty(): boolean;
   isSaving(): boolean;
+  getRuntimeMeta?(): {
+    saveState: string;
+    canSave: boolean;
+    editingAllowed: boolean;
+    conflictDetected: boolean;
+    obsidianTheme: string;
+    canvasTheme: string;
+    paperSummary: string;
+    brushEngine: string;
+    holdToShape: boolean;
+    uiScale: string;
+    shapeBarDock: string;
+  };
   getSceneRenderer(): SceneRenderer;
   getHistory(): BoardHistory;
   getBoardAssets(): BoardAssetCoordinator;
@@ -66,6 +81,7 @@ export class InputDiagnosticsTracker {
   presentationRecoveryFrames = 0;
   lastHitTarget = "--";
   readonly inputTrace = new InputFlightRecorder();
+  readonly pluginLog = new PluginDiagnosticsLog(300);
   readonly inputToolMetrics = new InputToolMetrics();
   activeDiagnosticTool: TrackedInputTool | null = null;
   lastTracedMoveAt = 0;
@@ -80,10 +96,30 @@ export class InputDiagnosticsTracker {
       getSnapshot: () => {
         const canvas = this.host.getCanvas();
         const rect = canvas?.getBoundingClientRect();
-        const elements = this.host.getData().elements;
-        const totalPoints = elements.reduce((sum, element) => sum + (element.type === "stroke" ? element.points.length : 0), 0);
+        const data = this.host.getData();
+        const elements = data.elements;
+        const elementCounts = { stroke: 0, image: 0, text: 0, note: 0, shape: 0 };
+        let totalPoints = 0;
+        for (const element of elements) {
+          elementCounts[element.type] += 1;
+          if (element.type === "stroke") totalPoints += element.points.length;
+        }
+        const meta = this.host.getRuntimeMeta?.() ?? {
+          saveState: this.host.isSaving() ? "saving" : (this.host.isDirty() ? "unsaved" : "saved"),
+          canSave: true,
+          editingAllowed: true,
+          conflictDetected: false,
+          obsidianTheme: document.body.classList.contains("theme-dark") ? "dark" : "light",
+          canvasTheme: "unknown",
+          paperSummary: "unknown",
+          brushEngine: "unknown",
+          holdToShape: true,
+          uiScale: "auto",
+          shapeBarDock: "left"
+        };
         return {
           manifestVersion: this.host.getManifestVersion(),
+          channelId: this.host.getChannelId?.() ?? "infinite-board-dev",
           useIosTouchEvents: this.host.getUseIosTouchEvents(),
           iosInputMode: this.host.getIosInputMode(),
           iosStylusTouchConfirmed: this.host.getIosStylusTouchConfirmed(),
@@ -116,15 +152,31 @@ export class InputDiagnosticsTracker {
           lastHitTarget: this.lastHitTarget,
           viewport: rect ? `${Math.round(rect.width)} × ${Math.round(rect.height)}` : "--",
           clientSize: `${canvas?.clientWidth ?? 0}x${canvas?.clientHeight ?? 0}`,
+          schemaVersion: data.schemaVersion,
+          revisionGeneration: data.revision.generation,
           totalElements: elements.length,
           totalPoints,
+          elementCounts,
+          saveState: meta.saveState,
+          canSave: meta.canSave,
+          editingAllowed: meta.editingAllowed,
+          conflictDetected: meta.conflictDetected,
+          obsidianTheme: meta.obsidianTheme,
+          canvasTheme: meta.canvasTheme,
+          paperSummary: meta.paperSummary,
+          activeTool: this.host.getTool(),
+          brushEngine: meta.brushEngine,
+          holdToShape: meta.holdToShape,
+          uiScale: meta.uiScale,
+          shapeBarDock: meta.shapeBarDock,
           renderMetrics: this.host.getSceneRenderer().metricsSnapshot(),
           recentPointerEvents: this.recentPointerEvents,
           historyUsage: this.host.getHistory().usage,
           imageCache: this.host.getBoardAssets().cacheStats,
           health: this.host.getBoardHealth(),
           inputTrace: this.inputTrace,
-          inputToolMetrics: this.inputToolMetrics
+          inputToolMetrics: this.inputToolMetrics,
+          pluginLog: this.pluginLog
         };
       }
     });
@@ -179,6 +231,16 @@ export class InputDiagnosticsTracker {
     }, 250));
   }
 
+  logEvent(category: DiagnosticCategory, event: string, detail = ""): void {
+    this.pluginLog.record(category, event, detail);
+    this.scheduleUpdate();
+  }
+
+  logError(event: string, error: unknown): void {
+    this.pluginLog.recordError(event, error);
+    this.scheduleUpdate();
+  }
+
   traceInput(event: string, details: string): void {
     if (!this.host.getUseIosTouchEvents() && !this.diagnosticsVisible) return;
     const state = [
@@ -220,6 +282,7 @@ export class InputDiagnosticsTracker {
 
   reset(): void {
     this.inputTrace.reset();
+    this.pluginLog.reset();
     this.penPointerStarts = 0;
     this.stylusTouchStarts = 0;
     this.stylusHandoffs = 0;

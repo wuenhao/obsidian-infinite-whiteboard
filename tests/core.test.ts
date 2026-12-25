@@ -33,6 +33,7 @@ import { LaserController } from "../src/tools/laser-controller";
 import { planToolTransition, ToolController, ToolControllerRegistry } from "../src/tools/registry";
 import { eraseStrokeAt, eraseWholeStrokeAt, sampleEraserPath } from "../src/tools/stroke-eraser";
 import { InputFlightRecorder } from "../src/platform/input-flight-recorder";
+import { PluginDiagnosticsLog } from "../src/platform/plugin-diagnostics-log";
 import { BUILD_FINGERPRINT, RUNTIME_VERSION, runtimeMatchesManifest } from "../src/platform/runtime-integrity";
 import { InputToolMetrics } from "../src/platform/input-tool-metrics";
 import { canReuseSceneCache, sceneCacheKey } from "../src/rendering/scene-cache";
@@ -804,12 +805,16 @@ test("render metrics remain bounded aggregates and reset without retaining frame
   const metrics = new RenderMetrics();
   metrics.recordFrame(4);
   metrics.recordFrame(18);
+  metrics.recordFrame(60);
+  metrics.recordFrame(130);
   metrics.recordCacheBuild(11);
   metrics.recordCacheBuild(7);
   metrics.recordCacheHit();
   assert.deepEqual(metrics.snapshot(), {
-    renderFrames: 2,
-    maxRenderDurationMs: 18,
+    renderFrames: 4,
+    slowFrames50: 2,
+    slowFrames120: 1,
+    maxRenderDurationMs: 130,
     sceneCacheBuilds: 2,
     sceneCacheHits: 1,
     maxSceneCacheBuildDurationMs: 11
@@ -817,6 +822,8 @@ test("render metrics remain bounded aggregates and reset without retaining frame
   metrics.reset();
   assert.deepEqual(metrics.snapshot(), {
     renderFrames: 0,
+    slowFrames50: 0,
+    slowFrames120: 0,
     maxRenderDurationMs: 0,
     sceneCacheBuilds: 0,
     sceneCacheHits: 0,
@@ -2754,4 +2761,44 @@ test("HoldToShapeScheduler snaps reliably after rapid moves within 80ms and lock
   } finally {
     (globalThis as { window?: unknown }).window = prevWindow;
   }
+});
+
+test("PluginDiagnosticsLog records bounded multi-category events and formats structured report", () => {
+  const log = new PluginDiagnosticsLog(5);
+  log.record("lifecycle", "view-load", "ok");
+  log.record("tool", "tool-switch", "pen->select");
+  log.record("save", "save-ok", "12ms");
+  log.record("save", "save-fail", "disk-full");
+  log.recordError("export-fail", new Error("quota exceeded"));
+  log.record("shape", "hold-snap", "line"); // rolls out view-load (limit 5)
+  assert.equal(log.size, 5);
+  assert.equal(log.saveSuccessCount, 1);
+  assert.equal(log.saveErrorCount, 1);
+  assert.equal(log.lastSaveError, "disk-full");
+  assert.equal(log.errorCount, 1);
+  assert.ok(log.lastError.includes("quota exceeded"));
+  const report = log.formatReport({
+    startedAt: log.startedAt,
+    environment: { platform: "desktop/win/screen" },
+    boardAndStorage: { totalElements: 12 },
+    performance: { renderFrames: 42 },
+    input: { pencilDetected: false },
+    inputTraceLines: ["0001 t=1.0ms test"]
+  });
+  assert.ok(report.includes("[Environment & Config]"));
+  assert.ok(report.includes("[Board & Storage]"));
+  assert.ok(report.includes("[Render & Performance]"));
+  assert.ok(report.includes("[Input & Apple Pencil]"));
+  assert.ok(report.includes("[Plugin Event Timeline]"));
+  assert.ok(report.includes("hold-snap"));
+  assert.ok(!report.includes("view-load"));
+});
+
+test("mergeSettings validates shapeBarOffsetY and uiScale safely", () => {
+  const valid = mergeSettings({ shapeBarOffsetY: 0.8, uiScale: "compact" });
+  assert.equal(valid.shapeBarOffsetY, 0.8);
+  assert.equal(valid.uiScale, "compact");
+  const clamped = mergeSettings({ shapeBarOffsetY: 2.5, uiScale: "bogus" as never });
+  assert.equal(clamped.shapeBarOffsetY, 1);
+  assert.equal(clamped.uiScale, "auto");
 });
