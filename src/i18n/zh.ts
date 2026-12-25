@@ -623,7 +623,34 @@ export const ZH = {
   "diagnostics.input.undetected": "尚未检测",
   "history.rotate90": "旋转 90°",
   "history.editText": "编辑文字",
-  "history.editShapeLabel": "编辑图形标签"
+  "history.editShapeLabel": "编辑图形标签",
+
+  // File suffixes, repair warnings & input host labels
+  "io.selectionSuffix": "选区",
+  "io.safeRepairSuffix": "安全修复",
+  "sync.saveFailureRecovery": "保存失败恢复",
+  "sync.localConflictSuffix": "本地冲突",
+  "sync.syncVersionSuffix": "同步版本",
+  "welcome.sessionRecoverySuffix": "会话恢复",
+  "canvas.inputLayer": "无限画布输入层",
+  "repair.missingPoints": "跳过第 {index} 个元素：缺少有效采样点数组",
+  "repair.droppedPoints": "笔迹 #{index} 已剔除 {count} 个损坏采样点",
+  "repair.noUsablePoints": "跳过第 {index} 个元素：无可用采样点",
+  "repair.unknownStrokeTool": "笔迹 #{index} 工具类型未知，已回退为钢笔",
+  "repair.duplicateStrokeId": "笔迹 #{index} ID 重复，已分配新 ID",
+  "repair.invalidImagePath": "跳过第 {index} 个图片元素：路径非法或非仓库相对路径",
+  "repair.invalidImageSize": "跳过第 {index} 个图片元素：尺寸无效",
+  "repair.duplicateImageId": "图片 #{index} ID 重复，已分配新 ID",
+  "repair.duplicateElementId": "{label} #{index} ID 重复，已分配新 ID",
+  "repair.entityText": "文本",
+  "repair.entityNote": "笔记卡片",
+  "repair.entityShape": "图形",
+  "repair.invalidNotePath": "跳过第 {index} 个笔记卡片：路径非法或非仓库相对路径",
+  "repair.invalidNoteSize": "跳过第 {index} 个笔记卡片：尺寸无效",
+  "repair.unknownShapeKind": "图形 #{index} 类型未知，已回退为矩形",
+  "repair.futureSchema": "源文件来自更新的格式 v{version}，已仅提取可识别的笔迹与图片",
+  "repair.nonObject": "跳过第 {index} 个损坏元素：非对象",
+  "repair.unknownType": "跳过第 {index} 个未知类型元素"
 } as const;
 
 export type MessageKey = keyof typeof ZH;

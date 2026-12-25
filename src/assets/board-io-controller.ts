@@ -399,7 +399,7 @@ export class BoardIoController {
     const fallbackFolder = normalizeExportFolderPath(this.host.getSettings().exportFolder) ?? DEFAULT_EXPORT_FOLDER;
     await this.ensureVaultFolder(fallbackFolder);
     const stamp = window.moment().format("YYYY-MM-DD HH-mm-ss");
-    const targetPath = normalizePath(buildExportTargetPath(fallbackFolder, `${file.basename}-选区-${stamp}.png`));
+    const targetPath = normalizePath(buildExportTargetPath(fallbackFolder, `${file.basename}-${t("io.selectionSuffix")}-${stamp}.png`));
     await this.host.app.vault.createBinary(targetPath, await rendered.blob.arrayBuffer());
     new Notice(t("io.copyFallback", { path: targetPath }), 6000);
   }
@@ -494,7 +494,7 @@ export class BoardIoController {
     }
     const parent = file.parent?.path ?? "";
     const stamp = window.moment().format("YYYY-MM-DD HH-mm-ss");
-    const path = normalizePath(`${parent}/${file.basename} (安全修复 ${stamp} ${makeId("fix")}).${BOARD_EXTENSION}`);
+    const path = normalizePath(`${parent}/${file.basename} (${t("io.safeRepairSuffix")} ${stamp} ${makeId("fix")}).${BOARD_EXTENSION}`);
     const raw = serializeBoard(repaired.board);
     const created = await this.host.app.vault.create(path, raw);
     if (await this.host.app.vault.read(created) !== raw) throw new Error(t("io.repairVerifyFailed"));

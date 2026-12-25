@@ -152,7 +152,7 @@ export class BoardSyncController {
       this.host.app,
       this.canSave && !this.conflictDetected,
       () => void this.saveNow(),
-      async () => { await this.createRecoveryCopy("保存失败恢复"); },
+      async () => { await this.createRecoveryCopy(t("sync.saveFailureRecovery")); },
       this.damagedRawContent ? () => this.host.createRepairCopyFromDamaged() : undefined
     ).open();
   }
@@ -364,8 +364,8 @@ export class BoardSyncController {
     window.clearTimeout(this.saveTimer);
     const parent = file.parent?.path ?? "";
     const stamp = window.moment().format("YYYY-MM-DD HH-mm-ss");
-    const conflictPath = normalizePath(`${parent}/${file.basename} (本地冲突 ${stamp} ${makeId("copy")}).${this.boardExtension}`);
-    const externalPath = normalizePath(`${parent}/${file.basename} (同步版本 ${stamp} ${makeId("copy")}).${this.boardExtension}`);
+    const conflictPath = normalizePath(`${parent}/${file.basename} (${t("sync.localConflictSuffix")} ${stamp} ${makeId("copy")}).${this.boardExtension}`);
+    const externalPath = normalizePath(`${parent}/${file.basename} (${t("sync.syncVersionSuffix")} ${stamp} ${makeId("copy")}).${this.boardExtension}`);
     const copies = await preserveConflictCopies({
       board: this.host.getData(),
       localPath: conflictPath,

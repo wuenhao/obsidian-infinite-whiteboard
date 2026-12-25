@@ -625,5 +625,32 @@ export const EN: Record<MessageKey, string> = {
   "diagnostics.input.undetected": "Not detected",
   "history.rotate90": "Rotate 90°",
   "history.editText": "Edit text",
-  "history.editShapeLabel": "Edit shape label"
+  "history.editShapeLabel": "Edit shape label",
+
+  // File suffixes, repair warnings & input host labels
+  "io.selectionSuffix": "selection",
+  "io.safeRepairSuffix": "Safe Repair",
+  "sync.saveFailureRecovery": "Save Failure Recovery",
+  "sync.localConflictSuffix": "Local Conflict",
+  "sync.syncVersionSuffix": "Sync Version",
+  "welcome.sessionRecoverySuffix": "Session Recovery",
+  "canvas.inputLayer": "Infinite Whiteboard input layer",
+  "repair.missingPoints": "Skipped element #{index}: missing valid points array",
+  "repair.droppedPoints": "Stroke #{index}: dropped {count} corrupted sample points",
+  "repair.noUsablePoints": "Skipped element #{index}: no usable sample points",
+  "repair.unknownStrokeTool": "Stroke #{index}: unknown tool type, fell back to fountain pen",
+  "repair.duplicateStrokeId": "Stroke #{index}: duplicate ID, assigned a new ID",
+  "repair.invalidImagePath": "Skipped image #{index}: invalid or non-vault-relative path",
+  "repair.invalidImageSize": "Skipped image #{index}: invalid dimensions",
+  "repair.duplicateImageId": "Image #{index}: duplicate ID, assigned a new ID",
+  "repair.duplicateElementId": "{label} #{index}: duplicate ID, assigned a new ID",
+  "repair.entityText": "Text",
+  "repair.entityNote": "Note card",
+  "repair.entityShape": "Shape",
+  "repair.invalidNotePath": "Skipped note card #{index}: invalid or non-vault-relative path",
+  "repair.invalidNoteSize": "Skipped note card #{index}: invalid dimensions",
+  "repair.unknownShapeKind": "Shape #{index}: unknown kind, fell back to rectangle",
+  "repair.futureSchema": "Source file uses newer schema v{version}; extracted recognizable strokes and images only",
+  "repair.nonObject": "Skipped corrupted element #{index}: not an object",
+  "repair.unknownType": "Skipped element #{index}: unknown element type"
 };

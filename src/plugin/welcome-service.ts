@@ -172,7 +172,7 @@ export async function saveEmergencyUnsavedSnapshot(
   const existing = app.vault.getAbstractFileByPath(root);
   if (existing && !(existing instanceof TFolder)) throw new Error("Recovery root is not a directory");
   if (!existing) await app.vault.createFolder(root);
-  const path = normalizePath(`${root}/${basename} (会话恢复 ${makeId("copy")}).board`);
+  const path = normalizePath(`${root}/${basename} (${t("welcome.sessionRecoverySuffix")} ${makeId("copy")}).board`);
   const board = parseBoard(snapshot.raw);
   board.revision = createBoardRevision();
   const raw = serializeBoard(board);

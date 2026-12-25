@@ -12,6 +12,7 @@ import {
   ShapeKind,
   Stroke
 } from "./types";
+import { t } from "../i18n";
 import { createBoardRevision } from "./revision";
 import { isVaultRelativePath } from "./vault-path";
 import { makeId } from "./board";
@@ -46,7 +47,7 @@ function repairPoint(value: unknown): Point | null {
 
 function repairStroke(value: UnknownRecord, seenIds: Set<string>, warnings: string[], index: number): Stroke | null {
   if (!Array.isArray(value.points)) {
-    warnings.push(`跳过第 ${index + 1} 个元素：缺少有效采样点数组`);
+    warnings.push(t("repair.missingPoints", { index: index + 1 }));
     return null;
   }
   const points: Point[] = [];
@@ -57,16 +58,16 @@ function repairStroke(value: UnknownRecord, seenIds: Set<string>, warnings: stri
     else droppedPoints += 1;
   }
   if (droppedPoints > 0) {
-    warnings.push(`笔迹 #${index + 1} 已剔除 ${droppedPoints} 个损坏采样点`);
+    warnings.push(t("repair.droppedPoints", { index: index + 1, count: droppedPoints }));
   }
   if (!points.length) {
-    warnings.push(`跳过第 ${index + 1} 个元素：无可用采样点`);
+    warnings.push(t("repair.noUsablePoints", { index: index + 1 }));
     return null;
   }
   const rawTool = value.tool;
   const kind: BrushKind = rawTool === "highlighter" ? "highlighter" : rawTool === "ballpoint" ? "ballpoint" : "pen";
   if (rawTool !== "pen" && rawTool !== "highlighter" && rawTool !== "ballpoint") {
-    warnings.push(`笔迹 #${index + 1} 工具类型未知，已回退为钢笔`);
+    warnings.push(t("repair.unknownStrokeTool", { index: index + 1 }));
   }
   const defaults = DEFAULT_SETTINGS.brushes[kind];
   const color = typeof value.color === "string" && value.color ? value.color : defaults.color;
@@ -80,7 +81,7 @@ function repairStroke(value: UnknownRecord, seenIds: Set<string>, warnings: stri
   let id = typeof value.id === "string" && value.id ? value.id : makeId("stroke");
   if (seenIds.has(id)) {
     id = makeId("stroke");
-    warnings.push(`笔迹 #${index + 1} ID 重复，已分配新 ID`);
+    warnings.push(t("repair.duplicateStrokeId", { index: index + 1 }));
   }
   seenIds.add(id);
   const inkEngine = rawBrush.inkEngine === "classic" || rawBrush.inkEngine === "calligraphy" ? rawBrush.inkEngine : undefined;
@@ -117,13 +118,13 @@ function repairStroke(value: UnknownRecord, seenIds: Set<string>, warnings: stri
 
 function repairImage(value: UnknownRecord, seenIds: Set<string>, warnings: string[], index: number): BoardImage | null {
   if (typeof value.path !== "string" || !value.path || !isVaultRelativePath(value.path)) {
-    warnings.push(`跳过第 ${index + 1} 个图片元素：路径非法或非仓库相对路径`);
+    warnings.push(t("repair.invalidImagePath", { index: index + 1 }));
     return null;
   }
   const width = finite(value.width, Number.NaN);
   const height = finite(value.height, Number.NaN);
   if (!(width > 0) || !(height > 0)) {
-    warnings.push(`跳过第 ${index + 1} 个图片元素：尺寸无效`);
+    warnings.push(t("repair.invalidImageSize", { index: index + 1 }));
     return null;
   }
   const rawCrop = isRecord(value.crop) ? value.crop : {};
@@ -135,7 +136,7 @@ function repairImage(value: UnknownRecord, seenIds: Set<string>, warnings: strin
   let id = typeof value.id === "string" && value.id ? value.id : makeId("image");
   if (seenIds.has(id)) {
     id = makeId("image");
-    warnings.push(`图片 #${index + 1} ID 重复，已分配新 ID`);
+    warnings.push(t("repair.duplicateImageId", { index: index + 1 }));
   }
   seenIds.add(id);
   return {
@@ -160,7 +161,7 @@ function allocateRepairId(value: UnknownRecord, prefix: string, seenIds: Set<str
   let id = typeof value.id === "string" && value.id ? value.id : makeId(prefix);
   if (seenIds.has(id)) {
     id = makeId(prefix);
-    warnings.push(`${label} #${index + 1} ID 重复，已分配新 ID`);
+    warnings.push(t("repair.duplicateElementId", { label, index: index + 1 }));
   }
   seenIds.add(id);
   return id;
@@ -172,7 +173,7 @@ function repairText(value: UnknownRecord, seenIds: Set<string>, warnings: string
   const variant = value.variant === "sticky" ? "sticky" : "text";
   const text = typeof value.text === "string" ? value.text : "";
   const now = new Date().toISOString();
-  const id = allocateRepairId(value, "text", seenIds, warnings, index, "文本");
+  const id = allocateRepairId(value, "text", seenIds, warnings, index, t("repair.entityText"));
   return {
     id,
     type: "text",
@@ -194,17 +195,17 @@ function repairText(value: UnknownRecord, seenIds: Set<string>, warnings: string
 
 function repairNoteCard(value: UnknownRecord, seenIds: Set<string>, warnings: string[], index: number): BoardNoteCard | null {
   if (typeof value.path !== "string" || !value.path || !isVaultRelativePath(value.path)) {
-    warnings.push(`跳过第 ${index + 1} 个笔记卡片：路径非法或非仓库相对路径`);
+    warnings.push(t("repair.invalidNotePath", { index: index + 1 }));
     return null;
   }
   const width = finite(value.width, 260);
   const height = finite(value.height, 150);
   if (!(width > 0) || !(height > 0)) {
-    warnings.push(`跳过第 ${index + 1} 个笔记卡片：尺寸无效`);
+    warnings.push(t("repair.invalidNoteSize", { index: index + 1 }));
     return null;
   }
   const now = new Date().toISOString();
-  const id = allocateRepairId(value, "note", seenIds, warnings, index, "笔记卡片");
+  const id = allocateRepairId(value, "note", seenIds, warnings, index, t("repair.entityNote"));
   return {
     id,
     type: "note",
@@ -223,11 +224,11 @@ function repairNoteCard(value: UnknownRecord, seenIds: Set<string>, warnings: st
 
 function repairShape(value: UnknownRecord, seenIds: Set<string>, warnings: string[], index: number): BoardShape | null {
   const rawKind = typeof value.kind === "string" && REPAIR_SHAPE_KINDS.has(value.kind as ShapeKind) ? (value.kind as ShapeKind) : "rectangle";
-  if (value.kind !== rawKind) warnings.push(`图形 #${index + 1} 类型未知，已回退为矩形`);
+  if (value.kind !== rawKind) warnings.push(t("repair.unknownShapeKind", { index: index + 1 }));
   const width = Math.max(12, finite(value.width, 160));
   const height = Math.max(12, finite(value.height, 100));
   const now = new Date().toISOString();
-  const id = allocateRepairId(value, "shape", seenIds, warnings, index, "图形");
+  const id = allocateRepairId(value, "shape", seenIds, warnings, index, t("repair.entityShape"));
   return {
     id,
     type: "shape",
@@ -267,7 +268,7 @@ export function repairDamagedBoard(raw: string): BoardRepairResult | null {
   if (!isRecord(source)) return null;
   const warnings: string[] = [];
   if (typeof source.schemaVersion === "number" && source.schemaVersion > SCHEMA_VERSION) {
-    warnings.push(`源文件来自更新的格式 v${source.schemaVersion}，已仅提取可识别的笔迹与图片`);
+    warnings.push(t("repair.futureSchema", { version: String(source.schemaVersion) }));
   }
   const rawList: unknown[] = [];
   if (Array.isArray(source.elements)) rawList.push(...source.elements);
@@ -282,7 +283,7 @@ export function repairDamagedBoard(raw: string): BoardRepairResult | null {
   for (let i = 0; i < rawList.length; i++) {
     const item = rawList[i];
     if (!isRecord(item)) {
-      warnings.push(`跳过第 ${i + 1} 个损坏元素：非对象`);
+      warnings.push(t("repair.nonObject", { index: i + 1 }));
       continue;
     }
     if (item.type === "stroke" || (!item.type && Array.isArray(item.points))) {
@@ -301,7 +302,7 @@ export function repairDamagedBoard(raw: string): BoardRepairResult | null {
       const shape = repairShape(item, seenIds, warnings, i);
       if (shape) elements.push(shape);
     } else {
-      warnings.push(`跳过第 ${i + 1} 个未知类型元素`);
+      warnings.push(t("repair.unknownType", { index: i + 1 }));
     }
   }
 

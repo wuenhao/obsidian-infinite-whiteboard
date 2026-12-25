@@ -1,4 +1,5 @@
 import { App, Component, normalizePath } from "obsidian";
+import { t } from "../i18n";
 import { Tool } from "../model/types";
 import { isStylusOnlyTouchList, shouldStartStylusTouchFallback } from "./stylus";
 import { InputToolMetrics } from "./input-tool-metrics";
@@ -49,13 +50,13 @@ export function createIsolatedDrawingCanvas(
   if (!useIosTouchEvents) {
     return contentEl.createEl("canvas", {
       cls: "infinite-board-canvas",
-      attr: { tabindex: "0", "aria-label": "无限画布" }
+      attr: { tabindex: "0", "aria-label": t("common.board") }
     });
   }
 
   const frame = contentEl.createEl("iframe", {
     cls: "infinite-board-input-frame",
-    attr: { title: "无限画布输入层", tabindex: "-1" }
+    attr: { title: t("canvas.inputLayer"), tabindex: "-1" }
   });
   const frameDocument = frame.contentDocument;
   if (!frameDocument) throw new Error("iPad input document is unavailable");
@@ -69,7 +70,7 @@ export function createIsolatedDrawingCanvas(
       '<link rel="stylesheet" data-infinite-board-stylesheet>',
       "</head>",
       '<body class="infinite-board-input-body">',
-      '<canvas class="infinite-board-canvas" aria-label="无限画布"></canvas>',
+      '<canvas class="infinite-board-canvas"></canvas>',
       "</body>",
       "</html>"
     ].join(""),
@@ -84,6 +85,7 @@ export function createIsolatedDrawingCanvas(
   );
   const canvas = frameDocument.querySelector<HTMLCanvasElement>("canvas.infinite-board-canvas");
   if (!canvas) throw new Error("iPad input canvas is unavailable");
+  canvas.setAttribute("aria-label", t("common.board"));
   onInputFrameCreated(frame);
   return canvas;
 }

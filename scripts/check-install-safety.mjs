@@ -8,6 +8,7 @@ import { join } from "node:path";
 // All mutations are confined to this freshly created synthetic Vault.
 const root = await fs.mkdtemp(join(tmpdir(), "infinite-board-install-test-"));
 const sourceManifest = JSON.parse(await fs.readFile("manifest.json", "utf8"));
+const currentBranch = execFileSync("git", ["branch", "--show-current"], { encoding: "utf8" }).trim();
 const artifactNames = ["main.js", "styles.css", "manifest.json"];
 let sequence = 0;
 
@@ -103,28 +104,50 @@ try {
     assert.deepEqual(await snapshot(release), releaseBefore);
     console.log("✓ a partial commit restores all previous artifacts and preserves both settings");
   }
-  {
+  if (currentBranch === "dev") {
+    {
+      const { dev, release, vault } = await fixture();
+      const releaseBefore = await snapshot(release);
+      const dataBefore = await fs.readFile(join(dev, "data.json"), "utf8");
+      assert.equal(run("scripts/install-dev.mjs", [dev]), null);
+      assert.equal(JSON.parse(await fs.readFile(join(dev, "manifest.json"), "utf8")).id, "infinite-board-dev");
+      assert.equal(await fs.readFile(join(dev, "data.json"), "utf8"), dataBefore);
+      assert.deepEqual(await snapshot(release), releaseBefore);
+      assert.equal(run("scripts/check-dev-isolation.mjs", [vault]), null);
+      assert.ok(run("scripts/install-release.mjs", [release]), "release installation must refuse the dev branch");
+      assert.deepEqual(await snapshot(release), releaseBefore);
+      console.log("✓ normal development installation and isolation pass; release writes are branch-gated");
+    }
+    {
+      const { dev, release } = await fixture();
+      await fs.rm(dev, { recursive: true });
+      const releaseBefore = await snapshot(release);
+      assert.equal(run("scripts/install-dev.mjs", [dev]), null);
+      assert.equal(await fs.stat(join(dev, "main.js")).then(s => s.isFile()), true);
+      await assert.rejects(fs.stat(join(dev, "data.json")), { code: "ENOENT" });
+      assert.deepEqual(await snapshot(release), releaseBefore);
+      console.log("✓ first development installation leaves settings absent and release unchanged");
+    }
+  } else if (currentBranch === "public-release") {
     const { dev, release, vault } = await fixture();
-    const releaseBefore = await snapshot(release);
-    const dataBefore = await fs.readFile(join(dev, "data.json"), "utf8");
-    assert.equal(run("scripts/install-dev.mjs", [dev]), null);
-    assert.equal(JSON.parse(await fs.readFile(join(dev, "manifest.json"), "utf8")).id, "infinite-board-dev");
-    assert.equal(await fs.readFile(join(dev, "data.json"), "utf8"), dataBefore);
-    assert.deepEqual(await snapshot(release), releaseBefore);
-    assert.equal(run("scripts/check-dev-isolation.mjs", [vault]), null);
-    assert.ok(run("scripts/install-release.mjs", [release]), "release installation must refuse the dev branch");
-    assert.deepEqual(await snapshot(release), releaseBefore);
-    console.log("✓ normal development installation and isolation pass; release writes are branch-gated");
-  }
-  {
+    const devBefore = await snapshot(dev);
+    const dataBefore = await fs.readFile(join(release, "data.json"), "utf8");
+    assert.ok(run("scripts/install-dev.mjs", [dev]), "development installation must refuse the public-release branch");
+    assert.ok(run("scripts/check-dev-isolation.mjs", [vault]), "dev isolation check must refuse the public-release branch");
+    assert.equal(run("scripts/install-release.mjs", [release]), null);
+    assert.equal(JSON.parse(await fs.readFile(join(release, "manifest.json"), "utf8")).id, "infinite-board");
+    assert.equal(await fs.readFile(join(release, "data.json"), "utf8"), dataBefore);
+    assert.deepEqual(await snapshot(dev), devBefore);
+    console.log("✓ public-release installation passes and preserves settings; dev writes are branch-gated");
+  } else {
     const { dev, release } = await fixture();
-    await fs.rm(dev, { recursive: true });
+    const devBefore = await snapshot(dev);
     const releaseBefore = await snapshot(release);
-    assert.equal(run("scripts/install-dev.mjs", [dev]), null);
-    assert.equal(await fs.stat(join(dev, "main.js")).then(s => s.isFile()), true);
-    await assert.rejects(fs.stat(join(dev, "data.json")), { code: "ENOENT" });
+    assert.ok(run("scripts/install-dev.mjs", [dev]), "development installation must refuse detached HEAD / other branches");
+    assert.ok(run("scripts/install-release.mjs", [release]), "release installation must refuse detached HEAD / other branches");
+    assert.deepEqual(await snapshot(dev), devBefore);
     assert.deepEqual(await snapshot(release), releaseBefore);
-    console.log("✓ first development installation leaves settings absent and release unchanged");
+    console.log(`✓ branch gate refuses both installers on ${currentBranch || "detached HEAD"} without touching either channel`);
   }
 } finally {
   await fs.rm(root, { recursive: true, force: true });
