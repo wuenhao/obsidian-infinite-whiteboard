@@ -1046,8 +1046,10 @@ export class InfiniteBoardView extends FileView {
     }
     if (transition.clearSelection) {
       this.textEditorOverlay?.commitAndClose();
-      this.cancelSelection();
-      this.selection.clear();
+      if (this.selection.selectedIds.size > 0 || this.selection.activePointerId !== null) {
+        this.cancelSelection();
+        this.selection.clear();
+      }
     }
     if (transition.clearEraserPreview) this.eraserPreview = null;
     this.tool = tool;
@@ -1064,7 +1066,9 @@ export class InfiniteBoardView extends FileView {
       void this.plugin.saveSettings();
     }
     if (this.brushPanel && !this.brushPanel.hidden) this.renderBrushPanel();
-    this.scheduleRender();
+    if (previousTool !== tool || transition.clearSelection || transition.clearEraserPreview || transition.finishActiveInput) {
+      this.scheduleRender();
+    }
   }
 
   private updateToolButtons(): void {

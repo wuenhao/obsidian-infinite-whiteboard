@@ -4932,14 +4932,18 @@ function registerHostScribbleAndPenButtons(host) {
   host.uiEvents.registerDomEvent(contentEl, "pointerdown", (event) => {
     if (event.pointerType !== "pen") return;
     const button = closestButton(event.target);
-    penButtonPress = button ? { pointerId: event.pointerId, button } : null;
+    penButtonPress = button ? { pointerId: event.pointerId, button, startX: event.clientX, startY: event.clientY } : null;
   }, { capture: true, passive: true });
   host.uiEvents.registerDomEvent(contentEl, "pointerup", (event) => {
     const press = penButtonPress;
     if (!press || event.pointerId !== press.pointerId) return;
     penButtonPress = null;
     const hit = press.button.ownerDocument.elementFromPoint(event.clientX, event.clientY);
-    if (!hit || !press.button.contains(hit)) return;
+    const rect = press.button.getBoundingClientRect();
+    const slop = 10;
+    const withinPaddedRect = event.clientX >= rect.left - slop && event.clientX <= rect.right + slop && event.clientY >= rect.top - slop && event.clientY <= rect.bottom + slop;
+    const withinTapDistance = Math.hypot(event.clientX - press.startX, event.clientY - press.startY) <= 18;
+    if (!(hit && press.button.contains(hit)) && !(withinPaddedRect && withinTapDistance)) return;
     lastPenActivatedButton = press.button;
     suppressPenClickUntil = performance.now() + 700;
     dispatchingPenButtonClick = true;
@@ -13990,8 +13994,10 @@ var InfiniteBoardView = class extends import_obsidian24.FileView {
     }
     if (transition.clearSelection) {
       (_a = this.textEditorOverlay) == null ? void 0 : _a.commitAndClose();
-      this.cancelSelection();
-      this.selection.clear();
+      if (this.selection.selectedIds.size > 0 || this.selection.activePointerId !== null) {
+        this.cancelSelection();
+        this.selection.clear();
+      }
     }
     if (transition.clearEraserPreview) this.eraserPreview = null;
     this.tool = tool;
@@ -14008,7 +14014,9 @@ var InfiniteBoardView = class extends import_obsidian24.FileView {
       void this.plugin.saveSettings();
     }
     if (this.brushPanel && !this.brushPanel.hidden) this.renderBrushPanel();
-    this.scheduleRender();
+    if (previousTool !== tool || transition.clearSelection || transition.clearEraserPreview || transition.finishActiveInput) {
+      this.scheduleRender();
+    }
   }
   updateToolButtons() {
     var _a;

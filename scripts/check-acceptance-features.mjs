@@ -921,6 +921,31 @@ try {
           elementCount: view.data.elements.length
         };
 
+        // Verify single-click pen selection (no 3-step hover trap) + 2nd-click opens brush panel.
+        view.setTool("pen", false);
+        const ballBtn = document.querySelector('[data-tool="ballpoint"]');
+        const ballObj = ballBtn?.querySelector(".infinite-board-stationery-object");
+        const inactiveTransform = ballObj ? getComputedStyle(ballObj).transform : "";
+        ballBtn?.click();
+        const afterFirstClickTool = view.tool;
+        const afterFirstClickActive = ballBtn?.classList.contains("is-active") ?? false;
+        const isDesktopView = document.querySelector(".infinite-board-view")?.classList.contains("is-desktop") ?? false;
+        if (isDesktopView) await new Promise((resolve) => setTimeout(resolve, 200));
+        const activeTransform = ballObj ? getComputedStyle(ballObj).transform : "";
+        const panelHiddenAfterFirst = view.brushPanel?.hidden ?? true;
+        ballBtn?.click();
+        const panelOpenAfterSecond = view.brushPanel ? !view.brushPanel.hidden : false;
+        view.brushPanel.hidden = true;
+        view.brushPanelView?.dispose();
+        const penTapCheck = {
+          afterFirstClickTool,
+          afterFirstClickActive,
+          inactiveTransform,
+          activeTransform,
+          panelHiddenAfterFirst,
+          panelOpenAfterSecond
+        };
+
         return {
           menu,
           zoom: inViewport(".infinite-board-zoom-pill"),
@@ -945,7 +970,8 @@ try {
           quickBtns,
           swatches,
           textEditFlow,
-          zigzagCheck
+          zigzagCheck,
+          penTapCheck
         };
       });
       assert.deepEqual(errs, [], `${theme}/${vp.mode} page errors: ${errs.join("; ")}`);
@@ -993,6 +1019,11 @@ try {
       assert.equal(check.textEditFlow.elementCount, 1, `${theme}/${vp.mode} outside canvas click must not create stray elements`);
       assert.equal(check.zigzagCheck.whiteCracksOnCenterline, 0, `${theme}/${vp.mode} thick zigzag stroke must have zero interior white cracks: ${JSON.stringify(check.zigzagCheck)}`);
       assert.ok(check.zigzagCheck.highAvgHeight > check.zigzagCheck.lowAvgHeight * 1.15, `${theme}/${vp.mode} high-pressure stroke half must be wider than low-pressure half: ${JSON.stringify(check.zigzagCheck)}`);
+      assert.equal(check.penTapCheck.afterFirstClickTool, "ballpoint", `${theme}/${vp.mode} 1st click must immediately select ballpoint`);
+      assert.equal(check.penTapCheck.afterFirstClickActive, true, `${theme}/${vp.mode} 1st click must mark ballpoint active`);
+      assert.notEqual(check.penTapCheck.activeTransform, check.penTapCheck.inactiveTransform, `${theme}/${vp.mode} active pen transform must lift via GPU translate3d`);
+      assert.equal(check.penTapCheck.panelHiddenAfterFirst, true, `${theme}/${vp.mode} 1st click must not open brush panel`);
+      assert.equal(check.penTapCheck.panelOpenAfterSecond, true, `${theme}/${vp.mode} 2nd click must open brush panel`);
       await vpCtx.close();
     }
   }

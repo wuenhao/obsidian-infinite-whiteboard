@@ -1227,15 +1227,21 @@ body.infinite-board-mobile-focus .infinite-board-toolbar {
   display: block;
   width: 24px;
   height: 91px;
-  transform: translateX(-50%);
+  transform: translate3d(-50%, 0, 0);
   transform-origin: center bottom;
-  transition: bottom 150ms ease;
+  transition: transform 130ms cubic-bezier(0.22, 1, 0.36, 1);
   filter: drop-shadow(2px 1px 1.5px rgba(20, 24, 32, 0.16));
   pointer-events: none;
 }
 
-.infinite-board-stationery:hover .infinite-board-stationery-object { bottom: -12px; }
-.infinite-board-stationery.is-active .infinite-board-stationery-object { bottom: -2px; }
+@media (hover: hover) and (pointer: fine) {
+  .infinite-board-view:not(.is-phone):not(.is-tablet) .infinite-board-stationery:hover .infinite-board-stationery-object {
+    transform: translate3d(-50%, -5px, 0);
+  }
+}
+.infinite-board-stationery.is-active .infinite-board-stationery-object {
+  transform: translate3d(-50%, -15px, 0);
+}
 
 .infinite-board-stationery-body {
   position: absolute;
@@ -3570,6 +3576,20 @@ body .infinite-board-view:is(.is-phone, .is-tablet) button.infinite-board-quick-
 body .infinite-board-view:is(.is-phone, .is-tablet) button.infinite-board-quick-add > svg,
 body .infinite-board-view:is(.is-phone, .is-tablet) button.infinite-board-style-chip {
   transition: none !important;
+}
+
+.infinite-board-view:is(.is-phone, .is-tablet) .infinite-board-stationery-object {
+  filter: none;
+  transition: none;
+}
+
+.infinite-board-view:not(.is-phone) .infinite-board-toolbar button {
+  touch-action: manipulation;
+}
+
+.infinite-board-view.is-tablet .infinite-board-instrument-rail {
+  scroll-snap-type: none;
+  touch-action: manipulation;
 }
 
 .infinite-board-view:is(.is-phone, .is-tablet) .infinite-board-shape-bar,
