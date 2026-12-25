@@ -8,6 +8,7 @@ export interface Bounds {
 }
 
 export type ResizeHandle = "nw" | "ne" | "se" | "sw";
+export type BoxResizeHandle = "nw" | "n" | "ne" | "e" | "se" | "s" | "sw" | "w";
 export type ImageCropHandle = "n" | "ne" | "e" | "se" | "s" | "sw" | "w" | "nw";
 
 export function isBoxElement(element: BoardElement): element is BoxElement {
@@ -25,6 +26,147 @@ export function boxLocalToWorld(box: BoxElement, point: ScreenPoint): ScreenPoin
   const dx = point.x - centerX;
   const dy = point.y - centerY;
   return { x: centerX + dx * Math.cos(radians) - dy * Math.sin(radians), y: centerY + dx * Math.sin(radians) + dy * Math.cos(radians) };
+}
+
+export function boxWorldToLocal(box: BoxElement, point: ScreenPoint): ScreenPoint {
+  const centerX = box.x + box.width / 2;
+  const centerY = box.y + box.height / 2;
+  const radians = -box.rotation * Math.PI / 180;
+  const dx = point.x - centerX;
+  const dy = point.y - centerY;
+  return { x: centerX + dx * Math.cos(radians) - dy * Math.sin(radians), y: centerY + dx * Math.sin(radians) + dy * Math.cos(radians) };
+}
+
+export function boxHandlePoints(box: BoxElement): Record<BoxResizeHandle, ScreenPoint> {
+  const left = box.x;
+  const right = box.x + box.width;
+  const top = box.y;
+  const bottom = box.y + box.height;
+  const cx = (left + right) / 2;
+  const cy = (top + bottom) / 2;
+  return {
+    nw: boxLocalToWorld(box, { x: left, y: top }),
+    n: boxLocalToWorld(box, { x: cx, y: top }),
+    ne: boxLocalToWorld(box, { x: right, y: top }),
+    e: boxLocalToWorld(box, { x: right, y: cy }),
+    se: boxLocalToWorld(box, { x: right, y: bottom }),
+    s: boxLocalToWorld(box, { x: cx, y: bottom }),
+    sw: boxLocalToWorld(box, { x: left, y: bottom }),
+    w: boxLocalToWorld(box, { x: left, y: cy })
+  };
+}
+
+export function boxBottomCenterPoint(box: BoxElement): ScreenPoint {
+  return boxLocalToWorld(box, { x: box.x + box.width / 2, y: box.y + box.height });
+}
+
+export function boxBottomRotationHandlePoint(box: BoxElement, distance: number): ScreenPoint {
+  return boxLocalToWorld(box, { x: box.x + box.width / 2, y: box.y + box.height + distance });
+}
+
+export function lineEndpoints(shape: BoardShape, orthoPolyline?: readonly ScreenPoint[] | null): { start: ScreenPoint; end: ScreenPoint } {
+  if (orthoPolyline && orthoPolyline.length >= 2) {
+    return { start: orthoPolyline[0], end: orthoPolyline[orthoPolyline.length - 1] };
+  }
+  return {
+    start: boxLocalToWorld(shape, { x: shape.x, y: shape.y + shape.height / 2 }),
+    end: boxLocalToWorld(shape, { x: shape.x + shape.width, y: shape.y + shape.height / 2 })
+  };
+}
+
+export function resizeBoxFromHandle(
+  box: BoxElement,
+  source: BoxElement,
+  handle: BoxResizeHandle,
+  worldPoint: ScreenPoint,
+  options?: { lockAspect?: boolean; minWidth?: number; minHeight?: number }
+): void {
+  const minW = Math.max(12, options?.minWidth ?? 28);
+  const minH = Math.max(12, options?.minHeight ?? 24);
+  const local = boxWorldToLocal(source, worldPoint);
+  const srcLeft = source.x;
+  const srcRight = source.x + source.width;
+  const srcTop = source.y;
+  const srcBottom = source.y + source.height;
+  const movesW = handle.includes("w");
+  const movesE = handle.includes("e");
+  const movesN = handle.includes("n");
+  const movesS = handle.includes("s");
+
+  let newW = source.width;
+  let newH = source.height;
+  if (movesW) newW = Math.max(minW, srcRight - local.x);
+  else if (movesE) newW = Math.max(minW, local.x - srcLeft);
+  if (movesN) newH = Math.max(minH, srcBottom - local.y);
+  else if (movesS) newH = Math.max(minH, local.y - srcTop);
+
+  const isCorner = (movesW || movesE) && (movesN || movesS);
+  if (isCorner && options?.lockAspect && source.width > 0 && source.height > 0) {
+    const ratio = source.width / source.height;
+    const scale = Math.max(newW / source.width, newH / source.height, minW / source.width, minH / source.height);
+    newW = source.width * scale;
+    newH = Math.max(minH, newW / ratio);
+  } else if (isCorner && source.type === "shape" && (source.kind === "ellipse" || source.kind === "diamond")) {
+    if (Math.abs(newW - newH) <= 6) {
+      const side = Math.max(minW, minH, (newW + newH) / 2);
+      newW = side;
+      newH = side;
+    }
+  }
+
+  const newLeft = movesW ? srcRight - newW : movesE ? srcLeft : srcLeft + (source.width - newW) / 2;
+  const newTop = movesN ? srcBottom - newH : movesS ? srcTop : srcTop + (source.height - newH) / 2;
+  const worldCenter = boxLocalToWorld(source, { x: newLeft + newW / 2, y: newTop + newH / 2 });
+  box.width = newW;
+  box.height = newH;
+  box.x = worldCenter.x - newW / 2;
+  box.y = worldCenter.y - newH / 2;
+  box.updatedAt = new Date().toISOString();
+}
+
+export function updateLineEndpoint(
+  shape: BoardShape,
+  source: BoardShape,
+  end: "start" | "end",
+  worldPoint: ScreenPoint,
+  options?: { shiftKey?: boolean }
+): { angle: number; length: number; snapped: boolean } {
+  const original = lineEndpoints(source);
+  const fixed = end === "start" ? original.end : original.start;
+  const rawDx = worldPoint.x - fixed.x;
+  const rawDy = worldPoint.y - fixed.y;
+  const rawDist = Math.max(20, Math.hypot(rawDx, rawDy));
+  let angleRad = Math.atan2(rawDy, rawDx);
+  let rawDeg = ((angleRad * 180 / Math.PI) % 360 + 360) % 360;
+  let snapped = false;
+  if (options?.shiftKey) {
+    rawDeg = Math.round(rawDeg / 15) * 15 % 360;
+    angleRad = rawDeg * Math.PI / 180;
+    snapped = true;
+  } else {
+    const target = Math.round(rawDeg / 45) * 45 % 360;
+    const diff = Math.abs((((rawDeg - target) + 540) % 360) - 180);
+    if (diff <= 4) {
+      rawDeg = target;
+      angleRad = rawDeg * Math.PI / 180;
+      snapped = true;
+    }
+  }
+  const dragged = { x: fixed.x + Math.cos(angleRad) * rawDist, y: fixed.y + Math.sin(angleRad) * rawDist };
+  const p1 = end === "start" ? dragged : fixed;
+  const p2 = end === "start" ? fixed : dragged;
+  const dist = Math.max(20, Math.hypot(p2.x - p1.x, p2.y - p1.y));
+  const midX = (p1.x + p2.x) / 2;
+  const midY = (p1.y + p2.y) / 2;
+  const height = Math.max(24, source.height || 24);
+  const angleDeg = ((Math.atan2(p2.y - p1.y, p2.x - p1.x) * 180 / Math.PI) % 360 + 360) % 360;
+  shape.x = midX - dist / 2;
+  shape.y = midY - height / 2;
+  shape.width = dist;
+  shape.height = height;
+  shape.rotation = angleDeg;
+  shape.updatedAt = new Date().toISOString();
+  return { angle: Math.round(angleDeg) % 360, length: Math.round(dist), snapped };
 }
 
 export function boxCorners(box: BoxElement): ScreenPoint[] {

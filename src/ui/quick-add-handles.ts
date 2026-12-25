@@ -10,7 +10,8 @@ export interface QuickAddHandlesHost {
 }
 
 const SVG_NS = "http://www.w3.org/2000/svg";
-const HANDLE_OFFSET = 26;
+const HANDLE_OFFSET = 34;
+const BOTTOM_HANDLE_OFFSET = 62;
 
 const DIRECTIONS: ReadonlyArray<{ dir: QuickAddDirection; label: string }> = [
   { dir: "top", label: "向上延伸新节点" },
@@ -105,7 +106,7 @@ export class QuickAddHandlesView {
     this.lastCoordsKey = key;
     this.place("top", centerX, minY - HANDLE_OFFSET);
     this.place("right", maxX + HANDLE_OFFSET, centerY);
-    this.place("bottom", centerX, maxY + HANDLE_OFFSET);
+    this.place("bottom", centerX, maxY + BOTTOM_HANDLE_OFFSET);
     this.place("left", minX - HANDLE_OFFSET, centerY);
   }
 

@@ -1,4 +1,4 @@
-import { App, Notice, TFile } from "obsidian";
+import { App, Notice, Platform, TFile } from "obsidian";
 import { makeId } from "../model/board";
 import { BoardData, BoardElement, BoardNoteCard, BoardShape, BoardText, ConnectorRouting, ScreenPoint, SelectionMode, ShapeKind, ShapeLineStyle, TextVariant } from "../model/types";
 import { Command } from "../history/command-history";
@@ -9,7 +9,7 @@ import { Bounds, hitTestElement, isBoxElement, isLineLikeShape, pointBounds, syn
 import { AlignmentGuide, computeAlignmentGuides } from "../selection/alignment-guides";
 import { createConnectorElement, createShapeElement, flipConnectorDirection, planQuickAdd, QuickAddDirection } from "../selection/flowchart";
 import { arrangeElementsInGrid } from "../selection/grid-arrange";
-import { Alignment, alignElements, Distribution, distributeElements, reorderElements } from "../selection/operations";
+import { Alignment, alignElements, Distribution, distributeElements, reorderElements, rotateBox } from "../selection/operations";
 import { adjustSelectedFontOrWidth, recolorSelectedElements } from "../selection/stroke-style";
 import {
   BoardGroupsMap,
@@ -37,6 +37,7 @@ export interface SelectionActionsHost {
   openTextEditor?(element: BoardText | BoardShape): void;
   invalidateNotePreview?(path: string): void;
   isEditingAllowed(): boolean;
+  isShiftPressed?(): boolean;
   setActiveInputPersistent(value: boolean): void;
   screenToWorld(point: ScreenPoint): ScreenPoint;
   settleInputForCommand(): void;
@@ -57,6 +58,8 @@ export class SelectionActionsController {
   connectModeActive = false;
   private connectModeStartId: string | null = null;
   private connectorDragOriginals = new Map<string, BoardShape>();
+  private lastTap: { time: number; world: ScreenPoint; elementId: string | null; onRotateHandle: boolean } | null = null;
+  private activeTapStart: { world: ScreenPoint; elementId: string | null; onRotateHandle: boolean } | null = null;
 
   get connectStartId(): string | null {
     return this.connectModeActive ? this.connectModeStartId : null;
@@ -83,7 +86,8 @@ export class SelectionActionsController {
       maxX: world.x + tolerance,
       maxY: world.y + tolerance
     });
-    this.host.selection.start(data.elements, candidates, pointerId, world, data.camera.zoom, additive, this.host.getSelectionMode());
+    const touchFriendly = Boolean(Platform.isMobile || Platform.isTablet);
+    this.host.selection.start(data.elements, candidates, pointerId, world, data.camera.zoom, additive, this.host.getSelectionMode(), touchFriendly);
     const editMode = this.host.selection.editMode;
     const groups = this.host.getBoardGroups();
     if (groups && editMode === null && this.host.selection.selectedIds.size > 0) {
@@ -91,6 +95,12 @@ export class SelectionActionsController {
       const expanded = expandIdsWithGroups(this.host.selection.selectedIds, groups, liveIds);
       this.host.selection.expandSelected(data.elements, expanded);
     }
+    const tappedId = this.host.selection.selectedIds.size === 1 ? [...this.host.selection.selectedIds][0] : null;
+    this.activeTapStart = additive ? null : {
+      world,
+      elementId: tappedId,
+      onRotateHandle: this.host.selection.lastStartedOnBottomRotateHandle
+    };
     this.host.setActiveInputPersistent(false);
     this.host.scheduleRender();
   }
@@ -101,7 +111,8 @@ export class SelectionActionsController {
     const candidates = this.selectionCandidates(point);
     const target = this.draggingSelectionActive ? this.snapMovePoint(point, data) : point;
     if (!this.draggingSelectionActive) this.alignmentGuides = [];
-    if (this.host.selection.update(data.elements, target, data.camera.zoom, candidates)) {
+    const shiftKey = Boolean(this.host.isShiftPressed?.());
+    if (this.host.selection.update(data.elements, target, data.camera.zoom, candidates, { shiftKey })) {
       const justPromoted = !this.draggingSelectionActive;
       this.draggingSelectionActive = true;
       for (const id of this.host.selection.selectedIds) this.host.strokePathCache.delete(id);
@@ -128,7 +139,10 @@ export class SelectionActionsController {
     this.draggingConnectedIds.clear();
     const target = wasDragging ? this.snapMovePoint(point, data) : point;
     this.alignmentGuides = [];
-    const edit = this.host.selection.finish(data.elements, target, data.camera.zoom, this.selectionCandidates(point));
+    const shiftKey = Boolean(this.host.isShiftPressed?.());
+    const edit = this.host.selection.finish(data.elements, target, data.camera.zoom, this.selectionCandidates(point), { shiftKey });
+    const tapStart = this.activeTapStart;
+    this.activeTapStart = null;
     let committed = false;
     if (edit !== null) {
       const synced = syncConnectedShapes(data.elements, this.host.selection.selectedIds);
@@ -148,6 +162,36 @@ export class SelectionActionsController {
     }
     this.connectorDragOriginals.clear();
     if (wasDragging && !committed) this.host.invalidateSceneCache();
+    if (!committed && !wasDragging && tapStart && this.host.isEditingAllowed()) {
+      const now = Date.now();
+      const prev = this.lastTap;
+      const tapDistLimit = 18 / Math.max(0.1, data.camera.zoom);
+      const isDoubleTap = prev !== null
+        && (now - prev.time) <= 340
+        && Math.hypot(tapStart.world.x - prev.world.x, tapStart.world.y - prev.world.y) <= tapDistLimit;
+      if (isDoubleTap && prev) {
+        this.lastTap = null;
+        if (tapStart.onRotateHandle && prev.onRotateHandle && tapStart.elementId) {
+          const box = data.elements.find((el) => el.id === tapStart.elementId);
+          if (box && isBoxElement(box) && !box.locked && Math.abs(box.rotation) > 0.01) {
+            const after = { ...structuredClone(box), rotation: 0, updatedAt: new Date().toISOString() };
+            this.recordSelectionUpdate([box], [after], "归正角度");
+            new Notice("已归正为 0°", 1400);
+          }
+        } else if (tapStart.elementId && prev.elementId === tapStart.elementId) {
+          const tapped = data.elements.find((el) => el.id === tapStart.elementId);
+          if (tapped?.type === "note") {
+            void this.openSelectedNote();
+          } else if (tapped && (tapped.type === "text" || tapped.type === "shape") && !tapped.locked) {
+            this.host.openTextEditor?.(tapped);
+          }
+        }
+      } else {
+        this.lastTap = { time: now, ...tapStart };
+      }
+    } else if (committed || wasDragging) {
+      this.lastTap = null;
+    }
     this.host.scheduleRender();
     return committed;
   }
@@ -482,6 +526,8 @@ export class SelectionActionsController {
     if (!this.connectModeActive && !this.connectModeStartId) return;
     this.connectModeActive = false;
     this.connectModeStartId = null;
+    this.lastTap = null;
+    this.activeTapStart = null;
     this.host.onConnectModeChanged?.(false);
     this.host.scheduleRender();
   }
@@ -646,14 +692,25 @@ export class SelectionActionsController {
     return { x: point.x + snap.dx, y: point.y + snap.dy };
   }
 
-  editSelectedText(): void {
+  rotateSelectedBy90(): void {
     if (!this.host.isEditingAllowed()) return;
+    this.host.settleInputForCommand();
+    const before = this.selectedElements().filter((el) => isBoxElement(el) && !el.locked && !isLineLikeShape(el));
+    if (!before.length) return;
+    const after = before.map((el) => isBoxElement(el) ? rotateBox(el, 90) : el);
+    this.recordSelectionUpdate(before, after, "旋转 90°");
+  }
+
+  editSelectedText(): boolean {
+    if (!this.host.isEditingAllowed()) return false;
     const selected = this.selectedElements();
-    if (selected.length !== 1 || selected[0].locked) return;
+    if (selected.length !== 1 || selected[0].locked) return false;
     const target = selected[0];
     if (target.type === "text" || target.type === "shape") {
       this.host.openTextEditor?.(target);
+      return true;
     }
+    return false;
   }
 
   commitTextEdit(elementId: string, nextText: string): void {
@@ -726,6 +783,8 @@ export class SelectionActionsController {
     this.connectorDragOriginals.clear();
     this.connectModeActive = false;
     this.connectModeStartId = null;
+    this.lastTap = null;
+    this.activeTapStart = null;
   }
 
   private cloneWithOffset(sources: readonly BoardElement[], offset: number, now: string): BoardElement[] {

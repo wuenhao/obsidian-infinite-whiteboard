@@ -9,6 +9,7 @@ export interface BoardShortcutActions {
   isConnectModeActive?(): boolean;
   cancelConnectMode?(): void;
   quickAddRight?(): boolean;
+  editSelectedText?(): boolean;
   hasSelection(): boolean;
   hasClipboard(): boolean;
   isBoardMenuOpen(): boolean;
@@ -93,6 +94,8 @@ export function handleBoardKeyDown(event: KeyboardEvent, actions: BoardShortcutA
     }
     actions.clearSelection();
   } else if (event.key === "Tab" && !command && actions.quickAddRight?.()) {
+    event.preventDefault();
+  } else if ((event.key === "Enter" || event.key === "F2") && !command && !event.shiftKey && actions.editSelectedText?.()) {
     event.preventDefault();
   } else {
     const tool = TOOL_KEY_MAP[event.key];

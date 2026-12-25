@@ -1,6 +1,6 @@
 import { BoardElement, BoardImage, BrushConfig, BrushKind, PluginSettings, ScreenPoint, Stroke } from "../model/types";
-import { boxCorners, boxRotationHandlePoint, boxTopCenterPoint, handlePoints, imageCropHandlePoints, isBoxElement } from "../selection/geometry";
-import { ImageEditMode } from "../selection/controller";
+import { Bounds, boxBottomCenterPoint, boxBottomRotationHandlePoint, boxCorners, boxHandlePoints, boxRotationHandlePoint, boxTopCenterPoint, handlePoints, imageCropHandlePoints, isBoxElement, isLineLikeShape, lineEndpoints } from "../selection/geometry";
+import { ImageEditMode, SelectionDragHud } from "../selection/controller";
 import { AlignmentGuide } from "../selection/alignment-guides";
 import { pressureOutline, pressureScale, smoothCenterline } from "./stroke-geometry";
 import { strokeCompositeOperation } from "./stroke-paint";
@@ -146,6 +146,92 @@ export function drawEraserPreviewOverlay(
   ctx.restore();
 }
 
+function drawRoundedHandlePill(
+  ctx: CanvasRenderingContext2D,
+  center: ScreenPoint,
+  width: number,
+  height: number,
+  angleDeg: number
+): void {
+  const hw = width / 2;
+  const hh = height / 2;
+  const r = Math.min(hw, hh);
+  ctx.save();
+  ctx.translate(center.x, center.y);
+  ctx.rotate(angleDeg * Math.PI / 180);
+  ctx.beginPath();
+  ctx.moveTo(-hw + r, -hh);
+  ctx.lineTo(hw - r, -hh);
+  ctx.quadraticCurveTo(hw, -hh, hw, -hh + r);
+  ctx.lineTo(hw, hh - r);
+  ctx.quadraticCurveTo(hw, hh, hw - r, hh);
+  ctx.lineTo(-hw + r, hh);
+  ctx.quadraticCurveTo(-hw, hh, -hw, hh - r);
+  ctx.lineTo(-hw, -hh + r);
+  ctx.quadraticCurveTo(-hw, -hh, -hw + r, -hh);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawRotateGlyph(ctx: CanvasRenderingContext2D, center: ScreenPoint, zoom: number): void {
+  const r = 4.6 / zoom;
+  ctx.save();
+  ctx.strokeStyle = "#007aff";
+  ctx.lineWidth = 1.4 / zoom;
+  ctx.lineCap = "round";
+  ctx.beginPath();
+  ctx.arc(center.x, center.y, r, -Math.PI * 0.68, Math.PI * 0.92, false);
+  ctx.stroke();
+  // Small arrowhead at end of arc
+  const tipAngle = -Math.PI * 0.68;
+  const tx = center.x + Math.cos(tipAngle) * r;
+  const ty = center.y + Math.sin(tipAngle) * r;
+  const arrow = 2.4 / zoom;
+  ctx.beginPath();
+  ctx.moveTo(tx - arrow * 0.3, ty - arrow * 0.9);
+  ctx.lineTo(tx, ty);
+  ctx.lineTo(tx + arrow * 0.95, ty - arrow * 0.1);
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawDragHudPill(ctx: CanvasRenderingContext2D, hud: SelectionDragHud, zoom: number): void {
+  const fs = 12 / zoom;
+  ctx.save();
+  ctx.font = `600 ${fs}px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif`;
+  const textW = ctx.measureText(hud.label).width;
+  const padX = 8 / zoom;
+  const pw = textW + padX * 2;
+  const ph = 22 / zoom;
+  const px = hud.point.x + 16 / zoom;
+  const py = hud.point.y - ph - 14 / zoom;
+  const r = ph / 2;
+  ctx.shadowColor = "rgba(0, 0, 0, 0.2)";
+  ctx.shadowBlur = 8 / zoom;
+  ctx.shadowOffsetY = 2 / zoom;
+  ctx.fillStyle = hud.snapped ? "#007aff" : "rgba(28, 28, 30, 0.9)";
+  ctx.beginPath();
+  ctx.moveTo(px + r, py);
+  ctx.lineTo(px + pw - r, py);
+  ctx.quadraticCurveTo(px + pw, py, px + pw, py + r);
+  ctx.lineTo(px + pw, py + ph - r);
+  ctx.quadraticCurveTo(px + pw, py + ph, px + pw - r, py + ph);
+  ctx.lineTo(px + r, py + ph);
+  ctx.quadraticCurveTo(px, py + ph, px, py + ph - r);
+  ctx.lineTo(px, py + r);
+  ctx.quadraticCurveTo(px, py, px + r, py);
+  ctx.closePath();
+  ctx.fill();
+  ctx.shadowColor = "transparent";
+  ctx.fillStyle = "#ffffff";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(hud.label, px + pw / 2, py + ph / 2 + 0.5 / zoom);
+  ctx.restore();
+}
+
 export function drawSelectionOverlay(
   ctx: CanvasRenderingContext2D,
   selected: readonly BoardElement[],
@@ -156,7 +242,9 @@ export function drawSelectionOverlay(
   editingElementId: string | null = null,
   guides: readonly AlignmentGuide[] = [],
   selectedOrthoPolyline: readonly ScreenPoint[] | null = null,
-  connectStartBounds: { minX: number; minY: number; maxX: number; maxY: number } | null = null
+  connectStartBounds: Bounds | null = null,
+  dragHud: SelectionDragHud | null = null,
+  attachTargetBounds: Bounds | null = null
 ): void {
   ctx.save();
   ctx.strokeStyle = "#007aff";
@@ -164,6 +252,21 @@ export function drawSelectionOverlay(
   ctx.lineWidth = 1.5 / zoom;
   ctx.setLineDash([]);
   const hideForEditor = editingElementId !== null && selected.length === 1 && selected[0].id === editingElementId;
+  if (attachTargetBounds) {
+    const pad = 5 / zoom;
+    const x = attachTargetBounds.minX - pad;
+    const y = attachTargetBounds.minY - pad;
+    const w = attachTargetBounds.maxX - attachTargetBounds.minX + pad * 2;
+    const h = attachTargetBounds.maxY - attachTargetBounds.minY + pad * 2;
+    ctx.save();
+    ctx.strokeStyle = "rgba(52, 199, 89, 0.28)";
+    ctx.lineWidth = 8 / zoom;
+    ctx.strokeRect(x, y, w, h);
+    ctx.strokeStyle = "#34c759";
+    ctx.lineWidth = 2.4 / zoom;
+    ctx.strokeRect(x, y, w, h);
+    ctx.restore();
+  }
   if (connectStartBounds) {
     const pad = 5 / zoom;
     const x = connectStartBounds.minX - pad;
@@ -179,25 +282,33 @@ export function drawSelectionOverlay(
     ctx.strokeRect(x, y, w, h);
     ctx.restore();
   }
-  if (selectedOrthoPolyline && selectedOrthoPolyline.length >= 2 && selected.length === 1 && !hideForEditor) {
+  const singleLine = selected.length === 1 && isLineLikeShape(selected[0]) && !selected[0].locked ? selected[0] : null;
+  if (singleLine && !hideForEditor) {
+    const poly = selectedOrthoPolyline && selectedOrthoPolyline.length >= 2 ? selectedOrthoPolyline : null;
+    const endpoints = lineEndpoints(singleLine, poly);
     ctx.save();
     ctx.lineCap = "round";
     ctx.lineJoin = "round";
     ctx.strokeStyle = "rgba(0, 122, 255, 0.24)";
     ctx.lineWidth = 8 / zoom;
     ctx.beginPath();
-    ctx.moveTo(selectedOrthoPolyline[0].x, selectedOrthoPolyline[0].y);
-    for (let i = 1; i < selectedOrthoPolyline.length; i += 1) {
-      ctx.lineTo(selectedOrthoPolyline[i].x, selectedOrthoPolyline[i].y);
+    if (poly) {
+      ctx.moveTo(poly[0].x, poly[0].y);
+      for (let i = 1; i < poly.length; i += 1) ctx.lineTo(poly[i].x, poly[i].y);
+    } else {
+      ctx.moveTo(endpoints.start.x, endpoints.start.y);
+      ctx.lineTo(endpoints.end.x, endpoints.end.y);
     }
     ctx.stroke();
-    ctx.lineWidth = 1.75 / zoom;
+    ctx.shadowColor = "rgba(0, 0, 0, 0.18)";
+    ctx.shadowBlur = 4;
+    ctx.shadowOffsetY = 1;
+    ctx.lineWidth = 2 / zoom;
     ctx.strokeStyle = "#007aff";
     ctx.fillStyle = "#ffffff";
-    const endpoints = [selectedOrthoPolyline[0], selectedOrthoPolyline[selectedOrthoPolyline.length - 1]];
-    for (const pt of endpoints) {
+    for (const pt of [endpoints.start, endpoints.end]) {
       ctx.beginPath();
-      ctx.arc(pt.x, pt.y, 5.5 / zoom, 0, Math.PI * 2);
+      ctx.arc(pt.x, pt.y, 6 / zoom, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
     }
@@ -206,15 +317,8 @@ export function drawSelectionOverlay(
     const editableImage = selected.length === 1 && selected[0].type === "image" && !selected[0].locked ? selected[0] : null;
     const rotatableBox = selected.length === 1 && isBoxElement(selected[0]) && !selected[0].locked ? selected[0] : null;
     const activeEditMode = editMode === "crop" && editableImage ? "crop" : editMode === "rotate" && rotatableBox ? "rotate" : null;
-    if (rotatableBox && activeEditMode) {
+    if (rotatableBox) {
       const corners = boxCorners(rotatableBox);
-      ctx.beginPath();
-      ctx.moveTo(corners[0].x, corners[0].y);
-      for (const point of corners.slice(1)) ctx.lineTo(point.x, point.y);
-      ctx.closePath();
-      ctx.stroke();
-    } else if (selected.length === 1 && isBoxElement(selected[0]) && !selected[0].locked) {
-      const corners = boxCorners(selected[0]);
       ctx.beginPath();
       ctx.moveTo(corners[0].x, corners[0].y);
       for (const point of corners.slice(1)) ctx.lineTo(point.x, point.y);
@@ -224,21 +328,78 @@ export function drawSelectionOverlay(
       ctx.strokeRect(bounds.minX, bounds.minY, bounds.maxX - bounds.minX, bounds.maxY - bounds.minY);
     }
     if (selected.length > 0 && selected.every((element) => !element.locked)) {
-      const points = editableImage && activeEditMode === "crop"
-        ? Object.values(imageCropHandlePoints(editableImage))
-        : activeEditMode === "rotate" ? [] : Object.values(handlePoints(bounds));
-      ctx.save();
-      ctx.shadowColor = "rgba(0, 0, 0, 0.18)";
-      ctx.shadowBlur = 4;
-      ctx.shadowOffsetY = 1;
-      ctx.lineWidth = 1.75 / zoom;
-      for (const point of points) {
+      if (editableImage && activeEditMode === "crop") {
+        ctx.save();
+        ctx.shadowColor = "rgba(0, 0, 0, 0.18)";
+        ctx.shadowBlur = 4;
+        ctx.shadowOffsetY = 1;
+        ctx.lineWidth = 1.75 / zoom;
+        for (const point of Object.values(imageCropHandlePoints(editableImage))) {
+          ctx.beginPath();
+          ctx.arc(point.x, point.y, 6 / zoom, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+        }
+        ctx.restore();
+      } else if (rotatableBox && !activeEditMode) {
+        const pts = boxHandlePoints(rotatableBox);
+        ctx.save();
+        ctx.shadowColor = "rgba(0, 0, 0, 0.18)";
+        ctx.shadowBlur = 4;
+        ctx.shadowOffsetY = 1;
+        ctx.lineWidth = 1.75 / zoom;
+        // 4 rotated edge pill handles when the edge is wide/tall enough on screen
+        if (rotatableBox.width * zoom >= 56) {
+          drawRoundedHandlePill(ctx, pts.n, 18 / zoom, 5.5 / zoom, rotatableBox.rotation);
+          drawRoundedHandlePill(ctx, pts.s, 18 / zoom, 5.5 / zoom, rotatableBox.rotation);
+        }
+        if (rotatableBox.height * zoom >= 56) {
+          drawRoundedHandlePill(ctx, pts.e, 5.5 / zoom, 18 / zoom, rotatableBox.rotation);
+          drawRoundedHandlePill(ctx, pts.w, 5.5 / zoom, 18 / zoom, rotatableBox.rotation);
+        }
+        // 4 rotated corner circular handles
+        for (const corner of [pts.nw, pts.ne, pts.se, pts.sw]) {
+          ctx.beginPath();
+          ctx.arc(corner.x, corner.y, 5.5 / zoom, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+        }
+        ctx.restore();
+        // Direct bottom-centered rotation handle (Option 1A)
+        const bottomAnchor = boxBottomCenterPoint(rotatableBox);
+        const rotatePt = boxBottomRotationHandlePoint(rotatableBox, 28 / zoom);
+        ctx.save();
+        ctx.strokeStyle = "#007aff";
+        ctx.lineWidth = 1.2 / zoom;
         ctx.beginPath();
-        ctx.arc(point.x, point.y, 6 / zoom, 0, Math.PI * 2);
+        ctx.moveTo(bottomAnchor.x, bottomAnchor.y);
+        ctx.lineTo(rotatePt.x, rotatePt.y);
+        ctx.stroke();
+        ctx.shadowColor = "rgba(0, 0, 0, 0.18)";
+        ctx.shadowBlur = 5;
+        ctx.shadowOffsetY = 1.5;
+        ctx.lineWidth = 1.6 / zoom;
+        ctx.fillStyle = "#ffffff";
+        ctx.beginPath();
+        ctx.arc(rotatePt.x, rotatePt.y, 9.5 / zoom, 0, Math.PI * 2);
         ctx.fill();
         ctx.stroke();
+        ctx.restore();
+        drawRotateGlyph(ctx, rotatePt, zoom);
+      } else if (!activeEditMode) {
+        ctx.save();
+        ctx.shadowColor = "rgba(0, 0, 0, 0.18)";
+        ctx.shadowBlur = 4;
+        ctx.shadowOffsetY = 1;
+        ctx.lineWidth = 1.75 / zoom;
+        for (const point of Object.values(handlePoints(bounds))) {
+          ctx.beginPath();
+          ctx.arc(point.x, point.y, 6 / zoom, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+        }
+        ctx.restore();
       }
-      ctx.restore();
       if (rotatableBox && activeEditMode === "rotate") {
         const top = boxTopCenterPoint(rotatableBox);
         const handle = boxRotationHandlePoint(rotatableBox, 34 / zoom);
@@ -305,5 +466,7 @@ export function drawSelectionOverlay(
     ctx.fillRect(Math.min(start.x, end.x), Math.min(start.y, end.y), Math.abs(end.x - start.x), Math.abs(end.y - start.y));
     ctx.strokeRect(Math.min(start.x, end.x), Math.min(start.y, end.y), Math.abs(end.x - start.x), Math.abs(end.y - start.y));
   }
+  ctx.setLineDash([]);
+  if (dragHud) drawDragHudPill(ctx, dragHud, zoom);
   ctx.restore();
 }

@@ -16,11 +16,11 @@ import { SnapshotHistory } from "../src/history/snapshot-history";
 import { Command, CommandHistory } from "../src/history/command-history";
 import { BoardHistory, HISTORY_MEMORY_BUDGET_BYTES } from "../src/history/board-history";
 import { isExternalContent, serializeBoard } from "../src/persistence/serialization";
-import { boundsIntersect, computeOrthogonalConnectorPoints, elementBounds, elementIntersectsBounds, elementIntersectsLasso, hitTestElement, imageCropHandlePoints, imageRotationHandlePoint, orthogonalConnectorPolylines, resizeImageFromHandle, scaleElementFromAnchor, syncConnectedShapes, syncConnectorGeometry, translateElement } from "../src/selection/geometry";
+import { boundsIntersect, boxBottomRotationHandlePoint, boxHandlePoints, boxLocalToWorld, computeOrthogonalConnectorPoints, elementBounds, elementIntersectsBounds, elementIntersectsLasso, hitTestElement, imageCropHandlePoints, imageRotationHandlePoint, lineEndpoints, orthogonalConnectorPolylines, resizeBoxFromHandle, resizeImageFromHandle, scaleElementFromAnchor, syncConnectedShapes, syncConnectorGeometry, translateElement, updateLineEndpoint } from "../src/selection/geometry";
 import { computeAlignmentGuides } from "../src/selection/alignment-guides";
 import { createConnectorElement, createShapeElement, flipConnectorDirection, planQuickAdd } from "../src/selection/flowchart";
 import { BoardImage, BoardNoteCard, BoardShape, BoardText, Stroke } from "../src/model/types";
-import { alignElements, cropImage, cropImageFromHandle, distributeElements, reorderElements, resetImageCrop, rotateBoxToPoint, rotateImage, rotateImageToPoint } from "../src/selection/operations";
+import { alignElements, cropImage, cropImageFromHandle, distributeElements, reorderElements, resetImageCrop, rotateBoxFromBottomHandle, rotateBoxToPoint, rotateImage, rotateImageToPoint, snapRotationAngle } from "../src/selection/operations";
 import { handleBoardKeyDown } from "../src/view/board-keyboard-shortcuts";
 import { buildNoteExcerpt } from "../src/assets/note-excerpt";
 import { findStylusTouch, isStylusOnlyTouchList, isStylusPointer, shouldRecoverMissingStylus, shouldRecoverPenPointerMove, shouldStartStylusTouchFallback, usesCanvasPointerCapture, usesNativeStylusTouch } from "../src/platform/stylus";
@@ -2358,4 +2358,117 @@ test("computeAlignmentGuides snaps flowchart nodes spaced across the viewport", 
   const snap = computeAlignmentGuides(moving, [anchor], new Set(), 6);
   assert.equal(snap.dy, -4);
   assert.ok(snap.guides.some((guide) => guide.axis === "y" && Math.abs(guide.value - 100) < 0.01));
+});
+
+test("resizeBoxFromHandle scales single axes freely and keeps rotated opposite anchors pinned", () => {
+  const now = "2026-12-25T00:00:00.000Z";
+  const src: BoardShape = {
+    id: "r", type: "shape", kind: "rectangle", createdAt: now, updatedAt: now,
+    x: 100, y: 100, width: 160, height: 100, rotation: 0,
+    strokeColor: "#007aff", strokeWidth: 2
+  };
+  const widened = structuredClone(src);
+  resizeBoxFromHandle(widened, src, "e", { x: 320, y: 150 });
+  assert.equal(widened.width, 220);
+  assert.equal(widened.height, 100);
+  assert.equal(widened.x, 100);
+
+  const aspect = structuredClone(src);
+  resizeBoxFromHandle(aspect, src, "se", { x: 340, y: 210 }, { lockAspect: true });
+  assert.ok(Math.abs(aspect.width / aspect.height - 1.6) < 1e-4);
+
+  const rotated: BoardShape = { ...src, rotation: 45 };
+  const targetW = boxHandlePoints(rotated).e;
+  const pull = boxLocalToWorld(rotated, { x: rotated.x + rotated.width + 60, y: rotated.y + rotated.height / 2 });
+  const after = structuredClone(rotated);
+  resizeBoxFromHandle(after, rotated, "e", pull);
+  const pinnedBefore = boxHandlePoints(rotated).w;
+  const pinnedAfter = boxHandlePoints(after).w;
+  assert.ok(Math.abs(after.width - 220) < 1e-3);
+  assert.ok(Math.abs(after.height - 100) < 1e-3);
+  assert.ok(Math.hypot(pinnedAfter.x - pinnedBefore.x, pinnedAfter.y - pinnedBefore.y) < 1e-3);
+  assert.ok(Math.hypot(targetW.x - pull.x, targetW.y - pull.y) > 50);
+});
+
+test("bottom rotation handle snaps to 0/45/90 degrees and Shift forces 15-degree steps", () => {
+  const now = "2026-12-25T00:00:00.000Z";
+  assert.deepEqual(snapRotationAngle(87), { angle: 90, snapped: true });
+  assert.deepEqual(snapRotationAngle(358), { angle: 0, snapped: true });
+  assert.deepEqual(snapRotationAngle(22, { step: 15 }), { angle: 15, snapped: true });
+
+  const box: BoardShape = {
+    id: "rot", type: "shape", kind: "rectangle", createdAt: now, updatedAt: now,
+    x: 100, y: 100, width: 100, height: 80, rotation: 0,
+    strokeColor: "#007aff", strokeWidth: 2
+  };
+  // Center is (150, 140); bottom handle at 0° is (150, 140 + 68).
+  const bh = boxBottomRotationHandlePoint(box, 28);
+  assert.ok(Math.abs(bh.x - 150) < 1e-6 && Math.abs(bh.y - 208) < 1e-6);
+  const res0 = rotateBoxFromBottomHandle(box, { x: 152, y: 208 });
+  assert.equal(res0.angle, 0);
+  assert.equal(res0.snapped, true);
+  // Drag right-side slightly off 90° (center->point angle ~ -3° => rotation ~ -93° -> 270°)
+  const res270 = rotateBoxFromBottomHandle(box, { x: 250, y: 143 });
+  assert.equal(res270.angle, 270);
+  assert.equal(res270.snapped, true);
+});
+
+test("free arrow endpoint drag updates length/angle, attaches to nodes, and detaches cleanly", () => {
+  const now = "2026-12-25T00:00:00.000Z";
+  const a: BoardShape = {
+    id: "a", type: "shape", kind: "rectangle", createdAt: now, updatedAt: now,
+    x: 0, y: 100, width: 120, height: 80, rotation: 0, strokeColor: "#007aff", strokeWidth: 2
+  };
+  const b: BoardShape = {
+    id: "b", type: "shape", kind: "rectangle", createdAt: now, updatedAt: now,
+    x: 300, y: 100, width: 120, height: 80, rotation: 0, strokeColor: "#007aff", strokeWidth: 2
+  };
+  const arrow: BoardShape = {
+    id: "arr", type: "shape", kind: "arrow", createdAt: now, updatedAt: now,
+    x: 140, y: 128, width: 120, height: 24, rotation: 0, strokeColor: "#007aff", strokeWidth: 2
+  };
+  const updated = structuredClone(arrow);
+  const res = updateLineEndpoint(updated, arrow, "end", { x: 260, y: 143 });
+  assert.equal(res.angle, 0);
+  assert.equal(res.snapped, true);
+
+  const elements = [a, b, arrow];
+  const controller = new SelectionController();
+  controller.setSelected(["arr"]);
+  const eps = lineEndpoints(arrow);
+  controller.start(elements, elements, 1, eps.start, 1, false);
+  assert.equal(controller.dragView?.kind, "endpoint");
+  controller.finish(elements, { x: 60, y: 140 }, 1);
+  assert.equal(arrow.startElementId, "a");
+
+  controller.start(elements, elements, 2, lineEndpoints(arrow).end, 1, false);
+  controller.finish(elements, { x: 360, y: 140 }, 1);
+  assert.equal(arrow.endElementId, "b");
+  assert.equal(arrow.routing, "orthogonal");
+
+  controller.start(elements, elements, 3, { x: 300, y: 140 }, 1, false);
+  // Drag endpoint from orthogonal polyline end into empty space to detach
+  const detachEnd = lineEndpoints(arrow, orthogonalConnectorPolylines(elements).get("arr")).end;
+  controller.start(elements, elements, 4, detachEnd, 1, false);
+  controller.finish(elements, { x: 520, y: 400 }, 1);
+  assert.equal(arrow.endElementId, undefined);
+  assert.equal(arrow.routing, undefined);
+});
+
+test("Enter and F2 trigger inline text editing when a shape or text is selected", () => {
+  let edited = 0;
+  const actions = {
+    editSelectedText: () => { edited += 1; return true; },
+    hasSelection: () => true,
+    hasClipboard: () => false,
+    isBoardMenuOpen: () => false,
+    hideBoardMenu: () => {},
+    undo: () => {}, redo: () => {}, duplicateSelection: () => {}, copySelection: () => {},
+    pasteCopiedElements: () => {}, groupSelection: () => {}, ungroupSelection: () => {},
+    deleteSelection: () => {}, clearSelection: () => {}, setTool: () => {}
+  };
+  const mk = (key: string) => ({ key, ctrlKey: false, metaKey: false, shiftKey: false, isComposing: false, target: null, preventDefault() {} } as unknown as KeyboardEvent);
+  handleBoardKeyDown(mk("Enter"), actions);
+  handleBoardKeyDown(mk("F2"), actions);
+  assert.equal(edited, 2);
 });

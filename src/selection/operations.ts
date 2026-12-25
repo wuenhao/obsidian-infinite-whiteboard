@@ -81,6 +81,36 @@ export function rotateBox<T extends BoxElement>(box: T, degrees: number): T {
   return result;
 }
 
+export function snapRotationAngle(
+  degrees: number,
+  options?: { step?: number; snapThreshold?: number }
+): { angle: number; snapped: boolean } {
+  const norm = ((degrees % 360) + 360) % 360;
+  if (options?.step && options.step > 0) {
+    return { angle: (Math.round(norm / options.step) * options.step) % 360, snapped: true };
+  }
+  const threshold = options?.snapThreshold ?? 5;
+  const target = (Math.round(norm / 45) * 45) % 360;
+  const diff = Math.abs((((norm - target) + 540) % 360) - 180);
+  if (diff <= threshold) return { angle: target, snapped: true };
+  return { angle: norm, snapped: false };
+}
+
+export function rotateBoxFromBottomHandle<T extends BoxElement>(
+  box: T,
+  point: { x: number; y: number },
+  options?: { shiftKey?: boolean }
+): { box: T; angle: number; snapped: boolean } {
+  const centerX = box.x + box.width / 2;
+  const centerY = box.y + box.height / 2;
+  const rawDegrees = Math.atan2(point.y - centerY, point.x - centerX) * 180 / Math.PI - 90;
+  const snapped = snapRotationAngle(rawDegrees, options?.shiftKey ? { step: 15 } : { snapThreshold: 5 });
+  const result = structuredClone(box);
+  result.rotation = snapped.angle;
+  result.updatedAt = new Date().toISOString();
+  return { box: result, angle: Math.round(snapped.angle) % 360, snapped: snapped.snapped };
+}
+
 export function rotateBoxToPoint<T extends BoxElement>(box: T, point: { x: number; y: number }): T {
   const centerX = box.x + box.width / 2;
   const centerY = box.y + box.height / 2;

@@ -6,6 +6,7 @@ import { Alignment, Distribution } from "../selection/operations";
 
 export interface SelectionToolbarCallbacks {
   duplicate(): void;
+  rotate90(): void;
   toggleImageEditMode(mode: Exclude<ImageEditMode, null>): void;
   toggleLock(): void;
   openImage(): void;
@@ -27,6 +28,7 @@ export interface SelectionToolbarCallbacks {
   isSelectionGrouped(): boolean;
   copySelectionAsImage(): void;
   isTextEditing?(): boolean;
+  isDragging?(): boolean;
   getTool(): Tool;
   getSelected(): BoardElement[];
   getBounds(): Bounds | null;
@@ -162,7 +164,7 @@ export class SelectionToolbarView {
       ["grid-arrange", "layout-grid", "网格式整理", () => this.callbacks.gridArrange()],
       ["duplicate", "copy-plus", "建立副本", () => this.callbacks.duplicate()],
       ["crop", "crop", "裁剪", () => this.callbacks.toggleImageEditMode("crop")],
-      ["rotate", "rotate-cw", "旋转", () => this.callbacks.toggleImageEditMode("rotate")],
+      ["rotate", "rotate-cw", "顺时针旋转 90°", () => this.callbacks.rotate90()],
       ["lock", "lock-keyhole", "锁定", () => this.callbacks.toggleLock()],
       ["open", "image", "打开图片查看", () => this.callbacks.openImage()],
       ["copy-image", "clipboard-copy", "复制为高清图片", () => this.callbacks.copySelectionAsImage()],
@@ -300,7 +302,8 @@ export class SelectionToolbarView {
     if (!toolbar) return;
 
     const editingText = Boolean(this.callbacks.isTextEditing?.());
-    const selected = this.callbacks.getTool() === "select" && !editingText ? this.callbacks.getSelected() : [];
+    const dragging = Boolean(this.callbacks.isDragging?.());
+    const selected = this.callbacks.getTool() === "select" && !editingText && !dragging ? this.callbacks.getSelected() : [];
     const sig = selected.map((el) => el.id).join(",");
     if (sig !== this.lastSelectionSig) {
       this.lastSelectionSig = sig;
@@ -389,7 +392,7 @@ export class SelectionToolbarView {
         lockButton.setAttribute("title", label);
         setIcon(lockButton, locked ? "lock-open" : "lock-keyhole");
       }
-      for (const mode of ["crop", "rotate"] as const) {
+      for (const mode of ["crop"] as const) {
         const button = this.buttons.get(mode);
         const active = !locked && this.callbacks.getEditMode() === mode;
         button?.classList.toggle("is-active", active);
@@ -445,7 +448,7 @@ export class SelectionToolbarView {
     const bottomReserve = Platform.isMobile && window.matchMedia("(max-width: 700px)").matches ? 124 : 76;
     const toolbarHeight = this.cachedToolbarH;
     const hasQuickAddAbove = singleBox && selected[0].type !== "image" && !selected[0].locked && !isLineLikeShape(selected[0]) && !this.callbacks.getEditMode();
-    const selectionToolbarOffset = toolbarHeight + (hasQuickAddAbove ? 46 : 18);
+    const selectionToolbarOffset = toolbarHeight + (hasQuickAddAbove ? 54 : 18);
     const toolbarTop = Math.round(Math.max(12, Math.min(canvasSize.height - bottomReserve, screenY - selectionToolbarOffset)) * 2) / 2;
     const tbPosKey = `${toolbarLeft},${toolbarTop}`;
     if (tbPosKey !== this.lastToolbarPosKey) {

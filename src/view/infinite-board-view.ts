@@ -130,6 +130,7 @@ export class InfiniteBoardView extends FileView {
   private quickAddView: QuickAddHandlesView | null = null;
   private orthoCache: Map<string, ScreenPoint[]> | null = null;
   private elementLookupCache: Map<string, BoardElement> | null = null;
+  private shiftKeyPressed = false;
   private textEditorOverlay: TextEditorOverlay | null = null;
   private readonly notePreviews: NotePreviewCache;
   private minimapView: BoardMinimapView | null = null;
@@ -334,6 +335,7 @@ export class InfiniteBoardView extends FileView {
       openTextEditor: (el) => this.openTextEditorFor(el),
       invalidateNotePreview: (path) => this.notePreviews.invalidate(path),
       isEditingAllowed: () => this.editingAllowed,
+      isShiftPressed: () => this.shiftKeyPressed,
       setActiveInputPersistent: (value) => { this.activeInputPersistent = value; },
       screenToWorld: (point) => this.screenToWorld(point),
       settleInputForCommand: () => this.settleInputForCommand(),
@@ -372,6 +374,7 @@ export class InfiniteBoardView extends FileView {
 
     this.selectionToolbarView = new SelectionToolbarView({
       duplicate: () => this.duplicateSelection(),
+      rotate90: () => this.selectionActions.rotateSelectedBy90(),
       toggleImageEditMode: (mode) => this.selectionActions.toggleSelectedImageEditMode(mode),
       toggleLock: () => this.selectionActions.toggleSelectionLock(),
       openImage: () => void this.selectionActions.openSelectedImage(),
@@ -389,6 +392,11 @@ export class InfiniteBoardView extends FileView {
       isSelectionGrouped: () => this.selectionActions.isSelectionGrouped(),
       copySelectionAsImage: () => void this.selectionActions.copySelectionAsImage(),
       isTextEditing: () => Boolean(this.textEditorOverlay?.isActive()),
+      isDragging: () => {
+        const kind = this.selection.dragView?.kind;
+        return this.selectionActions.draggingSelectionActive
+          || kind === "move" || kind === "resize" || kind === "rotate" || kind === "endpoint" || kind === "crop";
+      },
       getTool: () => this.tool,
       getSelected: () => this.selectionActions.selectedElements(),
       getBounds: () => this.selection.bounds(this.data.elements),
@@ -832,6 +840,13 @@ export class InfiniteBoardView extends FileView {
       quickAdd: (direction) => { this.selectionActions.quickAddConnectedNode(direction); }
     });
     this.quickAddView.build();
+    this.uiEvents.registerDomEvent(window, "keydown", (event) => {
+      if (event.key === "Shift") this.shiftKeyPressed = true;
+    });
+    this.uiEvents.registerDomEvent(window, "keyup", (event) => {
+      if (event.key === "Shift") this.shiftKeyPressed = false;
+    });
+    this.uiEvents.registerDomEvent(window, "blur", () => { this.shiftKeyPressed = false; });
     this.textEditorOverlay = new TextEditorOverlay(this.contentEl, {
       onCommit: (id, nextText) => {
         this.selectionActions.commitTextEdit(id, nextText);
@@ -1149,7 +1164,9 @@ export class InfiniteBoardView extends FileView {
     });
     for (let i = candidates.length - 1; i >= 0; i--) {
       const el = candidates[i];
-      if (!hitTestElement(el, world, tolerance)) continue;
+      if (this.textEditorOverlay?.activeElementId() === el.id) continue;
+      const poly = el.type === "shape" && el.routing === "orthogonal" ? this.orthoPointsFor(el) : null;
+      if (!hitTestElement(el, world, tolerance, poly)) continue;
       if (el.type === "note") {
         this.selection.setSelected([el.id]);
         this.setTool("select");
@@ -1190,6 +1207,7 @@ export class InfiniteBoardView extends FileView {
     if (this.tool !== "select") return null;
     if (this.textEditorOverlay?.isActive()) return null;
     if (this.selectionActions.draggingSelectionActive) return null;
+    if (this.selection.dragView !== null) return null;
     if (this.selection.editMode !== null) return null;
     const selected = this.selectionActions.selectedElements();
     if (selected.length !== 1) return null;
@@ -1398,6 +1416,9 @@ export class InfiniteBoardView extends FileView {
     const connectStartId = this.selectionActions.connectStartId;
     const connectStartEl = connectStartId ? this.elementLookup().get(connectStartId) : undefined;
     const connectStartBounds = connectStartEl ? elementBounds(connectStartEl) : null;
+    const attachTargetId = this.selection.endpointAttachTargetId;
+    const attachTargetEl = attachTargetId ? this.elementLookup().get(attachTargetId) : undefined;
+    const attachTargetBounds = attachTargetEl ? elementBounds(attachTargetEl) : null;
     drawSelectionOverlay(
       ctx,
       selected,
@@ -1408,7 +1429,9 @@ export class InfiniteBoardView extends FileView {
       this.textEditorOverlay?.activeElementId() ?? null,
       this.selectionActions.alignmentGuides,
       selectedOrtho,
-      connectStartBounds
+      connectStartBounds,
+      this.selection.dragHud,
+      attachTargetBounds
     );
   }
 
@@ -2109,6 +2132,7 @@ export class InfiniteBoardView extends FileView {
       isConnectModeActive: () => this.selectionActions.connectModeActive,
       cancelConnectMode: () => this.selectionActions.cancelConnectMode(),
       quickAddRight: () => this.selectionActions.quickAddConnectedNode("right") !== null,
+      editSelectedText: () => this.selectionActions.editSelectedText(),
       hasSelection: () => this.selection.selectedIds.size > 0,
       hasClipboard: () => this.elementClipboard.length > 0,
       isBoardMenuOpen: () => Boolean(this.boardMenuEl && !this.boardMenuEl.hidden),

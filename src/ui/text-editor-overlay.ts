@@ -1,3 +1,4 @@
+import { Platform } from "obsidian";
 import { BoardShape, BoardText, Camera, ScreenPoint } from "../model/types";
 
 export type EditableTextElement = BoardText | BoardShape;
@@ -53,11 +54,17 @@ export class TextEditorOverlay {
     this.controller = controller;
     const signal = controller.signal;
 
+    const isContainer = element.type === "shape" && element.kind === "container";
+    const isLineLike = element.type === "shape" && (element.kind === "line" || element.kind === "arrow");
     const kindCls = element.type === "text" && element.variant === "sticky"
       ? " is-sticky"
-      : element.type === "shape"
-        ? " is-shape-label"
-        : "";
+      : isContainer
+        ? " is-container-title"
+        : isLineLike
+          ? " is-line-label"
+          : element.type === "shape"
+            ? " is-shape-label"
+            : "";
     const wrapper = this.parent.createDiv({
       cls: `infinite-board-text-editor${kindCls}`,
       attr: { role: "dialog", "aria-label": element.type === "text" ? "编辑文字" : "编辑图形标签" }
@@ -89,6 +96,7 @@ export class TextEditorOverlay {
     doneBtn.addEventListener("mousedown", (event) => event.preventDefault(), { signal });
     doneBtn.addEventListener("click", () => this.commitAndClose(), { signal });
 
+    textarea.addEventListener("input", () => this.autoSizeTextarea(), { signal });
     textarea.addEventListener("compositionstart", () => { this.composing = true; }, { signal });
     textarea.addEventListener("compositionend", () => { this.composing = false; }, { signal });
     textarea.addEventListener("keydown", (event) => {
@@ -107,6 +115,7 @@ export class TextEditorOverlay {
       this.commitAndClose();
     }, { signal });
 
+    this.autoSizeTextarea();
     this.callbacks.onChange?.();
     window.setTimeout(() => {
       if (!this.closed && this.textarea === textarea) {
@@ -120,18 +129,45 @@ export class TextEditorOverlay {
     const el = this.activeElement;
     const wrapper = this.wrapper;
     if (!el || !wrapper) return;
+    const isContainer = el.type === "shape" && el.kind === "container";
     const isLineLike = el.type === "shape" && (el.kind === "line" || el.kind === "arrow");
+    const isCylinder = el.type === "shape" && el.kind === "cylinder";
+    const isTouch = Boolean(Platform.isMobile || Platform.isTablet);
+    const minFs = isTouch ? 16 : 12;
+
+    if (isContainer) {
+      const w = Math.max(150, Math.min(240, el.width * camera.zoom - 24));
+      const h = 32;
+      const sx = camera.x + (el.x + 12) * camera.zoom;
+      const sy = camera.y + (el.y + 12) * camera.zoom;
+      wrapper.style.setProperty("--ib-editor-x", `${sx}px`);
+      wrapper.style.setProperty("--ib-editor-y", `${sy}px`);
+      wrapper.style.setProperty("--ib-editor-w", `${w}px`);
+      wrapper.style.setProperty("--ib-editor-h", `${h}px`);
+      wrapper.style.setProperty("--ib-editor-rot", `${el.rotation}deg`);
+      wrapper.style.setProperty("--ib-editor-fs", `${Math.max(minFs, 13 * camera.zoom)}px`);
+      wrapper.style.setProperty("--ib-editor-color", "#1c1c1e");
+      wrapper.style.setProperty("--ib-editor-bg", "rgba(255,255,255,0.98)");
+      this.autoSizeTextarea();
+      return;
+    }
+
     const worldCx = anchorWorld ? anchorWorld.x : el.x + el.width / 2;
-    const worldCy = anchorWorld ? anchorWorld.y : el.y + el.height / 2;
+    const cylinderOffset = isCylinder ? Math.max(6, Math.min(el.height * 0.15, el.width * 0.16)) : 0;
+    const worldCy = (anchorWorld ? anchorWorld.y : el.y + el.height / 2) + cylinderOffset;
     const cx = camera.x + worldCx * camera.zoom;
     const cy = camera.y + worldCy * camera.zoom;
-    const w = isLineLike ? Math.max(160, Math.min(280, el.width * camera.zoom)) : Math.max(110, el.width * camera.zoom);
-    const h = isLineLike ? 46 : Math.max(60, el.height * camera.zoom);
-    const fontSize = el.type === "text" ? Math.max(11, Math.min(96, el.fontSize * camera.zoom)) : Math.max(12, 14 * camera.zoom);
+    const w = isLineLike ? Math.max(160, Math.min(260, el.width * camera.zoom)) : Math.max(110, el.width * camera.zoom);
+    const h = isLineLike ? 34 : Math.max(48, el.height * camera.zoom - (isCylinder ? cylinderOffset * camera.zoom : 0));
+    const fontSize = el.type === "text"
+      ? Math.max(minFs, Math.min(96, el.fontSize * camera.zoom))
+      : Math.max(minFs, 14 * camera.zoom);
     const color = el.type === "text" ? el.color : "#1c1c1e";
     const bg = el.type === "text"
       ? (el.variant === "sticky" ? (el.backgroundColor ?? "#fff3a3") : (el.backgroundColor ?? "rgba(255,255,255,0.96)"))
-      : "rgba(255,255,255,0.97)";
+      : isLineLike
+        ? "rgba(255,255,255,0.98)"
+        : "transparent";
 
     wrapper.style.setProperty("--ib-editor-x", `${cx - w / 2}px`);
     wrapper.style.setProperty("--ib-editor-y", `${cy - h / 2}px`);
@@ -141,6 +177,16 @@ export class TextEditorOverlay {
     wrapper.style.setProperty("--ib-editor-fs", `${fontSize}px`);
     wrapper.style.setProperty("--ib-editor-color", color);
     wrapper.style.setProperty("--ib-editor-bg", bg);
+    this.autoSizeTextarea();
+  }
+
+  private autoSizeTextarea(): void {
+    const el = this.activeElement;
+    const textarea = this.textarea;
+    if (!el || !textarea) return;
+    if (el.type === "shape" && el.kind !== "container" && el.kind !== "line" && el.kind !== "arrow") {
+      textarea.rows = Math.max(1, Math.min(6, (textarea.value.match(/\n/g)?.length ?? 0) + 1));
+    }
   }
 
   commitAndClose(): void {
@@ -149,6 +195,7 @@ export class TextEditorOverlay {
     const nextText = this.textarea.value;
     this.teardown();
     this.callbacks.onCommit(id, nextText);
+    this.autoSizeTextarea();
     this.callbacks.onChange?.();
   }
 
@@ -157,6 +204,7 @@ export class TextEditorOverlay {
     const id = this.activeElement.id;
     this.teardown();
     this.callbacks.onCancel(id);
+    this.autoSizeTextarea();
     this.callbacks.onChange?.();
   }
 

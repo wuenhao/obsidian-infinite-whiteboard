@@ -2870,7 +2870,23 @@ body .infinite-board-view button.infinite-board-bookmark-chip {
 }
 
 .infinite-board-text-editor.is-shape-label {
+  display: flex;
+  align-items: center;
+  justify-content: center;
   border-radius: 12px;
+  border: 1.5px solid color-mix(in srgb, var(--freeform-blue, #007aff) 70%, transparent);
+  background: transparent;
+  box-shadow: 0 0 0 3px rgba(0, 122, 255, 0.12);
+}
+
+.infinite-board-text-editor.is-container-title,
+.infinite-board-text-editor.is-line-label {
+  display: flex;
+  align-items: center;
+  border-radius: 999px;
+  border: 1.5px solid var(--freeform-blue, #007aff);
+  background: var(--ib-editor-bg, rgba(255, 255, 255, 0.98));
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.12), 0 0 0 3px rgba(0, 122, 255, 0.14);
 }
 
 .infinite-board-text-editor-input {
@@ -2886,7 +2902,7 @@ body .infinite-board-view button.infinite-board-bookmark-chip {
   color: var(--ib-editor-color, #1c1c1e);
   font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
   font-size: var(--ib-editor-fs, 18px);
-  line-height: 1.48;
+  line-height: 1.38;
   box-shadow: none !important;
 }
 
@@ -2895,8 +2911,26 @@ body .infinite-board-view button.infinite-board-bookmark-chip {
 }
 
 .infinite-board-text-editor.is-shape-label .infinite-board-text-editor-input {
-  padding: 8px 12px;
+  height: auto;
+  max-height: 100%;
+  padding: 4px 10px;
   text-align: center;
+  font-weight: 500;
+  overflow-y: auto;
+}
+
+.infinite-board-text-editor.is-container-title .infinite-board-text-editor-input {
+  padding: 4px 12px;
+  text-align: left;
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+.infinite-board-text-editor.is-line-label .infinite-board-text-editor-input {
+  padding: 4px 12px;
+  text-align: center;
+  font-weight: 500;
+  line-height: 1.25;
 }
 
 body .infinite-board-view button.infinite-board-text-editor-done {
