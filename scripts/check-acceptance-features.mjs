@@ -33,6 +33,7 @@ const helperBundle = await esbuild.build({
       export { adaptInkColorForCanvas } from './src/rendering/dark-theme-colors';
       export { buildCalligraphyGeometry, buildCalligraphyPath } from './src/rendering/ink-engine';
       export { serializeBoard } from './src/persistence/serialization';
+      export { eraseStrokeAt } from './src/tools/stroke-eraser';
       export { renderBoardPreviewToCanvas } from './src/plugin/board-embed';
       export { validateDocumentContract } from './src/model/document-contract';
     `,
@@ -485,6 +486,28 @@ try {
     view.brushPanel.hidden = true;
     view.brushPanelView?.dispose();
 
+    // Verify partial erase preserves calligraphy brush metadata on split fragments
+    const splitErase = window.Helpers.eraseStrokeAt(
+      { id: "er-cal", type: "stroke", tool: "pen", color: "#1c1c1e", size: 3.6, opacity: 1, brush: penBrush, points: cornerPts },
+      { x: 60, y: 20 },
+      12,
+      () => "er-cal-frag"
+    );
+    const erasedFragBrush = splitErase.fragments[0]?.brush;
+    const legacyErase = window.Helpers.eraseStrokeAt(
+      { id: "er-leg", type: "stroke", tool: "pen", color: "#1c1c1e", size: 3.6, opacity: 1, brush: { kind: "pen", color: "#1c1c1e", size: 3.6, opacity: 1, pressure: "strong" }, points: cornerPts },
+      { x: 60, y: 20 },
+      12,
+      () => "er-leg-frag"
+    );
+    const erasedLegacyEngine = legacyErase.fragments[0]?.brush?.inkEngine;
+
+    // Verify fitContent clears cameraInteracting immediately for instant crisp render
+    view.viewport.markCameraInteracting();
+    const interactingBeforeFit = view.viewport.cameraInteracting;
+    view.viewport.fitContent();
+    const interactingAfterFit = view.viewport.cameraInteracting;
+
     const inkQualityCheck = {
       minCornerDist,
       rawJitter,
@@ -498,6 +521,12 @@ try {
       rtCalStab: rtCalBrush?.stabilization,
       rtCalTaper: rtCalBrush?.taper,
       rtLegEngine: rtLegBrush?.inkEngine,
+      erasedFragEngine: erasedFragBrush?.inkEngine,
+      erasedFragStab: erasedFragBrush?.stabilization,
+      erasedFragTaper: erasedFragBrush?.taper,
+      erasedLegacyEngine,
+      interactingBeforeFit,
+      interactingAfterFit,
       densityCount: densitySamples.size,
       hasLivePreviewCanvas: Boolean(previewCanvas),
       previewChangedOnTaper: Boolean(previewBefore && previewAfter && previewBefore !== previewAfter)
@@ -520,6 +549,7 @@ try {
     await new Promise((r) => setTimeout(r, 620));
     const heldPointCount = shapeStroke.points.length;
     const heldMatchesSnapped = snappedLine !== null && JSON.stringify(shapeStroke.points.map((p) => [p.x, p.y])) === JSON.stringify(snappedLine.points.map((p) => [p.x, p.y]));
+    const heldTaperZero = shapeStroke.brush?.taper === 0 && shapeStroke.brush?.stabilization === 0;
     view.finishActiveInput(false);
     const afterShapePush = view.data.elements.length;
     view.undo();
@@ -792,6 +822,7 @@ try {
       snappedLineKind: snappedLine?.kind ?? null,
       heldPointCount,
       heldMatchesSnapped,
+      heldTaperZero,
       beforeShapeCount,
       afterShapePush,
       afterShapeUndo,
@@ -879,11 +910,18 @@ try {
   assert.equal(iq.rtCalStab, 0.55, "serialization must preserve stabilization");
   assert.equal(iq.rtCalTaper, 0.7, "serialization must preserve taper");
   assert.equal(iq.rtLegEngine, undefined, "legacy strokes must NOT gain inkEngine during parse/serialize");
+  assert.equal(iq.erasedFragEngine, "calligraphy", "partial erase must preserve inkEngine on calligraphy fragments");
+  assert.equal(iq.erasedFragStab, 0.55, "partial erase must preserve stabilization");
+  assert.equal(iq.erasedFragTaper, 0.7, "partial erase must preserve taper");
+  assert.equal(iq.erasedLegacyEngine, undefined, "partial erase must NOT inject inkEngine onto legacy strokes");
+  assert.equal(iq.interactingBeforeFit, true, "camera interaction flag should be active before fitContent");
+  assert.equal(iq.interactingAfterFit, false, "fitContent must immediately clear cameraInteracting for crisp render");
   assert.equal(iq.densityCount, 3, "compact/standard/wide paper densities must render 3 distinct grids");
   assert.equal(iq.hasLivePreviewCanvas, true, "pen brush panel must render real-engine live preview canvas");
   assert.equal(iq.previewChangedOnTaper, true, "adjusting taper slider must redraw live preview canvas pixels");
   assert.equal(featureResult.snappedLineKind, "line");
   assert.ok(featureResult.heldPointCount >= 2 && featureResult.heldMatchesSnapped, "Hold-to-Shape must snap stroke to recognized collinear line after 520ms");
+  assert.equal(featureResult.heldTaperZero, true, "Hold-to-Shape must zero taper & stabilization on snapped calligraphy geometry");
   assert.equal(featureResult.afterShapePush, featureResult.beforeShapeCount + 1);
   assert.equal(featureResult.afterShapeUndo, featureResult.beforeShapeCount);
   assert.equal(featureResult.rectRecognized, "rectangle");

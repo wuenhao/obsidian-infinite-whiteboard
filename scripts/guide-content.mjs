@@ -15,51 +15,42 @@ export const GUIDE_CONTENT = {
       icon: "pen",
       title: "书写与画笔",
       items: [
-        { icon: "ball", title: "圆珠笔", text: "写小字、画细线、列提纲。" },
-        { icon: "pen", title: "钢笔", text: "支持压感，写字有轻重，画草图更自然。" },
-        { icon: "marker", title: "荧光笔", text: "半透明划重点，不会盖住下面的字。" },
-        { icon: "laser", title: "激光笔", text: "临时指示，笔迹过几秒自动消失。" },
-        { icon: "eraser", title: "橡皮擦", text: "可以擦一小段，也可以整笔擦掉。" },
-        { icon: "colors", title: "颜色与常用笔刷", text: "笔刷面板可收藏最多六支常用笔，一键切换。" },
-        { icon: "spark", title: "停顿自动拉直", text: "画线、箭头、圆或方框，笔尖停半秒自动变规整。" }
+        { icon: "pen", title: "书法笔锋与防抖", text: "钢笔圆珠笔保角防抖、速度出锋，面板实时预览。", new: true },
+        { icon: "ball", title: "圆珠笔与钢笔", text: "圆珠笔适合工整小字，钢笔支持压感轻重变化。" },
+        { icon: "marker", title: "荧光笔与激光笔", text: "荧光笔半透明划重点，激光笔几秒自动消失。" },
+        { icon: "eraser", title: "橡皮擦", text: "可局部擦除或整笔擦掉，支持一键撤销。" },
+        { icon: "colors", title: "颜色与常用笔刷", text: "笔刷面板可收藏六支常用笔，支持自定义颜色。" },
+        { icon: "spark", title: "停顿自动拉直", text: "画线、箭头、圆或方框，停半秒自动规整。" }
       ]
     },
     {
       icon: "hand",
-      title: "画布与选择",
+      title: "画布、纸张与视图",
       items: [
-        { icon: "hand", title: "无限画布", text: "双指或滚轮移动缩放，左下角缩放胶囊一点即达。" },
-        { icon: "paper", title: "迷你地图与书签", text: "点缩放胶囊右侧地图图标，可保存区域书签一键跳转。" },
-        { icon: "fit", title: "适合内容", text: "一键拉远，看到整张白板。" },
-        { icon: "undo", title: "撤销与重做", text: "每次编辑都能退回，也能恢复。" },
-        { icon: "cursor", title: "选择与批量改样式", text: "选中笔迹后可直接批量改颜色和粗细。" },
-        { icon: "grid", title: "图文一键组合", text: "多选图片和笔迹可组合或解组，拖动不再散架。" },
-        { icon: "align", title: "对齐、分布与网格整理", text: "多选图片贴齐边缘、均匀排开或排成网格。" }
+        { icon: "paper", title: "独立纸张与深色壁纸", text: "顶栏独立入口，五色壁纸三档间距，随深色自动反色。", new: true },
+        { icon: "fit", title: "缩放、适应屏幕与地图", text: "右下角缩放胶囊集成适应屏幕，紧邻地图与书签。", new: true },
+        { icon: "menu", title: "右键与菜单快捷新建", text: "文件列表右键文件夹，或画板设置一键新建。", new: true },
+        { icon: "cursor", title: "文字字号与精简浮窗", text: "单选多选统一调字号，单弧旋转与分组弹层。", new: true },
+        { icon: "align", title: "选择、组合与对齐", text: "支持批量改样式、组合解组、对齐分布与网格整理。" }
       ]
     },
     {
       icon: "picture",
-      title: "图文、笔记与纸张",
+      title: "图文、流程图与笔记",
       items: [
-        { icon: "pen", title: "文字与便利贴", text: "点顶栏加号插入文字或彩色便利贴，双击随时修改。", new: true },
-        { icon: "menu", title: "笔记双链卡片", text: "把仓库里的笔记做成卡片放上白板，双击直接打开。", new: true },
-        { icon: "grid", title: "图形与智能箭头", text: "插入方框、圆、菱形和箭头，拖动卡片连线自动跟随。", new: true },
-        { icon: "picture", title: "插入图片", text: "点加号菜单、粘贴或直接拖进来。" },
-        { icon: "crop", title: "裁剪与旋转", text: "选中图片后拖手柄，还能锁定防止误移。" },
-        { icon: "paper", title: "纸张背景与菜单", text: "右上角菜单支持方格、点阵、横线、空白与三种底色。" },
-        { icon: "menu", title: "笔记内嵌预览", text: "在笔记中输入双链嵌入画板文件即可预览缩略图。" }
+        { icon: "grid", title: "独立图形条与流程图", text: "顶栏独立图形条可停靠，八种图形与四向延伸连线。", new: true },
+        { icon: "menu", title: "文字、便利贴与双链卡片", text: "顶栏加号插入便利贴、文字框与笔记卡片，双击编辑。" },
+        { icon: "crop", title: "插入图片与裁剪锁定", text: "支持拖入粘贴图片，可裁剪、旋转或锁定防误移。" },
+        { icon: "picture", title: "笔记内嵌实时预览", text: "在笔记中输入双链嵌入画板，随深浅主题实时预览。" }
       ]
     },
     {
       icon: "download",
       title: "导出、备份与同步",
       items: [
-        { icon: "download", title: "导出 PNG 和 PDF", text: "可选范围、清晰度和纸张背景，离屏图片也会自动导出。" },
-        { icon: "spark", title: "复制选区为图片", text: "选中工具条一键复制为高清图，直接粘贴到聊天或笔记。" },
-        { icon: "shield", title: "完整备份与恢复", text: "连图片一起备份，恢复成新画板，不覆盖原件。" },
-        { icon: "sync", title: "多端同步保护", text: "同步冲突时保留两份，你的笔迹不会被悄悄盖掉。" },
-        { icon: "repair", title: "损坏画板安全修复", text: "打不开的老画板可以另存修复副本，原文件不动。" },
-        { icon: "trash", title: "附件健康检查", text: "清理没用到的图片，先进回收站，随时找回。" }
+        { icon: "download", title: "导出 PNG 和 PDF", text: "跟随当前屏幕壁纸导出，离屏图片自动补全。" },
+        { icon: "spark", title: "复制选区为高清图", text: "选中工具条一键复制，直接粘贴到聊天或笔记。" },
+        { icon: "shield", title: "备份、修复与同步保护", text: "冲突留双份，完整备份、修复与回收站清理。" }
       ]
     }
   ],

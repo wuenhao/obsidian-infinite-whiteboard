@@ -5,7 +5,7 @@ import { GUIDE_META, GUIDE_STROKES, GUIDE_STYLES } from "./guide-strokes.generat
 
 export const WELCOME_FOLDER = "Infinite Boards";
 export const WELCOME_BOARD_PATH = `${WELCOME_FOLDER}/无限白板入门.board`;
-export const WELCOME_GUIDE_VERSION = 6;
+export const WELCOME_GUIDE_VERSION = 7;
 export const WELCOME_BOARD_LATEST_PATH = `${WELCOME_FOLDER}/无限白板入门 (v${WELCOME_GUIDE_VERSION}).board`;
 export const WELCOME_BOARD_V2_PATH = WELCOME_BOARD_LATEST_PATH;
 export const FEEDBACK_EMAIL = "wuenhao@hotmail.com";

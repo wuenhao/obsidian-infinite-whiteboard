@@ -160,6 +160,10 @@ export class HoldToShapeScheduler {
       const recognized = recognizeHoldShape(stroke.points);
       if (!recognized) return;
       stroke.points = recognized.points;
+      if (stroke.brush?.inkEngine === "calligraphy") {
+        stroke.brush.taper = 0;
+        stroke.brush.stabilization = 0;
+      }
       stroke.updatedAt = new Date().toISOString();
       onSnapped(stroke);
     }, 520);

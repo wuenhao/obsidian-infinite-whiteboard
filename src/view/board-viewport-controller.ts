@@ -80,6 +80,10 @@ export class BoardViewportController {
       data.camera.x = canvas.clientWidth / 2 - (bounds.minX + width / 2) * zoom;
       data.camera.y = canvas.clientHeight / 2 - (bounds.minY + height / 2) * zoom;
     }
+    window.clearTimeout(this.cameraSettleTimer);
+    this.cameraSettleTimer = 0;
+    this.cameraInteracting = false;
+    this.host.invalidateSceneCache();
     this.host.queueSave();
     this.host.scheduleRender();
   }

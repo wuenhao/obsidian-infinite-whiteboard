@@ -1740,6 +1740,9 @@ body.infinite-board-mobile-focus .infinite-board-toolbar.is-collapsed,
   outline: 1px solid rgba(0, 0, 0, 0.22);
   outline-offset: -1px;
 }
+body .infinite-board-view.is-dark-canvas button.infinite-board-style-swatch[data-recolor="#1c1c1e"] {
+  background-color: #f2f2f7;
+}
 .infinite-board-view.is-dark-canvas .infinite-board-brush-panel .infinite-board-options {
   background: var(--freeform-fill);
 }
@@ -2269,6 +2272,12 @@ body .infinite-board-view .infinite-board-canvas-menu button.infinite-board-dens
   color: var(--freeform-blue);
   font-weight: 600;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.10) !important;
+}
+
+.theme-dark body .infinite-board-view .infinite-board-canvas-menu button.infinite-board-density-chip.is-active {
+  background: var(--freeform-blue-soft);
+  color: var(--freeform-blue);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--freeform-blue) 45%, transparent) !important;
 }
 
 body .infinite-board-view .infinite-board-canvas-menu button.infinite-board-density-chip:disabled {

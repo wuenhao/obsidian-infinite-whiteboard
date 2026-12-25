@@ -103,7 +103,7 @@ export class InfiniteBoardSettingTab extends PluginSettingTab {
     containerEl.createEl("h3", { text: "反馈与联系作者" });
     new Setting(containerEl)
       .setName(`联系邮箱：${FEEDBACK_EMAIL}`)
-      .setDesc("使用中有任何建议、Bug 或功能想法，欢迎直接发邮件给贤思齐。反馈问题时可在画板左下角“已保存”连续点击 5 下导出诊断日志。")
+      .setDesc("使用中有任何建议、Bug 或功能想法，欢迎直接发邮件给贤思齐。反馈问题时可在画板右上角“已保存”连续点击 5 下导出诊断日志。")
       .addButton(button => button
         .setButtonText("复制邮箱")
         .onClick(() => {

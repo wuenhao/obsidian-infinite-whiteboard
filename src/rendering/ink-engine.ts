@@ -138,17 +138,17 @@ export function smoothCalligraphyPoints(points: readonly Point[], stabilization 
   return out;
 }
 
-function centripetalCatmullRom(p0: Point, p1: Point, p2: Point, p3: Point, t: number): { x: number; y: number } {
-  const distPow = (a: Point, b: Point): number => {
-    const d = Math.hypot(b.x - a.x, b.y - a.y);
-    return Math.max(0.001, Math.sqrt(d));
-  };
-  const t0 = 0;
-  const t1 = t0 + distPow(p0, p1);
-  const t2 = t1 + distPow(p1, p2);
-  const t3 = t2 + distPow(p2, p3);
-  const u = t1 + (t2 - t1) * t;
-
+function centripetalCatmullRomAt(
+  p0: Point,
+  p1: Point,
+  p2: Point,
+  p3: Point,
+  t0: number,
+  t1: number,
+  t2: number,
+  t3: number,
+  u: number
+): { x: number; y: number } {
   const lerpPt = (ax: number, ay: number, bx: number, by: number, ta: number, tb: number): { x: number; y: number } => {
     const denom = tb - ta;
     if (denom <= 1e-6) return { x: ax, y: ay };
@@ -172,17 +172,23 @@ function centripetalCatmullRom(p0: Point, p1: Point, p2: Point, p3: Point, t: nu
 export function resampleCentripetal(points: readonly Point[], spacing: number): Point[] {
   if (points.length < 2) return points.map((p) => ({ ...p }));
   const safeSpacing = Math.max(0.45, spacing);
+  const distPow = (a: Point, b: Point): number => Math.max(0.001, Math.sqrt(Math.hypot(b.x - a.x, b.y - a.y)));
   const result: Point[] = [];
   for (let i = 0; i < points.length - 1; i++) {
     const p1 = points[i];
     const p2 = points[i + 1];
     const p0 = i > 0 ? points[i - 1] : { x: p1.x * 2 - p2.x, y: p1.y * 2 - p2.y, pressure: p1.pressure, time: p1.time };
     const p3 = i + 2 < points.length ? points[i + 2] : { x: p2.x * 2 - p1.x, y: p2.y * 2 - p1.y, pressure: p2.pressure, time: p2.time };
+    const t0 = 0;
+    const t1 = t0 + distPow(p0, p1);
+    const t2 = t1 + distPow(p1, p2);
+    const t3 = t2 + distPow(p2, p3);
     const segLen = Math.hypot(p2.x - p1.x, p2.y - p1.y);
     const steps = Math.max(1, Math.min(48, Math.ceil(segLen / safeSpacing)));
     for (let s = 0; s < steps; s++) {
       const t = s / steps;
-      const pos = centripetalCatmullRom(p0, p1, p2, p3, t);
+      const u = t1 + (t2 - t1) * t;
+      const pos = centripetalCatmullRomAt(p0, p1, p2, p3, t0, t1, t2, t3, u);
       result.push({
         x: pos.x,
         y: pos.y,
@@ -533,7 +539,13 @@ export function drawCalligraphyStroke(
     const built = buildCalligraphyPath(stroke.points, brush, isComplete);
     path = built.path;
     outlineCount = built.outlineCount;
-    if (isComplete) strokePathCache.set(stroke.id, { pointCount: stroke.points.length, path });
+    if (isComplete) {
+      if (strokePathCache.size >= 3000) {
+        const oldest = strokePathCache.keys().next().value;
+        if (oldest !== undefined) strokePathCache.delete(oldest);
+      }
+      strokePathCache.set(stroke.id, { pointCount: stroke.points.length, path });
+    }
   }
 
   ctx.save();
