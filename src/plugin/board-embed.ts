@@ -5,7 +5,8 @@ import { visitElement } from "../model/element-visitor";
 import { BoardData, PluginSettings } from "../model/types";
 import { drawImageElement, drawStrokeElement } from "../rendering/canvas-painter";
 import { drawNoteCardElement, drawShapeElement, drawTextElement } from "../rendering/element-painter";
-import { drawPaperBackground } from "../rendering/paper-background";
+import { adaptStrokeForDarkCanvas } from "../rendering/dark-theme-colors";
+import { drawPaperBackground, isDarkPaper, isObsidianDarkTheme } from "../rendering/paper-background";
 import { orthogonalConnectorPolylines, unionBounds } from "../selection/geometry";
 
 const PREVIEW_WIDTH = 560;
@@ -27,9 +28,11 @@ export function renderBoardPreviewToCanvas(
   canvas.height = Math.round(cssH * dpr);
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
+  const obsidianDark = isObsidianDarkTheme();
+  const darkCanvas = isDarkPaper(settings.paper, obsidianDark);
   const bounds = unionBounds(board.elements);
   if (!bounds) {
-    drawPaperBackground(ctx, cssW, cssH, { x: 0, y: 0, zoom: 1 }, settings.paper);
+    drawPaperBackground(ctx, cssW, cssH, { x: 0, y: 0, zoom: 1 }, settings.paper, obsidianDark);
     return true;
   }
 
@@ -40,7 +43,7 @@ export function renderBoardPreviewToCanvas(
   const offsetX = (cssW - worldW * scale) / 2 - bounds.minX * scale;
   const offsetY = (cssH - worldH * scale) / 2 - bounds.minY * scale;
 
-  drawPaperBackground(ctx, cssW, cssH, { x: offsetX, y: offsetY, zoom: scale }, settings.paper);
+  drawPaperBackground(ctx, cssW, cssH, { x: offsetX, y: offsetY, zoom: scale }, settings.paper, obsidianDark);
   ctx.save();
   ctx.translate(offsetX, offsetY);
   ctx.scale(scale, scale);
@@ -53,11 +56,11 @@ export function renderBoardPreviewToCanvas(
         drawImageElement(ctx, image, img, img);
       },
       stroke: (stroke) => {
-        drawStrokeElement(ctx, stroke, settings, true, cache, null);
+        drawStrokeElement(ctx, adaptStrokeForDarkCanvas(stroke, darkCanvas), settings, true, cache, null);
       },
-      text: (text) => drawTextElement(ctx, text),
-      note: (note) => drawNoteCardElement(ctx, note, notePreviews.get(note.path)),
-      shape: (shape) => drawShapeElement(ctx, shape, false, orthoPolylines.get(shape.id) ?? null)
+      text: (text) => drawTextElement(ctx, text, false, darkCanvas),
+      note: (note) => drawNoteCardElement(ctx, note, notePreviews.get(note.path), darkCanvas),
+      shape: (shape) => drawShapeElement(ctx, shape, false, orthoPolylines.get(shape.id) ?? null, darkCanvas)
     });
   }
   ctx.restore();
@@ -123,9 +126,16 @@ export function registerBoardEmbedProcessor(plugin: Plugin, getSettings: () => P
 
       const child = new MarkdownRenderChild(card);
       const decodedImages = new Map<string, HTMLImageElement>();
+      let loadedBoard: BoardData | null = null;
       let disposed = false;
+      child.registerEvent(plugin.app.workspace.on("css-change", () => {
+        if (!disposed && loadedBoard) {
+          renderBoardPreviewToCanvas(canvas, loadedBoard, getSettings(), decodedImages);
+        }
+      }));
       child.register(() => {
         disposed = true;
+        loadedBoard = null;
         for (const img of decodedImages.values()) {
           img.onload = null;
           img.onerror = null;
@@ -142,6 +152,7 @@ export function registerBoardEmbedProcessor(plugin: Plugin, getSettings: () => P
           const raw = await plugin.app.vault.read(target);
           if (disposed) return;
           const board = parseBoard(raw);
+          loadedBoard = board;
           const strokeCount = board.elements.filter((e) => e.type === "stroke").length;
           const imageElements = board.elements.filter((e) => e.type === "image");
           const cardCount = board.elements.filter((e) => e.type === "text" || e.type === "note" || e.type === "shape").length;

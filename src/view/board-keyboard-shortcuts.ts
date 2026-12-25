@@ -15,6 +15,8 @@ export interface BoardShortcutActions {
   hasClipboard(): boolean;
   isBoardMenuOpen(): boolean;
   hideBoardMenu(): void;
+  isPaperMenuOpen?(): boolean;
+  hidePaperMenu?(): void;
   undo(): void;
   redo(): void;
   duplicateSelection(): void;
@@ -85,6 +87,10 @@ export function handleBoardKeyDown(event: KeyboardEvent, actions: BoardShortcutA
     }
     if (actions.isInsertMenuOpen?.()) {
       actions.hideInsertMenu?.();
+      return;
+    }
+    if (actions.isPaperMenuOpen?.()) {
+      actions.hidePaperMenu?.();
       return;
     }
     if (actions.isBoardMenuOpen()) {

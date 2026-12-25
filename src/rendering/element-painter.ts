@@ -1,6 +1,7 @@
 import { NotePreview, noteBaseTitle } from "../assets/note-excerpt";
 import { BoardNoteCard, BoardShape, BoardText, ScreenPoint } from "../model/types";
 import { polylineMidpoint } from "../selection/geometry";
+import { adaptInkColorForCanvas, isLightColor } from "./dark-theme-colors";
 
 const CANVAS_FONT_FAMILY = `-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif`;
 
@@ -54,7 +55,8 @@ export function wrapCanvasText(
 export function drawTextElement(
   ctx: CanvasRenderingContext2D,
   item: BoardText,
-  hideTextForEditor = false
+  hideTextForEditor = false,
+  darkCanvas = false
 ): void {
   const centerX = item.x + item.width / 2;
   const centerY = item.y + item.height / 2;
@@ -118,7 +120,7 @@ export function drawTextElement(
   } else if (!item.text.trim() && !hideTextForEditor) {
     roundedRectPath(ctx, -hw, -hh, item.width, item.height, 10);
     ctx.setLineDash([5, 4]);
-    ctx.strokeStyle = "rgba(60, 60, 67, 0.30)";
+    ctx.strokeStyle = darkCanvas ? "rgba(235, 235, 245, 0.28)" : "rgba(60, 60, 67, 0.30)";
     ctx.lineWidth = 1;
     ctx.stroke();
     ctx.setLineDash([]);
@@ -135,7 +137,14 @@ export function drawTextElement(
     ctx.font = `${isSticky ? "500" : "400"} ${fontSize}px ${CANVAS_FONT_FAMILY}`;
     ctx.textBaseline = "top";
     ctx.textAlign = "left";
-    ctx.fillStyle = isPlaceholder ? "rgba(60, 60, 67, 0.42)" : item.color;
+    const textInk = isSticky
+      ? item.color
+      : item.backgroundColor
+        ? (isLightColor(item.backgroundColor) ? item.color : adaptInkColorForCanvas(item.color, true))
+        : adaptInkColorForCanvas(item.color, darkCanvas);
+    ctx.fillStyle = isPlaceholder
+      ? (darkCanvas && !isSticky && (!item.backgroundColor || !isLightColor(item.backgroundColor)) ? "rgba(235, 235, 245, 0.45)" : "rgba(60, 60, 67, 0.42)")
+      : textInk;
     const innerW = Math.max(12, item.width - pad * 2);
     const maxLines = Math.max(1, Math.floor((item.height - pad * 2) / lineHeight) + 1);
     const lines = wrapCanvasText(ctx, content, innerW, maxLines);
@@ -154,7 +163,8 @@ export function drawTextElement(
 export function drawNoteCardElement(
   ctx: CanvasRenderingContext2D,
   item: BoardNoteCard,
-  preview?: NotePreview
+  preview?: NotePreview,
+  darkCanvas = false
 ): void {
   const centerX = item.x + item.width / 2;
   const centerY = item.y + item.height / 2;
@@ -163,7 +173,7 @@ export function drawNoteCardElement(
   const pad = 16;
   const radius = 16;
   const isMissing = Boolean(preview?.missing);
-  const accent = isMissing ? "#ff9500" : "#007aff";
+  const accent = isMissing ? (darkCanvas ? "#ff9f0a" : "#ff9500") : (darkCanvas ? "#0a84ff" : "#007aff");
 
   ctx.save();
   ctx.translate(centerX, centerY);
@@ -171,12 +181,12 @@ export function drawNoteCardElement(
 
   // Elevated Apple Freeform Link Card surface
   ctx.save();
-  ctx.shadowColor = "rgba(0, 0, 0, 0.11)";
+  ctx.shadowColor = darkCanvas ? "rgba(0, 0, 0, 0.36)" : "rgba(0, 0, 0, 0.11)";
   ctx.shadowBlur = 22;
   ctx.shadowOffsetX = 0;
   ctx.shadowOffsetY = 7;
   roundedRectPath(ctx, -hw, -hh, item.width, item.height, radius);
-  ctx.fillStyle = "#ffffff";
+  ctx.fillStyle = darkCanvas ? "#2c2c30" : "#ffffff";
   ctx.fill();
   ctx.restore();
 
@@ -187,11 +197,15 @@ export function drawNoteCardElement(
 
   // Soft tinted header band (replaces harsh solid bar)
   const headerH = 46;
-  ctx.fillStyle = isMissing ? "rgba(255, 149, 0, 0.09)" : "rgba(0, 122, 255, 0.065)";
+  ctx.fillStyle = isMissing
+    ? (darkCanvas ? "rgba(255, 159, 10, 0.16)" : "rgba(255, 149, 0, 0.09)")
+    : (darkCanvas ? "rgba(10, 132, 255, 0.16)" : "rgba(0, 122, 255, 0.065)");
   ctx.fillRect(-hw, -hh, item.width, headerH);
 
   // Bottom hairline under header band
-  ctx.strokeStyle = isMissing ? "rgba(255, 149, 0, 0.16)" : "rgba(0, 122, 255, 0.12)";
+  ctx.strokeStyle = isMissing
+    ? (darkCanvas ? "rgba(255, 159, 10, 0.28)" : "rgba(255, 149, 0, 0.16)")
+    : (darkCanvas ? "rgba(10, 132, 255, 0.26)" : "rgba(0, 122, 255, 0.12)");
   ctx.lineWidth = 1;
   ctx.beginPath();
   ctx.moveTo(-hw, -hh + headerH - 0.5);
@@ -220,7 +234,7 @@ export function drawNoteCardElement(
   // Title
   const title = item.title || preview?.title || noteBaseTitle(item.path);
   ctx.font = `600 14.5px ${CANVAS_FONT_FAMILY}`;
-  ctx.fillStyle = "#1c1c1e";
+  ctx.fillStyle = darkCanvas ? "#f2f2f7" : "#1c1c1e";
   ctx.textBaseline = "middle";
   ctx.textAlign = "left";
   const maxTitleW = Math.max(24, item.width - 78);
@@ -230,7 +244,9 @@ export function drawNoteCardElement(
 
   // Subtle open-link arrow cue (↗) on the right
   ctx.font = `600 13px ${CANVAS_FONT_FAMILY}`;
-  ctx.fillStyle = isMissing ? "rgba(178, 94, 0, 0.78)" : "rgba(0, 122, 255, 0.72)";
+  ctx.fillStyle = isMissing
+    ? (darkCanvas ? "rgba(255, 159, 10, 0.88)" : "rgba(178, 94, 0, 0.78)")
+    : (darkCanvas ? "rgba(10, 132, 255, 0.88)" : "rgba(0, 122, 255, 0.72)");
   ctx.textAlign = "right";
   ctx.fillText("↗", hw - 13, -hh + headerH / 2 + 0.5);
 
@@ -239,11 +255,11 @@ export function drawNoteCardElement(
   ctx.textAlign = "left";
   ctx.textBaseline = "top";
   if (isMissing) {
-    ctx.fillStyle = "#b25e00";
+    ctx.fillStyle = darkCanvas ? "#ff9f0a" : "#b25e00";
     ctx.fillText("找不到笔记文件（可能已移动或删除）", -hw + pad, -hh + headerH + 12);
   } else {
     const excerpt = preview?.excerpt ?? "正在载入笔记预览…";
-    ctx.fillStyle = "#3c3c43";
+    ctx.fillStyle = darkCanvas ? "#c7c7cc" : "#3c3c43";
     const footerH = 26;
     const bodyMaxH = Math.max(18, item.height - headerH - footerH - 16);
     const bodyLines = wrapCanvasText(ctx, excerpt || "（空白笔记）", Math.max(20, item.width - pad * 2), Math.max(1, Math.floor(bodyMaxH / 18.5)));
@@ -257,10 +273,10 @@ export function drawNoteCardElement(
 
   // Soft frosted footer strip for vault path
   const footerH = 26;
-  ctx.fillStyle = "rgba(60, 60, 67, 0.045)";
+  ctx.fillStyle = darkCanvas ? "rgba(255, 255, 255, 0.05)" : "rgba(60, 60, 67, 0.045)";
   ctx.fillRect(-hw, hh - footerH, item.width, footerH);
   ctx.font = `400 11px ${CANVAS_FONT_FAMILY}`;
-  ctx.fillStyle = "rgba(60, 60, 67, 0.58)";
+  ctx.fillStyle = darkCanvas ? "rgba(235, 235, 245, 0.56)" : "rgba(60, 60, 67, 0.58)";
   ctx.textBaseline = "middle";
   const footerLines = wrapCanvasText(ctx, item.path, Math.max(20, item.width - pad * 2), 1);
   ctx.fillText(footerLines[0] ?? item.path, -hw + pad, hh - footerH / 2 + 0.5);
@@ -269,7 +285,9 @@ export function drawNoteCardElement(
 
   // Outer hairline border
   roundedRectPath(ctx, -hw, -hh, item.width, item.height, radius);
-  ctx.strokeStyle = isMissing ? "rgba(255, 149, 0, 0.50)" : "rgba(60, 60, 67, 0.13)";
+  ctx.strokeStyle = isMissing
+    ? (darkCanvas ? "rgba(255, 159, 10, 0.55)" : "rgba(255, 149, 0, 0.50)")
+    : (darkCanvas ? "rgba(255, 255, 255, 0.14)" : "rgba(60, 60, 67, 0.13)");
   ctx.lineWidth = 1;
   ctx.stroke();
 
@@ -280,11 +298,13 @@ function drawOrthogonalConnector(
   ctx: CanvasRenderingContext2D,
   item: BoardShape,
   points: readonly ScreenPoint[],
-  hideLabelForEditor: boolean
+  hideLabelForEditor: boolean,
+  darkCanvas = false
 ): void {
+  const strokeColor = adaptInkColorForCanvas(item.strokeColor, darkCanvas);
   ctx.save();
   ctx.globalAlpha = item.opacity ?? 1;
-  ctx.strokeStyle = item.strokeColor;
+  ctx.strokeStyle = strokeColor;
   ctx.lineWidth = item.strokeWidth;
   ctx.lineCap = "round";
   ctx.lineJoin = "round";
@@ -328,7 +348,7 @@ function drawOrthogonalConnector(
     ctx.lineTo(notch.x, notch.y);
     ctx.lineTo(last.x - ux * headLen - perpX * headHalfW, last.y - uy * headLen - perpY * headHalfW);
     ctx.closePath();
-    ctx.fillStyle = item.strokeColor;
+    ctx.fillStyle = strokeColor;
     ctx.fill();
   }
 
@@ -344,24 +364,24 @@ function drawOrthogonalConnector(
     const pw = Math.min(Math.max(38, measured + padX * 2), 420);
     const ph = Math.max(24, Math.round(fontSize * 1.65));
     ctx.save();
-    ctx.shadowColor = "rgba(0, 0, 0, 0.08)";
+    ctx.shadowColor = darkCanvas ? "rgba(0, 0, 0, 0.34)" : "rgba(0, 0, 0, 0.08)";
     ctx.shadowBlur = 8;
     ctx.shadowOffsetY = 2;
     roundedRectPath(ctx, mid.x - pw / 2, mid.y - ph / 2, pw, ph, ph / 2);
-    ctx.fillStyle = "rgba(255, 255, 255, 0.96)";
+    ctx.fillStyle = darkCanvas ? "rgba(44, 44, 48, 0.94)" : "rgba(255, 255, 255, 0.96)";
     ctx.fill();
     ctx.restore();
     roundedRectPath(ctx, mid.x - pw / 2, mid.y - ph / 2, pw, ph, ph / 2);
-    ctx.strokeStyle = "rgba(60, 60, 67, 0.14)";
+    ctx.strokeStyle = darkCanvas ? "rgba(255, 255, 255, 0.14)" : "rgba(60, 60, 67, 0.14)";
     ctx.lineWidth = 1;
     ctx.stroke();
-    ctx.fillStyle = "#1c1c1e";
+    ctx.fillStyle = darkCanvas ? "#f2f2f7" : "#1c1c1e";
     ctx.fillText(item.label, mid.x, mid.y + 0.5, pw - padX);
   }
   ctx.restore();
 }
 
-function drawContainerTitle(ctx: CanvasRenderingContext2D, item: BoardShape): void {
+function drawContainerTitle(ctx: CanvasRenderingContext2D, item: BoardShape, darkCanvas = false): void {
   const title = item.label || "分组域";
   const fontSize = item.labelFontSize ?? 13;
   ctx.font = `600 ${fontSize}px ${CANVAS_FONT_FAMILY}`;
@@ -372,18 +392,18 @@ function drawContainerTitle(ctx: CanvasRenderingContext2D, item: BoardShape): vo
   const x = -item.width / 2 + 12;
   const y = -item.height / 2 + 12;
   ctx.save();
-  ctx.shadowColor = "rgba(0, 0, 0, 0.08)";
+  ctx.shadowColor = darkCanvas ? "rgba(0, 0, 0, 0.34)" : "rgba(0, 0, 0, 0.08)";
   ctx.shadowBlur = 8;
   ctx.shadowOffsetY = 2;
   roundedRectPath(ctx, x, y, pw, ph, ph / 2);
-  ctx.fillStyle = "rgba(255, 255, 255, 0.96)";
+  ctx.fillStyle = darkCanvas ? "rgba(44, 44, 48, 0.94)" : "rgba(255, 255, 255, 0.96)";
   ctx.fill();
   ctx.restore();
   roundedRectPath(ctx, x, y, pw, ph, ph / 2);
-  ctx.strokeStyle = "rgba(60, 60, 67, 0.14)";
+  ctx.strokeStyle = darkCanvas ? "rgba(255, 255, 255, 0.14)" : "rgba(60, 60, 67, 0.14)";
   ctx.lineWidth = 1;
   ctx.stroke();
-  ctx.fillStyle = "#1c1c1e";
+  ctx.fillStyle = darkCanvas ? "#f2f2f7" : "#1c1c1e";
   ctx.textAlign = "left";
   ctx.textBaseline = "middle";
   ctx.fillText(title, x + padX, y + ph / 2 + 0.5, Math.max(12, pw - padX * 2));
@@ -393,10 +413,11 @@ export function drawShapeElement(
   ctx: CanvasRenderingContext2D,
   item: BoardShape,
   hideLabelForEditor = false,
-  orthoWorldPoints: readonly ScreenPoint[] | null = null
+  orthoWorldPoints: readonly ScreenPoint[] | null = null,
+  darkCanvas = false
 ): void {
   if (orthoWorldPoints && orthoWorldPoints.length >= 2 && (item.kind === "line" || item.kind === "arrow")) {
-    drawOrthogonalConnector(ctx, item, orthoWorldPoints, hideLabelForEditor);
+    drawOrthogonalConnector(ctx, item, orthoWorldPoints, hideLabelForEditor, darkCanvas);
     return;
   }
 
@@ -406,12 +427,13 @@ export function drawShapeElement(
   const hh = item.height / 2;
   const dashed = item.lineStyle === "dashed" || (item.kind === "container" && item.lineStyle !== "solid");
   const capRy = Math.max(6, Math.min(hh * 0.3, item.width * 0.16));
+  const strokeColor = adaptInkColorForCanvas(item.strokeColor, darkCanvas);
 
   ctx.save();
   ctx.translate(centerX, centerY);
   ctx.rotate(item.rotation * Math.PI / 180);
   ctx.globalAlpha = item.opacity ?? 1;
-  ctx.strokeStyle = item.strokeColor;
+  ctx.strokeStyle = strokeColor;
   ctx.lineWidth = item.strokeWidth;
   ctx.lineCap = "round";
   ctx.lineJoin = "round";
@@ -466,9 +488,9 @@ export function drawShapeElement(
     ctx.save();
     ctx.beginPath();
     ctx.ellipse(0, topY, Math.max(1, hw), capRy, 0, 0, Math.PI * 2);
-    ctx.fillStyle = item.fillColor ?? "rgba(255, 255, 255, 0.9)";
+    ctx.fillStyle = item.fillColor ?? (darkCanvas ? "rgba(44, 44, 48, 0.72)" : "rgba(255, 255, 255, 0.9)");
     ctx.fill();
-    ctx.fillStyle = "rgba(255, 255, 255, 0.32)";
+    ctx.fillStyle = darkCanvas ? "rgba(255, 255, 255, 0.08)" : "rgba(255, 255, 255, 0.32)";
     ctx.fill();
     ctx.restore();
     ctx.beginPath();
@@ -477,7 +499,7 @@ export function drawShapeElement(
   } else if (item.kind === "container") {
     roundedRectPath(ctx, -hw, -hh, item.width, item.height, 16);
     ctx.save();
-    ctx.fillStyle = "rgba(0, 122, 255, 0.04)";
+    ctx.fillStyle = darkCanvas ? "rgba(10, 132, 255, 0.10)" : "rgba(0, 122, 255, 0.04)";
     ctx.fill();
     if (item.fillColor) {
       ctx.fillStyle = item.fillColor;
@@ -506,7 +528,7 @@ export function drawShapeElement(
     ctx.lineTo(notchX, 0);
     ctx.lineTo(hw - headLen, headHalfW);
     ctx.closePath();
-    ctx.fillStyle = item.strokeColor;
+    ctx.fillStyle = strokeColor;
     ctx.fill();
   }
 
@@ -514,7 +536,7 @@ export function drawShapeElement(
   ctx.setLineDash([]);
 
   if (item.kind === "container") {
-    if (!hideLabelForEditor) drawContainerTitle(ctx, item);
+    if (!hideLabelForEditor) drawContainerTitle(ctx, item, darkCanvas);
   } else if (item.label && !hideLabelForEditor) {
     const fontSize = item.labelFontSize ?? 14;
     ctx.font = `500 ${fontSize}px ${CANVAS_FONT_FAMILY}`;
@@ -526,18 +548,18 @@ export function drawShapeElement(
       const pw = Math.min(Math.max(38, item.width), measured + padX * 2);
       const ph = Math.max(24, Math.round(fontSize * 1.65));
       ctx.save();
-      ctx.shadowColor = "rgba(0, 0, 0, 0.08)";
+      ctx.shadowColor = darkCanvas ? "rgba(0, 0, 0, 0.34)" : "rgba(0, 0, 0, 0.08)";
       ctx.shadowBlur = 8;
       ctx.shadowOffsetY = 2;
       roundedRectPath(ctx, -pw / 2, -ph / 2, pw, ph, ph / 2);
-      ctx.fillStyle = "rgba(255, 255, 255, 0.96)";
+      ctx.fillStyle = darkCanvas ? "rgba(44, 44, 48, 0.94)" : "rgba(255, 255, 255, 0.96)";
       ctx.fill();
       ctx.restore();
       roundedRectPath(ctx, -pw / 2, -ph / 2, pw, ph, ph / 2);
-      ctx.strokeStyle = "rgba(60, 60, 67, 0.14)";
+      ctx.strokeStyle = darkCanvas ? "rgba(255, 255, 255, 0.14)" : "rgba(60, 60, 67, 0.14)";
       ctx.lineWidth = 1;
       ctx.stroke();
-      ctx.fillStyle = "#1c1c1e";
+      ctx.fillStyle = darkCanvas ? "#f2f2f7" : "#1c1c1e";
       ctx.fillText(item.label, 0, 0.5, Math.max(12, pw - padX));
     } else {
       const labelCenterY = item.kind === "cylinder" ? capRy : 0;
@@ -545,7 +567,8 @@ export function drawShapeElement(
       const lines = wrapCanvasText(ctx, item.label, Math.max(20, item.width - 20), Math.max(1, Math.floor((item.height - 16) / lineH)));
       const totalH = lines.length * lineH;
       let ly = labelCenterY - totalH / 2 + lineH / 2;
-      ctx.fillStyle = "#1c1c1e";
+      const hasLightFill = Boolean(item.fillColor && isLightColor(item.fillColor));
+      ctx.fillStyle = hasLightFill ? "#1c1c1e" : (darkCanvas ? "#f2f2f7" : "#1c1c1e");
       for (const line of lines) {
         ctx.fillText(line, 0, ly);
         ly += lineH;

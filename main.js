@@ -22,7 +22,7 @@ __export(main_exports, {
   default: () => InfiniteBoardPlugin
 });
 module.exports = __toCommonJS(main_exports);
-var import_obsidian26 = require("obsidian");
+var import_obsidian27 = require("obsidian");
 
 // src/model/types.ts
 var SCHEMA_VERSION = 6;
@@ -36,7 +36,7 @@ var DEFAULT_SETTINGS = {
   laser: { color: "#ff3b30", opacity: 1, size: 5, holdMs: 2e3, fadeMs: 500, glow: 12 },
   eraser: { mode: "partial", size: 28 },
   selectionMode: "lasso",
-  paper: { pattern: "grid", tone: "classic" },
+  paper: { pattern: "grid", tone: "classic", followObsidianTheme: true, darkTone: "dark" },
   holdToShape: true,
   favoriteBrushes: [
     { id: "preset-black-ball", kind: "ballpoint", color: "#1c1c1e", size: 2.2, opacity: 1, pressure: "soft" },
@@ -2170,6 +2170,118 @@ function noteBaseTitle(path) {
   return name.endsWith(".md") ? name.slice(0, -3) : name;
 }
 
+// src/rendering/dark-theme-colors.ts
+var DARK_INK_ADAPTED = "#f2f2f7";
+function parseHexColor(color2) {
+  const trimmed = color2.trim();
+  const m6 = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(trimmed);
+  if (m6) {
+    return {
+      r: parseInt(m6[1], 16),
+      g: parseInt(m6[2], 16),
+      b: parseInt(m6[3], 16)
+    };
+  }
+  const m3 = /^#([0-9a-f])([0-9a-f])([0-9a-f])$/i.exec(trimmed);
+  if (m3) {
+    return {
+      r: parseInt(m3[1] + m3[1], 16),
+      g: parseInt(m3[2] + m3[2], 16),
+      b: parseInt(m3[3] + m3[3], 16)
+    };
+  }
+  return null;
+}
+function relativeLuminance({ r, g, b }) {
+  const lin = (channel) => {
+    const c = channel / 255;
+    return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+  };
+  return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+}
+function rgbToHex({ r, g, b }) {
+  const clamp = (v) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, "0");
+  return `#${clamp(r)}${clamp(g)}${clamp(b)}`;
+}
+function liftDarkColoredInk({ r, g, b }, minLightness = 0.56) {
+  const rn = r / 255;
+  const gn = g / 255;
+  const bn = b / 255;
+  const max = Math.max(rn, gn, bn);
+  const min = Math.min(rn, gn, bn);
+  const delta = max - min;
+  const l = (max + min) / 2;
+  if (l >= minLightness) return rgbToHex({ r, g, b });
+  const s = delta === 0 ? 0 : delta / (1 - Math.abs(2 * l - 1));
+  let h = 0;
+  if (delta !== 0) {
+    if (max === rn) h = (gn - bn) / delta % 6;
+    else if (max === gn) h = (bn - rn) / delta + 2;
+    else h = (rn - gn) / delta + 4;
+    h *= 60;
+    if (h < 0) h += 360;
+  }
+  const targetL = minLightness;
+  const targetS = Math.min(0.88, Math.max(0.45, s));
+  const c = (1 - Math.abs(2 * targetL - 1)) * targetS;
+  const x = c * (1 - Math.abs(h / 60 % 2 - 1));
+  const m = targetL - c / 2;
+  let rp = 0;
+  let gp = 0;
+  let bp = 0;
+  if (h < 60) {
+    rp = c;
+    gp = x;
+  } else if (h < 120) {
+    rp = x;
+    gp = c;
+  } else if (h < 180) {
+    gp = c;
+    bp = x;
+  } else if (h < 240) {
+    gp = x;
+    bp = c;
+  } else if (h < 300) {
+    rp = x;
+    bp = c;
+  } else {
+    rp = c;
+    bp = x;
+  }
+  return rgbToHex({ r: (rp + m) * 255, g: (gp + m) * 255, b: (bp + m) * 255 });
+}
+function isNearBlackNeutral(color2) {
+  const rgb = parseHexColor(color2);
+  if (!rgb) return false;
+  const chroma = Math.max(rgb.r, rgb.g, rgb.b) - Math.min(rgb.r, rgb.g, rgb.b);
+  return relativeLuminance(rgb) < 0.16 && chroma <= 38;
+}
+function isLightColor(color2) {
+  const rgb = parseHexColor(color2);
+  if (!rgb) return true;
+  return relativeLuminance(rgb) >= 0.45;
+}
+function adaptInkColorForCanvas(color2, darkCanvas) {
+  if (!darkCanvas) return color2;
+  if (isNearBlackNeutral(color2)) return DARK_INK_ADAPTED;
+  const rgb = parseHexColor(color2);
+  if (!rgb) return color2;
+  if (relativeLuminance(rgb) < 0.14) return liftDarkColoredInk(rgb, 0.56);
+  return color2;
+}
+function adaptStrokeForDarkCanvas(stroke, darkCanvas) {
+  var _a, _b;
+  if (!darkCanvas) return stroke;
+  const rawColor = (_b = (_a = stroke.brush) == null ? void 0 : _a.color) != null ? _b : stroke.color;
+  const adapted = adaptInkColorForCanvas(rawColor, true);
+  if (adapted === rawColor) return stroke;
+  return {
+    ...stroke,
+    color: adapted,
+    brush: stroke.brush ? { ...stroke.brush, color: adapted } : void 0
+  };
+}
+
 // src/rendering/element-painter.ts
 var CANVAS_FONT_FAMILY = `-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif`;
 function roundedRectPath(ctx, x, y, w, h, r) {
@@ -2212,7 +2324,7 @@ function wrapCanvasText(ctx, text, maxWidth, maxLines = 24) {
   }
   return lines;
 }
-function drawTextElement(ctx, item, hideTextForEditor = false) {
+function drawTextElement(ctx, item, hideTextForEditor = false, darkCanvas = false) {
   var _a;
   const centerX = item.x + item.width / 2;
   const centerY = item.y + item.height / 2;
@@ -2269,7 +2381,7 @@ function drawTextElement(ctx, item, hideTextForEditor = false) {
   } else if (!item.text.trim() && !hideTextForEditor) {
     roundedRectPath(ctx, -hw, -hh, item.width, item.height, 10);
     ctx.setLineDash([5, 4]);
-    ctx.strokeStyle = "rgba(60, 60, 67, 0.30)";
+    ctx.strokeStyle = darkCanvas ? "rgba(235, 235, 245, 0.28)" : "rgba(60, 60, 67, 0.30)";
     ctx.lineWidth = 1;
     ctx.stroke();
     ctx.setLineDash([]);
@@ -2285,7 +2397,8 @@ function drawTextElement(ctx, item, hideTextForEditor = false) {
     ctx.font = `${isSticky ? "500" : "400"} ${fontSize}px ${CANVAS_FONT_FAMILY}`;
     ctx.textBaseline = "top";
     ctx.textAlign = "left";
-    ctx.fillStyle = isPlaceholder ? "rgba(60, 60, 67, 0.42)" : item.color;
+    const textInk = isSticky ? item.color : item.backgroundColor ? isLightColor(item.backgroundColor) ? item.color : adaptInkColorForCanvas(item.color, true) : adaptInkColorForCanvas(item.color, darkCanvas);
+    ctx.fillStyle = isPlaceholder ? darkCanvas && !isSticky && (!item.backgroundColor || !isLightColor(item.backgroundColor)) ? "rgba(235, 235, 245, 0.45)" : "rgba(60, 60, 67, 0.42)" : textInk;
     const innerW = Math.max(12, item.width - pad * 2);
     const maxLines = Math.max(1, Math.floor((item.height - pad * 2) / lineHeight) + 1);
     const lines = wrapCanvasText(ctx, content, innerW, maxLines);
@@ -2299,7 +2412,7 @@ function drawTextElement(ctx, item, hideTextForEditor = false) {
   }
   ctx.restore();
 }
-function drawNoteCardElement(ctx, item, preview) {
+function drawNoteCardElement(ctx, item, preview, darkCanvas = false) {
   var _a, _b, _c;
   const centerX = item.x + item.width / 2;
   const centerY = item.y + item.height / 2;
@@ -2308,26 +2421,26 @@ function drawNoteCardElement(ctx, item, preview) {
   const pad = 16;
   const radius = 16;
   const isMissing = Boolean(preview == null ? void 0 : preview.missing);
-  const accent = isMissing ? "#ff9500" : "#007aff";
+  const accent = isMissing ? darkCanvas ? "#ff9f0a" : "#ff9500" : darkCanvas ? "#0a84ff" : "#007aff";
   ctx.save();
   ctx.translate(centerX, centerY);
   ctx.rotate(item.rotation * Math.PI / 180);
   ctx.save();
-  ctx.shadowColor = "rgba(0, 0, 0, 0.11)";
+  ctx.shadowColor = darkCanvas ? "rgba(0, 0, 0, 0.36)" : "rgba(0, 0, 0, 0.11)";
   ctx.shadowBlur = 22;
   ctx.shadowOffsetX = 0;
   ctx.shadowOffsetY = 7;
   roundedRectPath(ctx, -hw, -hh, item.width, item.height, radius);
-  ctx.fillStyle = "#ffffff";
+  ctx.fillStyle = darkCanvas ? "#2c2c30" : "#ffffff";
   ctx.fill();
   ctx.restore();
   ctx.save();
   roundedRectPath(ctx, -hw, -hh, item.width, item.height, radius);
   ctx.clip();
   const headerH = 46;
-  ctx.fillStyle = isMissing ? "rgba(255, 149, 0, 0.09)" : "rgba(0, 122, 255, 0.065)";
+  ctx.fillStyle = isMissing ? darkCanvas ? "rgba(255, 159, 10, 0.16)" : "rgba(255, 149, 0, 0.09)" : darkCanvas ? "rgba(10, 132, 255, 0.16)" : "rgba(0, 122, 255, 0.065)";
   ctx.fillRect(-hw, -hh, item.width, headerH);
-  ctx.strokeStyle = isMissing ? "rgba(255, 149, 0, 0.16)" : "rgba(0, 122, 255, 0.12)";
+  ctx.strokeStyle = isMissing ? darkCanvas ? "rgba(255, 159, 10, 0.28)" : "rgba(255, 149, 0, 0.16)" : darkCanvas ? "rgba(10, 132, 255, 0.26)" : "rgba(0, 122, 255, 0.12)";
   ctx.lineWidth = 1;
   ctx.beginPath();
   ctx.moveTo(-hw, -hh + headerH - 0.5);
@@ -2351,7 +2464,7 @@ function drawNoteCardElement(ctx, item, preview) {
   ctx.stroke();
   const title = item.title || (preview == null ? void 0 : preview.title) || noteBaseTitle(item.path);
   ctx.font = `600 14.5px ${CANVAS_FONT_FAMILY}`;
-  ctx.fillStyle = "#1c1c1e";
+  ctx.fillStyle = darkCanvas ? "#f2f2f7" : "#1c1c1e";
   ctx.textBaseline = "middle";
   ctx.textAlign = "left";
   const maxTitleW = Math.max(24, item.width - 78);
@@ -2359,18 +2472,18 @@ function drawNoteCardElement(ctx, item, preview) {
   const displayTitle = rawTitle.length < title.length ? `${rawTitle.slice(0, Math.max(1, rawTitle.length - 1))}\u2026` : rawTitle;
   ctx.fillText(displayTitle, badgeX + badgeSize + 9, -hh + headerH / 2 + 0.5);
   ctx.font = `600 13px ${CANVAS_FONT_FAMILY}`;
-  ctx.fillStyle = isMissing ? "rgba(178, 94, 0, 0.78)" : "rgba(0, 122, 255, 0.72)";
+  ctx.fillStyle = isMissing ? darkCanvas ? "rgba(255, 159, 10, 0.88)" : "rgba(178, 94, 0, 0.78)" : darkCanvas ? "rgba(10, 132, 255, 0.88)" : "rgba(0, 122, 255, 0.72)";
   ctx.textAlign = "right";
   ctx.fillText("\u2197", hw - 13, -hh + headerH / 2 + 0.5);
   ctx.font = `400 12.5px ${CANVAS_FONT_FAMILY}`;
   ctx.textAlign = "left";
   ctx.textBaseline = "top";
   if (isMissing) {
-    ctx.fillStyle = "#b25e00";
+    ctx.fillStyle = darkCanvas ? "#ff9f0a" : "#b25e00";
     ctx.fillText("\u627E\u4E0D\u5230\u7B14\u8BB0\u6587\u4EF6\uFF08\u53EF\u80FD\u5DF2\u79FB\u52A8\u6216\u5220\u9664\uFF09", -hw + pad, -hh + headerH + 12);
   } else {
     const excerpt = (_b = preview == null ? void 0 : preview.excerpt) != null ? _b : "\u6B63\u5728\u8F7D\u5165\u7B14\u8BB0\u9884\u89C8\u2026";
-    ctx.fillStyle = "#3c3c43";
+    ctx.fillStyle = darkCanvas ? "#c7c7cc" : "#3c3c43";
     const footerH2 = 26;
     const bodyMaxH = Math.max(18, item.height - headerH - footerH2 - 16);
     const bodyLines = wrapCanvasText(ctx, excerpt || "\uFF08\u7A7A\u767D\u7B14\u8BB0\uFF09", Math.max(20, item.width - pad * 2), Math.max(1, Math.floor(bodyMaxH / 18.5)));
@@ -2382,25 +2495,26 @@ function drawNoteCardElement(ctx, item, preview) {
     }
   }
   const footerH = 26;
-  ctx.fillStyle = "rgba(60, 60, 67, 0.045)";
+  ctx.fillStyle = darkCanvas ? "rgba(255, 255, 255, 0.05)" : "rgba(60, 60, 67, 0.045)";
   ctx.fillRect(-hw, hh - footerH, item.width, footerH);
   ctx.font = `400 11px ${CANVAS_FONT_FAMILY}`;
-  ctx.fillStyle = "rgba(60, 60, 67, 0.58)";
+  ctx.fillStyle = darkCanvas ? "rgba(235, 235, 245, 0.56)" : "rgba(60, 60, 67, 0.58)";
   ctx.textBaseline = "middle";
   const footerLines = wrapCanvasText(ctx, item.path, Math.max(20, item.width - pad * 2), 1);
   ctx.fillText((_c = footerLines[0]) != null ? _c : item.path, -hw + pad, hh - footerH / 2 + 0.5);
   ctx.restore();
   roundedRectPath(ctx, -hw, -hh, item.width, item.height, radius);
-  ctx.strokeStyle = isMissing ? "rgba(255, 149, 0, 0.50)" : "rgba(60, 60, 67, 0.13)";
+  ctx.strokeStyle = isMissing ? darkCanvas ? "rgba(255, 159, 10, 0.55)" : "rgba(255, 149, 0, 0.50)" : darkCanvas ? "rgba(255, 255, 255, 0.14)" : "rgba(60, 60, 67, 0.13)";
   ctx.lineWidth = 1;
   ctx.stroke();
   ctx.restore();
 }
-function drawOrthogonalConnector(ctx, item, points, hideLabelForEditor) {
+function drawOrthogonalConnector(ctx, item, points, hideLabelForEditor, darkCanvas = false) {
   var _a, _b;
+  const strokeColor = adaptInkColorForCanvas(item.strokeColor, darkCanvas);
   ctx.save();
   ctx.globalAlpha = (_a = item.opacity) != null ? _a : 1;
-  ctx.strokeStyle = item.strokeColor;
+  ctx.strokeStyle = strokeColor;
   ctx.lineWidth = item.strokeWidth;
   ctx.lineCap = "round";
   ctx.lineJoin = "round";
@@ -2441,7 +2555,7 @@ function drawOrthogonalConnector(ctx, item, points, hideLabelForEditor) {
     ctx.lineTo(notch.x, notch.y);
     ctx.lineTo(last.x - ux * headLen - perpX * headHalfW, last.y - uy * headLen - perpY * headHalfW);
     ctx.closePath();
-    ctx.fillStyle = item.strokeColor;
+    ctx.fillStyle = strokeColor;
     ctx.fill();
   }
   ctx.setLineDash([]);
@@ -2456,23 +2570,23 @@ function drawOrthogonalConnector(ctx, item, points, hideLabelForEditor) {
     const pw = Math.min(Math.max(38, measured + padX * 2), 420);
     const ph = Math.max(24, Math.round(fontSize * 1.65));
     ctx.save();
-    ctx.shadowColor = "rgba(0, 0, 0, 0.08)";
+    ctx.shadowColor = darkCanvas ? "rgba(0, 0, 0, 0.34)" : "rgba(0, 0, 0, 0.08)";
     ctx.shadowBlur = 8;
     ctx.shadowOffsetY = 2;
     roundedRectPath(ctx, mid.x - pw / 2, mid.y - ph / 2, pw, ph, ph / 2);
-    ctx.fillStyle = "rgba(255, 255, 255, 0.96)";
+    ctx.fillStyle = darkCanvas ? "rgba(44, 44, 48, 0.94)" : "rgba(255, 255, 255, 0.96)";
     ctx.fill();
     ctx.restore();
     roundedRectPath(ctx, mid.x - pw / 2, mid.y - ph / 2, pw, ph, ph / 2);
-    ctx.strokeStyle = "rgba(60, 60, 67, 0.14)";
+    ctx.strokeStyle = darkCanvas ? "rgba(255, 255, 255, 0.14)" : "rgba(60, 60, 67, 0.14)";
     ctx.lineWidth = 1;
     ctx.stroke();
-    ctx.fillStyle = "#1c1c1e";
+    ctx.fillStyle = darkCanvas ? "#f2f2f7" : "#1c1c1e";
     ctx.fillText(item.label, mid.x, mid.y + 0.5, pw - padX);
   }
   ctx.restore();
 }
-function drawContainerTitle(ctx, item) {
+function drawContainerTitle(ctx, item, darkCanvas = false) {
   var _a;
   const title = item.label || "\u5206\u7EC4\u57DF";
   const fontSize = (_a = item.labelFontSize) != null ? _a : 13;
@@ -2484,26 +2598,26 @@ function drawContainerTitle(ctx, item) {
   const x = -item.width / 2 + 12;
   const y = -item.height / 2 + 12;
   ctx.save();
-  ctx.shadowColor = "rgba(0, 0, 0, 0.08)";
+  ctx.shadowColor = darkCanvas ? "rgba(0, 0, 0, 0.34)" : "rgba(0, 0, 0, 0.08)";
   ctx.shadowBlur = 8;
   ctx.shadowOffsetY = 2;
   roundedRectPath(ctx, x, y, pw, ph, ph / 2);
-  ctx.fillStyle = "rgba(255, 255, 255, 0.96)";
+  ctx.fillStyle = darkCanvas ? "rgba(44, 44, 48, 0.94)" : "rgba(255, 255, 255, 0.96)";
   ctx.fill();
   ctx.restore();
   roundedRectPath(ctx, x, y, pw, ph, ph / 2);
-  ctx.strokeStyle = "rgba(60, 60, 67, 0.14)";
+  ctx.strokeStyle = darkCanvas ? "rgba(255, 255, 255, 0.14)" : "rgba(60, 60, 67, 0.14)";
   ctx.lineWidth = 1;
   ctx.stroke();
-  ctx.fillStyle = "#1c1c1e";
+  ctx.fillStyle = darkCanvas ? "#f2f2f7" : "#1c1c1e";
   ctx.textAlign = "left";
   ctx.textBaseline = "middle";
   ctx.fillText(title, x + padX, y + ph / 2 + 0.5, Math.max(12, pw - padX * 2));
 }
-function drawShapeElement(ctx, item, hideLabelForEditor = false, orthoWorldPoints = null) {
+function drawShapeElement(ctx, item, hideLabelForEditor = false, orthoWorldPoints = null, darkCanvas = false) {
   var _a, _b, _c;
   if (orthoWorldPoints && orthoWorldPoints.length >= 2 && (item.kind === "line" || item.kind === "arrow")) {
-    drawOrthogonalConnector(ctx, item, orthoWorldPoints, hideLabelForEditor);
+    drawOrthogonalConnector(ctx, item, orthoWorldPoints, hideLabelForEditor, darkCanvas);
     return;
   }
   const centerX = item.x + item.width / 2;
@@ -2512,11 +2626,12 @@ function drawShapeElement(ctx, item, hideLabelForEditor = false, orthoWorldPoint
   const hh = item.height / 2;
   const dashed = item.lineStyle === "dashed" || item.kind === "container" && item.lineStyle !== "solid";
   const capRy = Math.max(6, Math.min(hh * 0.3, item.width * 0.16));
+  const strokeColor = adaptInkColorForCanvas(item.strokeColor, darkCanvas);
   ctx.save();
   ctx.translate(centerX, centerY);
   ctx.rotate(item.rotation * Math.PI / 180);
   ctx.globalAlpha = (_a = item.opacity) != null ? _a : 1;
-  ctx.strokeStyle = item.strokeColor;
+  ctx.strokeStyle = strokeColor;
   ctx.lineWidth = item.strokeWidth;
   ctx.lineCap = "round";
   ctx.lineJoin = "round";
@@ -2568,9 +2683,9 @@ function drawShapeElement(ctx, item, hideLabelForEditor = false, orthoWorldPoint
     ctx.save();
     ctx.beginPath();
     ctx.ellipse(0, topY, Math.max(1, hw), capRy, 0, 0, Math.PI * 2);
-    ctx.fillStyle = (_b = item.fillColor) != null ? _b : "rgba(255, 255, 255, 0.9)";
+    ctx.fillStyle = (_b = item.fillColor) != null ? _b : darkCanvas ? "rgba(44, 44, 48, 0.72)" : "rgba(255, 255, 255, 0.9)";
     ctx.fill();
-    ctx.fillStyle = "rgba(255, 255, 255, 0.32)";
+    ctx.fillStyle = darkCanvas ? "rgba(255, 255, 255, 0.08)" : "rgba(255, 255, 255, 0.32)";
     ctx.fill();
     ctx.restore();
     ctx.beginPath();
@@ -2579,7 +2694,7 @@ function drawShapeElement(ctx, item, hideLabelForEditor = false, orthoWorldPoint
   } else if (item.kind === "container") {
     roundedRectPath(ctx, -hw, -hh, item.width, item.height, 16);
     ctx.save();
-    ctx.fillStyle = "rgba(0, 122, 255, 0.04)";
+    ctx.fillStyle = darkCanvas ? "rgba(10, 132, 255, 0.10)" : "rgba(0, 122, 255, 0.04)";
     ctx.fill();
     if (item.fillColor) {
       ctx.fillStyle = item.fillColor;
@@ -2606,12 +2721,12 @@ function drawShapeElement(ctx, item, hideLabelForEditor = false, orthoWorldPoint
     ctx.lineTo(notchX, 0);
     ctx.lineTo(hw - headLen, headHalfW);
     ctx.closePath();
-    ctx.fillStyle = item.strokeColor;
+    ctx.fillStyle = strokeColor;
     ctx.fill();
   }
   ctx.setLineDash([]);
   if (item.kind === "container") {
-    if (!hideLabelForEditor) drawContainerTitle(ctx, item);
+    if (!hideLabelForEditor) drawContainerTitle(ctx, item, darkCanvas);
   } else if (item.label && !hideLabelForEditor) {
     const fontSize = (_c = item.labelFontSize) != null ? _c : 14;
     ctx.font = `500 ${fontSize}px ${CANVAS_FONT_FAMILY}`;
@@ -2623,18 +2738,18 @@ function drawShapeElement(ctx, item, hideLabelForEditor = false, orthoWorldPoint
       const pw = Math.min(Math.max(38, item.width), measured + padX * 2);
       const ph = Math.max(24, Math.round(fontSize * 1.65));
       ctx.save();
-      ctx.shadowColor = "rgba(0, 0, 0, 0.08)";
+      ctx.shadowColor = darkCanvas ? "rgba(0, 0, 0, 0.34)" : "rgba(0, 0, 0, 0.08)";
       ctx.shadowBlur = 8;
       ctx.shadowOffsetY = 2;
       roundedRectPath(ctx, -pw / 2, -ph / 2, pw, ph, ph / 2);
-      ctx.fillStyle = "rgba(255, 255, 255, 0.96)";
+      ctx.fillStyle = darkCanvas ? "rgba(44, 44, 48, 0.94)" : "rgba(255, 255, 255, 0.96)";
       ctx.fill();
       ctx.restore();
       roundedRectPath(ctx, -pw / 2, -ph / 2, pw, ph, ph / 2);
-      ctx.strokeStyle = "rgba(60, 60, 67, 0.14)";
+      ctx.strokeStyle = darkCanvas ? "rgba(255, 255, 255, 0.14)" : "rgba(60, 60, 67, 0.14)";
       ctx.lineWidth = 1;
       ctx.stroke();
-      ctx.fillStyle = "#1c1c1e";
+      ctx.fillStyle = darkCanvas ? "#f2f2f7" : "#1c1c1e";
       ctx.fillText(item.label, 0, 0.5, Math.max(12, pw - padX));
     } else {
       const labelCenterY = item.kind === "cylinder" ? capRy : 0;
@@ -2642,7 +2757,8 @@ function drawShapeElement(ctx, item, hideLabelForEditor = false, orthoWorldPoint
       const lines = wrapCanvasText(ctx, item.label, Math.max(20, item.width - 20), Math.max(1, Math.floor((item.height - 16) / lineH)));
       const totalH = lines.length * lineH;
       let ly = labelCenterY - totalH / 2 + lineH / 2;
-      ctx.fillStyle = "#1c1c1e";
+      const hasLightFill = Boolean(item.fillColor && isLightColor(item.fillColor));
+      ctx.fillStyle = hasLightFill ? "#1c1c1e" : darkCanvas ? "#f2f2f7" : "#1c1c1e";
       for (const line of lines) {
         ctx.fillText(line, 0, ly);
         ly += lineH;
@@ -2654,10 +2770,14 @@ function drawShapeElement(ctx, item, hideLabelForEditor = false, orthoWorldPoint
 
 // src/rendering/paper-background.ts
 var PAPER_TONES = {
-  classic: { label: "\u7ECF\u5178\u7C73\u7070", bg: "#f7f7f5", line: "#d8d8d4", alpha: 0.36 },
-  warm: { label: "\u62A4\u773C\u6696\u9EC4", bg: "#fbf7e9", line: "#d7ccb0", alpha: 0.42 },
-  pure: { label: "\u7EAF\u767D", bg: "#ffffff", line: "#dcdce0", alpha: 0.36 }
+  classic: { label: "\u7ECF\u5178\u7C73\u7070", bg: "#f7f7f5", line: "#d8d8d4", alpha: 0.36, isDark: false },
+  warm: { label: "\u62A4\u773C\u6696\u9EC4", bg: "#fbf7e9", line: "#d7ccb0", alpha: 0.42, isDark: false },
+  pure: { label: "\u7EAF\u767D", bg: "#ffffff", line: "#dcdce0", alpha: 0.36, isDark: false },
+  dark: { label: "\u6DF1\u9083\u70AD\u9ED1", bg: "#1e1e20", line: "#3c3c44", alpha: 0.5, isDark: true },
+  midnight: { label: "\u5348\u591C\u58A8\u84DD", bg: "#161c26", line: "#2d3b52", alpha: 0.54, isDark: true }
 };
+var LIGHT_PAPER_TONES = ["classic", "warm", "pure"];
+var DARK_PAPER_TONES = ["dark", "midnight"];
 var PAPER_PATTERNS = {
   grid: "\u65B9\u683C",
   dots: "\u70B9\u9635",
@@ -2669,13 +2789,55 @@ function nextPaperPattern(current) {
   const index = PAPER_PATTERN_ORDER.indexOf(current);
   return PAPER_PATTERN_ORDER[(index + 1) % PAPER_PATTERN_ORDER.length];
 }
-function paperBackgroundColor(paper) {
-  var _a;
-  return ((_a = PAPER_TONES[paper.tone]) != null ? _a : PAPER_TONES.classic).bg;
+function isObsidianDarkTheme(doc) {
+  var _a, _b, _c;
+  const target = doc != null ? doc : typeof document !== "undefined" ? document : null;
+  return (_c = (_b = (_a = target == null ? void 0 : target.body) == null ? void 0 : _a.classList) == null ? void 0 : _b.contains("theme-dark")) != null ? _c : false;
 }
-function drawPaperBackground(ctx, width, height, camera, paper) {
+function resolvePaperTone(paper, obsidianDark = isObsidianDarkTheme()) {
+  const rawTone = paper.tone in PAPER_TONES ? paper.tone : "classic";
+  const follow = paper.followObsidianTheme !== false;
+  if (!follow) return rawTone;
+  if (obsidianDark) {
+    return PAPER_TONES[rawTone].isDark ? rawTone : paper.darkTone === "midnight" ? "midnight" : "dark";
+  }
+  return rawTone;
+}
+function isDarkPaper(paper, obsidianDark = isObsidianDarkTheme()) {
+  return PAPER_TONES[resolvePaperTone(paper, obsidianDark)].isDark;
+}
+function paperBackgroundColor(paper, obsidianDark = isObsidianDarkTheme()) {
+  return PAPER_TONES[resolvePaperTone(paper, obsidianDark)].bg;
+}
+function applyPaperToneSelection(paper, selectedTone, obsidianDark = isObsidianDarkTheme()) {
+  var _a, _b;
+  const isDark = (_b = (_a = PAPER_TONES[selectedTone]) == null ? void 0 : _a.isDark) != null ? _b : false;
+  if (paper.followObsidianTheme !== false) {
+    if (obsidianDark && isDark) {
+      paper.darkTone = selectedTone;
+    } else if (!obsidianDark && !isDark) {
+      paper.tone = selectedTone;
+    } else {
+      paper.tone = selectedTone;
+      if (isDark) paper.darkTone = selectedTone;
+      paper.followObsidianTheme = false;
+    }
+  } else {
+    paper.tone = selectedTone;
+    if (isDark) paper.darkTone = selectedTone;
+  }
+}
+function toggleFollowObsidianTheme(paper) {
   var _a;
-  const tone = (_a = PAPER_TONES[paper.tone]) != null ? _a : PAPER_TONES.classic;
+  const next = paper.followObsidianTheme === false;
+  paper.followObsidianTheme = next;
+  if (next && ((_a = PAPER_TONES[paper.tone]) == null ? void 0 : _a.isDark)) {
+    paper.darkTone = paper.tone;
+    paper.tone = "classic";
+  }
+}
+function drawPaperBackground(ctx, width, height, camera, paper, obsidianDark = isObsidianDarkTheme()) {
+  const tone = PAPER_TONES[resolvePaperTone(paper, obsidianDark)];
   ctx.fillStyle = tone.bg;
   ctx.fillRect(0, 0, width, height);
   if (paper.pattern === "plain") return;
@@ -2732,9 +2894,11 @@ function renderBoardPreviewToCanvas(canvas, board, settings, images = /* @__PURE
   canvas.width = Math.round(cssW * dpr);
   canvas.height = Math.round(cssH * dpr);
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const obsidianDark = isObsidianDarkTheme();
+  const darkCanvas = isDarkPaper(settings.paper, obsidianDark);
   const bounds = unionBounds(board.elements);
   if (!bounds) {
-    drawPaperBackground(ctx, cssW, cssH, { x: 0, y: 0, zoom: 1 }, settings.paper);
+    drawPaperBackground(ctx, cssW, cssH, { x: 0, y: 0, zoom: 1 }, settings.paper, obsidianDark);
     return true;
   }
   const padding = 28;
@@ -2743,7 +2907,7 @@ function renderBoardPreviewToCanvas(canvas, board, settings, images = /* @__PURE
   const scale = Math.min(1.5, Math.min((cssW - padding * 2) / worldW, (cssH - padding * 2) / worldH));
   const offsetX = (cssW - worldW * scale) / 2 - bounds.minX * scale;
   const offsetY = (cssH - worldH * scale) / 2 - bounds.minY * scale;
-  drawPaperBackground(ctx, cssW, cssH, { x: offsetX, y: offsetY, zoom: scale }, settings.paper);
+  drawPaperBackground(ctx, cssW, cssH, { x: offsetX, y: offsetY, zoom: scale }, settings.paper, obsidianDark);
   ctx.save();
   ctx.translate(offsetX, offsetY);
   ctx.scale(scale, scale);
@@ -2756,13 +2920,13 @@ function renderBoardPreviewToCanvas(canvas, board, settings, images = /* @__PURE
         drawImageElement(ctx, image, img, img);
       },
       stroke: (stroke) => {
-        drawStrokeElement(ctx, stroke, settings, true, cache, null);
+        drawStrokeElement(ctx, adaptStrokeForDarkCanvas(stroke, darkCanvas), settings, true, cache, null);
       },
-      text: (text) => drawTextElement(ctx, text),
-      note: (note) => drawNoteCardElement(ctx, note, notePreviews.get(note.path)),
+      text: (text) => drawTextElement(ctx, text, false, darkCanvas),
+      note: (note) => drawNoteCardElement(ctx, note, notePreviews.get(note.path), darkCanvas),
       shape: (shape) => {
         var _a;
-        return drawShapeElement(ctx, shape, false, (_a = orthoPolylines.get(shape.id)) != null ? _a : null);
+        return drawShapeElement(ctx, shape, false, (_a = orthoPolylines.get(shape.id)) != null ? _a : null, darkCanvas);
       }
     });
   }
@@ -2825,9 +2989,16 @@ function registerBoardEmbedProcessor(plugin, getSettings) {
       embed.appendChild(card);
       const child = new import_obsidian.MarkdownRenderChild(card);
       const decodedImages = /* @__PURE__ */ new Map();
+      let loadedBoard = null;
       let disposed = false;
+      child.registerEvent(plugin.app.workspace.on("css-change", () => {
+        if (!disposed && loadedBoard) {
+          renderBoardPreviewToCanvas(canvas, loadedBoard, getSettings(), decodedImages);
+        }
+      }));
       child.register(() => {
         disposed = true;
+        loadedBoard = null;
         for (const img of decodedImages.values()) {
           img.onload = null;
           img.onerror = null;
@@ -2843,6 +3014,7 @@ function registerBoardEmbedProcessor(plugin, getSettings) {
           const raw = await plugin.app.vault.read(target);
           if (disposed) return;
           const board = parseBoard(raw);
+          loadedBoard = board;
           const strokeCount = board.elements.filter((e) => e.type === "stroke").length;
           const imageElements = board.elements.filter((e) => e.type === "image");
           const cardCount = board.elements.filter((e) => e.type === "text" || e.type === "note" || e.type === "shape").length;
@@ -3570,7 +3742,8 @@ var PRESSURE_MODES = ["off", "soft", "standard", "strong"];
 var ERASER_MODES = ["partial", "stroke"];
 var SELECTION_MODES = ["lasso", "rectangle"];
 var PAPER_PATTERNS2 = ["grid", "dots", "ruled", "plain"];
-var PAPER_TONES2 = ["classic", "warm", "pure"];
+var PAPER_TONES2 = ["classic", "warm", "pure", "dark", "midnight"];
+var DARK_PAPER_TONES2 = ["dark", "midnight"];
 var SHAPE_BAR_DOCKS = ["left", "top", "right"];
 function numberInRange(value, fallback, minimum, maximum) {
   return typeof value === "number" && Number.isFinite(value) ? Math.min(maximum, Math.max(minimum, value)) : fallback;
@@ -3649,7 +3822,7 @@ function mergeBoardBookmarks(loaded) {
   return out;
 }
 function mergeSettings(loaded) {
-  var _a, _b, _c, _d, _e, _f, _g, _h;
+  var _a, _b, _c, _d, _e, _f, _g, _h, _i, _j;
   const activeTool = (loaded == null ? void 0 : loaded.activeTool) && TOOLS.includes(loaded.activeTool) ? loaded.activeTool : DEFAULT_SETTINGS.activeTool;
   return {
     ...structuredClone(DEFAULT_SETTINGS),
@@ -3668,7 +3841,9 @@ function mergeSettings(loaded) {
     selectionMode: (loaded == null ? void 0 : loaded.selectionMode) && SELECTION_MODES.includes(loaded.selectionMode) ? loaded.selectionMode : DEFAULT_SETTINGS.selectionMode,
     paper: {
       pattern: ((_f = loaded == null ? void 0 : loaded.paper) == null ? void 0 : _f.pattern) && PAPER_PATTERNS2.includes(loaded.paper.pattern) ? loaded.paper.pattern : DEFAULT_SETTINGS.paper.pattern,
-      tone: ((_g = loaded == null ? void 0 : loaded.paper) == null ? void 0 : _g.tone) && PAPER_TONES2.includes(loaded.paper.tone) ? loaded.paper.tone : DEFAULT_SETTINGS.paper.tone
+      tone: ((_g = loaded == null ? void 0 : loaded.paper) == null ? void 0 : _g.tone) && PAPER_TONES2.includes(loaded.paper.tone) ? loaded.paper.tone : DEFAULT_SETTINGS.paper.tone,
+      followObsidianTheme: typeof ((_h = loaded == null ? void 0 : loaded.paper) == null ? void 0 : _h.followObsidianTheme) === "boolean" ? loaded.paper.followObsidianTheme : true,
+      darkTone: ((_i = loaded == null ? void 0 : loaded.paper) == null ? void 0 : _i.darkTone) && DARK_PAPER_TONES2.includes(loaded.paper.darkTone) ? loaded.paper.darkTone : "dark"
     },
     holdToShape: typeof (loaded == null ? void 0 : loaded.holdToShape) === "boolean" ? loaded.holdToShape : DEFAULT_SETTINGS.holdToShape,
     favoriteBrushes: mergeFavoriteBrushes(loaded == null ? void 0 : loaded.favoriteBrushes),
@@ -3677,7 +3852,7 @@ function mergeSettings(loaded) {
     shapeBarDock: (loaded == null ? void 0 : loaded.shapeBarDock) && SHAPE_BAR_DOCKS.includes(loaded.shapeBarDock) ? loaded.shapeBarDock : DEFAULT_SETTINGS.shapeBarDock,
     onboarding: {
       welcomeGuideVersion: numberInRange(
-        (_h = loaded == null ? void 0 : loaded.onboarding) == null ? void 0 : _h.welcomeGuideVersion,
+        (_j = loaded == null ? void 0 : loaded.onboarding) == null ? void 0 : _j.welcomeGuideVersion,
         DEFAULT_SETTINGS.onboarding.welcomeGuideVersion,
         0,
         100
@@ -3711,10 +3886,20 @@ var InfiniteBoardSettingTab = class extends import_obsidian5.PluginSettingTab {
         this.plugin.refreshOpenViews();
       });
     });
-    new import_obsidian5.Setting(containerEl).setName("\u7EB8\u5F20\u5E95\u8272").setDesc("\u4FDD\u6301\u6D45\u8272\u7EB8\u9762\uFF0C\u786E\u4FDD\u9ED1\u8272\u624B\u5199\u7B14\u8FF9\u5728\u6DF1\u8272\u4E3B\u9898\u4E0B\u540C\u6837\u6E05\u6670\u53EF\u8BFB\u3002").addDropdown((dropdown) => {
+    new import_obsidian5.Setting(containerEl).setName("\u8DDF\u968F Obsidian \u6DF1\u8272\u5916\u89C2").setDesc("\u5F00\u542F\u540E\uFF0CObsidian \u5207\u6362\u81F3\u6DF1\u8272\u4E3B\u9898\u65F6\u81EA\u52A8\u5207\u6362\u6DF1\u8272\u62A4\u773C\u58C1\u7EB8\uFF0C\u5E76\u81EA\u52A8\u53CD\u8272\u663E\u793A\u9ED1\u8272\u7B14\u8FF9\uFF08\u4E0D\u4FEE\u6539\u539F\u7B14\u8BB0\uFF09\u3002").addToggle((toggle) => toggle.setValue(this.plugin.settings.paper.followObsidianTheme !== false).onChange(async (value) => {
+      var _a;
+      this.plugin.settings.paper.followObsidianTheme = value;
+      if (value && ((_a = PAPER_TONES[this.plugin.settings.paper.tone]) == null ? void 0 : _a.isDark)) {
+        this.plugin.settings.paper.darkTone = this.plugin.settings.paper.tone;
+        this.plugin.settings.paper.tone = "classic";
+      }
+      await this.plugin.saveSettings();
+      this.plugin.refreshOpenViews();
+    }));
+    new import_obsidian5.Setting(containerEl).setName("\u58C1\u7EB8\u989C\u8272").setDesc("\u53EF\u9009 3 \u79CD\u6D45\u8272\u7EB8\u5F20\u4E0E 2 \u79CD\u6DF1\u8272\u58C1\u7EB8\uFF1B\u6DF1\u8272\u58C1\u7EB8\u4E0B\u9ED1\u8272\u7B14\u8FF9\u4E0E\u6587\u5B57\u4EC5\u5728\u663E\u793A\u5C42\u53CD\u8272\uFF0C\u4E0D\u6539\u52A8\u539F\u753B\u677F\u6587\u4EF6\u3002").addDropdown((dropdown) => {
       for (const [key, meta] of Object.entries(PAPER_TONES)) dropdown.addOption(key, meta.label);
       dropdown.setValue(this.plugin.settings.paper.tone).onChange(async (value) => {
-        this.plugin.settings.paper.tone = value;
+        applyPaperToneSelection(this.plugin.settings.paper, value);
         await this.plugin.saveSettings();
         this.plugin.refreshOpenViews();
       });
@@ -3894,7 +4079,7 @@ async function saveEmergencyUnsavedSnapshot(app, recovery, snapshot) {
 }
 
 // src/view/infinite-board-view.ts
-var import_obsidian24 = require("obsidian");
+var import_obsidian25 = require("obsidian");
 
 // src/rendering/render-metrics.ts
 var RenderMetrics = class {
@@ -7548,6 +7733,8 @@ var BoardIoController = class {
       }));
     }
     try {
+      const obsidianDark = isObsidianDarkTheme();
+      const darkCanvas = drawBackground && isDarkPaper(settings.paper, obsidianDark);
       ctx.save();
       ctx.scale(plan.effectiveScale, plan.effectiveScale);
       if (drawBackground) {
@@ -7556,7 +7743,8 @@ var BoardIoController = class {
           plan.cssWidth,
           plan.cssHeight,
           { x: -plan.bounds.minX, y: -plan.bounds.minY, zoom: 1 },
-          settings.paper
+          settings.paper,
+          obsidianDark
         );
       }
       ctx.translate(-plan.bounds.minX, -plan.bounds.minY);
@@ -7569,16 +7757,16 @@ var BoardIoController = class {
             drawImageElement(ctx, image, img, img);
           },
           stroke: (stroke) => {
-            drawStrokeElement(ctx, stroke, settings, true, this.host.strokePathCache, null);
+            drawStrokeElement(ctx, adaptStrokeForDarkCanvas(stroke, darkCanvas), settings, true, this.host.strokePathCache, null);
           },
-          text: (text) => drawTextElement(ctx, text),
+          text: (text) => drawTextElement(ctx, text, false, darkCanvas),
           note: (note) => {
             var _a, _b;
-            return drawNoteCardElement(ctx, note, (_b = (_a = this.host).getNotePreview) == null ? void 0 : _b.call(_a, note.path));
+            return drawNoteCardElement(ctx, note, (_b = (_a = this.host).getNotePreview) == null ? void 0 : _b.call(_a, note.path), darkCanvas);
           },
           shape: (shape) => {
             var _a;
-            return drawShapeElement(ctx, shape, false, (_a = orthoPolylines.get(shape.id)) != null ? _a : null);
+            return drawShapeElement(ctx, shape, false, (_a = orthoPolylines.get(shape.id)) != null ? _a : null, darkCanvas);
           }
         });
       }
@@ -8109,6 +8297,7 @@ var TextEditorOverlay = class {
     this.controller = null;
     this.activeElement = null;
     this.anchorWorld = null;
+    this.darkCanvas = false;
     this.composing = false;
     this.closed = false;
   }
@@ -8119,13 +8308,14 @@ var TextEditorOverlay = class {
     var _a, _b;
     return (_b = (_a = this.activeElement) == null ? void 0 : _a.id) != null ? _b : null;
   }
-  open(element, camera, anchorWorld = null) {
+  open(element, camera, anchorWorld = null, darkCanvas = false) {
     var _a, _b, _c, _d, _e;
     if (this.activeElement && this.activeElement.id !== element.id) {
       this.commitAndClose();
     } else if (((_a = this.activeElement) == null ? void 0 : _a.id) === element.id) {
       this.anchorWorld = anchorWorld;
-      this.reposition(camera, anchorWorld);
+      this.darkCanvas = darkCanvas;
+      this.reposition(camera, anchorWorld, darkCanvas);
       (_b = this.textarea) == null ? void 0 : _b.focus();
       return;
     }
@@ -8133,6 +8323,7 @@ var TextEditorOverlay = class {
     this.composing = false;
     this.activeElement = element;
     this.anchorWorld = anchorWorld;
+    this.darkCanvas = darkCanvas;
     const controller = new AbortController();
     this.controller = controller;
     const signal = controller.signal;
@@ -8205,11 +8396,12 @@ var TextEditorOverlay = class {
       }
     }, 0);
   }
-  reposition(camera, anchorWorld = this.anchorWorld) {
+  reposition(camera, anchorWorld = this.anchorWorld, darkCanvas = this.darkCanvas) {
     var _a, _b, _c, _d;
     const el = this.activeElement;
     const wrapper = this.wrapper;
     if (!el || !wrapper) return;
+    this.darkCanvas = darkCanvas;
     const isContainer = el.type === "shape" && el.kind === "container";
     const isLineLike = el.type === "shape" && (el.kind === "line" || el.kind === "arrow");
     const isCylinder = el.type === "shape" && el.kind === "cylinder";
@@ -8227,8 +8419,8 @@ var TextEditorOverlay = class {
       wrapper.style.setProperty("--ib-editor-h", `${h2}px`);
       wrapper.style.setProperty("--ib-editor-rot", `${el.rotation}deg`);
       wrapper.style.setProperty("--ib-editor-fs", `${Math.max(minFs, baseFs2 * camera.zoom)}px`);
-      wrapper.style.setProperty("--ib-editor-color", "#1c1c1e");
-      wrapper.style.setProperty("--ib-editor-bg", "rgba(255,255,255,0.98)");
+      wrapper.style.setProperty("--ib-editor-color", darkCanvas ? "#f2f2f7" : "#1c1c1e");
+      wrapper.style.setProperty("--ib-editor-bg", darkCanvas ? "rgba(44,44,48,0.98)" : "rgba(255,255,255,0.98)");
       this.autoSizeTextarea();
       return;
     }
@@ -8241,8 +8433,8 @@ var TextEditorOverlay = class {
     const w = isLineLike ? Math.max(160, Math.min(300, el.width * camera.zoom)) : Math.max(110, el.width * camera.zoom);
     const h = isLineLike ? Math.max(34, Math.round(baseFs * camera.zoom * 1.75)) : Math.max(48, el.height * camera.zoom - (isCylinder ? cylinderOffset * camera.zoom : 0));
     const fontSize = Math.max(minFs, Math.min(96, baseFs * camera.zoom));
-    const color2 = el.type === "text" ? el.color : "#1c1c1e";
-    const bg = el.type === "text" ? el.variant === "sticky" ? (_c = el.backgroundColor) != null ? _c : "#fff3a3" : (_d = el.backgroundColor) != null ? _d : "rgba(255,255,255,0.96)" : isLineLike ? "rgba(255,255,255,0.98)" : "transparent";
+    const color2 = el.type === "text" ? el.variant === "sticky" ? el.color : el.backgroundColor ? isLightColor(el.backgroundColor) ? el.color : adaptInkColorForCanvas(el.color, true) : adaptInkColorForCanvas(el.color, darkCanvas) : isLineLike ? darkCanvas ? "#f2f2f7" : "#1c1c1e" : el.fillColor && isLightColor(el.fillColor) ? "#1c1c1e" : darkCanvas ? "#f2f2f7" : "#1c1c1e";
+    const bg = el.type === "text" ? el.variant === "sticky" ? (_c = el.backgroundColor) != null ? _c : "#fff3a3" : (_d = el.backgroundColor) != null ? _d : darkCanvas ? "rgba(34,34,38,0.96)" : "rgba(255,255,255,0.96)" : isLineLike ? darkCanvas ? "rgba(44,44,48,0.98)" : "rgba(255,255,255,0.98)" : "transparent";
     wrapper.style.setProperty("--ib-editor-x", `${cx - w / 2}px`);
     wrapper.style.setProperty("--ib-editor-y", `${cy - h / 2}px`);
     wrapper.style.setProperty("--ib-editor-w", `${w}px`);
@@ -8500,9 +8692,11 @@ var BoardMinimapView = class {
     this.lastDrawAt = performance.now();
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
+    const paper = this.host.getPaper();
+    const darkCanvas = isDarkPaper(paper);
     const dpr = 2;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.fillStyle = paperBackgroundColor(this.host.getPaper());
+    ctx.fillStyle = paperBackgroundColor(paper);
     ctx.fillRect(0, 0, MAP_WIDTH, MAP_HEIGHT);
     const data = this.host.getData();
     const canvasSize = this.host.getCanvasSize();
@@ -8544,22 +8738,22 @@ var BoardMinimapView = class {
         },
         text: (text) => {
           var _a;
-          ctx.fillStyle = text.variant === "sticky" ? (_a = text.backgroundColor) != null ? _a : "#fff3a3" : "rgba(60, 60, 67, 0.16)";
-          ctx.strokeStyle = "rgba(0, 0, 0, 0.18)";
+          ctx.fillStyle = text.variant === "sticky" ? (_a = text.backgroundColor) != null ? _a : "#fff3a3" : darkCanvas ? "rgba(235, 235, 245, 0.22)" : "rgba(60, 60, 67, 0.16)";
+          ctx.strokeStyle = darkCanvas ? "rgba(255, 255, 255, 0.22)" : "rgba(0, 0, 0, 0.18)";
           ctx.lineWidth = 0.7;
           ctx.fillRect(toX(text.x), toY(text.y), Math.max(2, text.width * scale), Math.max(2, text.height * scale));
           ctx.strokeRect(toX(text.x), toY(text.y), Math.max(2, text.width * scale), Math.max(2, text.height * scale));
         },
         note: (note) => {
-          ctx.fillStyle = "#ffffff";
-          ctx.strokeStyle = "rgba(0, 122, 255, 0.65)";
+          ctx.fillStyle = darkCanvas ? "#3a3a40" : "#ffffff";
+          ctx.strokeStyle = darkCanvas ? "rgba(10, 132, 255, 0.75)" : "rgba(0, 122, 255, 0.65)";
           ctx.lineWidth = 0.9;
           ctx.fillRect(toX(note.x), toY(note.y), Math.max(3, note.width * scale), Math.max(3, note.height * scale));
           ctx.strokeRect(toX(note.x), toY(note.y), Math.max(3, note.width * scale), Math.max(3, note.height * scale));
         },
         shape: (shape) => {
           var _a;
-          ctx.strokeStyle = shape.strokeColor;
+          ctx.strokeStyle = adaptInkColorForCanvas(shape.strokeColor, darkCanvas);
           ctx.fillStyle = (_a = shape.fillColor) != null ? _a : "transparent";
           ctx.lineWidth = Math.max(0.8, shape.strokeWidth * scale);
           const x = toX(shape.x);
@@ -8624,7 +8818,7 @@ var BoardMinimapView = class {
         stroke: (stroke) => {
           var _a, _b, _c, _d, _e, _f, _g;
           if (stroke.points.length === 0) return;
-          ctx.strokeStyle = (_b = (_a = stroke.brush) == null ? void 0 : _a.color) != null ? _b : stroke.color;
+          ctx.strokeStyle = adaptInkColorForCanvas((_b = (_a = stroke.brush) == null ? void 0 : _a.color) != null ? _b : stroke.color, darkCanvas);
           ctx.globalAlpha = Math.min(0.85, (_e = (_d = (_c = stroke.brush) == null ? void 0 : _c.opacity) != null ? _d : stroke.opacity) != null ? _e : 1);
           ctx.lineWidth = Math.max(0.8, Math.min(2.2, ((_g = (_f = stroke.brush) == null ? void 0 : _f.size) != null ? _g : stroke.size) * scale));
           ctx.beginPath();
@@ -8654,8 +8848,8 @@ var BoardMinimapView = class {
     const vy = toY(viewWorld.minY);
     const vw = Math.max(6, (viewWorld.maxX - viewWorld.minX) * scale);
     const vh = Math.max(6, (viewWorld.maxY - viewWorld.minY) * scale);
-    ctx.fillStyle = "rgba(0, 122, 255, 0.10)";
-    ctx.strokeStyle = "#007aff";
+    ctx.fillStyle = darkCanvas ? "rgba(10, 132, 255, 0.14)" : "rgba(0, 122, 255, 0.10)";
+    ctx.strokeStyle = darkCanvas ? "#0a84ff" : "#007aff";
     ctx.lineWidth = 1.4;
     ctx.fillRect(vx, vy, vw, vh);
     ctx.strokeRect(vx, vy, vw, vh);
@@ -9807,7 +10001,7 @@ var QuickAddHandlesView = class {
 };
 
 // src/view/infinite-board-view.ts
-var import_obsidian25 = require("obsidian");
+var import_obsidian26 = require("obsidian");
 
 // src/view/board-keyboard-shortcuts.ts
 var TOOL_KEY_MAP = {
@@ -9820,7 +10014,7 @@ var TOOL_KEY_MAP = {
   "7": "eraser"
 };
 function handleBoardKeyDown(event, actions) {
-  var _a, _b, _c, _d, _e, _f, _g, _h, _i, _j, _k;
+  var _a, _b, _c, _d, _e, _f, _g, _h, _i, _j, _k, _l, _m;
   const target = event.target;
   if (((_a = actions.isTextEditing) == null ? void 0 : _a.call(actions)) || event.isComposing || (target == null ? void 0 : target.tagName) === "TEXTAREA" || (target == null ? void 0 : target.tagName) === "INPUT" || (target == null ? void 0 : target.isContentEditable)) {
     return;
@@ -9864,6 +10058,10 @@ function handleBoardKeyDown(event, actions) {
       (_g = actions.hideInsertMenu) == null ? void 0 : _g.call(actions);
       return;
     }
+    if ((_h = actions.isPaperMenuOpen) == null ? void 0 : _h.call(actions)) {
+      (_i = actions.hidePaperMenu) == null ? void 0 : _i.call(actions);
+      return;
+    }
     if (actions.isBoardMenuOpen()) {
       actions.hideBoardMenu();
       return;
@@ -9872,14 +10070,14 @@ function handleBoardKeyDown(event, actions) {
       actions.clearSelection();
       return;
     }
-    if ((_h = actions.isShapeBarOpen) == null ? void 0 : _h.call(actions)) {
-      (_i = actions.hideShapeBar) == null ? void 0 : _i.call(actions);
+    if ((_j = actions.isShapeBarOpen) == null ? void 0 : _j.call(actions)) {
+      (_k = actions.hideShapeBar) == null ? void 0 : _k.call(actions);
       return;
     }
     actions.clearSelection();
-  } else if (event.key === "Tab" && !command && ((_j = actions.quickAddRight) == null ? void 0 : _j.call(actions))) {
+  } else if (event.key === "Tab" && !command && ((_l = actions.quickAddRight) == null ? void 0 : _l.call(actions))) {
     event.preventDefault();
-  } else if ((event.key === "Enter" || event.key === "F2") && !command && !event.shiftKey && ((_k = actions.editSelectedText) == null ? void 0 : _k.call(actions))) {
+  } else if ((event.key === "Enter" || event.key === "F2") && !command && !event.shiftKey && ((_m = actions.editSelectedText) == null ? void 0 : _m.call(actions))) {
     event.preventDefault();
   } else {
     const tool = TOOL_KEY_MAP[event.key];
@@ -10529,7 +10727,7 @@ var BoardSyncController = class {
 };
 
 // src/view/board-ui-builder.ts
-var import_obsidian22 = require("obsidian");
+var import_obsidian23 = require("obsidian");
 
 // src/ui/creative-toolbar-view.ts
 var import_obsidian18 = require("obsidian");
@@ -10766,7 +10964,6 @@ function buildStationery(button, tool) {
 
 // src/ui/board-menu-panel.ts
 var import_obsidian19 = require("obsidian");
-var TONE_ORDER = ["classic", "warm", "pure"];
 var BoardMenuPanel = class {
   constructor(container, settings, actions) {
     this.container = container;
@@ -10780,7 +10977,6 @@ var BoardMenuPanel = class {
     this.listenerController = null;
   }
   render() {
-    var _a;
     this.dispose();
     const controller = new AbortController();
     this.listenerController = controller;
@@ -10789,63 +10985,13 @@ var BoardMenuPanel = class {
     this.container.addEventListener("touchstart", (event) => event.stopPropagation(), { signal, passive: true });
     this.container.empty();
     const header = this.container.createDiv({ cls: "infinite-board-freeform-header" });
-    header.createSpan({ cls: "infinite-board-freeform-title", text: "\u753B\u677F\u4E0E\u7EB8\u5F20" });
+    header.createSpan({ cls: "infinite-board-freeform-title", text: "\u753B\u677F\u8BBE\u7F6E" });
     const close = header.createEl("button", {
       cls: "infinite-board-panel-close infinite-board-freeform-close",
-      attr: { type: "button", "aria-label": "\u5173\u95ED\u753B\u677F\u4E0E\u7EB8\u5F20\u83DC\u5355", title: "\u5173\u95ED" }
+      attr: { type: "button", "aria-label": "\u5173\u95ED\u753B\u677F\u8BBE\u7F6E\u83DC\u5355", title: "\u5173\u95ED" }
     });
     (0, import_obsidian19.setIcon)(close, "x");
     close.addEventListener("click", () => this.actions.close(), { signal });
-    this.container.createDiv({ cls: "infinite-board-freeform-section-label", text: "\u7EB8\u5F20\u80CC\u666F" });
-    const paperCard = this.container.createDiv({ cls: "infinite-board-freeform-card infinite-board-freeform-paper-card" });
-    const activeTone = (_a = PAPER_TONES[this.settings.paper.tone]) != null ? _a : PAPER_TONES.classic;
-    const patternGrid = paperCard.createDiv({
-      cls: "infinite-board-paper-grid",
-      attr: { role: "group", "aria-label": "\u7EB8\u5F20\u7EB9\u8DEF" }
-    });
-    for (const pattern of PAPER_PATTERN_ORDER) {
-      const selected = this.settings.paper.pattern === pattern;
-      const label = PAPER_PATTERNS[pattern];
-      const card = patternGrid.createEl("button", {
-        cls: `infinite-board-paper-card${selected ? " is-active" : ""}`,
-        attr: {
-          type: "button",
-          "aria-pressed": selected ? "true" : "false",
-          "aria-label": `\u7EB8\u5F20\u7EB9\u8DEF\uFF1A${label}`,
-          "data-paper-pattern": pattern
-        }
-      });
-      const thumb = card.createSpan({
-        cls: `infinite-board-paper-thumb is-${pattern}`,
-        attr: { "aria-hidden": "true" }
-      });
-      thumb.style.setProperty("--paper-preview-bg", activeTone.bg);
-      thumb.style.setProperty("--paper-preview-line", activeTone.line);
-      card.createSpan({ cls: "infinite-board-paper-label", text: label });
-      card.addEventListener("click", () => this.actions.setPaperPattern(pattern), { signal });
-    }
-    paperCard.createDiv({ cls: "infinite-board-freeform-divider", attr: { role: "separator" } });
-    const toneRow = paperCard.createDiv({
-      cls: "infinite-board-tone-row",
-      attr: { role: "group", "aria-label": "\u7EB8\u5F20\u5E95\u8272" }
-    });
-    for (const tone of TONE_ORDER) {
-      const meta = PAPER_TONES[tone];
-      const selected = this.settings.paper.tone === tone;
-      const chip = toneRow.createEl("button", {
-        cls: `infinite-board-tone-chip${selected ? " is-active" : ""}`,
-        attr: {
-          type: "button",
-          "aria-pressed": selected ? "true" : "false",
-          "aria-label": `\u7EB8\u5F20\u5E95\u8272\uFF1A${meta.label}`,
-          "data-paper-tone": tone
-        }
-      });
-      const dot = chip.createSpan({ cls: "infinite-board-tone-dot", attr: { "aria-hidden": "true" } });
-      dot.style.setProperty("--tone-dot-bg", meta.bg);
-      chip.createSpan({ text: meta.label });
-      chip.addEventListener("click", () => this.actions.setPaperTone(tone), { signal });
-    }
     this.container.createDiv({ cls: "infinite-board-freeform-section-label", text: "\u4E66\u5199\u8F85\u52A9" });
     const assistCard = this.container.createDiv({ cls: "infinite-board-freeform-card" });
     const shapeOn = this.settings.holdToShape;
@@ -10903,8 +11049,142 @@ var BoardMenuPanel = class {
   }
 };
 
-// src/ui/insert-menu-panel.ts
+// src/ui/paper-menu-panel.ts
 var import_obsidian20 = require("obsidian");
+var PaperMenuPanel = class {
+  constructor(container, settings, actions) {
+    this.container = container;
+    this.settings = settings;
+    this.actions = actions;
+    this.listenerController = null;
+  }
+  dispose() {
+    var _a;
+    (_a = this.listenerController) == null ? void 0 : _a.abort();
+    this.listenerController = null;
+  }
+  render() {
+    var _a;
+    this.dispose();
+    const controller = new AbortController();
+    this.listenerController = controller;
+    const signal = controller.signal;
+    this.container.addEventListener("pointerdown", (event) => event.stopPropagation(), { signal });
+    this.container.addEventListener("touchstart", (event) => event.stopPropagation(), { signal, passive: true });
+    this.container.empty();
+    const obsidianDark = isObsidianDarkTheme();
+    const effectiveToneKey = resolvePaperTone(this.settings.paper, obsidianDark);
+    const activeTone = (_a = PAPER_TONES[effectiveToneKey]) != null ? _a : PAPER_TONES.classic;
+    const darkCanvas = isDarkPaper(this.settings.paper, obsidianDark);
+    const followTheme = this.settings.paper.followObsidianTheme !== false;
+    const header = this.container.createDiv({ cls: "infinite-board-freeform-header" });
+    header.createSpan({ cls: "infinite-board-freeform-title", text: "\u7EB8\u5F20\u4E0E\u80CC\u666F" });
+    const close = header.createEl("button", {
+      cls: "infinite-board-panel-close infinite-board-freeform-close",
+      attr: { type: "button", "aria-label": "\u5173\u95ED\u7EB8\u5F20\u4E0E\u80CC\u666F\u83DC\u5355", title: "\u5173\u95ED" }
+    });
+    (0, import_obsidian20.setIcon)(close, "x");
+    close.addEventListener("click", () => this.actions.close(), { signal });
+    this.container.createDiv({ cls: "infinite-board-freeform-section-label", text: "\u7EB8\u5F20\u7EB9\u8DEF" });
+    const patternCard = this.container.createDiv({ cls: "infinite-board-freeform-card infinite-board-freeform-paper-card" });
+    const patternGrid = patternCard.createDiv({
+      cls: "infinite-board-paper-grid",
+      attr: { role: "group", "aria-label": "\u7EB8\u5F20\u7EB9\u8DEF" }
+    });
+    for (const pattern of PAPER_PATTERN_ORDER) {
+      const selected = this.settings.paper.pattern === pattern;
+      const label = PAPER_PATTERNS[pattern];
+      const card = patternGrid.createEl("button", {
+        cls: `infinite-board-paper-card${selected ? " is-active" : ""}`,
+        attr: {
+          type: "button",
+          "aria-pressed": selected ? "true" : "false",
+          "aria-label": `\u7EB8\u5F20\u7EB9\u8DEF\uFF1A${label}`,
+          "data-paper-pattern": pattern
+        }
+      });
+      const thumb = card.createSpan({
+        cls: `infinite-board-paper-thumb is-${pattern}${activeTone.isDark ? " is-dark" : ""}`,
+        attr: { "aria-hidden": "true" }
+      });
+      thumb.style.setProperty("--paper-preview-bg", activeTone.bg);
+      thumb.style.setProperty("--paper-preview-line", activeTone.line);
+      card.createSpan({ cls: "infinite-board-paper-label", text: label });
+      card.addEventListener("click", () => this.actions.setPaperPattern(pattern), { signal });
+    }
+    this.container.createDiv({ cls: "infinite-board-freeform-section-label", text: "\u58C1\u7EB8\u989C\u8272" });
+    const colorCard = this.container.createDiv({ cls: "infinite-board-freeform-card infinite-board-freeform-paper-card" });
+    colorCard.createDiv({ cls: "infinite-board-paper-sublabel", text: "\u6D45\u8272\u7EB8\u5F20" });
+    const lightRow = colorCard.createDiv({
+      cls: "infinite-board-tone-row",
+      attr: { role: "group", "aria-label": "\u6D45\u8272\u7EB8\u5F20" }
+    });
+    for (const tone of LIGHT_PAPER_TONES) {
+      this.appendToneChip(lightRow, tone, effectiveToneKey === tone, signal);
+    }
+    colorCard.createDiv({ cls: "infinite-board-freeform-divider", attr: { role: "separator" } });
+    colorCard.createDiv({ cls: "infinite-board-paper-sublabel", text: "\u6DF1\u8272\u58C1\u7EB8" });
+    const darkRow = colorCard.createDiv({
+      cls: "infinite-board-tone-row is-dark-row",
+      attr: { role: "group", "aria-label": "\u6DF1\u8272\u58C1\u7EB8" }
+    });
+    for (const tone of DARK_PAPER_TONES) {
+      this.appendToneChip(darkRow, tone, effectiveToneKey === tone, signal);
+    }
+    this.container.createDiv({ cls: "infinite-board-freeform-section-label", text: "\u5916\u89C2\u8054\u52A8" });
+    const syncCard = this.container.createDiv({ cls: "infinite-board-freeform-card" });
+    const toggle = syncCard.createEl("button", {
+      cls: `infinite-board-freeform-row infinite-board-freeform-switch-row${followTheme ? " is-active" : ""}`,
+      attr: {
+        type: "button",
+        role: "switch",
+        "aria-checked": followTheme ? "true" : "false",
+        "aria-label": "\u8DDF\u968F Obsidian \u6DF1\u8272\u5916\u89C2",
+        "data-paper-follow-theme": "true"
+      }
+    });
+    const toggleIcon = toggle.createSpan({ cls: "infinite-board-freeform-icon", attr: { "aria-hidden": "true" } });
+    (0, import_obsidian20.setIcon)(toggleIcon, "moon");
+    const toggleCopy = toggle.createSpan({ cls: "infinite-board-freeform-copy" });
+    toggleCopy.createSpan({ cls: "infinite-board-freeform-row-title", text: "\u8DDF\u968F Obsidian \u6DF1\u8272\u5916\u89C2" });
+    const desc = followTheme ? obsidianDark ? "\u5F53\u524D\u5DF2\u968F\u6DF1\u8272\u4E3B\u9898\u81EA\u52A8\u5207\u6362" : "\u6DF1\u8272\u4E3B\u9898\u4E0B\u81EA\u52A8\u5207\u6362\u6DF1\u8272\u58C1\u7EB8" : "\u5DF2\u9501\u5B9A\u4E3A\u624B\u52A8\u9009\u62E9\u7684\u58C1\u7EB8";
+    toggleCopy.createSpan({ cls: "infinite-board-freeform-row-desc", text: desc });
+    const iosSwitch = toggle.createSpan({
+      cls: `infinite-board-ios-switch${followTheme ? " is-on" : ""}`,
+      attr: { "aria-hidden": "true" }
+    });
+    iosSwitch.createSpan({ cls: "infinite-board-ios-switch-thumb" });
+    toggle.addEventListener("click", () => this.actions.toggleFollowObsidianTheme(), { signal });
+    if (darkCanvas) {
+      this.container.createDiv({
+        cls: "infinite-board-paper-hint",
+        text: "\u6DF1\u8272\u58C1\u7EB8\u4E0B\u81EA\u52A8\u53CD\u8272\u663E\u793A\u9ED1\u8272\u7B14\u8FF9\u4E0E\u6587\u5B57\uFF0C\u4E0D\u6539\u52A8\u539F\u7B14\u8BB0\u6587\u4EF6\u3002"
+      });
+    }
+  }
+  appendToneChip(container, tone, selected, signal) {
+    const meta = PAPER_TONES[tone];
+    const chip = container.createEl("button", {
+      cls: `infinite-board-tone-chip${meta.isDark ? " is-dark-tone" : ""}${selected ? " is-active" : ""}`,
+      attr: {
+        type: "button",
+        "aria-pressed": selected ? "true" : "false",
+        "aria-label": `\u58C1\u7EB8\u989C\u8272\uFF1A${meta.label}`,
+        "data-paper-tone": tone
+      }
+    });
+    const dot = chip.createSpan({
+      cls: `infinite-board-tone-dot${meta.isDark ? " is-dark" : ""}`,
+      attr: { "aria-hidden": "true" }
+    });
+    dot.style.setProperty("--tone-dot-bg", meta.bg);
+    chip.createSpan({ text: meta.label });
+    chip.addEventListener("click", () => this.actions.setPaperTone(tone), { signal });
+  }
+};
+
+// src/ui/insert-menu-panel.ts
+var import_obsidian21 = require("obsidian");
 var InsertMenuPanel = class {
   constructor(container, actions) {
     this.container = container;
@@ -10930,7 +11210,7 @@ var InsertMenuPanel = class {
       cls: "infinite-board-panel-close infinite-board-freeform-close",
       attr: { type: "button", "aria-label": "\u5173\u95ED\u63D2\u5165\u83DC\u5355", title: "\u5173\u95ED" }
     });
-    (0, import_obsidian20.setIcon)(close, "x");
+    (0, import_obsidian21.setIcon)(close, "x");
     close.addEventListener("click", () => this.actions.close(), { signal });
     const bento = this.container.createDiv({ cls: "infinite-board-insert-bento", attr: { role: "group", "aria-label": "\u5E38\u7528\u5143\u7D20" } });
     const stickyBtn = bento.createEl("button", {
@@ -10970,14 +11250,14 @@ var InsertMenuPanel = class {
     });
     const imgArt = imgBtn.createSpan({ cls: "infinite-board-bento-art", attr: { "aria-hidden": "true" } });
     const miniPhoto = imgArt.createSpan({ cls: "infinite-board-mini-photo" });
-    (0, import_obsidian20.setIcon)(miniPhoto, "image-plus");
+    (0, import_obsidian21.setIcon)(miniPhoto, "image-plus");
     imgBtn.createSpan({ cls: "infinite-board-bento-label", text: "\u63D2\u5165\u56FE\u7247" });
     imgBtn.addEventListener("click", () => this.actions.insertImage(), { signal });
   }
 };
 
 // src/ui/shape-palette-bar.ts
-var import_obsidian21 = require("obsidian");
+var import_obsidian22 = require("obsidian");
 var SVG_NS2 = "http://www.w3.org/2000/svg";
 var SHAPE_ITEMS = [
   { kind: "rectangle", label: "\u77E9\u5F62", group: "flow" },
@@ -11077,7 +11357,7 @@ var ShapePaletteBar = class {
         "data-shape-bar-dock": ""
       }
     });
-    (0, import_obsidian21.setIcon)(dockButton, "panel-left");
+    (0, import_obsidian22.setIcon)(dockButton, "panel-left");
     dockButton.addEventListener("click", () => this.actions.cycleDock(), { signal });
     this.dockButton = dockButton;
     const collapseButton = head.createEl("button", {
@@ -11090,7 +11370,7 @@ var ShapePaletteBar = class {
         "data-shape-bar-collapse": ""
       }
     });
-    (0, import_obsidian21.setIcon)(collapseButton, "chevron-up");
+    (0, import_obsidian22.setIcon)(collapseButton, "chevron-up");
     collapseButton.addEventListener("click", () => this.actions.toggleCollapsed(), { signal });
     this.collapseButton = collapseButton;
     const closeButton = head.createEl("button", {
@@ -11102,7 +11382,7 @@ var ShapePaletteBar = class {
         "data-shape-bar-close": ""
       }
     });
-    (0, import_obsidian21.setIcon)(closeButton, "x");
+    (0, import_obsidian22.setIcon)(closeButton, "x");
     closeButton.addEventListener("click", () => this.actions.close(), { signal });
     const body = this.container.createDiv({ cls: "infinite-board-shape-bar-body" });
     for (const group of ["flow", "architecture", "connector"]) {
@@ -11174,13 +11454,13 @@ var ShapePaletteBar = class {
         right: { icon: "panel-right", label: "\u505C\u9760\u5728\u53F3\u4FA7\uFF08\u70B9\u51FB\u5207\u6362\u81F3\u5DE6\u4FA7\uFF09" }
       };
       const meta = dockMeta[this.dock];
-      (0, import_obsidian21.setIcon)(this.dockButton, meta.icon);
+      (0, import_obsidian22.setIcon)(this.dockButton, meta.icon);
       this.dockButton.setAttribute("aria-label", meta.label);
       this.dockButton.setAttribute("title", meta.label);
     }
     if (this.collapseButton) {
       const label = this.collapsed ? "\u5C55\u5F00\u56FE\u5F62\u5DE5\u5177\u6761" : "\u6536\u8D77\u56FE\u5F62\u5DE5\u5177\u6761";
-      (0, import_obsidian21.setIcon)(this.collapseButton, this.collapsed ? "shapes" : "minimize-2");
+      (0, import_obsidian22.setIcon)(this.collapseButton, this.collapsed ? "shapes" : "minimize-2");
       this.collapseButton.setAttribute("aria-label", label);
       this.collapseButton.setAttribute("title", label);
       this.collapseButton.setAttribute("aria-expanded", this.collapsed ? "false" : "true");
@@ -11200,11 +11480,11 @@ function buildBoardUi(host) {
   host.disposePreviousUi();
   host.contentEl.empty();
   host.contentEl.addClass("infinite-board-view");
-  host.contentEl.toggleClass("is-desktop", import_obsidian22.Platform.isDesktop);
-  host.contentEl.toggleClass("is-phone", import_obsidian22.Platform.isPhone);
-  host.contentEl.toggleClass("is-tablet", import_obsidian22.Platform.isTablet);
-  host.addHeaderAction("sliders-horizontal", "\u753B\u677F\u4E0E\u7EB8\u5F20", () => host.toggleBoardMenu());
-  host.addHeaderAction("maximize", "\u9002\u5408\u5185\u5BB9", () => host.fitContent());
+  host.contentEl.toggleClass("is-desktop", import_obsidian23.Platform.isDesktop);
+  host.contentEl.toggleClass("is-phone", import_obsidian23.Platform.isPhone);
+  host.contentEl.toggleClass("is-tablet", import_obsidian23.Platform.isTablet);
+  host.addHeaderAction("sliders-horizontal", "\u753B\u677F\u8BBE\u7F6E", () => host.toggleBoardMenu());
+  host.addHeaderAction("palette", "\u7EB8\u5F20\u4E0E\u80CC\u666F", () => host.togglePaperMenu());
   host.addHeaderAction("shapes", "\u56FE\u5F62\u5DE5\u5177\u6761", () => host.toggleShapeBar());
   host.addHeaderAction("plus", "\u63D2\u5165\u5143\u7D20", () => host.toggleInsertMenu());
   host.addHeaderAction("redo-2", "\u91CD\u505A", () => host.redo());
@@ -11213,6 +11493,8 @@ function buildBoardUi(host) {
   let brushPanelView;
   let boardMenuEl;
   let boardMenuView;
+  let paperMenuEl;
+  let paperMenuView;
   const toolbarUi = createCreativeToolbar(host.contentEl, {
     selectTool: (tool) => {
       if (host.getTool() === tool && isConfigurableTool(tool)) host.toggleBrushPanel(false);
@@ -11222,6 +11504,7 @@ function buildBoardUi(host) {
     openMoreColors: () => {
       if (!isColorTool(host.getTool())) return;
       host.hideBoardMenu();
+      host.hidePaperMenu();
       host.setBrushPanelColorOnly(true);
       brushPanel.hidden = false;
       host.renderBrushPanel();
@@ -11243,7 +11526,7 @@ function buildBoardUi(host) {
     cls: "infinite-board-zoom-btn",
     attr: { type: "button", "aria-label": "\u7F29\u5C0F\u753B\u5E03", title: "\u7F29\u5C0F\u753B\u5E03" }
   });
-  (0, import_obsidian22.setIcon)(zoomOutBtn, "minus");
+  (0, import_obsidian23.setIcon)(zoomOutBtn, "minus");
   host.uiEvents.registerDomEvent(zoomOutBtn, "click", () => host.zoomByStep(1 / 1.25));
   const zoomLabelEl = zoomPillEl.createEl("button", {
     cls: "infinite-board-zoom-btn infinite-board-zoom-value",
@@ -11255,13 +11538,20 @@ function buildBoardUi(host) {
     cls: "infinite-board-zoom-btn",
     attr: { type: "button", "aria-label": "\u653E\u5927\u753B\u5E03", title: "\u653E\u5927\u753B\u5E03" }
   });
-  (0, import_obsidian22.setIcon)(zoomInBtn, "plus");
+  (0, import_obsidian23.setIcon)(zoomInBtn, "plus");
   host.uiEvents.registerDomEvent(zoomInBtn, "click", () => host.zoomByStep(1.25));
+  zoomPillEl.createSpan({ cls: "infinite-board-zoom-divider", attr: { role: "separator", "aria-hidden": "true" } });
+  const fitBtn = zoomPillEl.createEl("button", {
+    cls: "infinite-board-zoom-btn infinite-board-zoom-fit",
+    attr: { type: "button", "aria-label": "\u9002\u5E94\u5C4F\u5E55", title: "\u9002\u5E94\u5C4F\u5E55\uFF08\u9002\u5408\u5185\u5BB9\uFF09", "data-fit-content": "true" }
+  });
+  (0, import_obsidian23.setIcon)(fitBtn, "maximize");
+  host.uiEvents.registerDomEvent(fitBtn, "click", () => host.fitContent());
   const minimapBtn = host.contentEl.createEl("button", {
     cls: "infinite-board-minimap-toggle",
     attr: { type: "button", "aria-label": "\u8FF7\u4F60\u5730\u56FE\u4E0E\u4E66\u7B7E", "aria-pressed": "false", title: "\u5BFC\u822A\u5730\u56FE\u4E0E\u4E66\u7B7E" }
   });
-  (0, import_obsidian22.setIcon)(minimapBtn, "map");
+  (0, import_obsidian23.setIcon)(minimapBtn, "map");
   host.uiEvents.registerDomEvent(minimapBtn, "pointerdown", (event) => event.stopPropagation());
   host.uiEvents.registerDomEvent(minimapBtn, "touchstart", (event) => event.stopPropagation(), { passive: true });
   host.uiEvents.registerDomEvent(minimapBtn, "click", () => host.toggleMinimap());
@@ -11301,23 +11591,11 @@ function buildBoardUi(host) {
   });
   boardMenuEl = host.contentEl.createDiv({
     cls: "infinite-board-canvas-menu",
-    attr: { role: "dialog", "aria-label": "\u753B\u677F\u4E0E\u7EB8\u5F20" }
+    attr: { role: "dialog", "aria-label": "\u753B\u677F\u8BBE\u7F6E" }
   });
   boardMenuEl.hidden = true;
   boardMenuView = new BoardMenuPanel(boardMenuEl, host.settings, {
     close: () => host.hideBoardMenu(),
-    setPaperPattern: (pattern) => {
-      host.settings.paper.pattern = pattern;
-      host.saveSettings();
-      host.refreshOpenViews();
-      boardMenuView.render();
-    },
-    setPaperTone: (tone) => {
-      host.settings.paper.tone = tone;
-      host.saveSettings();
-      host.refreshOpenViews();
-      boardMenuView.render();
-    },
     toggleHoldToShape: () => {
       host.settings.holdToShape = !host.settings.holdToShape;
       host.saveSettings();
@@ -11342,9 +11620,35 @@ function buildBoardUi(host) {
     copyFeedbackEmail: () => {
       var _a;
       void ((_a = navigator.clipboard) == null ? void 0 : _a.writeText(FEEDBACK_EMAIL).then(
-        () => new import_obsidian22.Notice(`\u5DF2\u590D\u5236\u53CD\u9988\u90AE\u7BB1\uFF1A${FEEDBACK_EMAIL}`, 2800),
-        () => new import_obsidian22.Notice(`\u8BF7\u624B\u52A8\u590D\u5236\u53CD\u9988\u90AE\u7BB1\uFF1A${FEEDBACK_EMAIL}`, 4e3)
+        () => new import_obsidian23.Notice(`\u5DF2\u590D\u5236\u53CD\u9988\u90AE\u7BB1\uFF1A${FEEDBACK_EMAIL}`, 2800),
+        () => new import_obsidian23.Notice(`\u8BF7\u624B\u52A8\u590D\u5236\u53CD\u9988\u90AE\u7BB1\uFF1A${FEEDBACK_EMAIL}`, 4e3)
       ));
+    }
+  });
+  paperMenuEl = host.contentEl.createDiv({
+    cls: "infinite-board-canvas-menu infinite-board-paper-menu",
+    attr: { role: "dialog", "aria-label": "\u7EB8\u5F20\u4E0E\u80CC\u666F" }
+  });
+  paperMenuEl.hidden = true;
+  paperMenuView = new PaperMenuPanel(paperMenuEl, host.settings, {
+    close: () => host.hidePaperMenu(),
+    setPaperPattern: (pattern) => {
+      host.settings.paper.pattern = pattern;
+      host.saveSettings();
+      host.refreshOpenViews();
+      paperMenuView.render();
+    },
+    setPaperTone: (tone) => {
+      applyPaperToneSelection(host.settings.paper, tone);
+      host.saveSettings();
+      host.refreshOpenViews();
+      paperMenuView.render();
+    },
+    toggleFollowObsidianTheme: () => {
+      toggleFollowObsidianTheme(host.settings.paper);
+      host.saveSettings();
+      host.refreshOpenViews();
+      paperMenuView.render();
     }
   });
   const insertMenuEl = host.contentEl.createDiv({
@@ -11394,6 +11698,10 @@ function buildBoardUi(host) {
       const target = event.target instanceof Element ? event.target.closest(".infinite-board-header-action, .view-action") : null;
       if (!target) host.hideBoardMenu();
     }
+    if (!paperMenuEl.hidden && event.target instanceof Node && !paperMenuEl.contains(event.target)) {
+      const target = event.target instanceof Element ? event.target.closest(".infinite-board-header-action, .view-action") : null;
+      if (!target) host.hidePaperMenu();
+    }
   });
   const imageInput = host.contentEl.createEl("input", {
     cls: "infinite-board-file-input",
@@ -11410,6 +11718,7 @@ function buildBoardUi(host) {
   const dismissSettings = () => {
     if (!host.isCanvasPasteMenuHidden()) host.hideCanvasPasteMenu();
     if (boardMenuEl && !boardMenuEl.hidden) host.hideBoardMenu();
+    if (paperMenuEl && !paperMenuEl.hidden) host.hidePaperMenu();
     if (insertMenuEl && !insertMenuEl.hidden) host.hideInsertMenu();
     if (brushPanel.hidden) return;
     brushPanel.hidden = true;
@@ -11419,7 +11728,7 @@ function buildBoardUi(host) {
   };
   host.uiEvents.registerDomEvent(canvas, "pointerdown", dismissSettings, { capture: true, passive: true });
   host.uiEvents.registerDomEvent(canvas, "touchstart", dismissSettings, { passive: true });
-  if (import_obsidian22.Platform.isPhone) {
+  if (import_obsidian23.Platform.isPhone) {
     host.uiEvents.register(bindPhoneGestures(canvas, (points, moving) => {
       if (!host.isEditingAllowed()) return;
       if (points.length >= 2) host.cancelCanvasLongPress();
@@ -11502,6 +11811,8 @@ function buildBoardUi(host) {
     brushPanelView,
     boardMenuEl,
     boardMenuView,
+    paperMenuEl,
+    paperMenuView,
     insertMenuEl,
     insertMenuView,
     shapeBarEl,
@@ -12061,7 +12372,7 @@ var InputDiagnosticsTracker = class {
 };
 
 // src/view/selection-actions.ts
-var import_obsidian23 = require("obsidian");
+var import_obsidian24 = require("obsidian");
 
 // src/selection/alignment-guides.ts
 var EPSILON = 0.01;
@@ -12404,7 +12715,7 @@ var SelectionActionsController = class {
       maxX: world.x + tolerance,
       maxY: world.y + tolerance
     });
-    const touchFriendly = Boolean(import_obsidian23.Platform.isMobile || import_obsidian23.Platform.isTablet);
+    const touchFriendly = Boolean(import_obsidian24.Platform.isMobile || import_obsidian24.Platform.isTablet);
     this.host.selection.start(data.elements, candidates, pointerId, world, data.camera.zoom, additive, this.host.getSelectionMode(), touchFriendly);
     const editMode = this.host.selection.editMode;
     const groups = this.host.getBoardGroups();
@@ -12492,7 +12803,7 @@ var SelectionActionsController = class {
           if (box && isBoxElement(box) && !box.locked && Math.abs(box.rotation) > 0.01) {
             const after = { ...structuredClone(box), rotation: 0, updatedAt: (/* @__PURE__ */ new Date()).toISOString() };
             this.recordSelectionUpdate([box], [after], "\u5F52\u6B63\u89D2\u5EA6");
-            new import_obsidian23.Notice("\u5DF2\u5F52\u6B63\u4E3A 0\xB0", 1400);
+            new import_obsidian24.Notice("\u5DF2\u5F52\u6B63\u4E3A 0\xB0", 1400);
           }
         } else if (tapStart.elementId && prev.elementId === tapStart.elementId) {
           const tapped = data.elements.find((el) => el.id === tapStart.elementId);
@@ -12584,12 +12895,12 @@ var SelectionActionsController = class {
     if (!selected.length) return;
     this.elementClipboard = selected.map((element) => structuredClone(element));
     this.pasteSequence = 0;
-    new import_obsidian23.Notice(`\u5DF2\u590D\u5236 ${selected.length} \u4E2A\u5143\u7D20\u3002`, 1800);
+    new import_obsidian24.Notice(`\u5DF2\u590D\u5236 ${selected.length} \u4E2A\u5143\u7D20\u3002`, 1800);
   }
   pasteCopiedElements() {
     if (!this.host.isEditingAllowed()) return;
     if (!this.elementClipboard.length) {
-      new import_obsidian23.Notice("\u5F53\u524D\u6CA1\u6709\u5DF2\u590D\u5236\u7684\u753B\u5E03\u5143\u7D20\u3002", 2200);
+      new import_obsidian24.Notice("\u5F53\u524D\u6CA1\u6709\u5DF2\u590D\u5236\u7684\u753B\u5E03\u5143\u7D20\u3002", 2200);
       return;
     }
     this.host.settleInputForCommand();
@@ -12635,8 +12946,8 @@ var SelectionActionsController = class {
     const selected = this.selectedElements();
     if (selected.length !== 1 || selected[0].type !== "image") return;
     const file = this.host.app.vault.getAbstractFileByPath(selected[0].path);
-    if (!(file instanceof import_obsidian23.TFile)) {
-      new import_obsidian23.Notice("\u627E\u4E0D\u5230\u56FE\u7247\u9644\u4EF6\u3002", 2400);
+    if (!(file instanceof import_obsidian24.TFile)) {
+      new import_obsidian24.Notice("\u627E\u4E0D\u5230\u56FE\u7247\u9644\u4EF6\u3002", 2400);
       return;
     }
     await this.host.app.workspace.getLeaf("tab").openFile(file);
@@ -12827,7 +13138,7 @@ var SelectionActionsController = class {
     this.host.setToolSelect();
     (_b = (_a = this.host).onConnectModeChanged) == null ? void 0 : _b.call(_a, true);
     this.host.scheduleRender();
-    new import_obsidian23.Notice("\u5FEB\u901F\u8FDE\u7EBF\uFF1A\u5148\u70B9\u8D77\u70B9\uFF0C\u518D\u70B9\u7EC8\u70B9\uFF08Esc \u53D6\u6D88\uFF09\u3002", 2600);
+    new import_obsidian24.Notice("\u5FEB\u901F\u8FDE\u7EBF\uFF1A\u5148\u70B9\u8D77\u70B9\uFF0C\u518D\u70B9\u7EC8\u70B9\uFF08Esc \u53D6\u6D88\uFF09\u3002", 2600);
   }
   cancelConnectMode() {
     var _a, _b;
@@ -12860,18 +13171,18 @@ var SelectionActionsController = class {
       }
     }
     if (!hit) {
-      new import_obsidian23.Notice("\u5FEB\u901F\u8FDE\u7EBF\uFF1A\u8BF7\u70B9\u9009\u4E00\u4E2A\u56FE\u5F62\u6216\u5361\u7247\u3002", 2e3);
+      new import_obsidian24.Notice("\u5FEB\u901F\u8FDE\u7EBF\uFF1A\u8BF7\u70B9\u9009\u4E00\u4E2A\u56FE\u5F62\u6216\u5361\u7247\u3002", 2e3);
       return;
     }
     if (!this.connectModeStartId) {
       this.connectModeStartId = hit.id;
       this.host.selection.setSelected([hit.id]);
       this.host.scheduleRender();
-      new import_obsidian23.Notice("\u5DF2\u9009\u8D77\u70B9\uFF0C\u8BF7\u70B9\u51FB\u7EC8\u70B9\uFF08Esc \u53D6\u6D88\uFF09\u3002", 2e3);
+      new import_obsidian24.Notice("\u5DF2\u9009\u8D77\u70B9\uFF0C\u8BF7\u70B9\u51FB\u7EC8\u70B9\uFF08Esc \u53D6\u6D88\uFF09\u3002", 2e3);
       return;
     }
     if (this.connectModeStartId === hit.id) {
-      new import_obsidian23.Notice("\u8D77\u70B9\u5DF2\u9009\u4E2D\uFF0C\u8BF7\u70B9\u51FB\u53E6\u4E00\u4E2A\u5143\u7D20\u4F5C\u4E3A\u7EC8\u70B9\u3002", 1800);
+      new import_obsidian24.Notice("\u8D77\u70B9\u5DF2\u9009\u4E2D\uFF0C\u8BF7\u70B9\u51FB\u53E6\u4E00\u4E2A\u5143\u7D20\u4F5C\u4E3A\u7EC8\u70B9\u3002", 1800);
       return;
     }
     const startId = this.connectModeStartId;
@@ -12880,7 +13191,7 @@ var SelectionActionsController = class {
     if (created) {
       this.connectModeActive = false;
       (_b = (_a = this.host).onConnectModeChanged) == null ? void 0 : _b.call(_a, false);
-      new import_obsidian23.Notice("\u5DF2\u521B\u5EFA\u76F4\u89D2\u6298\u7EBF\u7BAD\u5934\u3002", 1800);
+      new import_obsidian24.Notice("\u5DF2\u521B\u5EFA\u76F4\u89D2\u6298\u7EBF\u7BAD\u5934\u3002", 1800);
     }
   }
   setSelectedRouting(routing) {
@@ -13028,8 +13339,8 @@ var SelectionActionsController = class {
     const selected = this.selectedElements();
     if (selected.length !== 1 || selected[0].type !== "note") return;
     const entry = this.host.app.vault.getAbstractFileByPath(selected[0].path);
-    if (!(entry instanceof import_obsidian23.TFile)) {
-      new import_obsidian23.Notice("\u627E\u4E0D\u5230\u5173\u8054\u7684\u7B14\u8BB0\u6587\u4EF6\uFF0C\u53EF\u80FD\u5DF2\u88AB\u79FB\u52A8\u6216\u5220\u9664\u3002", 3200);
+    if (!(entry instanceof import_obsidian24.TFile)) {
+      new import_obsidian24.Notice("\u627E\u4E0D\u5230\u5173\u8054\u7684\u7B14\u8BB0\u6587\u4EF6\uFF0C\u53EF\u80FD\u5DF2\u88AB\u79FB\u52A8\u6216\u5220\u9664\u3002", 3200);
       return;
     }
     await this.host.app.workspace.getLeaf("tab").openFile(entry);
@@ -13050,7 +13361,7 @@ var SelectionActionsController = class {
     this.host.setBoardGroups(result.groups);
     this.host.saveSettings();
     this.host.scheduleRender();
-    new import_obsidian23.Notice(`\u5DF2\u7EC4\u5408 ${result.memberIds.length} \u4E2A\u5143\u7D20\u3002`, 2200);
+    new import_obsidian24.Notice(`\u5DF2\u7EC4\u5408 ${result.memberIds.length} \u4E2A\u5143\u7D20\u3002`, 2200);
   }
   ungroupSelection() {
     if (!this.host.isEditingAllowed()) return;
@@ -13061,7 +13372,7 @@ var SelectionActionsController = class {
     this.host.setBoardGroups(Object.keys(groups).length > 0 ? groups : null);
     this.host.saveSettings();
     this.host.scheduleRender();
-    new import_obsidian23.Notice("\u5DF2\u53D6\u6D88\u7EC4\u5408\u3002", 2200);
+    new import_obsidian24.Notice("\u5DF2\u53D6\u6D88\u7EC4\u5408\u3002", 2200);
   }
   async copySelectionAsImage() {
     await this.host.copySelectionAsImage();
@@ -13092,11 +13403,11 @@ var SelectionActionsController = class {
 // src/view/infinite-board-view.ts
 var VIEW_TYPE = "infinite-board-view";
 var BOARD_EXTENSION2 = "board";
-var InfiniteBoardView = class extends import_obsidian24.FileView {
+var InfiniteBoardView = class extends import_obsidian25.FileView {
   constructor(leaf, plugin) {
     super(leaf);
     this.recoveryOwnerId = makeId("view");
-    this.uiEvents = new import_obsidian25.Component();
+    this.uiEvents = new import_obsidian26.Component();
     this.data = {
       schemaVersion: SCHEMA_VERSION,
       updatedAt: (/* @__PURE__ */ new Date()).toISOString(),
@@ -13112,6 +13423,7 @@ var InfiniteBoardView = class extends import_obsidian24.FileView {
     this.toolbarUi = null;
     this.brushPanelView = null;
     this.boardMenuView = null;
+    this.paperMenuView = null;
     this.insertMenuView = null;
     this.shapeBarView = null;
     this.shapeBarCollapsed = false;
@@ -13128,7 +13440,7 @@ var InfiniteBoardView = class extends import_obsidian24.FileView {
     this.presentationFrame = 0;
     this.presentationUntil = 0;
     this.currentStroke = null;
-    this.useIosTouchEvents = import_obsidian24.Platform.isIosApp;
+    this.useIosTouchEvents = import_obsidian25.Platform.isIosApp;
     this.iosInputMode = "pointer-capture";
     this.iosStylusTouchConfirmed = false;
     this.activeInputSource = null;
@@ -13156,7 +13468,7 @@ var InfiniteBoardView = class extends import_obsidian24.FileView {
     this.boardAssets = new BoardAssetCoordinator({
       resourceUrl: (path) => {
         const file = this.app.vault.getAbstractFileByPath(path);
-        return file instanceof import_obsidian24.TFile ? this.app.vault.getResourcePath(file) : null;
+        return file instanceof import_obsidian25.TFile ? this.app.vault.getResourcePath(file) : null;
       },
       onImageReady: () => {
         this.invalidateSceneCache();
@@ -13613,7 +13925,7 @@ var InfiniteBoardView = class extends import_obsidian24.FileView {
       window.setTimeout(() => this.resizeCanvas(), 120);
     });
     this.registerEvent(this.app.vault.on("modify", (file) => {
-      if (file instanceof import_obsidian24.TFile) {
+      if (file instanceof import_obsidian25.TFile) {
         void this.syncController.onExternalModify(file);
         this.boardAssets.onVaultFile(file.path, this.data.elements);
         if (file.extension === "md") {
@@ -13626,7 +13938,7 @@ var InfiniteBoardView = class extends import_obsidian24.FileView {
       }
     }));
     this.registerEvent(this.app.vault.on("create", (file) => {
-      if (file instanceof import_obsidian24.TFile) this.boardAssets.onVaultFile(file.path, this.data.elements);
+      if (file instanceof import_obsidian25.TFile) this.boardAssets.onVaultFile(file.path, this.data.elements);
     }));
     this.registerEvent(this.app.workspace.on("active-leaf-change", (leaf) => {
       if (leaf !== this.leaf) this.cancelImageImports();
@@ -13716,7 +14028,7 @@ var InfiniteBoardView = class extends import_obsidian24.FileView {
     this.syncController.resetSession();
   }
   async onUnloadFile(file) {
-    var _a, _b, _c, _d, _e, _f, _g, _h, _i, _j, _k;
+    var _a, _b, _c, _d, _e, _f, _g, _h, _i, _j, _k, _l;
     const session = this.boardSession.currentForFile(file);
     if (session) this.cancelImageImports(session);
     if (session && this.boardSession.isCurrent(session)) {
@@ -13732,7 +14044,7 @@ var InfiniteBoardView = class extends import_obsidian24.FileView {
         this.plugin.unsavedRecovery.capture(`${this.recoveryOwnerId}:${session.id}`, file.path, serializeBoard(this.data));
         this.unloadingSession = null;
         this.setSaveState("error", "\u5173\u95ED\u524D\u6062\u590D\u526F\u672C\u521B\u5EFA\u5931\u8D25");
-        new import_obsidian24.Notice("\u5C1A\u672A\u5B89\u5168\u4FDD\u5B58\uFF0C\u4F1A\u8BDD\u5185\u5BB9\u5DF2\u4FDD\u7559\u5728\u63D2\u4EF6\u5185\u5B58\u3002\u82E5\u6807\u7B7E\u5DF2\u5173\u95ED\uFF0C\u8BF7\u8FD0\u884C\u201C\u6062\u590D\u672C\u6B21\u4F1A\u8BDD\u672A\u4FDD\u5B58\u753B\u677F\u201D\u3002\u8BF7\u52FF\u9000\u51FA Obsidian \u6216\u505C\u7528\u63D2\u4EF6\u3002", 15e3);
+        new import_obsidian25.Notice("\u5C1A\u672A\u5B89\u5168\u4FDD\u5B58\uFF0C\u4F1A\u8BDD\u5185\u5BB9\u5DF2\u4FDD\u7559\u5728\u63D2\u4EF6\u5185\u5B58\u3002\u82E5\u6807\u7B7E\u5DF2\u5173\u95ED\uFF0C\u8BF7\u8FD0\u884C\u201C\u6062\u590D\u672C\u6B21\u4F1A\u8BDD\u672A\u4FDD\u5B58\u753B\u677F\u201D\u3002\u8BF7\u52FF\u9000\u51FA Obsidian \u6216\u505C\u7528\u63D2\u4EF6\u3002", 15e3);
         throw error;
       }
     }
@@ -13743,13 +14055,15 @@ var InfiniteBoardView = class extends import_obsidian24.FileView {
     this.brushPanelView = null;
     (_c = this.boardMenuView) == null ? void 0 : _c.dispose();
     this.boardMenuView = null;
-    (_d = this.insertMenuView) == null ? void 0 : _d.dispose();
+    (_d = this.paperMenuView) == null ? void 0 : _d.dispose();
+    this.paperMenuView = null;
+    (_e = this.insertMenuView) == null ? void 0 : _e.dispose();
     this.insertMenuView = null;
-    (_e = this.textEditorOverlay) == null ? void 0 : _e.commitAndClose();
-    (_f = this.textEditorOverlay) == null ? void 0 : _f.dispose();
+    (_f = this.textEditorOverlay) == null ? void 0 : _f.commitAndClose();
+    (_g = this.textEditorOverlay) == null ? void 0 : _g.dispose();
     this.textEditorOverlay = null;
     this.notePreviews.clear();
-    (_g = this.minimapView) == null ? void 0 : _g.dispose();
+    (_h = this.minimapView) == null ? void 0 : _h.dispose();
     this.minimapView = null;
     this.syncController.clearTimers();
     this.syncController.boardTitleEl = null;
@@ -13761,10 +14075,10 @@ var InfiniteBoardView = class extends import_obsidian24.FileView {
     this.selectionActions.resetSession();
     this.orthoCache = null;
     this.elementLookupCache = null;
-    (_h = this.shapeBarView) == null ? void 0 : _h.setConnectModeActive(false);
-    (_i = this.contentEl) == null ? void 0 : _i.classList.remove("is-connect-mode");
-    (_j = this.quickAddView) == null ? void 0 : _j.update();
-    (_k = this.resizeObserver) == null ? void 0 : _k.disconnect();
+    (_i = this.shapeBarView) == null ? void 0 : _i.setConnectModeActive(false);
+    (_j = this.contentEl) == null ? void 0 : _j.classList.remove("is-connect-mode");
+    (_k = this.quickAddView) == null ? void 0 : _k.update();
+    (_l = this.resizeObserver) == null ? void 0 : _l.disconnect();
     if (this.frame) window.cancelAnimationFrame(this.frame);
     if (this.presentationFrame) window.cancelAnimationFrame(this.presentationFrame);
     this.frame = this.presentationFrame = 0;
@@ -13805,19 +14119,22 @@ var InfiniteBoardView = class extends import_obsidian24.FileView {
       clearHeaderActions: () => this.clearHeaderActions(),
       addHeaderAction: (icon, label, action) => this.addHeaderAction(icon, label, action),
       disposePreviousUi: () => {
-        var _a, _b, _c, _d, _e, _f, _g, _h;
+        var _a, _b, _c, _d, _e, _f, _g, _h, _i;
         (_a = this.toolbarUi) == null ? void 0 : _a.dispose();
         (_b = this.brushPanelView) == null ? void 0 : _b.dispose();
         (_c = this.boardMenuView) == null ? void 0 : _c.dispose();
-        (_d = this.insertMenuView) == null ? void 0 : _d.dispose();
-        (_e = this.textEditorOverlay) == null ? void 0 : _e.dispose();
+        (_d = this.paperMenuView) == null ? void 0 : _d.dispose();
+        (_e = this.insertMenuView) == null ? void 0 : _e.dispose();
+        (_f = this.textEditorOverlay) == null ? void 0 : _f.dispose();
         this.iosViewportResync.dispose();
-        (_f = this.minimapView) == null ? void 0 : _f.dispose();
-        (_g = this.shapeBarView) == null ? void 0 : _g.dispose();
-        (_h = this.quickAddView) == null ? void 0 : _h.dispose();
+        (_g = this.minimapView) == null ? void 0 : _g.dispose();
+        (_h = this.shapeBarView) == null ? void 0 : _h.dispose();
+        (_i = this.quickAddView) == null ? void 0 : _i.dispose();
       },
       toggleBoardMenu: () => this.toggleBoardMenu(),
       hideBoardMenu: () => this.hideBoardMenu(),
+      togglePaperMenu: () => this.togglePaperMenu(),
+      hidePaperMenu: () => this.hidePaperMenu(),
       toggleInsertMenu: () => this.toggleInsertMenu(),
       hideInsertMenu: () => this.hideInsertMenu(),
       toggleShapeBar: () => this.toggleShapeBar(),
@@ -13955,6 +14272,8 @@ var InfiniteBoardView = class extends import_obsidian24.FileView {
     this.brushPanelView = refs.brushPanelView;
     this.boardMenuEl = refs.boardMenuEl;
     this.boardMenuView = refs.boardMenuView;
+    this.paperMenuEl = refs.paperMenuEl;
+    this.paperMenuView = refs.paperMenuView;
     this.insertMenuEl = refs.insertMenuEl;
     this.insertMenuView = refs.insertMenuView;
     this.shapeBarEl = refs.shapeBarEl;
@@ -14003,11 +14322,13 @@ var InfiniteBoardView = class extends import_obsidian24.FileView {
     this.context = refs.context;
     this.registerInputWindowEvents();
     this.resizeObserver = refs.resizeObserver;
+    this.syncCanvasSurfaceTheme();
     this.setTool(this.tool, false);
     this.resizeCanvas();
     this.viewport.scheduleResizePersistenceReady();
     this.setSaveState(this.canSave ? this.dirty ? "unsaved" : "saved" : "error");
     this.updateDiagnostics();
+    this.syncHeaderActionStates();
   }
   inputHostCallbacks() {
     return {
@@ -14202,7 +14523,7 @@ var InfiniteBoardView = class extends import_obsidian24.FileView {
     this.iosInputMode = this.iosInputMode === "pointer-capture" ? "native-touch" : "pointer-capture";
     this.traceInput("input-mode", this.iosInputMode);
     this.updateDiagnostics();
-    new import_obsidian24.Notice(`iPad \u8F93\u5165\u5DF2\u5207\u6362\u4E3A ${this.iosInputMode === "pointer-capture" ? "Canvas Pointer Capture" : "\u539F\u751F Touch\uFF08\u65E7\uFF09"}\u3002`, 3e3);
+    new import_obsidian25.Notice(`iPad \u8F93\u5165\u5DF2\u5207\u6362\u4E3A ${this.iosInputMode === "pointer-capture" ? "Canvas Pointer Capture" : "\u539F\u751F Touch\uFF08\u65E7\uFF09"}\u3002`, 3e3);
   }
   isCanvasInputEvent(event) {
     var _a;
@@ -14245,6 +14566,7 @@ var InfiniteBoardView = class extends import_obsidian24.FileView {
   }
   updateToolButtons() {
     var _a;
+    const darkCanvas = isDarkPaper(this.plugin.settings.paper);
     this.toolbar.querySelectorAll("[data-tool]").forEach((element) => {
       const buttonTool = element.dataset.tool;
       const active = buttonTool === this.tool;
@@ -14252,7 +14574,8 @@ var InfiniteBoardView = class extends import_obsidian24.FileView {
       element.setAttribute("aria-pressed", active ? "true" : "false");
       if (isColorTool(buttonTool)) {
         const config = buttonTool === "laser" ? this.plugin.settings.laser : this.plugin.settings.brushes[buttonTool];
-        element.style.setProperty("--infinite-board-ink", config.color);
+        const displayInk = darkCanvas && isNearBlackNeutral(config.color) ? "#f2f2f7" : config.color;
+        element.style.setProperty("--infinite-board-ink", displayInk);
       }
     });
     const colorConfig = this.activeColorConfig();
@@ -14260,10 +14583,16 @@ var InfiniteBoardView = class extends import_obsidian24.FileView {
     this.palette.toggleClass("is-disabled", !colorConfig);
     this.palette.querySelectorAll("[data-color]").forEach((button) => {
       var _a2;
-      const active = source === "preset" && ((_a2 = button.dataset.color) == null ? void 0 : _a2.toLowerCase()) === (colorConfig == null ? void 0 : colorConfig.color.toLowerCase());
+      const swatchColor = (_a2 = button.dataset.color) != null ? _a2 : "";
+      const active = source === "preset" && swatchColor.toLowerCase() === (colorConfig == null ? void 0 : colorConfig.color.toLowerCase());
       button.toggleClass("is-active", active);
       button.setAttribute("aria-pressed", active ? "true" : "false");
       button.disabled = !colorConfig;
+      if (darkCanvas && isNearBlackNeutral(swatchColor)) {
+        button.setAttribute("data-adaptive-ink", "true");
+      } else {
+        button.removeAttribute("data-adaptive-ink");
+      }
     });
     const more = this.palette.querySelector(".infinite-board-more-colors");
     if (more) {
@@ -14272,7 +14601,8 @@ var InfiniteBoardView = class extends import_obsidian24.FileView {
       more.setAttribute("aria-pressed", active ? "true" : "false");
       more.setAttribute("aria-expanded", !this.brushPanel.hidden && this.brushPanelColorOnly ? "true" : "false");
       more.disabled = !colorConfig;
-      more.style.setProperty("--infinite-board-custom-color", (_a = colorConfig == null ? void 0 : colorConfig.color) != null ? _a : "#202022");
+      const customColor = (_a = colorConfig == null ? void 0 : colorConfig.color) != null ? _a : "#202022";
+      more.style.setProperty("--infinite-board-custom-color", darkCanvas && isNearBlackNeutral(customColor) ? "#f2f2f7" : customColor);
     }
   }
   toggleBoardMenu() {
@@ -14282,6 +14612,7 @@ var InfiniteBoardView = class extends import_obsidian24.FileView {
       this.hideBoardMenu();
       return;
     }
+    this.hidePaperMenu();
     this.hideInsertMenu();
     this.brushPanel.hidden = true;
     this.brushPanelColorOnly = false;
@@ -14289,12 +14620,38 @@ var InfiniteBoardView = class extends import_obsidian24.FileView {
     this.updateToolButtons();
     this.boardMenuEl.hidden = false;
     (_b = this.boardMenuView) == null ? void 0 : _b.render();
+    this.syncHeaderActionStates();
   }
   hideBoardMenu() {
     var _a;
     if (!this.boardMenuEl || this.boardMenuEl.hidden) return;
     this.boardMenuEl.hidden = true;
     (_a = this.boardMenuView) == null ? void 0 : _a.dispose();
+    this.syncHeaderActionStates();
+  }
+  togglePaperMenu() {
+    var _a, _b;
+    if (!this.paperMenuEl) return;
+    if (!this.paperMenuEl.hidden) {
+      this.hidePaperMenu();
+      return;
+    }
+    this.hideBoardMenu();
+    this.hideInsertMenu();
+    if (this.brushPanel) this.brushPanel.hidden = true;
+    this.brushPanelColorOnly = false;
+    (_a = this.brushPanelView) == null ? void 0 : _a.dispose();
+    this.updateToolButtons();
+    this.paperMenuEl.hidden = false;
+    (_b = this.paperMenuView) == null ? void 0 : _b.render();
+    this.syncHeaderActionStates();
+  }
+  hidePaperMenu() {
+    var _a;
+    if (!this.paperMenuEl || this.paperMenuEl.hidden) return;
+    this.paperMenuEl.hidden = true;
+    (_a = this.paperMenuView) == null ? void 0 : _a.dispose();
+    this.syncHeaderActionStates();
   }
   toggleInsertMenu() {
     var _a, _b;
@@ -14304,18 +14661,21 @@ var InfiniteBoardView = class extends import_obsidian24.FileView {
       return;
     }
     this.hideBoardMenu();
+    this.hidePaperMenu();
     if (this.brushPanel) this.brushPanel.hidden = true;
     this.brushPanelColorOnly = false;
     (_a = this.brushPanelView) == null ? void 0 : _a.dispose();
     this.updateToolButtons();
     this.insertMenuEl.hidden = false;
     (_b = this.insertMenuView) == null ? void 0 : _b.render();
+    this.syncHeaderActionStates();
   }
   hideInsertMenu() {
     var _a;
     if (!this.insertMenuEl || this.insertMenuEl.hidden) return;
     this.insertMenuEl.hidden = true;
     (_a = this.insertMenuView) == null ? void 0 : _a.dispose();
+    this.syncHeaderActionStates();
   }
   insertTextBox() {
     this.selectionActions.insertTextBox("text", true);
@@ -14336,6 +14696,7 @@ var InfiniteBoardView = class extends import_obsidian24.FileView {
     var _a;
     if (!this.textEditorOverlay || element.locked) return;
     this.hideInsertMenu();
+    this.hidePaperMenu();
     this.hideBoardMenu();
     if (this.brushPanel && !this.brushPanel.hidden) {
       this.brushPanel.hidden = true;
@@ -14346,7 +14707,7 @@ var InfiniteBoardView = class extends import_obsidian24.FileView {
       const pts = this.orthoPointsFor(element);
       return pts && pts.length >= 2 ? polylineMidpoint(pts) : null;
     })() : null;
-    this.textEditorOverlay.open(element, this.data.camera, anchor);
+    this.textEditorOverlay.open(element, this.data.camera, anchor, isDarkPaper(this.plugin.settings.paper));
   }
   commitTextEditor(clearSelection = false) {
     var _a;
@@ -14430,16 +14791,17 @@ var InfiniteBoardView = class extends import_obsidian24.FileView {
       return;
     }
     this.hideInsertMenu();
+    this.hidePaperMenu();
     this.hideBoardMenu();
     this.shapeBarEl.hidden = false;
-    this.syncShapeBarHeaderState();
+    this.syncHeaderActionStates();
     this.scheduleRender();
   }
   hideShapeBar() {
     if (!this.shapeBarEl || this.shapeBarEl.hidden) return;
     this.shapeBarEl.hidden = true;
     this.selectionActions.cancelConnectMode();
-    this.syncShapeBarHeaderState();
+    this.syncHeaderActionStates();
     this.scheduleRender();
   }
   toggleShapeBarCollapsed() {
@@ -14460,18 +14822,42 @@ var InfiniteBoardView = class extends import_obsidian24.FileView {
     if (this.selectionActions.connectModeActive) this.selectionActions.cancelConnectMode();
     else this.selectionActions.startConnectMode();
   }
-  syncShapeBarHeaderState() {
-    const button = this.headerActionEls.find((element) => element.getAttribute("aria-label") === "\u56FE\u5F62\u5DE5\u5177\u6761" || element.getAttribute("title") === "\u56FE\u5F62\u5DE5\u5177\u6761");
-    if (!button) return;
-    const active = Boolean(this.shapeBarEl && !this.shapeBarEl.hidden);
-    button.classList.toggle("is-active", active);
-    button.setAttribute("aria-pressed", active ? "true" : "false");
+  syncHeaderActionStates() {
+    const stateMap = {
+      "\u56FE\u5F62\u5DE5\u5177\u6761": Boolean(this.shapeBarEl && !this.shapeBarEl.hidden),
+      "\u7EB8\u5F20\u4E0E\u80CC\u666F": Boolean(this.paperMenuEl && !this.paperMenuEl.hidden),
+      "\u63D2\u5165\u5143\u7D20": Boolean(this.insertMenuEl && !this.insertMenuEl.hidden),
+      "\u753B\u677F\u8BBE\u7F6E": Boolean(this.boardMenuEl && !this.boardMenuEl.hidden)
+    };
+    for (const button of this.headerActionEls) {
+      const label = button.getAttribute("aria-label") || button.getAttribute("title") || "";
+      if (!(label in stateMap)) continue;
+      const active = stateMap[label];
+      button.classList.toggle("is-active", active);
+      button.setAttribute("aria-pressed", active ? "true" : "false");
+    }
+  }
+  syncCanvasSurfaceTheme() {
+    var _a, _b, _c, _d;
+    const bg = paperBackgroundColor(this.plugin.settings.paper);
+    const dark = isDarkPaper(this.plugin.settings.paper);
+    (_a = this.contentEl) == null ? void 0 : _a.toggleClass("is-dark-canvas", dark);
+    (_b = this.contentEl) == null ? void 0 : _b.style.setProperty("--infinite-board-canvas-bg", bg);
+    if (this.inputFrame) {
+      this.inputFrame.style.setProperty("--infinite-board-canvas-bg", bg);
+      const frameDoc = this.inputFrame.contentDocument;
+      (_c = frameDoc == null ? void 0 : frameDoc.documentElement) == null ? void 0 : _c.style.setProperty("--infinite-board-canvas-bg", bg);
+      (_d = frameDoc == null ? void 0 : frameDoc.body) == null ? void 0 : _d.style.setProperty("--infinite-board-canvas-bg", bg);
+    }
   }
   toggleBrushPanel(colorOnly = false) {
     var _a;
     if (!isConfigurableTool(this.tool)) this.setTool("pen");
     const closeExisting = !this.brushPanel.hidden && this.brushPanelColorOnly === colorOnly;
-    if (!closeExisting) this.hideBoardMenu();
+    if (!closeExisting) {
+      this.hideBoardMenu();
+      this.hidePaperMenu();
+    }
     this.brushPanelColorOnly = colorOnly;
     this.brushPanel.hidden = closeExisting;
     if (this.brushPanel.hidden) (_a = this.brushPanelView) == null ? void 0 : _a.dispose();
@@ -14489,6 +14875,14 @@ var InfiniteBoardView = class extends import_obsidian24.FileView {
     this.viewport.updateZoomPill();
   }
   refreshPaperAppearance() {
+    var _a, _b, _c;
+    this.syncCanvasSurfaceTheme();
+    if (this.paperMenuEl && !this.paperMenuEl.hidden) (_a = this.paperMenuView) == null ? void 0 : _a.render();
+    if (this.toolbar && this.palette) this.updateToolButtons();
+    (_b = this.minimapView) == null ? void 0 : _b.drawNow();
+    if ((_c = this.textEditorOverlay) == null ? void 0 : _c.isActive()) {
+      this.textEditorOverlay.reposition(this.data.camera, void 0, isDarkPaper(this.plugin.settings.paper));
+    }
     this.invalidateSceneCache();
     this.scheduleRender();
   }
@@ -14514,6 +14908,7 @@ var InfiniteBoardView = class extends import_obsidian24.FileView {
     const dragSet = this.selectionActions.draggingSelectionActive ? this.selection.selectedIds : null;
     const connectedDragIds = this.selectionActions.draggingSelectionActive && this.selectionActions.draggingConnectedIds.size > 0 ? this.selectionActions.draggingConnectedIds : null;
     const paper = this.plugin.settings.paper;
+    const darkCanvas = isDarkPaper(paper);
     this.sceneRenderer.render({
       canvas: this.canvas,
       context: this.context,
@@ -14532,10 +14927,10 @@ var InfiniteBoardView = class extends import_obsidian24.FileView {
           if (connectedDragIds == null ? void 0 : connectedDragIds.has(element.id)) continue;
           visitElement(element, {
             image: (image) => this.drawImage(context, image),
-            stroke: (stroke) => this.drawStroke(context, stroke),
-            text: (text) => drawTextElement(context, text, editingId === text.id),
-            note: (note) => this.drawNoteCard(context, note),
-            shape: (shape) => drawShapeElement(context, shape, editingId === shape.id, this.orthoPointsFor(shape))
+            stroke: (stroke) => this.drawStroke(context, stroke, darkCanvas),
+            text: (text) => drawTextElement(context, text, editingId === text.id, darkCanvas),
+            note: (note) => this.drawNoteCard(context, note, darkCanvas),
+            shape: (shape) => drawShapeElement(context, shape, editingId === shape.id, this.orthoPointsFor(shape), darkCanvas)
           });
         }
       },
@@ -14546,10 +14941,10 @@ var InfiniteBoardView = class extends import_obsidian24.FileView {
           for (const element of this.selectionActions.selectedElements()) {
             visitElement(element, {
               image: (image) => this.drawImage(context, image),
-              stroke: (stroke) => this.drawStroke(context, stroke),
-              text: (text) => drawTextElement(context, text, editingId === text.id),
-              note: (note) => this.drawNoteCard(context, note),
-              shape: (shape) => drawShapeElement(context, shape, editingId === shape.id, this.orthoPointsFor(shape))
+              stroke: (stroke) => this.drawStroke(context, stroke, darkCanvas),
+              text: (text) => drawTextElement(context, text, editingId === text.id, darkCanvas),
+              note: (note) => this.drawNoteCard(context, note, darkCanvas),
+              shape: (shape) => drawShapeElement(context, shape, editingId === shape.id, this.orthoPointsFor(shape), darkCanvas)
             });
           }
         }
@@ -14559,16 +14954,16 @@ var InfiniteBoardView = class extends import_obsidian24.FileView {
             if (dragSet == null ? void 0 : dragSet.has(id)) continue;
             const element = lookup.get(id);
             if (!element || element.type !== "shape") continue;
-            drawShapeElement(context, element, editingId === element.id, this.orthoPointsFor(element));
+            drawShapeElement(context, element, editingId === element.id, this.orthoPointsFor(element), darkCanvas);
           }
         }
-        if (this.currentStroke) this.drawStroke(context, this.currentStroke);
+        if (this.currentStroke) this.drawStroke(context, this.currentStroke, darkCanvas);
         this.toolControllers.renderOverlays(context);
         this.drawEraserPreview(context);
         this.drawSelection(context);
       }
     });
-    if ((_a = this.textEditorOverlay) == null ? void 0 : _a.isActive()) this.textEditorOverlay.reposition(this.data.camera);
+    if ((_a = this.textEditorOverlay) == null ? void 0 : _a.isActive()) this.textEditorOverlay.reposition(this.data.camera, void 0, darkCanvas);
     if (!this.currentStroke) {
       this.selectionToolbarView.update();
       (_b = this.quickAddView) == null ? void 0 : _b.update();
@@ -14583,12 +14978,12 @@ var InfiniteBoardView = class extends import_obsidian24.FileView {
     this.boardAssets.updateVisible(visible);
     return visible;
   }
-  drawStroke(ctx, stroke) {
+  drawStroke(ctx, stroke, darkCanvas = isDarkPaper(this.plugin.settings.paper)) {
     var _a;
     const isComplete = ((_a = this.currentStroke) == null ? void 0 : _a.id) !== stroke.id;
     const count = drawStrokeElement(
       ctx,
-      stroke,
+      adaptStrokeForDarkCanvas(stroke, darkCanvas),
       this.plugin.settings,
       isComplete,
       this.strokePathCache,
@@ -14601,9 +14996,9 @@ var InfiniteBoardView = class extends import_obsidian24.FileView {
     const renderSource = this.canvas ? this.boardAssets.getRenderSource(item.path, item.width * this.data.camera.zoom, item.height * this.data.camera.zoom) : void 0;
     drawImageElement(ctx, item, image, renderSource);
   }
-  drawNoteCard(ctx, item) {
+  drawNoteCard(ctx, item, darkCanvas = isDarkPaper(this.plugin.settings.paper)) {
     const preview = this.notePreviews.ensure(item.path);
-    drawNoteCardElement(ctx, item, preview);
+    drawNoteCardElement(ctx, item, preview, darkCanvas);
   }
   drawEraserPreview(ctx) {
     if (this.tool !== "eraser" || !this.eraserPreview) return;
@@ -15314,6 +15709,8 @@ var InfiniteBoardView = class extends import_obsidian24.FileView {
       hasClipboard: () => this.elementClipboard.length > 0,
       isBoardMenuOpen: () => Boolean(this.boardMenuEl && !this.boardMenuEl.hidden),
       hideBoardMenu: () => this.hideBoardMenu(),
+      isPaperMenuOpen: () => Boolean(this.paperMenuEl && !this.paperMenuEl.hidden),
+      hidePaperMenu: () => this.hidePaperMenu(),
       undo: () => this.undo(),
       redo: () => this.redo(),
       duplicateSelection: () => this.duplicateSelection(),
@@ -15360,7 +15757,7 @@ var InfiniteBoardView = class extends import_obsidian24.FileView {
     event.preventDefault();
     const files = imageFilesFromTransfer(event.dataTransfer);
     if (!files.length) {
-      new import_obsidian24.Notice("\u5DF2\u6536\u5230\u5916\u90E8\u6587\u4EF6\uFF0C\u4F46\u7CFB\u7EDF\u672A\u63D0\u4F9B\u53EF\u5BFC\u5165\u7684\u56FE\u7247\u6570\u636E\u3002\u8BF7\u4F7F\u7528\u201C\u63D2\u5165\u56FE\u7247\u201D\u6216\u957F\u6309\u7C98\u8D34\u3002", 5e3);
+      new import_obsidian25.Notice("\u5DF2\u6536\u5230\u5916\u90E8\u6587\u4EF6\uFF0C\u4F46\u7CFB\u7EDF\u672A\u63D0\u4F9B\u53EF\u5BFC\u5165\u7684\u56FE\u7247\u6570\u636E\u3002\u8BF7\u4F7F\u7528\u201C\u63D2\u5165\u56FE\u7247\u201D\u6216\u957F\u6309\u7C98\u8D34\u3002", 5e3);
       return;
     }
     void this.importImages(files, this.screenToWorld(this.eventPoint(event)));
@@ -15424,7 +15821,7 @@ var InfiniteBoardView = class extends import_obsidian24.FileView {
 };
 
 // main.ts
-var InfiniteBoardPlugin = class extends import_obsidian26.Plugin {
+var InfiniteBoardPlugin = class extends import_obsidian27.Plugin {
   constructor() {
     super(...arguments);
     this.settings = structuredClone(DEFAULT_SETTINGS);
@@ -15441,16 +15838,17 @@ var InfiniteBoardPlugin = class extends import_obsidian26.Plugin {
   }
   async onload() {
     if (!runtimeMatchesManifest(this.manifest.version)) {
-      new import_obsidian26.Notice(`Infinite Board \u6587\u4EF6\u5C1A\u672A\u540C\u6B65\u5B8C\u6574\uFF1A\u8FD0\u884C\u65F6\u4EE3\u7801 ${RUNTIME_VERSION}\uFF0C\u6E05\u5355 ${this.manifest.version}\u3002\u8BF7\u7B49\u5F85 Obsidian Sync \u5B8C\u6210\u540E\u5F7B\u5E95\u9000\u51FA\u5E76\u91CD\u65B0\u6253\u5F00 Obsidian\u3002`, 12e3);
+      new import_obsidian27.Notice(`Infinite Board \u6587\u4EF6\u5C1A\u672A\u540C\u6B65\u5B8C\u6574\uFF1A\u8FD0\u884C\u65F6\u4EE3\u7801 ${RUNTIME_VERSION}\uFF0C\u6E05\u5355 ${this.manifest.version}\u3002\u8BF7\u7B49\u5F85 Obsidian Sync \u5B8C\u6210\u540E\u5F7B\u5E95\u9000\u51FA\u5E76\u91CD\u65B0\u6253\u5F00 Obsidian\u3002`, 12e3);
     }
     await this.loadSettings();
     this.registerView(VIEW_TYPE, (leaf) => new InfiniteBoardView(leaf, this));
     this.registerExtensions([BOARD_EXTENSION2], VIEW_TYPE);
     const syncMobileFocus = (leaf) => {
-      const active = import_obsidian26.Platform.isPhone && (leaf == null ? void 0 : leaf.view.getViewType()) === VIEW_TYPE;
+      const active = import_obsidian27.Platform.isPhone && (leaf == null ? void 0 : leaf.view.getViewType()) === VIEW_TYPE;
       document.body.classList.toggle("infinite-board-mobile-focus", active);
     };
     this.registerEvent(this.app.workspace.on("active-leaf-change", syncMobileFocus));
+    this.registerEvent(this.app.workspace.on("css-change", () => this.refreshOpenViews()));
     this.app.workspace.onLayoutReady(() => syncMobileFocus(this.app.workspace.activeLeaf));
     this.addRibbonIcon("pen-tool", "\u65B0\u5EFA\u65E0\u9650\u753B\u5E03", () => void this.createBoard());
     registerPluginCommands(this, () => this.app.workspace.getActiveViewOfType(InfiniteBoardView));
@@ -15469,7 +15867,7 @@ var InfiniteBoardPlugin = class extends import_obsidian26.Plugin {
       void this.saveData(this.settings).finally(() => resolve == null ? void 0 : resolve());
     }
     if (this.unsavedRecovery.size) {
-      new import_obsidian26.Notice("\u63D2\u4EF6\u5185\u4ECD\u6709\u672A\u843D\u76D8\u7684\u4F1A\u8BDD\u6062\u590D\u5185\u5BB9\u3002\u9000\u51FA\u6216\u91CD\u8F7D\u53EF\u80FD\u4E22\u5931\uFF0C\u8BF7\u5148\u4FDD\u5B58\u6062\u590D\u526F\u672C\u3002", 15e3);
+      new import_obsidian27.Notice("\u63D2\u4EF6\u5185\u4ECD\u6709\u672A\u843D\u76D8\u7684\u4F1A\u8BDD\u6062\u590D\u5185\u5BB9\u3002\u9000\u51FA\u6216\u91CD\u8F7D\u53EF\u80FD\u4E22\u5931\uFF0C\u8BF7\u5148\u4FDD\u5B58\u6062\u590D\u526F\u672C\u3002", 15e3);
     }
     document.body.classList.remove("infinite-board-mobile-focus");
   }
@@ -15502,7 +15900,7 @@ var InfiniteBoardPlugin = class extends import_obsidian26.Plugin {
       await this.app.vault.createFolder(folder);
     }
     const stamp = window.moment().format("YYYY-MM-DD HH-mm-ss");
-    const path = (0, import_obsidian26.normalizePath)(`${folder}/\u65E0\u9650\u753B\u5E03 ${stamp}.${BOARD_EXTENSION2}`);
+    const path = (0, import_obsidian27.normalizePath)(`${folder}/\u65E0\u9650\u753B\u5E03 ${stamp}.${BOARD_EXTENSION2}`);
     const file = await this.app.vault.create(path, serializeBoard(emptyBoard()));
     await this.app.workspace.getLeaf("tab").openFile(file);
   }

@@ -1,11 +1,12 @@
-import { BoardBookmark, BrushConfig, BrushKind, BrushPreset, DEFAULT_SETTINGS, EraserMode, LaserConfig, PaperPattern, PaperTone, PluginSettings, PressureMode, SelectionMode, ShapeBarDock, Tool } from "../model/types";
+import { BoardBookmark, BrushConfig, BrushKind, BrushPreset, DarkPaperTone, DEFAULT_SETTINGS, EraserMode, LaserConfig, PaperPattern, PaperTone, PluginSettings, PressureMode, SelectionMode, ShapeBarDock, Tool } from "../model/types";
 
 const TOOLS: Tool[] = ["ballpoint", "pen", "highlighter", "laser", "eraser", "select", "hand"];
 const PRESSURE_MODES: PressureMode[] = ["off", "soft", "standard", "strong"];
 const ERASER_MODES: EraserMode[] = ["partial", "stroke"];
 const SELECTION_MODES: SelectionMode[] = ["lasso", "rectangle"];
 const PAPER_PATTERNS: PaperPattern[] = ["grid", "dots", "ruled", "plain"];
-const PAPER_TONES: PaperTone[] = ["classic", "warm", "pure"];
+const PAPER_TONES: PaperTone[] = ["classic", "warm", "pure", "dark", "midnight"];
+const DARK_PAPER_TONES: DarkPaperTone[] = ["dark", "midnight"];
 const SHAPE_BAR_DOCKS: ShapeBarDock[] = ["left", "top", "right"];
 
 function numberInRange(value: unknown, fallback: number, minimum: number, maximum: number): number {
@@ -110,7 +111,9 @@ export function mergeSettings(loaded: Partial<PluginSettings> | null): PluginSet
     selectionMode: loaded?.selectionMode && SELECTION_MODES.includes(loaded.selectionMode) ? loaded.selectionMode : DEFAULT_SETTINGS.selectionMode,
     paper: {
       pattern: loaded?.paper?.pattern && PAPER_PATTERNS.includes(loaded.paper.pattern) ? loaded.paper.pattern : DEFAULT_SETTINGS.paper.pattern,
-      tone: loaded?.paper?.tone && PAPER_TONES.includes(loaded.paper.tone) ? loaded.paper.tone : DEFAULT_SETTINGS.paper.tone
+      tone: loaded?.paper?.tone && PAPER_TONES.includes(loaded.paper.tone) ? loaded.paper.tone : DEFAULT_SETTINGS.paper.tone,
+      followObsidianTheme: typeof loaded?.paper?.followObsidianTheme === "boolean" ? loaded.paper.followObsidianTheme : true,
+      darkTone: loaded?.paper?.darkTone && DARK_PAPER_TONES.includes(loaded.paper.darkTone) ? loaded.paper.darkTone : "dark"
     },
     holdToShape: typeof loaded?.holdToShape === "boolean" ? loaded.holdToShape : DEFAULT_SETTINGS.holdToShape,
     favoriteBrushes: mergeFavoriteBrushes(loaded?.favoriteBrushes),

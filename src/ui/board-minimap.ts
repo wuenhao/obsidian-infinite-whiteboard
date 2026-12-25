@@ -2,7 +2,8 @@ import { Component, Notice, setIcon } from "obsidian";
 import { makeId } from "../model/board";
 import { visitElement } from "../model/element-visitor";
 import { BoardBookmark, BoardData, Camera, PaperSettings } from "../model/types";
-import { paperBackgroundColor } from "../rendering/paper-background";
+import { adaptInkColorForCanvas } from "../rendering/dark-theme-colors";
+import { isDarkPaper, paperBackgroundColor } from "../rendering/paper-background";
 import { Bounds, orthogonalConnectorPolylines, unionBounds } from "../selection/geometry";
 
 export interface BoardMinimapHost {
@@ -215,9 +216,11 @@ export class BoardMinimapView {
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
 
+    const paper = this.host.getPaper();
+    const darkCanvas = isDarkPaper(paper);
     const dpr = 2;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.fillStyle = paperBackgroundColor(this.host.getPaper());
+    ctx.fillStyle = paperBackgroundColor(paper);
     ctx.fillRect(0, 0, MAP_WIDTH, MAP_HEIGHT);
 
     const data = this.host.getData();
@@ -264,21 +267,23 @@ export class BoardMinimapView {
           ctx.strokeRect(toX(image.x), toY(image.y), Math.max(2, image.width * scale), Math.max(2, image.height * scale));
         },
         text: (text) => {
-          ctx.fillStyle = text.variant === "sticky" ? (text.backgroundColor ?? "#fff3a3") : "rgba(60, 60, 67, 0.16)";
-          ctx.strokeStyle = "rgba(0, 0, 0, 0.18)";
+          ctx.fillStyle = text.variant === "sticky"
+            ? (text.backgroundColor ?? "#fff3a3")
+            : (darkCanvas ? "rgba(235, 235, 245, 0.22)" : "rgba(60, 60, 67, 0.16)");
+          ctx.strokeStyle = darkCanvas ? "rgba(255, 255, 255, 0.22)" : "rgba(0, 0, 0, 0.18)";
           ctx.lineWidth = 0.7;
           ctx.fillRect(toX(text.x), toY(text.y), Math.max(2, text.width * scale), Math.max(2, text.height * scale));
           ctx.strokeRect(toX(text.x), toY(text.y), Math.max(2, text.width * scale), Math.max(2, text.height * scale));
         },
         note: (note) => {
-          ctx.fillStyle = "#ffffff";
-          ctx.strokeStyle = "rgba(0, 122, 255, 0.65)";
+          ctx.fillStyle = darkCanvas ? "#3a3a40" : "#ffffff";
+          ctx.strokeStyle = darkCanvas ? "rgba(10, 132, 255, 0.75)" : "rgba(0, 122, 255, 0.65)";
           ctx.lineWidth = 0.9;
           ctx.fillRect(toX(note.x), toY(note.y), Math.max(3, note.width * scale), Math.max(3, note.height * scale));
           ctx.strokeRect(toX(note.x), toY(note.y), Math.max(3, note.width * scale), Math.max(3, note.height * scale));
         },
         shape: (shape) => {
-          ctx.strokeStyle = shape.strokeColor;
+          ctx.strokeStyle = adaptInkColorForCanvas(shape.strokeColor, darkCanvas);
           ctx.fillStyle = shape.fillColor ?? "transparent";
           ctx.lineWidth = Math.max(0.8, shape.strokeWidth * scale);
           const x = toX(shape.x);
@@ -342,7 +347,7 @@ export class BoardMinimapView {
         },
         stroke: (stroke) => {
           if (stroke.points.length === 0) return;
-          ctx.strokeStyle = stroke.brush?.color ?? stroke.color;
+          ctx.strokeStyle = adaptInkColorForCanvas(stroke.brush?.color ?? stroke.color, darkCanvas);
           ctx.globalAlpha = Math.min(0.85, stroke.brush?.opacity ?? stroke.opacity ?? 1);
           ctx.lineWidth = Math.max(0.8, Math.min(2.2, (stroke.brush?.size ?? stroke.size) * scale));
           ctx.beginPath();
@@ -376,8 +381,8 @@ export class BoardMinimapView {
     const vy = toY(viewWorld.minY);
     const vw = Math.max(6, (viewWorld.maxX - viewWorld.minX) * scale);
     const vh = Math.max(6, (viewWorld.maxY - viewWorld.minY) * scale);
-    ctx.fillStyle = "rgba(0, 122, 255, 0.10)";
-    ctx.strokeStyle = "#007aff";
+    ctx.fillStyle = darkCanvas ? "rgba(10, 132, 255, 0.14)" : "rgba(0, 122, 255, 0.10)";
+    ctx.strokeStyle = darkCanvas ? "#0a84ff" : "#007aff";
     ctx.lineWidth = 1.4;
     ctx.fillRect(vx, vy, vw, vh);
     ctx.strokeRect(vx, vy, vw, vh);

@@ -1,7 +1,7 @@
 import { App, Notice, Plugin, PluginSettingTab, Setting } from "obsidian";
 import { PaperPattern, PaperTone, PluginSettings } from "../model/types";
 import { FEEDBACK_EMAIL } from "../onboarding/guide-board";
-import { PAPER_PATTERNS, PAPER_TONES } from "../rendering/paper-background";
+import { applyPaperToneSelection, PAPER_PATTERNS, PAPER_TONES } from "../rendering/paper-background";
 
 export interface SettingsTabHost extends Plugin {
   settings: PluginSettings;
@@ -51,12 +51,27 @@ export class InfiniteBoardSettingTab extends PluginSettingTab {
       });
 
     new Setting(containerEl)
-      .setName("纸张底色")
-      .setDesc("保持浅色纸面，确保黑色手写笔迹在深色主题下同样清晰可读。")
+      .setName("跟随 Obsidian 深色外观")
+      .setDesc("开启后，Obsidian 切换至深色主题时自动切换深色护眼壁纸，并自动反色显示黑色笔迹（不修改原笔记）。")
+      .addToggle(toggle => toggle
+        .setValue(this.plugin.settings.paper.followObsidianTheme !== false)
+        .onChange(async value => {
+          this.plugin.settings.paper.followObsidianTheme = value;
+          if (value && PAPER_TONES[this.plugin.settings.paper.tone]?.isDark) {
+            this.plugin.settings.paper.darkTone = this.plugin.settings.paper.tone as "dark" | "midnight";
+            this.plugin.settings.paper.tone = "classic";
+          }
+          await this.plugin.saveSettings();
+          this.plugin.refreshOpenViews();
+        }));
+
+    new Setting(containerEl)
+      .setName("壁纸颜色")
+      .setDesc("可选 3 种浅色纸张与 2 种深色壁纸；深色壁纸下黑色笔迹与文字仅在显示层反色，不改动原画板文件。")
       .addDropdown(dropdown => {
         for (const [key, meta] of Object.entries(PAPER_TONES)) dropdown.addOption(key, meta.label);
         dropdown.setValue(this.plugin.settings.paper.tone).onChange(async value => {
-          this.plugin.settings.paper.tone = value as PaperTone;
+          applyPaperToneSelection(this.plugin.settings.paper, value as PaperTone);
           await this.plugin.saveSettings();
           this.plugin.refreshOpenViews();
         });

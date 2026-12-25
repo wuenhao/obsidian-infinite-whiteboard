@@ -18,7 +18,8 @@ import { prepareImageRecovery } from "./image-recovery-service";
 import { buildSinglePagePdfFromJpeg, ExportOptions, planExportDimensions } from "../export/board-exporter";
 import { drawImageElement, drawStrokeElement } from "../rendering/canvas-painter";
 import { drawNoteCardElement, drawShapeElement, drawTextElement } from "../rendering/element-painter";
-import { drawPaperBackground, paperBackgroundColor } from "../rendering/paper-background";
+import { adaptStrokeForDarkCanvas } from "../rendering/dark-theme-colors";
+import { drawPaperBackground, isDarkPaper, isObsidianDarkTheme, paperBackgroundColor } from "../rendering/paper-background";
 import { orthogonalConnectorPolylines } from "../selection/geometry";
 import { bundleStorage, ExportBoardModal, ImageRecoveryModal } from "../ui/board-modals";
 
@@ -299,6 +300,8 @@ export class BoardIoController {
     }
 
     try {
+      const obsidianDark = isObsidianDarkTheme();
+      const darkCanvas = drawBackground && isDarkPaper(settings.paper, obsidianDark);
       ctx.save();
       ctx.scale(plan.effectiveScale, plan.effectiveScale);
       if (drawBackground) {
@@ -307,7 +310,8 @@ export class BoardIoController {
           plan.cssWidth,
           plan.cssHeight,
           { x: -plan.bounds.minX, y: -plan.bounds.minY, zoom: 1 },
-          settings.paper
+          settings.paper,
+          obsidianDark
         );
       }
       ctx.translate(-plan.bounds.minX, -plan.bounds.minY);
@@ -319,11 +323,11 @@ export class BoardIoController {
             drawImageElement(ctx, image, img, img);
           },
           stroke: stroke => {
-            drawStrokeElement(ctx, stroke, settings, true, this.host.strokePathCache, null);
+            drawStrokeElement(ctx, adaptStrokeForDarkCanvas(stroke, darkCanvas), settings, true, this.host.strokePathCache, null);
           },
-          text: text => drawTextElement(ctx, text),
-          note: note => drawNoteCardElement(ctx, note, this.host.getNotePreview?.(note.path)),
-          shape: shape => drawShapeElement(ctx, shape, false, orthoPolylines.get(shape.id) ?? null)
+          text: text => drawTextElement(ctx, text, false, darkCanvas),
+          note: note => drawNoteCardElement(ctx, note, this.host.getNotePreview?.(note.path), darkCanvas),
+          shape: shape => drawShapeElement(ctx, shape, false, orthoPolylines.get(shape.id) ?? null, darkCanvas)
         });
       }
       ctx.restore();

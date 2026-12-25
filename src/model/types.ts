@@ -5,12 +5,16 @@ export type PressureMode = "off" | "soft" | "standard" | "strong";
 export type EraserMode = "partial" | "stroke";
 export type SelectionMode = "lasso" | "rectangle";
 export type PaperPattern = "grid" | "dots" | "ruled" | "plain";
-export type PaperTone = "classic" | "warm" | "pure";
+export type LightPaperTone = "classic" | "warm" | "pure";
+export type DarkPaperTone = "dark" | "midnight";
+export type PaperTone = LightPaperTone | DarkPaperTone;
 export type Tool = BrushKind | "laser" | "eraser" | "select" | "hand";
 
 export interface PaperSettings {
   pattern: PaperPattern;
   tone: PaperTone;
+  followObsidianTheme?: boolean;
+  darkTone?: DarkPaperTone;
 }
 
 export interface BrushConfig {
@@ -67,7 +71,7 @@ export const DEFAULT_SETTINGS: PluginSettings = {
   laser: { color: "#ff3b30", opacity: 1, size: 5, holdMs: 2000, fadeMs: 500, glow: 12 },
   eraser: { mode: "partial", size: 28 },
   selectionMode: "lasso",
-  paper: { pattern: "grid", tone: "classic" },
+  paper: { pattern: "grid", tone: "classic", followObsidianTheme: true, darkTone: "dark" },
   holdToShape: true,
   favoriteBrushes: [
     { id: "preset-black-ball", kind: "ballpoint", color: "#1c1c1e", size: 2.2, opacity: 1, pressure: "soft" },

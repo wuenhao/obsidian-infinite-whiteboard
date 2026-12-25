@@ -36,6 +36,7 @@ export default class InfiniteBoardPlugin extends Plugin {
       document.body.classList.toggle("infinite-board-mobile-focus", active);
     };
     this.registerEvent(this.app.workspace.on("active-leaf-change", syncMobileFocus));
+    this.registerEvent(this.app.workspace.on("css-change", () => this.refreshOpenViews()));
     this.app.workspace.onLayoutReady(() => syncMobileFocus(this.app.workspace.activeLeaf));
 
     this.addRibbonIcon("pen-tool", "新建无限画布", () => void this.createBoard());

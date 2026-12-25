@@ -29,7 +29,8 @@ const helperBundle = await esbuild.build({
       export { recognizeHoldShape } from './src/tools/hold-to-shape';
       export { repairDamagedBoard } from './src/model/board-repair';
       export { parseBoard } from './src/model/board';
-      export { drawPaperBackground } from './src/rendering/paper-background';
+      export { drawPaperBackground, resolvePaperTone, isDarkPaper } from './src/rendering/paper-background';
+      export { adaptInkColorForCanvas } from './src/rendering/dark-theme-colors';
       export { renderBoardPreviewToCanvas } from './src/plugin/board-embed';
       export { validateDocumentContract } from './src/model/document-contract';
     `,
@@ -177,26 +178,44 @@ try {
     window.module.exports = saved;
   }, helperJs);
 
-  // 1a. Paper Backgrounds: 4 patterns x 3 tones render distinct pixels & menu clicks save settings
+  // 1a. Paper Backgrounds: 4 patterns x 5 tones render distinct pixels & dark theme auto-sync works
   const paperResult = await page.evaluate(() => {
     const patterns = ["grid", "dots", "ruled", "plain"];
-    const tones = ["classic", "warm", "pure"];
+    const tones = ["classic", "warm", "pure", "dark", "midnight"];
     const canvas = document.createElement("canvas");
     canvas.width = 240; canvas.height = 180;
     const ctx = canvas.getContext("2d");
     const samples = {};
     for (const pattern of patterns) {
       for (const tone of tones) {
-        window.Helpers.drawPaperBackground(ctx, 240, 180, { x: 0, y: 0, zoom: 1 }, { pattern, tone });
+        window.Helpers.drawPaperBackground(ctx, 240, 180, { x: 0, y: 0, zoom: 1 }, { pattern, tone, followObsidianTheme: false }, false);
         samples[`${pattern}:${tone}`] = canvas.toDataURL();
       }
     }
     const classicPatternSet = new Set(patterns.map((p) => samples[`${p}:classic`]));
     const gridToneSet = new Set(tones.map((t) => samples[`grid:${t}`]));
-    return { classicPatternCount: classicPatternSet.size, gridToneCount: gridToneSet.size };
+    const autoDarkTone = window.Helpers.resolvePaperTone({ pattern: "grid", tone: "classic", followObsidianTheme: true, darkTone: "dark" }, true);
+    const autoMidnightTone = window.Helpers.resolvePaperTone({ pattern: "grid", tone: "warm", followObsidianTheme: true, darkTone: "midnight" }, true);
+    const lockedLightTone = window.Helpers.resolvePaperTone({ pattern: "grid", tone: "classic", followObsidianTheme: false, darkTone: "dark" }, true);
+    const adaptedBlack = window.Helpers.adaptInkColorForCanvas("#1c1c1e", true);
+    const lightBlack = window.Helpers.adaptInkColorForCanvas("#1c1c1e", false);
+    return {
+      classicPatternCount: classicPatternSet.size,
+      gridToneCount: gridToneSet.size,
+      autoDarkTone,
+      autoMidnightTone,
+      lockedLightTone,
+      adaptedBlack,
+      lightBlack
+    };
   });
   assert.equal(paperResult.classicPatternCount, 4, "all 4 paper patterns must render distinct pixels");
-  assert.equal(paperResult.gridToneCount, 3, "all 3 paper tones must render distinct pixels");
+  assert.equal(paperResult.gridToneCount, 5, "all 5 paper tones (3 light + 2 dark) must render distinct pixels");
+  assert.equal(paperResult.autoDarkTone, "dark", "followObsidianTheme switches light classic to dark in dark theme");
+  assert.equal(paperResult.autoMidnightTone, "midnight", "followObsidianTheme respects saved midnight darkTone");
+  assert.equal(paperResult.lockedLightTone, "classic", "followObsidianTheme=false keeps manual light tone in dark theme");
+  assert.equal(paperResult.adaptedBlack, "#f2f2f7", "black ink adapts to soft white on dark wallpaper");
+  assert.equal(paperResult.lightBlack, "#1c1c1e", "black ink stays untouched on light paper");
 
   // Setup mock vault + plugin + view for interactive feature checks
   const featureResult = await page.evaluate(async () => {
@@ -281,12 +300,46 @@ try {
     view.app = app;
     await view.onLoadFile(boardFile);
 
-    // 1b. Paper tile & tone chip interaction inside BoardMenuPanel
-    view.toggleBoardMenu();
+    // 1b. Paper tile & tone chip interaction inside standalone PaperMenuPanel + non-destructive dark ink check
+    view.togglePaperMenu();
     document.querySelector('[data-paper-pattern="dots"]')?.click();
     document.querySelector('[data-paper-tone="warm"]')?.click();
     const paperAfterClick = { ...plugin.settings.paper, savedSettingsCount };
-    view.hideBoardMenu();
+    // Verify switching Obsidian body to theme-dark adapts canvas visually WITHOUT mutating stored stroke color
+    document.body.className = "theme-dark";
+    view.refreshPaperAppearance();
+    const darkActive = view.contentEl.classList.contains("is-dark-canvas");
+    const rawStrokeColor = view.data.elements[0]?.color;
+    // Render dark canvas pixel check: background #1e1e20, adapted stroke #f2f2f7
+    const dkCanvas = document.createElement("canvas");
+    dkCanvas.width = 200; dkCanvas.height = 80;
+    const dkCtx = dkCanvas.getContext("2d");
+    window.Helpers.drawPaperBackground(dkCtx, 200, 80, { x: 0, y: 0, zoom: 1 }, plugin.settings.paper, true);
+    view.drawStroke(dkCtx, view.data.elements[0], true);
+    const dkBg = [...dkCtx.getImageData(2, 2, 1, 1).data];
+    let brightPixels = 0;
+    const dkAll = dkCtx.getImageData(0, 0, 200, 80).data;
+    for (let i = 0; i < dkAll.length; i += 4) {
+      if (dkAll[i] > 200 && dkAll[i + 1] > 200 && dkAll[i + 2] > 200) brightPixels++;
+    }
+    const exportBlob = await view.ioController.renderElementsToBlob([view.data.elements[0]], 1, "image/png", true);
+    const exportIsDark = exportBlob ? await new Promise((resolve) => {
+      const img = new Image();
+      img.onload = () => {
+        const c = document.createElement("canvas");
+        c.width = img.width; c.height = img.height;
+        const g = c.getContext("2d");
+        g.drawImage(img, 0, 0);
+        const px = g.getImageData(1, 1, 1, 1).data;
+        URL.revokeObjectURL(img.src);
+        resolve(px[0] < 60 && px[1] < 60 && px[2] < 60);
+      };
+      img.onerror = () => resolve(false);
+      img.src = URL.createObjectURL(exportBlob.blob);
+    }) : false;
+    document.body.className = "theme-light";
+    view.refreshPaperAppearance();
+    view.hidePaperMenu();
 
     // 2. Hold-to-Shape E2E (line snap via real scheduler + 1-step undo)
     plugin.settings.holdToShape = true;
@@ -571,6 +624,7 @@ try {
 
     return {
       paperAfterClick,
+      darkInkCheck: { darkActive, rawStrokeColor, dkBg, brightPixels, exportIsDark },
       snappedLineKind: snappedLine?.kind ?? null,
       heldPointCount,
       heldMatchesSnapped,
@@ -640,6 +694,11 @@ try {
   assert.equal(featureResult.paperAfterClick.pattern, "dots");
   assert.equal(featureResult.paperAfterClick.tone, "warm");
   assert.ok(featureResult.paperAfterClick.savedSettingsCount >= 2);
+  assert.equal(featureResult.darkInkCheck.darkActive, true, "theme-dark must activate is-dark-canvas");
+  assert.equal(featureResult.darkInkCheck.rawStrokeColor, "#111111", "dark wallpaper must NEVER mutate stored .board stroke color");
+  assert.ok(featureResult.darkInkCheck.dkBg[0] < 50 && featureResult.darkInkCheck.dkBg[1] < 50 && featureResult.darkInkCheck.dkBg[2] < 50, `dark canvas bg must be dark: ${JSON.stringify(featureResult.darkInkCheck.dkBg)}`);
+  assert.ok(featureResult.darkInkCheck.brightPixels > 20, `black ink stroke must render as bright visible pixels on dark wallpaper: brightPixels=${featureResult.darkInkCheck.brightPixels}`);
+  assert.equal(featureResult.darkInkCheck.exportIsDark, true, "PNG export in dark mode must follow current dark screen background");
   assert.equal(featureResult.snappedLineKind, "line");
   assert.ok(featureResult.heldPointCount >= 2 && featureResult.heldMatchesSnapped, "Hold-to-Shape must snap stroke to recognized collinear line after 520ms");
   assert.equal(featureResult.afterShapePush, featureResult.beforeShapeCount + 1);
@@ -771,8 +830,15 @@ try {
             inside: r.width > 0 && r.height > 0 && r.left >= -2 && r.top >= -2 && r.right <= window.innerWidth + 2 && r.bottom <= window.innerHeight + 2
           };
         };
-        const menu = inViewport(".infinite-board-canvas-menu");
-        const menuText = document.querySelector(".infinite-board-canvas-menu")?.textContent ?? "";
+        const menu = inViewport('.infinite-board-canvas-menu[aria-label="画板设置"]');
+        const menuText = document.querySelector('.infinite-board-canvas-menu[aria-label="画板设置"]')?.textContent ?? "";
+        view.hideBoardMenu();
+        view.togglePaperMenu();
+        const paperMenu = inViewport('.infinite-board-paper-menu[aria-label="纸张与背景"]');
+        const paperDarkAuto = document.body.classList.contains("theme-dark")
+          ? view.contentEl.classList.contains("is-dark-canvas")
+          : !view.contentEl.classList.contains("is-dark-canvas");
+        const fitBtnInPill = inViewport('.infinite-board-zoom-pill [data-fit-content="true"]');
         const zoomBefore = document.querySelector(".infinite-board-zoom-value")?.textContent;
         document.querySelector('[aria-label="放大画布"]')?.click();
         view.updateZoomPill();
@@ -780,7 +846,7 @@ try {
 
         // Open shape bar + select a node + open style popover to verify Obsidian app.css
         // tablet/phone button padding rules never crush icons to 0px or squash circles.
-        view.hideBoardMenu();
+        view.hidePaperMenu();
         view.toggleShapeBar();
         const shapeCtrls = [...document.querySelectorAll(".infinite-board-shape-bar-control")].map((btn) => {
           const svg = btn.querySelector("svg");
@@ -998,6 +1064,9 @@ try {
 
         return {
           menu,
+          paperMenu,
+          paperDarkAuto,
+          fitBtnInPill,
           zoom: inViewport(".infinite-board-zoom-pill"),
           status: inViewport(".infinite-board-save-status"),
           toolbar: inViewport(".infinite-board-toolbar"),
@@ -1028,6 +1097,9 @@ try {
       });
       assert.deepEqual(errs, [], `${theme}/${vp.mode} page errors: ${errs.join("; ")}`);
       assert.ok(check.menu.found && check.menu.inside, `${theme}/${vp.mode} BoardMenuPanel clipped or missing: ${JSON.stringify(check.menu)}`);
+      assert.ok(check.paperMenu.found && check.paperMenu.inside, `${theme}/${vp.mode} PaperMenuPanel clipped or missing: ${JSON.stringify(check.paperMenu)}`);
+      assert.equal(check.paperDarkAuto, true, `${theme}/${vp.mode} canvas dark/light mode must follow Obsidian theme`);
+      assert.ok(check.fitBtnInPill.found && check.fitBtnInPill.inside, `${theme}/${vp.mode} fit-to-screen button inside zoom pill clipped or missing: ${JSON.stringify(check.fitBtnInPill)}`);
       assert.ok(check.zoom.found && check.zoom.inside, `${theme}/${vp.mode} ZoomPill clipped or missing: ${JSON.stringify(check.zoom)}`);
       assert.ok(check.status.found && check.status.inside, `${theme}/${vp.mode} SaveStatus clipped or missing: ${JSON.stringify(check.status)}`);
       assert.ok(check.toolbar.found && check.toolbar.width > 0, `${theme}/${vp.mode} CreativeToolbar missing`);

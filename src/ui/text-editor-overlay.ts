@@ -1,5 +1,6 @@
 import { Platform } from "obsidian";
 import { BoardShape, BoardText, Camera, ScreenPoint } from "../model/types";
+import { adaptInkColorForCanvas, isLightColor } from "../rendering/dark-theme-colors";
 
 export type EditableTextElement = BoardText | BoardShape;
 
@@ -20,6 +21,7 @@ export class TextEditorOverlay {
   private controller: AbortController | null = null;
   private activeElement: EditableTextElement | null = null;
   private anchorWorld: ScreenPoint | null = null;
+  private darkCanvas = false;
   private composing = false;
   private closed = false;
 
@@ -36,12 +38,13 @@ export class TextEditorOverlay {
     return this.activeElement?.id ?? null;
   }
 
-  open(element: EditableTextElement, camera: Camera, anchorWorld: ScreenPoint | null = null): void {
+  open(element: EditableTextElement, camera: Camera, anchorWorld: ScreenPoint | null = null, darkCanvas = false): void {
     if (this.activeElement && this.activeElement.id !== element.id) {
       this.commitAndClose();
     } else if (this.activeElement?.id === element.id) {
       this.anchorWorld = anchorWorld;
-      this.reposition(camera, anchorWorld);
+      this.darkCanvas = darkCanvas;
+      this.reposition(camera, anchorWorld, darkCanvas);
       this.textarea?.focus();
       return;
     }
@@ -50,6 +53,7 @@ export class TextEditorOverlay {
     this.composing = false;
     this.activeElement = element;
     this.anchorWorld = anchorWorld;
+    this.darkCanvas = darkCanvas;
     const controller = new AbortController();
     this.controller = controller;
     const signal = controller.signal;
@@ -133,10 +137,11 @@ export class TextEditorOverlay {
     }, 0);
   }
 
-  reposition(camera: Camera, anchorWorld: ScreenPoint | null = this.anchorWorld): void {
+  reposition(camera: Camera, anchorWorld: ScreenPoint | null = this.anchorWorld, darkCanvas = this.darkCanvas): void {
     const el = this.activeElement;
     const wrapper = this.wrapper;
     if (!el || !wrapper) return;
+    this.darkCanvas = darkCanvas;
     const isContainer = el.type === "shape" && el.kind === "container";
     const isLineLike = el.type === "shape" && (el.kind === "line" || el.kind === "arrow");
     const isCylinder = el.type === "shape" && el.kind === "cylinder";
@@ -155,8 +160,8 @@ export class TextEditorOverlay {
       wrapper.style.setProperty("--ib-editor-h", `${h}px`);
       wrapper.style.setProperty("--ib-editor-rot", `${el.rotation}deg`);
       wrapper.style.setProperty("--ib-editor-fs", `${Math.max(minFs, baseFs * camera.zoom)}px`);
-      wrapper.style.setProperty("--ib-editor-color", "#1c1c1e");
-      wrapper.style.setProperty("--ib-editor-bg", "rgba(255,255,255,0.98)");
+      wrapper.style.setProperty("--ib-editor-color", darkCanvas ? "#f2f2f7" : "#1c1c1e");
+      wrapper.style.setProperty("--ib-editor-bg", darkCanvas ? "rgba(44,44,48,0.98)" : "rgba(255,255,255,0.98)");
       this.autoSizeTextarea();
       return;
     }
@@ -172,11 +177,21 @@ export class TextEditorOverlay {
       ? Math.max(34, Math.round(baseFs * camera.zoom * 1.75))
       : Math.max(48, el.height * camera.zoom - (isCylinder ? cylinderOffset * camera.zoom : 0));
     const fontSize = Math.max(minFs, Math.min(96, baseFs * camera.zoom));
-    const color = el.type === "text" ? el.color : "#1c1c1e";
-    const bg = el.type === "text"
-      ? (el.variant === "sticky" ? (el.backgroundColor ?? "#fff3a3") : (el.backgroundColor ?? "rgba(255,255,255,0.96)"))
+    const color = el.type === "text"
+      ? (el.variant === "sticky"
+        ? el.color
+        : el.backgroundColor
+          ? (isLightColor(el.backgroundColor) ? el.color : adaptInkColorForCanvas(el.color, true))
+          : adaptInkColorForCanvas(el.color, darkCanvas))
       : isLineLike
-        ? "rgba(255,255,255,0.98)"
+        ? (darkCanvas ? "#f2f2f7" : "#1c1c1e")
+        : (el.fillColor && isLightColor(el.fillColor) ? "#1c1c1e" : (darkCanvas ? "#f2f2f7" : "#1c1c1e"));
+    const bg = el.type === "text"
+      ? (el.variant === "sticky"
+        ? (el.backgroundColor ?? "#fff3a3")
+        : (el.backgroundColor ?? (darkCanvas ? "rgba(34,34,38,0.96)" : "rgba(255,255,255,0.96)")))
+      : isLineLike
+        ? (darkCanvas ? "rgba(44,44,48,0.98)" : "rgba(255,255,255,0.98)")
         : "transparent";
 
     wrapper.style.setProperty("--ib-editor-x", `${cx - w / 2}px`);

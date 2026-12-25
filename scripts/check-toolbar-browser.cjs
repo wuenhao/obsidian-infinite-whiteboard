@@ -72,7 +72,25 @@ const output = fs.mkdtempSync(path.join(os.tmpdir(), 'infinite-board-ui-'));
           Platform: { isDesktop: mode === 'desktop', isTablet: mode === 'tablet', isPhone: mode === 'phone', isIosApp: mode !== 'desktop' },
           normalizePath: p => p,
           setIcon(el, name) {
-            const paths = { 'move': 'M12 2v20M2 12h20M8 6l4-4 4 4M8 18l4 4 4-4M6 8l-4 4 4 4M18 8l4 4-4 4', 'mouse-pointer-2': 'M4 3l7 18 3-7 7-3z', 'chevron-down': 'M6 9l6 6 6-6', 'pen-line': 'M12 20h9M4 16l-1 5 5-1L20 8l-4-4z', 'x': 'M6 6l12 12M6 18L18 6' };
+            const paths = {
+              'move': 'M12 2v20M2 12h20M8 6l4-4 4 4M8 18l4 4 4-4M6 8l-4 4 4 4M18 8l4 4-4 4',
+              'mouse-pointer-2': 'M4 3l7 18 3-7 7-3z',
+              'chevron-down': 'M6 9l6 6 6-6',
+              'chevron-right': 'M9 6l6 6-6 6',
+              'pen-line': 'M12 20h9M4 16l-1 5 5-1L20 8l-4-4z',
+              'x': 'M6 6l12 12M6 18L18 6',
+              'minus': 'M5 12h14',
+              'plus': 'M12 5v14M5 12h14',
+              'maximize': 'M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3',
+              'map': 'M3 6l6-3 6 3 6-3v15l-6 3-6-3-6 3zM9 3v15M15 6v15',
+              'moon': 'M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z',
+              'sparkles': 'M12 3l1.9 5.8L20 10.7l-6.1 1.9L12 18.4l-1.9-5.8L4 10.7l6.1-1.9z',
+              'download': 'M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3',
+              'image': 'M3 5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM8.5 8.5h.01M21 15l-5-5L5 21',
+              'archive': 'M3 4h18v4H3zM5 8v12h14V8M10 12h4',
+              'help-circle': 'M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20zM9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3M12 17h.01',
+              'mail': 'M4 4h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM22 6l-10 7L2 6'
+            };
             el.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${paths[name] || ''}"/></svg>`;
           }
         });
@@ -114,7 +132,9 @@ const output = fs.mkdtempSync(path.join(os.tmpdir(), 'infinite-board-ui-'));
           'infinite-board-canvas-paste-action', 'infinite-board-canvas-paste-target', 'infinite-board-canvas-paste-dismiss'
         ]);
         assert.equal(await page.evaluate(() => window.headerActionLabels.includes('输入诊断')), false, 'diagnostics title action is hidden');
-        assert.equal(await page.evaluate(() => window.headerActionLabels.includes('画板与纸张')), true, 'board and paper menu action is exposed in the top bar');
+        assert.equal(await page.evaluate(() => window.headerActionLabels.includes('纸张与背景')), true, 'paper and background action is exposed in the top bar');
+        assert.equal(await page.evaluate(() => window.headerActionLabels.includes('画板设置')), true, 'board settings menu action is exposed in the top bar');
+        assert.equal(await page.evaluate(() => window.headerActionLabels.includes('适合内容')), false, 'fit-to-screen moved from top bar to bottom-right cluster');
         const menu = await page.locator('.infinite-board-canvas-paste-menu').boundingBox();
         assert.ok(menu.x >= 0 && menu.x + menu.width <= 1024 && menu.y >= 0 && menu.y + menu.height <= 820);
         assert.equal(await page.locator('.infinite-board-paste-panel').count(), 0, 'no second paste overlay');
@@ -134,12 +154,14 @@ const output = fs.mkdtempSync(path.join(os.tmpdir(), 'infinite-board-ui-'));
         await page.evaluate(() => window.ui.hideInsertMenu());
         assert.equal(await insertMenu.isVisible(), false, 'insert menu closes');
         await page.evaluate(() => window.ui.toggleBoardMenu());
-        const boardMenu = page.locator('.infinite-board-canvas-menu[aria-label="画板与纸张"]');
-        assert.equal(await boardMenu.isVisible(), true, 'board and paper menu opens');
+        const boardMenu = page.locator('.infinite-board-canvas-menu[aria-label="画板设置"]');
+        assert.equal(await boardMenu.isVisible(), true, 'board settings menu opens');
         const menuBox = await boardMenu.boundingBox();
         assert.ok(menuBox && menuBox.width <= 340 && menuBox.x >= 0 && menuBox.x + menuBox.width <= 1024 && menuBox.y >= 0 && menuBox.y + menuBox.height <= 820, 'board menu stays compact and fits viewport');
         const zoomPill = page.locator('.infinite-board-zoom-pill');
         assert.equal(await zoomPill.isVisible(), true, 'Freeform zoom pill is visible');
+        const fitBtn = zoomPill.locator('[data-fit-content="true"]');
+        assert.equal(await fitBtn.isVisible(), true, 'fit-to-screen button sits in bottom-right zoom pill');
         const zoomBox = await zoomPill.boundingBox();
         const dockBox = await page.locator('.infinite-board-toolbar').boundingBox();
         const overlapsDock = zoomBox.x < dockBox.x + dockBox.width && zoomBox.x + zoomBox.width > dockBox.x && zoomBox.y < dockBox.y + dockBox.height && zoomBox.y + zoomBox.height > dockBox.y;
@@ -148,14 +170,48 @@ const output = fs.mkdtempSync(path.join(os.tmpdir(), 'infinite-board-ui-'));
         await zoomPill.locator('button[aria-label="放大画布"]').click();
         assert.ok((await page.evaluate(() => window.ui.data.camera.zoom)) > beforeZoom, 'zoom pill + button zooms in');
         await page.evaluate(() => { window.ui.data.camera.zoom = 1; window.ui.updateZoomPill(); });
+        await page.screenshot({ path: path.join(output, `${mode}-board-menu.png`) });
+        await page.evaluate(() => window.ui.togglePaperMenu());
+        assert.equal(await boardMenu.isVisible(), false, 'opening paper menu closes board menu');
+        const paperMenu = page.locator('.infinite-board-paper-menu[aria-label="纸张与背景"]');
+        assert.equal(await paperMenu.isVisible(), true, 'paper and background menu opens');
+        const paperBox = await paperMenu.boundingBox();
+        assert.ok(paperBox && paperBox.width <= 340 && paperBox.x >= 0 && paperBox.x + paperBox.width <= 1024 && paperBox.y >= 0 && paperBox.y + paperBox.height <= 820, 'paper menu stays compact and fits viewport');
         await page.locator('[data-paper-pattern="dots"]').click();
         await page.locator('[data-paper-tone="warm"]').click();
-        assert.deepEqual(await page.evaluate(() => window.ui.plugin.settings.paper), { pattern: 'dots', tone: 'warm' }, 'paper pattern and tone update immediately from the canvas menu');
-        await page.screenshot({ path: path.join(output, `${mode}-board-menu.png`) });
+        assert.equal(await page.evaluate(() => window.ui.plugin.settings.paper.pattern), 'dots', 'paper pattern updates immediately from paper menu');
+        assert.equal(await page.evaluate(() => window.ui.plugin.settings.paper.tone), 'warm', 'paper tone updates immediately from paper menu');
+        await page.screenshot({ path: path.join(output, `${mode}-paper-menu.png`) });
+        // Simulate Obsidian dark mode switch with followObsidianTheme enabled
+        await page.evaluate(() => {
+          document.body.className = 'theme-dark';
+          window.ui.refreshPaperAppearance();
+        });
+        assert.equal(await page.evaluate(() => window.ui.contentEl.classList.contains('is-dark-canvas')), true, 'Obsidian theme-dark auto-switches canvas to dark wallpaper');
+        await page.locator('[data-paper-tone="midnight"]').click();
+        assert.equal(await page.evaluate(() => window.ui.plugin.settings.paper.darkTone), 'midnight', 'selecting midnight in dark mode updates darkTone');
+        assert.equal(await page.evaluate(() => window.ui.plugin.settings.paper.tone), 'warm', 'light paper preference is preserved when choosing dark tone in dark mode');
+        await page.evaluate(() => {
+          const c = window.ui.canvas;
+          const g = window.ui.context;
+          g.fillStyle = '#161c26';
+          g.fillRect(0, 0, c.width, c.height);
+        });
+        await page.screenshot({ path: path.join(output, `${mode}-dark-mode.png`) });
+        // Switch back to light mode and verify saved light paper restores
+        await page.evaluate(() => {
+          document.body.className = 'theme-light';
+          window.ui.refreshPaperAppearance();
+          const c = window.ui.canvas;
+          const g = window.ui.context;
+          g.fillStyle = '#fbf7e9';
+          g.fillRect(0, 0, c.width, c.height);
+        });
+        assert.equal(await page.evaluate(() => window.ui.contentEl.classList.contains('is-dark-canvas')), false, 'Obsidian theme-light restores light wallpaper');
         if (mode === 'desktop') await page.locator('canvas.infinite-board-canvas').click({ position: { x: 30, y: 30 } });
         else await page.frameLocator('.infinite-board-input-frame').locator('canvas').tap({ position: { x: 30, y: 30 } });
-        assert.equal(await boardMenu.isVisible(), false, 'tapping canvas dismisses board menu');
-        await page.evaluate(() => { window.ui.plugin.settings.paper = { pattern: 'grid', tone: 'classic' }; });
+        assert.equal(await paperMenu.isVisible(), false, 'tapping canvas dismisses paper menu');
+        await page.evaluate(() => { window.ui.plugin.settings.paper = { pattern: 'grid', tone: 'classic', followObsidianTheme: true, darkTone: 'dark' }; window.ui.refreshPaperAppearance(); });
         await page.evaluate(() => {
           for (let index = 0; index < 4; index += 1) window.statusUnderTest.click();
         });

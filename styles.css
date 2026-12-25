@@ -13,7 +13,7 @@
   position: relative;
   width: 100%;
   height: 100%;
-  background: #f7f7f5;
+  background: var(--infinite-board-canvas-bg, #f7f7f5);
   user-select: none;
   -webkit-user-select: none;
   -webkit-touch-callout: none;
@@ -37,11 +37,18 @@
   height: 100%;
   margin: 0;
   overflow: hidden;
-  background: #f7f7f5;
+  background: var(--infinite-board-canvas-bg, #f7f7f5);
   user-select: none;
   -webkit-user-select: none;
   -webkit-touch-callout: none;
   overscroll-behavior: none;
+}
+
+.theme-dark .infinite-board-view,
+.theme-dark .infinite-board-input-document,
+.theme-dark .infinite-board-input-body,
+.theme-dark .infinite-board-input-frame {
+  background: var(--infinite-board-canvas-bg, #1e1e20);
 }
 
 .infinite-board-paste-proxy {
@@ -64,7 +71,7 @@
   width: 100%;
   height: 100%;
   border: 0;
-  background: #f7f7f5;
+  background: var(--infinite-board-canvas-bg, #f7f7f5);
   touch-action: none;
   -webkit-touch-callout: none;
 }
@@ -256,6 +263,18 @@
   height: 32px;
   padding: 0;
   margin-inline: 2px;
+  border-radius: 8px;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.infinite-board-header-action.is-active {
+  background: rgba(0, 122, 255, 0.13);
+  color: #007aff;
+}
+
+.theme-dark .infinite-board-header-action.is-active {
+  background: rgba(10, 132, 255, 0.24);
+  color: #0a84ff;
 }
 
 @media (pointer: coarse) {
@@ -1606,7 +1625,7 @@ body.infinite-board-mobile-focus .infinite-board-toolbar.is-collapsed,
   padding:0;
   border:0;
   border-radius:14px;
-  background:#f7f7f5;
+  background:var(--infinite-board-canvas-bg, #f7f7f5);
   box-shadow:var(--freeform-card-shadow);
 }
 .infinite-board-view .infinite-board-brush-panel .infinite-board-range-section { margin-top:13px; }
@@ -1699,10 +1718,22 @@ body.infinite-board-mobile-focus .infinite-board-toolbar.is-collapsed,
   .infinite-board-view .infinite-board-brush-panel .infinite-board-color-cell { height:40px; min-height:40px; }
 }
 
-/* Keep the actual ink black; a neutral rim separates it from a dark dock. */
+/* Keep the actual ink black on light paper; adapt visually on dark canvas. */
 .theme-dark .infinite-board-view .infinite-board-swatch-fill {
-  outline:1px solid #bfc1ca;
+  outline:1px solid rgba(255, 255, 255, 0.26);
   outline-offset:-1px;
+}
+.infinite-board-view.is-dark-canvas .infinite-board-toolbar-swatch[data-adaptive-ink="true"] .infinite-board-swatch-fill {
+  background: #f2f2f7;
+  outline: 1px solid rgba(0, 0, 0, 0.22);
+  outline-offset: -1px;
+}
+.infinite-board-view.is-dark-canvas .infinite-board-brush-panel .infinite-board-options {
+  background: var(--freeform-fill);
+}
+.infinite-board-view.is-dark-canvas {
+  --freeform-pill-shadow: 0 2px 6px rgba(0, 0, 0, 0.28), 0 10px 26px rgba(0, 0, 0, 0.44), 0 0 0 0.5px rgba(255, 255, 255, 0.14);
+  --freeform-shadow: 0 4px 10px rgba(0, 0, 0, 0.28), 0 18px 44px rgba(0, 0, 0, 0.52), 0 0 0 0.5px rgba(255, 255, 255, 0.14);
 }
 .theme-dark .infinite-board-view .infinite-board-toolbar .infinite-board-navigation-tool,
 .theme-dark .infinite-board-view .infinite-board-toolbar .infinite-board-toolbar-toggle {
@@ -1844,7 +1875,34 @@ body .infinite-board-view button.infinite-board-selection-action:active {
   background: var(--freeform-hover);
 }
 
-/* Iconic Apple Freeform Bottom-Right Zoom Percentage Pill (paired next to Minimap) */
+.infinite-board-view .infinite-board-toolbar {
+  border: 0;
+  background: var(--freeform-pill-bg);
+  box-shadow: var(--freeform-pill-shadow);
+  backdrop-filter: var(--freeform-blur);
+  -webkit-backdrop-filter: var(--freeform-blur);
+}
+
+.infinite-board-view:is(.is-phone, .is-tablet) .infinite-board-toolbar {
+  background: var(--freeform-pill-solid);
+  box-shadow: var(--freeform-pill-shadow);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+.infinite-board-view .infinite-board-brush-panel .infinite-board-options {
+  padding: 2px;
+  border-radius: 10px;
+  background: var(--freeform-fill);
+  gap: 2px;
+}
+
+.infinite-board-view .infinite-board-brush-panel .infinite-board-panel-close {
+  background: var(--freeform-fill);
+  color: var(--freeform-secondary);
+}
+
+/* Iconic Apple Freeform Bottom-Right Zoom + Fit Pill (paired next to Minimap) */
 .infinite-board-zoom-pill {
   position: absolute;
   z-index: 5;
@@ -1854,7 +1912,7 @@ body .infinite-board-view button.infinite-board-selection-action:active {
   display: inline-flex;
   align-items: center;
   height: 40px;
-  padding: 0 3px;
+  padding: 0 4px;
   border: 0;
   border-radius: 999px;
   background: var(--freeform-pill-bg);
@@ -1870,10 +1928,10 @@ body .infinite-board-view button.infinite-board-zoom-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 34px;
-  height: 34px;
+  min-width: 32px;
+  height: 32px;
   margin: 0;
-  padding: 0 6px;
+  padding: 0 5px;
   border: 0;
   border-radius: 999px;
   background: transparent;
@@ -1882,7 +1940,11 @@ body .infinite-board-view button.infinite-board-zoom-btn {
   font-size: 12px;
   font-weight: 500;
   cursor: pointer;
-  transition: background-color 120ms ease, transform 110ms cubic-bezier(0.22, 1, 0.36, 1);
+  transition: background-color 120ms ease, color 120ms ease, transform 110ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+body .infinite-board-view button.infinite-board-zoom-btn:hover {
+  background: var(--freeform-hover);
 }
 
 body .infinite-board-view button.infinite-board-zoom-btn:active {
@@ -1895,9 +1957,17 @@ body .infinite-board-view button.infinite-board-zoom-btn > svg {
   flex: 0 0 auto;
 }
 
+.infinite-board-zoom-divider {
+  flex: 0 0 1px;
+  width: 1px;
+  height: 16px;
+  margin: 0 2px;
+  background: var(--freeform-sep);
+}
+
 .infinite-board-zoom-value {
-  min-width: 48px;
-  padding: 0 6px;
+  min-width: 44px;
+  padding: 0 5px;
   font-variant-numeric: tabular-nums;
   font-weight: 600;
   color: var(--freeform-label);
@@ -1971,11 +2041,11 @@ body .infinite-board-view button.infinite-board-zoom-btn > svg {
 }
 
 .infinite-board-view.is-phone .infinite-board-canvas-menu {
-  top: 136px;
+  top: 142px;
   right: 10px;
   left: auto;
-  width: min(312px, calc(100% - 20px));
-  max-height: calc(100% - 216px);
+  width: min(316px, calc(100% - 20px));
+  max-height: calc(100% - 222px);
 }
 
 /* Explicit reset to kill Obsidian app.css button shadows/borders/centering */
@@ -2087,10 +2157,28 @@ body .infinite-board-view button.infinite-board-zoom-btn > svg {
 .infinite-board-paper-thumb {
   display: block;
   width: 100%;
-  height: 34px;
-  border-radius: 7px;
+  height: 36px;
+  border-radius: 8px;
   border: 1px solid rgba(0, 0, 0, 0.10);
   background-color: var(--paper-preview-bg, #f7f7f5);
+}
+
+.infinite-board-paper-thumb.is-dark {
+  border-color: rgba(255, 255, 255, 0.18);
+}
+
+.infinite-board-paper-sublabel {
+  margin: 0 2px 6px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--freeform-secondary);
+}
+
+.infinite-board-paper-hint {
+  margin: 10px 6px 2px;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--freeform-secondary);
 }
 
 .infinite-board-paper-card.is-active .infinite-board-paper-thumb {
@@ -2121,35 +2209,50 @@ body .infinite-board-view button.infinite-board-zoom-btn > svg {
   gap: 6px;
 }
 
-.infinite-board-canvas-menu .infinite-board-tone-chip {
+.infinite-board-tone-row.is-dark-row {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+body .infinite-board-view .infinite-board-canvas-menu button.infinite-board-tone-chip {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 5px;
+  gap: 6px;
   min-height: 36px;
-  padding: 4px 6px;
-  border-radius: 9px;
+  padding: 5px 7px;
+  border-radius: 10px;
   background: var(--freeform-hover);
-  font-size: 11px;
+  font-size: 11.5px;
   font-weight: 500;
   color: var(--freeform-label);
   white-space: nowrap;
   cursor: pointer;
 }
 
-.infinite-board-canvas-menu .infinite-board-tone-chip.is-active {
+body .infinite-board-view .infinite-board-canvas-menu button.infinite-board-tone-chip:hover {
+  background: var(--freeform-fill);
+}
+
+body .infinite-board-view .infinite-board-canvas-menu button.infinite-board-tone-chip.is-active {
   background: var(--freeform-blue-soft);
   color: var(--freeform-blue);
   font-weight: 600;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--freeform-blue) 45%, transparent) !important;
 }
 
 .infinite-board-tone-dot {
-  flex: 0 0 12px;
-  width: 12px;
-  height: 12px;
+  flex: 0 0 14px;
+  width: 14px;
+  height: 14px;
   border-radius: 50%;
   background-color: var(--tone-dot-bg, #f7f7f5);
-  border: 1px solid rgba(0, 0, 0, 0.16);
+  border: 1px solid rgba(0, 0, 0, 0.18);
+  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.25);
+}
+
+.infinite-board-tone-dot.is-dark {
+  border-color: rgba(255, 255, 255, 0.28);
+  box-shadow: none;
 }
 
 .infinite-board-canvas-menu .infinite-board-freeform-row {
@@ -2848,12 +2951,18 @@ body .infinite-board-view button.infinite-board-bookmark-chip {
 
 /* ===== Phase 2A: Markdown Embed Preview Card ===== */
 .infinite-board-embed-card {
-  border-radius: 14px;
+  border-radius: 16px;
   overflow: hidden;
   border: 1px solid var(--background-modifier-border);
   background: var(--background-primary);
-  margin: 8px 0;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.05);
+  margin: 10px 0;
   cursor: pointer;
+}
+
+.theme-dark .infinite-board-embed-card {
+  border-color: rgba(255, 255, 255, 0.12);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.28);
 }
 
 .infinite-board-embed-canvas {
@@ -2867,10 +2976,15 @@ body .infinite-board-view button.infinite-board-bookmark-chip {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 8px 12px;
+  padding: 9px 12px;
   border-top: 1px solid var(--background-modifier-border);
   background: var(--background-secondary);
   font-size: 13px;
+}
+
+.theme-dark .infinite-board-embed-footer {
+  border-top-color: rgba(255, 255, 255, 0.10);
+  background: #232327;
 }
 
 .infinite-board-embed-title {
@@ -3216,6 +3330,20 @@ body .infinite-board-view button.infinite-board-text-editor-done:active {
 
 .theme-dark .infinite-board-mini-sticky .infinite-board-mini-line {
   background: rgba(60, 60, 67, 0.32);
+}
+
+.theme-dark .infinite-board-mini-note {
+  background: #3a3a40;
+  border-color: rgba(255, 255, 255, 0.16);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.28);
+}
+
+.theme-dark .infinite-board-mini-note .infinite-board-mini-line {
+  background: rgba(235, 235, 245, 0.36);
+}
+
+.infinite-board-view .infinite-board-paper-menu {
+  width: min(316px, calc(100% - 20px));
 }
 
 .infinite-board-embed-card {
@@ -3770,7 +3898,10 @@ body .infinite-board-view:is(.is-phone, .is-tablet) button.infinite-board-style-
 body .infinite-board-view:is(.is-phone, .is-tablet) button.infinite-board-font-chip,
 body .infinite-board-view:is(.is-phone, .is-tablet) button.infinite-board-font-step,
 body .infinite-board-view:is(.is-phone, .is-tablet) button.infinite-board-arrange-btn,
-body .infinite-board-view:is(.is-phone, .is-tablet) button.infinite-board-more-row {
+body .infinite-board-view:is(.is-phone, .is-tablet) button.infinite-board-more-row,
+body .infinite-board-view:is(.is-phone, .is-tablet) button.infinite-board-paper-card,
+body .infinite-board-view:is(.is-phone, .is-tablet) button.infinite-board-tone-chip,
+body .infinite-board-view:is(.is-phone, .is-tablet) button.infinite-board-header-action {
   transition: none !important;
 }
 
