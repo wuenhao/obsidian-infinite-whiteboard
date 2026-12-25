@@ -29,8 +29,10 @@ const helperBundle = await esbuild.build({
       export { recognizeHoldShape } from './src/tools/hold-to-shape';
       export { repairDamagedBoard } from './src/model/board-repair';
       export { parseBoard } from './src/model/board';
-      export { drawPaperBackground, resolvePaperTone, isDarkPaper } from './src/rendering/paper-background';
+      export { drawPaperBackground, resolvePaperTone, isDarkPaper, paperSpacing } from './src/rendering/paper-background';
       export { adaptInkColorForCanvas } from './src/rendering/dark-theme-colors';
+      export { buildCalligraphyGeometry, buildCalligraphyPath } from './src/rendering/ink-engine';
+      export { serializeBoard } from './src/persistence/serialization';
       export { renderBoardPreviewToCanvas } from './src/plugin/board-embed';
       export { validateDocumentContract } from './src/model/document-contract';
     `,
@@ -304,6 +306,7 @@ try {
     view.togglePaperMenu();
     document.querySelector('[data-paper-pattern="dots"]')?.click();
     document.querySelector('[data-paper-tone="warm"]')?.click();
+    document.querySelector('[data-paper-density="compact"]')?.click();
     const paperAfterClick = { ...plugin.settings.paper, savedSettingsCount };
     // Verify switching Obsidian body to theme-dark adapts canvas visually WITHOUT mutating stored stroke color
     document.body.className = "theme-dark";
@@ -340,6 +343,147 @@ try {
     document.body.className = "theme-light";
     view.refreshPaperAppearance();
     view.hidePaperMenu();
+
+    // 1c. Phase 1 Handwriting Quality: corner preservation, anti-jitter, velocity modulation,
+    // speed-aware taper, zero white cracks, persistence round-trip, and live Canvas brush preview.
+    const penBrush = { kind: "pen", color: "#1c1c1e", size: 4, opacity: 1, pressure: "strong", inkEngine: "calligraphy", stabilization: 0.55, taper: 0.7 };
+    const cornerPts = [];
+    for (let i = 0; i <= 10; i++) cornerPts.push({ x: 10 + i * 5, y: 20, pressure: 0.5, time: i * 16 });
+    for (let i = 1; i <= 10; i++) cornerPts.push({ x: 60, y: 20 + i * 5, pressure: 0.5, time: 160 + i * 16 });
+    const cornerGeom = window.Helpers.buildCalligraphyGeometry(cornerPts, penBrush, true);
+    let minCornerDist = Infinity;
+    for (const p of cornerGeom.samples) {
+      const d = Math.hypot(p.x - 60, p.y - 20);
+      if (d < minCornerDist) minCornerDist = d;
+    }
+
+    // Anti-jitter check: high stabilization reduces lateral variance vs 0
+    const jitterPts = Array.from({ length: 24 }, (_, i) => ({
+      x: 10 + i * 3,
+      y: 40 + (i % 2 === 0 ? 1.8 : -1.8),
+      pressure: 0.5,
+      time: i * 18
+    }));
+    const rawGeom = window.Helpers.buildCalligraphyGeometry(jitterPts, { ...penBrush, stabilization: 0 }, true);
+    const stabGeom = window.Helpers.buildCalligraphyGeometry(jitterPts, { ...penBrush, stabilization: 0.7 }, true);
+    const lateralStd = (pts) => {
+      const ys = pts.slice(4, pts.length - 4).map((p) => p.y);
+      const mean = ys.reduce((a, b) => a + b, 0) / ys.length;
+      return Math.sqrt(ys.reduce((a, y) => a + (y - mean) * (y - mean), 0) / ys.length);
+    };
+    const rawJitter = lateralStd(rawGeom.samples);
+    const stabJitter = lateralStd(stabGeom.samples);
+
+    // Velocity modulation check (constant pressure -> width varies with speed)
+    const velPts = [];
+    let vx = 10;
+    for (let i = 0; i <= 24; i++) {
+      const speed = i < 6 ? 1.2 : i < 16 ? 7.5 : 1.2;
+      vx += speed;
+      velPts.push({ x: vx, y: 40, pressure: 0.5, time: i * 8 });
+    }
+    const velGeom = window.Helpers.buildCalligraphyGeometry(velPts, { ...penBrush, taper: 0 }, true);
+    const midVelRadii = velGeom.radii.slice(4, velGeom.radii.length - 4);
+    const velRatio = Math.max(...midVelRadii) / Math.min(...midVelRadii);
+
+    // Speed-aware exit taper: fast flick tapers sharply, slow stop stays fuller
+    const fastFlickPts = Array.from({ length: 18 }, (_, i) => ({ x: 10 + i * 6, y: 30, pressure: 0.55, time: i * 6 }));
+    const slowStopPts = Array.from({ length: 18 }, (_, i) => ({ x: 10 + i * 6, y: 30, pressure: 0.55, time: i < 12 ? i * 6 : 72 + (i - 12) * 45 }));
+    const fastGeom = window.Helpers.buildCalligraphyGeometry(fastFlickPts, penBrush, true);
+    const slowGeom = window.Helpers.buildCalligraphyGeometry(slowStopPts, penBrush, true);
+    const fastEndR = fastGeom.radii[fastGeom.radii.length - 1];
+    const fastMidR = fastGeom.radii[Math.floor(fastGeom.radii.length / 2)];
+    const slowEndR = slowGeom.radii[slowGeom.radii.length - 1];
+
+    // Thick calligraphy zigzag zero white-crack pixel check
+    const calCanvas = document.createElement("canvas");
+    calCanvas.width = 240; calCanvas.height = 140;
+    const calCtx = calCanvas.getContext("2d");
+    calCtx.fillStyle = "#ffffff";
+    calCtx.fillRect(0, 0, 240, 140);
+    const calZzPts = Array.from({ length: 50 }, (_, i) => ({
+      x: 30 + i * 3.2,
+      y: 70 + Math.sin(i * 0.85) * 14,
+      pressure: i < 20 ? 0.2 : 0.9,
+      time: i * 5
+    }));
+    const calZz = window.Helpers.buildCalligraphyPath(calZzPts, { ...penBrush, size: 12 }, true);
+    calCtx.fillStyle = "#ff3b30";
+    calCtx.fill(calZz.path);
+    const calData = calCtx.getImageData(0, 0, 240, 140).data;
+    const isRedPx = (x, y) => { const idx = (y * 240 + x) * 4; return calData[idx] > 200 && calData[idx + 1] < 100 && calData[idx + 2] < 100; };
+    const isWhitePx = (x, y) => { const idx = (y * 240 + x) * 4; return calData[idx] > 240 && calData[idx + 1] > 240 && calData[idx + 2] > 240; };
+    let calCrackPixels = 0;
+    for (let y = 30; y < 110; y++) {
+      for (let x = 35; x < 185; x++) {
+        if (!isWhitePx(x, y)) continue;
+        let redSides = 0;
+        for (const [dx, dy] of [[1,0],[-1,0],[0,1],[0,-1]]) {
+          for (let step = 1; step <= 4; step++) {
+            const nx = x + dx * step, ny = y + dy * step;
+            if (nx >= 0 && nx < 240 && ny >= 0 && ny < 140 && isRedPx(nx, ny)) { redSides++; break; }
+          }
+        }
+        if (redSides === 4) calCrackPixels++;
+      }
+    }
+
+    // Persistence round-trip: new calligraphy stroke keeps fields; legacy stroke stays undefined
+    const roundTripBoard = {
+      schemaVersion: 6,
+      updatedAt: "2026-12-25T00:00:00.000Z",
+      revision: { documentId: "doc-ink", revisionId: "rev-ink", parentRevisionId: null, ancestors: [], generation: 0 },
+      camera: { x: 0, y: 0, zoom: 1 },
+      elements: [
+        { id: "cal-1", type: "stroke", tool: "pen", color: "#1c1c1e", size: 3.4, opacity: 1, brush: penBrush, points: cornerPts },
+        { id: "leg-1", type: "stroke", tool: "pen", color: "#1c1c1e", size: 3.4, opacity: 1, brush: { kind: "pen", color: "#1c1c1e", size: 3.4, opacity: 1, pressure: "strong" }, points: cornerPts }
+      ]
+    };
+    const parsedRt = window.Helpers.parseBoard(window.Helpers.serializeBoard(roundTripBoard));
+    const rtCalBrush = parsedRt.elements[0]?.brush;
+    const rtLegBrush = parsedRt.elements[1]?.brush;
+
+    // Paper spacing density renders 3 distinct grid backgrounds
+    const densitySamples = new Set();
+    for (const density of ["compact", "standard", "wide"]) {
+      const dc = document.createElement("canvas");
+      dc.width = 240; dc.height = 180;
+      const dg = dc.getContext("2d");
+      window.Helpers.drawPaperBackground(dg, 240, 180, { x: 0, y: 0, zoom: 1 }, { pattern: "grid", tone: "classic", density, followObsidianTheme: false }, false);
+      densitySamples.add(dc.toDataURL());
+    }
+
+    // Live Canvas brush preview check for pen
+    view.setTool("pen", false);
+    view.toggleBrushPanel(false);
+    const previewCanvas = document.querySelector(".infinite-board-brush-preview-canvas");
+    const previewBefore = previewCanvas ? previewCanvas.toDataURL() : "";
+    const taperSlider = document.querySelector('input[aria-label="笔锋出锋"]');
+    if (taperSlider) {
+      taperSlider.value = "0";
+      taperSlider.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+    const previewAfter = previewCanvas ? previewCanvas.toDataURL() : "";
+    view.brushPanel.hidden = true;
+    view.brushPanelView?.dispose();
+
+    const inkQualityCheck = {
+      minCornerDist,
+      rawJitter,
+      stabJitter,
+      velRatio,
+      fastEndR,
+      fastMidR,
+      slowEndR,
+      calCrackPixels,
+      rtCalEngine: rtCalBrush?.inkEngine,
+      rtCalStab: rtCalBrush?.stabilization,
+      rtCalTaper: rtCalBrush?.taper,
+      rtLegEngine: rtLegBrush?.inkEngine,
+      densityCount: densitySamples.size,
+      hasLivePreviewCanvas: Boolean(previewCanvas),
+      previewChangedOnTaper: Boolean(previewBefore && previewAfter && previewBefore !== previewAfter)
+    };
 
     // 2. Hold-to-Shape E2E (line snap via real scheduler + 1-step undo)
     plugin.settings.holdToShape = true;
@@ -625,6 +769,7 @@ try {
     return {
       paperAfterClick,
       darkInkCheck: { darkActive, rawStrokeColor, dkBg, brightPixels, exportIsDark },
+      inkQualityCheck,
       snappedLineKind: snappedLine?.kind ?? null,
       heldPointCount,
       heldMatchesSnapped,
@@ -693,12 +838,28 @@ try {
 
   assert.equal(featureResult.paperAfterClick.pattern, "dots");
   assert.equal(featureResult.paperAfterClick.tone, "warm");
-  assert.ok(featureResult.paperAfterClick.savedSettingsCount >= 2);
+  assert.equal(featureResult.paperAfterClick.density, "compact");
+  assert.ok(featureResult.paperAfterClick.savedSettingsCount >= 3);
   assert.equal(featureResult.darkInkCheck.darkActive, true, "theme-dark must activate is-dark-canvas");
   assert.equal(featureResult.darkInkCheck.rawStrokeColor, "#111111", "dark wallpaper must NEVER mutate stored .board stroke color");
   assert.ok(featureResult.darkInkCheck.dkBg[0] < 50 && featureResult.darkInkCheck.dkBg[1] < 50 && featureResult.darkInkCheck.dkBg[2] < 50, `dark canvas bg must be dark: ${JSON.stringify(featureResult.darkInkCheck.dkBg)}`);
   assert.ok(featureResult.darkInkCheck.brightPixels > 20, `black ink stroke must render as bright visible pixels on dark wallpaper: brightPixels=${featureResult.darkInkCheck.brightPixels}`);
   assert.equal(featureResult.darkInkCheck.exportIsDark, true, "PNG export in dark mode must follow current dark screen background");
+  // Phase 1 Handwriting Quality Assertions
+  const iq = featureResult.inkQualityCheck;
+  assert.ok(iq.minCornerDist < 1.8, `calligraphy smoothing must preserve sharp 90deg corners: minCornerDist=${iq.minCornerDist}`);
+  assert.ok(iq.stabJitter < iq.rawJitter * 0.65, `stabilization must reduce hand jitter: stab=${iq.stabJitter} raw=${iq.rawJitter}`);
+  assert.ok(iq.velRatio >= 1.22, `constant-pressure stroke must modulate width by speed: velRatio=${iq.velRatio}`);
+  assert.ok(iq.fastEndR < iq.fastMidR * 0.55, `fast flick-out stroke must taper cleanly: end=${iq.fastEndR} mid=${iq.fastMidR}`);
+  assert.ok(iq.slowEndR > iq.fastEndR * 1.35, `slow deliberate stop must stay fuller than fast flick: slow=${iq.slowEndR} fast=${iq.fastEndR}`);
+  assert.equal(iq.calCrackPixels, 0, `thick calligraphy zigzag must have zero white cracks: cracks=${iq.calCrackPixels}`);
+  assert.equal(iq.rtCalEngine, "calligraphy", "serialization must preserve inkEngine on calligraphy strokes");
+  assert.equal(iq.rtCalStab, 0.55, "serialization must preserve stabilization");
+  assert.equal(iq.rtCalTaper, 0.7, "serialization must preserve taper");
+  assert.equal(iq.rtLegEngine, undefined, "legacy strokes must NOT gain inkEngine during parse/serialize");
+  assert.equal(iq.densityCount, 3, "compact/standard/wide paper densities must render 3 distinct grids");
+  assert.equal(iq.hasLivePreviewCanvas, true, "pen brush panel must render real-engine live preview canvas");
+  assert.equal(iq.previewChangedOnTaper, true, "adjusting taper slider must redraw live preview canvas pixels");
   assert.equal(featureResult.snappedLineKind, "line");
   assert.ok(featureResult.heldPointCount >= 2 && featureResult.heldMatchesSnapped, "Hold-to-Shape must snap stroke to recognized collinear line after 520ms");
   assert.equal(featureResult.afterShapePush, featureResult.beforeShapeCount + 1);

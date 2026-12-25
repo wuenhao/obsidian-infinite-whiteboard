@@ -1,10 +1,12 @@
-import { BoardBookmark, BrushConfig, BrushKind, BrushPreset, DarkPaperTone, DEFAULT_SETTINGS, EraserMode, LaserConfig, PaperPattern, PaperTone, PluginSettings, PressureMode, SelectionMode, ShapeBarDock, Tool } from "../model/types";
+import { BoardBookmark, BrushConfig, BrushKind, BrushPreset, DarkPaperTone, DEFAULT_SETTINGS, EraserMode, InkEngine, LaserConfig, PaperDensity, PaperPattern, PaperTone, PluginSettings, PressureMode, SelectionMode, ShapeBarDock, Tool } from "../model/types";
 
 const TOOLS: Tool[] = ["ballpoint", "pen", "highlighter", "laser", "eraser", "select", "hand"];
+const INK_ENGINES: InkEngine[] = ["classic", "calligraphy"];
 const PRESSURE_MODES: PressureMode[] = ["off", "soft", "standard", "strong"];
 const ERASER_MODES: EraserMode[] = ["partial", "stroke"];
 const SELECTION_MODES: SelectionMode[] = ["lasso", "rectangle"];
 const PAPER_PATTERNS: PaperPattern[] = ["grid", "dots", "ruled", "plain"];
+const PAPER_DENSITIES: PaperDensity[] = ["compact", "standard", "wide"];
 const PAPER_TONES: PaperTone[] = ["classic", "warm", "pure", "dark", "midnight"];
 const DARK_PAPER_TONES: DarkPaperTone[] = ["dark", "midnight"];
 const SHAPE_BAR_DOCKS: ShapeBarDock[] = ["left", "top", "right"];
@@ -19,13 +21,19 @@ function color(value: unknown, fallback: string): string {
 
 function brush(kind: BrushKind, loaded: Partial<BrushConfig> | undefined): BrushConfig {
   const defaults = DEFAULT_SETTINGS.brushes[kind];
-  return {
+  const base: BrushConfig = {
     kind,
     color: color(loaded?.color, defaults.color),
     size: numberInRange(loaded?.size, defaults.size, 0.5, 64),
     opacity: numberInRange(loaded?.opacity, defaults.opacity, 0.01, 1),
     pressure: loaded?.pressure && PRESSURE_MODES.includes(loaded.pressure) ? loaded.pressure : defaults.pressure
   };
+  if (kind !== "highlighter") {
+    base.inkEngine = loaded?.inkEngine && INK_ENGINES.includes(loaded.inkEngine) ? loaded.inkEngine : (defaults.inkEngine ?? "calligraphy");
+    base.stabilization = numberInRange(loaded?.stabilization, defaults.stabilization ?? 0.38, 0, 1);
+    base.taper = numberInRange(loaded?.taper, defaults.taper ?? (kind === "pen" ? 0.65 : 0.15), 0, 1);
+  }
+  return base;
 }
 
 function laser(loaded: Partial<LaserConfig> | undefined): LaserConfig {
@@ -113,7 +121,8 @@ export function mergeSettings(loaded: Partial<PluginSettings> | null): PluginSet
       pattern: loaded?.paper?.pattern && PAPER_PATTERNS.includes(loaded.paper.pattern) ? loaded.paper.pattern : DEFAULT_SETTINGS.paper.pattern,
       tone: loaded?.paper?.tone && PAPER_TONES.includes(loaded.paper.tone) ? loaded.paper.tone : DEFAULT_SETTINGS.paper.tone,
       followObsidianTheme: typeof loaded?.paper?.followObsidianTheme === "boolean" ? loaded.paper.followObsidianTheme : true,
-      darkTone: loaded?.paper?.darkTone && DARK_PAPER_TONES.includes(loaded.paper.darkTone) ? loaded.paper.darkTone : "dark"
+      darkTone: loaded?.paper?.darkTone && DARK_PAPER_TONES.includes(loaded.paper.darkTone) ? loaded.paper.darkTone : "dark",
+      density: loaded?.paper?.density && PAPER_DENSITIES.includes(loaded.paper.density) ? loaded.paper.density : "standard"
     },
     holdToShape: typeof loaded?.holdToShape === "boolean" ? loaded.holdToShape : DEFAULT_SETTINGS.holdToShape,
     favoriteBrushes: mergeFavoriteBrushes(loaded?.favoriteBrushes),

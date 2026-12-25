@@ -179,8 +179,10 @@ const output = fs.mkdtempSync(path.join(os.tmpdir(), 'infinite-board-ui-'));
         assert.ok(paperBox && paperBox.width <= 340 && paperBox.x >= 0 && paperBox.x + paperBox.width <= 1024 && paperBox.y >= 0 && paperBox.y + paperBox.height <= 820, 'paper menu stays compact and fits viewport');
         await page.locator('[data-paper-pattern="dots"]').click();
         await page.locator('[data-paper-tone="warm"]').click();
+        await page.locator('[data-paper-density="compact"]').click();
         assert.equal(await page.evaluate(() => window.ui.plugin.settings.paper.pattern), 'dots', 'paper pattern updates immediately from paper menu');
         assert.equal(await page.evaluate(() => window.ui.plugin.settings.paper.tone), 'warm', 'paper tone updates immediately from paper menu');
+        assert.equal(await page.evaluate(() => window.ui.plugin.settings.paper.density), 'compact', 'paper density updates immediately from paper menu');
         await page.screenshot({ path: path.join(output, `${mode}-paper-menu.png`) });
         // Simulate Obsidian dark mode switch with followObsidianTheme enabled
         await page.evaluate(() => {
@@ -348,6 +350,12 @@ const output = fs.mkdtempSync(path.join(os.tmpdir(), 'infinite-board-ui-'));
         assert.equal(await page.locator('.infinite-board-brush-preview-stroke').evaluate(el => el.style.strokeWidth), '12px');
       }
       await page.screenshot({ path: path.join(output, `${mode}-brush.png`) });
+      if (!baseline && mode === 'desktop') {
+        await page.evaluate(() => { window.ui.setTool('pen', false); window.ui.toggleBrushPanel(false); });
+        assert.equal(await page.locator('.infinite-board-brush-preview-canvas').isVisible(), true, 'pen brush panel shows live canvas preview');
+        await page.screenshot({ path: path.join(output, `${mode}-pen-brush.png`) });
+        await page.evaluate(() => { window.ui.setTool('highlighter', false); window.ui.toggleBrushPanel(false); });
+      }
       if (!baseline && engine === chromium && mode !== 'desktop') {
         const cdp = await context.newCDPSession(page);
         const slider = await page.getByRole('slider', { name:'粗细', exact:true }).boundingBox();

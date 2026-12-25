@@ -17,6 +17,9 @@ interface CachedStrokeEntry {
   brushSize: number | undefined;
   brushOpacity: number | undefined;
   brushPressure: string | undefined;
+  brushInkEngine: string | undefined;
+  brushStabilization: number | undefined;
+  brushTaper: number | undefined;
   pointCount: number;
   firstX: number;
   firstY: number;
@@ -138,10 +141,16 @@ function persistentElement(element: BoardElement): BoardElement {
       color: element.color,
       size: element.size,
       opacity: element.opacity,
-      brush: element.brush ? {
-        kind: element.brush.kind, color: element.brush.color, size: element.brush.size,
-        opacity: element.brush.opacity, pressure: element.brush.pressure
-      } : undefined,
+      brush: element.brush ? (() => {
+        const persistedBrush: NonNullable<typeof element.brush> = {
+          kind: element.brush.kind, color: element.brush.color, size: element.brush.size,
+          opacity: element.brush.opacity, pressure: element.brush.pressure
+        };
+        if (element.brush.inkEngine !== undefined) persistedBrush.inkEngine = element.brush.inkEngine;
+        if (element.brush.stabilization !== undefined) persistedBrush.stabilization = element.brush.stabilization;
+        if (element.brush.taper !== undefined) persistedBrush.taper = element.brush.taper;
+        return persistedBrush;
+      })() : undefined,
       points: element.points.map(point => ({ x: point.x, y: point.y, pressure: point.pressure, time: point.time }))
     }),
     text: element => ({
@@ -216,6 +225,9 @@ function serializeElementCached(element: BoardElement): string {
       cached.brushSize === b?.size &&
       cached.brushOpacity === b?.opacity &&
       cached.brushPressure === b?.pressure &&
+      cached.brushInkEngine === b?.inkEngine &&
+      cached.brushStabilization === b?.stabilization &&
+      cached.brushTaper === b?.taper &&
       cached.pointCount === len &&
       cached.firstX === (first?.x ?? Number.NaN) &&
       cached.firstY === (first?.y ?? Number.NaN) &&
@@ -245,6 +257,9 @@ function serializeElementCached(element: BoardElement): string {
       brushSize: b?.size,
       brushOpacity: b?.opacity,
       brushPressure: b?.pressure,
+      brushInkEngine: b?.inkEngine,
+      brushStabilization: b?.stabilization,
+      brushTaper: b?.taper,
       pointCount: len,
       firstX: first?.x ?? Number.NaN,
       firstY: first?.y ?? Number.NaN,

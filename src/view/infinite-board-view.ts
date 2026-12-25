@@ -31,8 +31,10 @@ import {
   drawEraserPreviewOverlay,
   drawImageElement,
   drawSelectionOverlay,
-  drawStrokeElement
+  drawStrokeElement,
+  resolveBrushForStroke
 } from "../rendering/canvas-painter";
+import { drawCalligraphyStroke, isCalligraphyBrush } from "../rendering/ink-engine";
 import { drawNoteCardElement, drawShapeElement, drawTextElement } from "../rendering/element-painter";
 import { adaptStrokeForDarkCanvas, isNearBlackNeutral } from "../rendering/dark-theme-colors";
 import { drawPaperBackground, isDarkPaper, paperBackgroundColor } from "../rendering/paper-background";
@@ -1510,14 +1512,25 @@ export class InfiniteBoardView extends FileView {
 
   private drawStroke(ctx: CanvasRenderingContext2D, stroke: Stroke, darkCanvas = isDarkPaper(this.plugin.settings.paper)): void {
     const isComplete = this.currentStroke?.id !== stroke.id;
-    const count = drawStrokeElement(
-      ctx,
-      adaptStrokeForDarkCanvas(stroke, darkCanvas),
-      this.plugin.settings,
-      isComplete,
-      this.strokePathCache,
-      isComplete ? null : this.activeStrokeCache
-    );
+    const adapted = adaptStrokeForDarkCanvas(stroke, darkCanvas);
+    const brush = resolveBrushForStroke(adapted, this.plugin.settings);
+    const count = isCalligraphyBrush(brush)
+      ? drawCalligraphyStroke(
+          ctx,
+          adapted,
+          brush,
+          isComplete,
+          this.strokePathCache,
+          isComplete ? null : this.activeStrokeCache
+        )
+      : drawStrokeElement(
+          ctx,
+          adapted,
+          this.plugin.settings,
+          isComplete,
+          this.strokePathCache,
+          isComplete ? null : this.activeStrokeCache
+        );
     if (count > 0) this.diagnostics.lastOutlinePointCount = count;
   }
 
@@ -2145,10 +2158,11 @@ export class InfiniteBoardView extends FileView {
     const stroke = this.currentStroke;
     if (!stroke) return;
     let appended = false;
+    const minStep = Math.max(0.05, Math.min(0.45, 0.24 / Math.max(0.25, this.data.camera.zoom)));
     for (const sample of samples) {
       const world = this.screenToWorld(this.eventPoint(sample));
       const previous = stroke.points[stroke.points.length - 1];
-      if (!previous || Math.hypot(world.x - previous.x, world.y - previous.y) > 0.18) {
+      if (!previous || Math.hypot(world.x - previous.x, world.y - previous.y) > minStep) {
         stroke.points.push(this.makePoint(world, sample, previous?.pressure ?? 0.25));
         appended = true;
       }
@@ -2239,13 +2253,19 @@ export class InfiniteBoardView extends FileView {
   }
 
   private applyBrushPreset(preset: BrushPreset): void {
-    this.plugin.settings.brushes[preset.kind] = {
+    const nextBrush: BrushConfig = {
       kind: preset.kind,
       color: preset.color,
       size: preset.size,
       opacity: preset.opacity,
       pressure: preset.pressure
     };
+    if (preset.kind !== "highlighter") {
+      nextBrush.inkEngine = preset.inkEngine ?? "calligraphy";
+      nextBrush.stabilization = preset.stabilization ?? (preset.kind === "pen" ? 0.38 : 0.48);
+      nextBrush.taper = preset.taper ?? (preset.kind === "pen" ? 0.65 : 0.15);
+    }
+    this.plugin.settings.brushes[preset.kind] = nextBrush;
     this.colorSources.set(preset.kind, inferredColorSource(preset.color));
     this.setTool(preset.kind, true);
     this.updateToolButtons();

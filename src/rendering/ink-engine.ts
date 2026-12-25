@@ -1,0 +1,546 @@
+import { BrushConfig, Point, Stroke } from "../model/types";
+import { strokeCompositeOperation } from "./stroke-paint";
+import { ActiveStrokeCache } from "./active-stroke-cache";
+
+export interface CalligraphyGeometry {
+  samples: Point[];
+  radii: number[];
+  outline: Point[];
+  hasFold: boolean;
+}
+
+export interface CalligraphyBuildOptions {
+  isComplete?: boolean;
+  entryTaper?: boolean;
+  exitTaper?: boolean;
+}
+
+function clamp(value: number, min: number, max: number): number {
+  return value < min ? min : value > max ? max : value;
+}
+
+function smoothstep(edge0: number, edge1: number, x: number): number {
+  if (edge1 <= edge0) return x >= edge1 ? 1 : 0;
+  const t = clamp((x - edge0) / (edge1 - edge0), 0, 1);
+  return t * t * (3 - 2 * t);
+}
+
+export function isCalligraphyBrush(brush: BrushConfig): boolean {
+  return brush.kind !== "highlighter" && brush.inkEngine === "calligraphy";
+}
+
+function oneEuroAlpha(cutoffHz: number, dtSec: number): number {
+  const safeDt = Math.max(0.002, Math.min(0.1, dtSec));
+  const tau = 1 / (2 * Math.PI * Math.max(0.15, cutoffHz));
+  return 1 / (1 + tau / safeDt);
+}
+
+function findChordDir(points: readonly Point[], index: number, step: 1 | -1, minDist = 1.8): { x: number; y: number } | null {
+  const origin = points[index];
+  let i = index + step;
+  while (i >= 0 && i < points.length) {
+    const dx = step === 1 ? points[i].x - origin.x : origin.x - points[i].x;
+    const dy = step === 1 ? points[i].y - origin.y : origin.y - points[i].y;
+    const len = Math.hypot(dx, dy);
+    if (len >= minDist) return { x: dx / len, y: dy / len };
+    i += step;
+  }
+  return null;
+}
+
+/**
+ * Speed-adaptive One-Euro smoothing with sharp corner & dwell protection.
+ * Slow hand tremors are strongly damped while Chinese 横折/竖钩/撇折 corners
+ * and fast sweeping lines remain crisp and lag-free.
+ */
+export function smoothCalligraphyPoints(points: readonly Point[], stabilization = 0.38, cornerChord = 6.5): Point[] {
+  if (points.length === 0) return [];
+  const filtered: Point[] = [{ ...points[0] }];
+  for (let i = 1; i < points.length - 1; i++) {
+    const prev = filtered[filtered.length - 1];
+    const curr = points[i];
+    if (Math.hypot(curr.x - prev.x, curr.y - prev.y) >= 0.2) {
+      filtered.push({ ...curr });
+    }
+  }
+  if (points.length > 1) {
+    const last = points[points.length - 1];
+    const prev = filtered[filtered.length - 1];
+    if (Math.hypot(last.x - prev.x, last.y - prev.y) >= 0.05 || filtered.length === 1) {
+      filtered.push({ ...last });
+    } else {
+      filtered[filtered.length - 1] = { ...last };
+    }
+  }
+
+  const n = filtered.length;
+  if (n < 3) return filtered;
+  const stab = clamp(stabilization, 0, 1);
+  if (stab <= 0.001) return filtered;
+
+  // Detect turning corners & deliberate pauses so sharp joints never round off.
+  const cornerWeight = new Array<number>(n).fill(0);
+  cornerWeight[0] = 1;
+  cornerWeight[n - 1] = 1;
+  const safeChord = Math.max(4.5, cornerChord);
+  for (let i = 1; i < n - 1; i++) {
+    const inDir = findChordDir(filtered, i, -1, safeChord);
+    const outDir = findChordDir(filtered, i, 1, safeChord);
+    let weight = 0;
+    if (inDir && outDir) {
+      const cosTheta = inDir.x * outDir.x + inDir.y * outDir.y;
+      if (cosTheta <= 0.50) {
+        weight = 1;
+      } else if (cosTheta < 0.78) {
+        weight = (0.78 - cosTheta) / (0.78 - 0.50);
+      }
+    }
+    const prev = filtered[i - 1];
+    const curr = filtered[i];
+    const dt = Math.max(0, curr.time - prev.time);
+    const dist = Math.hypot(curr.x - prev.x, curr.y - prev.y);
+    if (dt > 55 && dist / Math.max(1, dt) < 0.08) {
+      weight = Math.max(weight, 0.85);
+    }
+    cornerWeight[i] = weight;
+  }
+
+  // Forward One-Euro speed-adaptive pass.
+  const minCutoff = 1.65 - 1.15 * stab; // stab=0 -> 1.65 Hz, stab=1 -> 0.50 Hz
+  const beta = 0.08 + 0.05 * (1 - stab);
+  const fwd: Point[] = filtered.map((p) => ({ ...p }));
+  let speedEma = 0;
+  for (let i = 1; i < n - 1; i++) {
+    const prevRaw = filtered[i - 1];
+    const curr = filtered[i];
+    const dtMs = curr.time > prevRaw.time ? curr.time - prevRaw.time : 8;
+    const dtSec = dtMs / 1000;
+    const instSpeed = Math.hypot(curr.x - prevRaw.x, curr.y - prevRaw.y) / Math.max(1, dtMs);
+    speedEma = speedEma === 0 ? instSpeed : speedEma * 0.6 + instSpeed * 0.4;
+    const cutoff = minCutoff + beta * speedEma * 1000 * 0.025;
+    const alpha = oneEuroAlpha(cutoff, dtSec);
+    const prevF = fwd[i - 1];
+    const targetX = prevF.x + alpha * (curr.x - prevF.x);
+    const targetY = prevF.y + alpha * (curr.y - prevF.y);
+    const w = 1 - cornerWeight[i];
+    fwd[i].x = curr.x + (targetX - curr.x) * w;
+    fwd[i].y = curr.y + (targetY - curr.y) * w;
+  }
+
+  // Light backward zero-phase blend weighted away from corners.
+  const out: Point[] = fwd.map((p) => ({ ...p }));
+  const backMix = 0.34 * stab;
+  for (let i = n - 2; i >= 1; i--) {
+    const w = (1 - cornerWeight[i]) * backMix;
+    out[i].x = out[i].x * (1 - w) + out[i + 1].x * w;
+    out[i].y = out[i].y * (1 - w) + out[i + 1].y * w;
+  }
+  return out;
+}
+
+function centripetalCatmullRom(p0: Point, p1: Point, p2: Point, p3: Point, t: number): { x: number; y: number } {
+  const distPow = (a: Point, b: Point): number => {
+    const d = Math.hypot(b.x - a.x, b.y - a.y);
+    return Math.max(0.001, Math.sqrt(d));
+  };
+  const t0 = 0;
+  const t1 = t0 + distPow(p0, p1);
+  const t2 = t1 + distPow(p1, p2);
+  const t3 = t2 + distPow(p2, p3);
+  const u = t1 + (t2 - t1) * t;
+
+  const lerpPt = (ax: number, ay: number, bx: number, by: number, ta: number, tb: number): { x: number; y: number } => {
+    const denom = tb - ta;
+    if (denom <= 1e-6) return { x: ax, y: ay };
+    const f1 = (tb - u) / denom;
+    const f2 = (u - ta) / denom;
+    return { x: ax * f1 + bx * f2, y: ay * f1 + by * f2 };
+  };
+
+  const a1 = lerpPt(p0.x, p0.y, p1.x, p1.y, t0, t1);
+  const a2 = lerpPt(p1.x, p1.y, p2.x, p2.y, t1, t2);
+  const a3 = lerpPt(p2.x, p2.y, p3.x, p3.y, t2, t3);
+  const b1 = lerpPt(a1.x, a1.y, a2.x, a2.y, t0, t2);
+  const b2 = lerpPt(a2.x, a2.y, a3.x, a3.y, t1, t3);
+  return lerpPt(b1.x, b1.y, b2.x, b2.y, t1, t2);
+}
+
+/**
+ * Centripetal Catmull-Rom spline resampling (alpha = 0.5) prevents cusps and
+ * self-intersection loops around sharp Chinese character joints.
+ */
+export function resampleCentripetal(points: readonly Point[], spacing: number): Point[] {
+  if (points.length < 2) return points.map((p) => ({ ...p }));
+  const safeSpacing = Math.max(0.45, spacing);
+  const result: Point[] = [];
+  for (let i = 0; i < points.length - 1; i++) {
+    const p1 = points[i];
+    const p2 = points[i + 1];
+    const p0 = i > 0 ? points[i - 1] : { x: p1.x * 2 - p2.x, y: p1.y * 2 - p2.y, pressure: p1.pressure, time: p1.time };
+    const p3 = i + 2 < points.length ? points[i + 2] : { x: p2.x * 2 - p1.x, y: p2.y * 2 - p1.y, pressure: p2.pressure, time: p2.time };
+    const segLen = Math.hypot(p2.x - p1.x, p2.y - p1.y);
+    const steps = Math.max(1, Math.min(48, Math.ceil(segLen / safeSpacing)));
+    for (let s = 0; s < steps; s++) {
+      const t = s / steps;
+      const pos = centripetalCatmullRom(p0, p1, p2, p3, t);
+      result.push({
+        x: pos.x,
+        y: pos.y,
+        pressure: p1.pressure + (p2.pressure - p1.pressure) * t,
+        time: p1.time + (p2.time - p1.time) * t
+      });
+    }
+  }
+  result.push({ ...points[points.length - 1] });
+  return result;
+}
+
+function pressureRange(brush: BrushConfig): { min: number; max: number } {
+  if (brush.pressure === "off") return { min: 1, max: 1 };
+  if (brush.kind === "ballpoint") {
+    if (brush.pressure === "soft") return { min: 0.86, max: 1.08 };
+    if (brush.pressure === "standard") return { min: 0.78, max: 1.12 };
+    return { min: 0.72, max: 1.16 };
+  }
+  if (brush.pressure === "soft") return { min: 0.68, max: 1.18 };
+  if (brush.pressure === "standard") return { min: 0.48, max: 1.32 };
+  return { min: 0.34, max: 1.48 };
+}
+
+function velocityRange(brush: BrushConfig): { min: number; max: number } {
+  if (brush.pressure === "off") return { min: 1, max: 1 };
+  if (brush.kind === "ballpoint") {
+    if (brush.pressure === "soft") return { min: 0.90, max: 1.05 };
+    if (brush.pressure === "standard") return { min: 0.84, max: 1.08 };
+    return { min: 0.78, max: 1.12 };
+  }
+  if (brush.pressure === "soft") return { min: 0.84, max: 1.08 };
+  if (brush.pressure === "standard") return { min: 0.66, max: 1.18 };
+  return { min: 0.50, max: 1.28 };
+}
+
+/**
+ * Computes responsive pressure + inverse-velocity calligraphy radii with
+ * natural speed-aware entry/exit taper.
+ */
+export function computeCalligraphyRadii(
+  samples: readonly Point[],
+  brush: BrushConfig,
+  options: CalligraphyBuildOptions = {}
+): number[] {
+  const n = samples.length;
+  if (n === 0) return [];
+  const baseRadius = Math.max(0.25, brush.size / 2);
+  const isComplete = options.isComplete !== false;
+  const entryEnabled = options.entryTaper !== false;
+  const exitEnabled = options.exitTaper !== false;
+
+  // Arc length and raw speed.
+  const arc = new Array<number>(n).fill(0);
+  const rawSpeed = new Array<number>(n).fill(0);
+  let pMin = Number.POSITIVE_INFINITY;
+  let pMax = Number.NEGATIVE_INFINITY;
+  for (let i = 0; i < n; i++) {
+    const p = Number.isFinite(samples[i].pressure) ? clamp(samples[i].pressure, 0.02, 1) : 0.35;
+    if (p < pMin) pMin = p;
+    if (p > pMax) pMax = p;
+    if (i > 0) {
+      const dist = Math.hypot(samples[i].x - samples[i - 1].x, samples[i].y - samples[i - 1].y);
+      arc[i] = arc[i - 1] + dist;
+      const dt = samples[i].time - samples[i - 1].time;
+      rawSpeed[i] = dt > 0.25 ? clamp(dist / dt, 0, 3.2) : rawSpeed[i - 1];
+    }
+  }
+  if (n > 1) rawSpeed[0] = rawSpeed[1];
+  const totalLen = arc[n - 1];
+
+  // Smooth speed with a lightweight EMA.
+  const speed = new Array<number>(n).fill(0);
+  speed[0] = rawSpeed[0];
+  for (let i = 1; i < n; i++) speed[i] = speed[i - 1] * 0.72 + rawSpeed[i] * 0.28;
+  for (let i = n - 2; i >= 0; i--) speed[i] = speed[i] * 0.72 + speed[i + 1] * 0.28;
+
+  const hasStylusPressure = pMax - pMin > 0.04;
+  const filteredP = new Array<number>(n).fill(0.5);
+  for (let i = 0; i < n; i++) {
+    const p0 = clamp(Number.isFinite(samples[Math.max(0, i - 1)].pressure) ? samples[Math.max(0, i - 1)].pressure : 0.35, 0.02, 1);
+    const p1 = clamp(Number.isFinite(samples[i].pressure) ? samples[i].pressure : 0.35, 0.02, 1);
+    const p2 = clamp(Number.isFinite(samples[Math.min(n - 1, i + 1)].pressure) ? samples[Math.min(n - 1, i + 1)].pressure : 0.35, 0.02, 1);
+    filteredP[i] = p0 * 0.22 + p1 * 0.56 + p2 * 0.22;
+  }
+  // Generous slew clamp preserves crisp short Chinese strokes while taming sensor spikes.
+  for (let i = 1; i < n; i++) {
+    const delta = clamp(filteredP[i] - filteredP[i - 1], -0.12, 0.12);
+    filteredP[i] = filteredP[i - 1] + delta;
+  }
+
+  const range = hasStylusPressure ? pressureRange(brush) : velocityRange(brush);
+  const rawRadii = new Array<number>(n);
+  for (let i = 0; i < n; i++) {
+    const vNorm = clamp(speed[i] / 1.15, 0, 1);
+    let signal: number;
+    if (brush.pressure === "off") {
+      signal = 1;
+    } else if (hasStylusPressure) {
+      signal = 0.82 * Math.pow(filteredP[i], 0.78) + 0.18 * (1 - 0.55 * vNorm);
+    } else {
+      signal = 1 - 0.58 * Math.pow(vNorm, 0.85);
+    }
+    const scale = brush.pressure === "off" ? 1 : range.min + (range.max - range.min) * clamp(signal, 0, 1);
+    rawRadii[i] = baseRadius * scale;
+  }
+
+  // Natural entry & exit taper, scaled down cleanly for tiny dots.
+  const defaultTaper = brush.kind === "pen" ? 0.65 : 0.15;
+  const rawTaper = clamp(brush.taper ?? defaultTaper, 0, 1);
+  const dotFactor = smoothstep(brush.size * 0.6, brush.size * 2.5, totalLen);
+  const taper = rawTaper * dotFactor;
+
+  if (taper > 0.01 && totalLen > 0.5) {
+    if (entryEnabled) {
+      const entryDist = Math.min(totalLen * 0.22, brush.size * (2.2 + 2.8 * taper));
+      const entryMin = Math.max(0.28, 1 - 0.58 * taper);
+      for (let i = 0; i < n; i++) {
+        if (arc[i] >= entryDist) break;
+        const factor = entryMin + (1 - entryMin) * smoothstep(0, entryDist, arc[i]);
+        rawRadii[i] *= factor;
+      }
+    }
+
+    if (exitEnabled) {
+      let exitVSum = 0;
+      let exitVCount = 0;
+      const tailFrom = Math.max(0, n - Math.min(8, Math.max(4, Math.floor(n * 0.18))));
+      for (let i = tailFrom; i < n; i++) {
+        exitVSum += rawSpeed[i];
+        exitVCount += 1;
+      }
+      const exitV = exitVCount > 0 ? exitVSum / exitVCount : 0;
+      const flickFactor = clamp((exitV - 0.15) / 0.85, 0, 1);
+
+      const fullExitDist = Math.min(
+        totalLen * (0.16 + 0.18 * flickFactor),
+        brush.size * ((1.2 + 1.4 * taper) + (2.0 + 3.8 * taper) * flickFactor)
+      );
+      const fullExitMin = Math.max(
+        0.14,
+        (1 - 0.34 * taper) * (1 - flickFactor) + (1 - 0.84 * taper) * flickFactor
+      );
+
+      const exitDist = isComplete ? fullExitDist : Math.min(totalLen * 0.14, fullExitDist * 0.35);
+      const exitMin = isComplete ? fullExitMin : Math.max(0.45, 1 - (1 - fullExitMin) * 0.45);
+      for (let i = n - 1; i >= 0; i--) {
+        const distFromEnd = totalLen - arc[i];
+        if (distFromEnd >= exitDist) break;
+        const factor = exitMin + (1 - exitMin) * smoothstep(0, exitDist, distFromEnd);
+        rawRadii[i] *= factor;
+      }
+    }
+  }
+
+  for (let i = 0; i < n; i++) {
+    rawRadii[i] = Math.max(0.22, rawRadii[i]);
+  }
+  return rawRadii;
+}
+
+export function buildCalligraphyGeometry(
+  points: readonly Point[],
+  brush: BrushConfig,
+  options: CalligraphyBuildOptions | boolean = true
+): CalligraphyGeometry {
+  const opts: CalligraphyBuildOptions = typeof options === "boolean" ? { isComplete: options } : options;
+  const cornerChord = Math.max(5.5, brush.size * 1.4);
+  const stabilized = smoothCalligraphyPoints(points, brush.stabilization ?? (brush.kind === "pen" ? 0.38 : 0.48), cornerChord);
+  const spacing = Math.max(0.5, Math.min(1.05, brush.size * 0.26));
+  const samples = resampleCentripetal(stabilized, spacing);
+  if (samples.length < 2) {
+    return { samples, radii: samples.map(() => Math.max(0.25, brush.size / 2)), outline: samples.map((p) => ({ ...p })), hasFold: false };
+  }
+  const radii = computeCalligraphyRadii(samples, brush, opts);
+
+  const left: Point[] = [];
+  const right: Point[] = [];
+  for (let i = 0; i < samples.length; i++) {
+    const before = samples[Math.max(0, i - 1)];
+    const after = samples[Math.min(samples.length - 1, i + 1)];
+    const dx = after.x - before.x;
+    const dy = after.y - before.y;
+    const len = Math.max(0.0001, Math.hypot(dx, dy));
+    const nx = -dy / len;
+    const ny = dx / len;
+    const r = radii[i];
+    left.push({ ...samples[i], x: samples[i].x + nx * r, y: samples[i].y + ny * r });
+    right.push({ ...samples[i], x: samples[i].x - nx * r, y: samples[i].y - ny * r });
+  }
+
+  let hasFold = false;
+  for (let i = 0; i < samples.length - 1; i++) {
+    const cx = samples[i + 1].x - samples[i].x;
+    const cy = samples[i + 1].y - samples[i].y;
+    if (cx * cx + cy * cy < 1e-8) continue;
+    const lx = left[i + 1].x - left[i].x;
+    const ly = left[i + 1].y - left[i].y;
+    const rx = right[i + 1].x - right[i].x;
+    const ry = right[i + 1].y - right[i].y;
+    if (lx * cx + ly * cy < 0 || rx * cx + ry * cy < 0) {
+      hasFold = true;
+      break;
+    }
+  }
+
+  const outline: Point[] = [...left];
+  const capSteps = 6;
+  const end = samples[samples.length - 1];
+  const endBefore = samples[samples.length - 2];
+  const endAngle = Math.atan2(end.y - endBefore.y, end.x - endBefore.x);
+  const endR = radii[radii.length - 1];
+  for (let step = 1; step <= capSteps; step++) {
+    const angle = endAngle + Math.PI / 2 - (Math.PI * step) / capSteps;
+    outline.push({ ...end, x: end.x + Math.cos(angle) * endR, y: end.y + Math.sin(angle) * endR });
+  }
+  for (let i = right.length - 2; i >= 0; i--) outline.push(right[i]);
+  const start = samples[0];
+  const startAfter = samples[1];
+  const startAngle = Math.atan2(startAfter.y - start.y, startAfter.x - start.x);
+  const startR = radii[0];
+  for (let step = 1; step <= capSteps; step++) {
+    const angle = startAngle - Math.PI / 2 - (Math.PI * step) / capSteps;
+    outline.push({ ...start, x: start.x + Math.cos(angle) * startR, y: start.y + Math.sin(angle) * startR });
+  }
+
+  return { samples, radii, outline, hasFold };
+}
+
+function geometryToPath(geom: CalligraphyGeometry): Path2D {
+  const path = new Path2D();
+  if (geom.samples.length === 0) return path;
+  if (geom.hasFold) {
+    // Crack-free clockwise circle + external-bitangent quad capsule union.
+    const { samples, radii } = geom;
+    const lastIdx = samples.length - 1;
+    const kept: number[] = [];
+    let i = 0;
+    while (i < lastIdx) {
+      kept.push(i);
+      const r = radii[i];
+      const step = Math.max(1, Math.min(3, Math.floor((r * 0.25) / 0.85)));
+      i += step;
+    }
+    kept.push(lastIdx);
+
+    for (let k = 0; k < kept.length; k++) {
+      const idx = kept[k];
+      const p = samples[idx];
+      const r = radii[idx];
+      if (r <= 0) continue;
+      path.moveTo(p.x + r, p.y);
+      path.arc(p.x, p.y, r, 0, Math.PI * 2, false);
+      path.closePath();
+    }
+    for (let k = 0; k < kept.length - 1; k++) {
+      const i0 = kept[k];
+      const i1 = kept[k + 1];
+      const p0 = samples[i0];
+      const p1 = samples[i1];
+      const r0 = radii[i0];
+      const r1 = radii[i1];
+      const dx = p1.x - p0.x;
+      const dy = p1.y - p0.y;
+      const dist = Math.hypot(dx, dy);
+      if (dist > Math.abs(r1 - r0) + 1e-4) {
+        const ux = dx / dist;
+        const uy = dy / dist;
+        const sinA = clamp((r0 - r1) / dist, -1, 1);
+        const cosA = Math.sqrt(Math.max(0, 1 - sinA * sinA));
+        const n1x = ux * sinA - uy * cosA;
+        const n1y = uy * sinA + ux * cosA;
+        const n2x = ux * sinA + uy * cosA;
+        const n2y = uy * sinA - ux * cosA;
+        path.moveTo(p0.x + n2x * r0, p0.y + n2y * r0);
+        path.lineTo(p1.x + n2x * r1, p1.y + n2y * r1);
+        path.lineTo(p1.x + n1x * r1, p1.y + n1y * r1);
+        path.lineTo(p0.x + n1x * r0, p0.y + n1y * r0);
+        path.closePath();
+      }
+    }
+    return path;
+  }
+
+  const pts = geom.outline;
+  if (pts.length === 0) return path;
+  const last = pts[pts.length - 1];
+  path.moveTo((last.x + pts[0].x) / 2, (last.y + pts[0].y) / 2);
+  for (let i = 0; i < pts.length; i++) {
+    const point = pts[i];
+    const next = pts[(i + 1) % pts.length];
+    path.quadraticCurveTo(point.x, point.y, (point.x + next.x) / 2, (point.y + next.y) / 2);
+  }
+  path.closePath();
+  return path;
+}
+
+export function buildCalligraphyPath(
+  points: readonly Point[],
+  brush: BrushConfig,
+  options: CalligraphyBuildOptions | boolean = true
+): { path: Path2D; outlineCount: number } {
+  const geom = buildCalligraphyGeometry(points, brush, options);
+  return { path: geometryToPath(geom), outlineCount: geom.outline.length };
+}
+
+export function drawCalligraphyStroke(
+  ctx: CanvasRenderingContext2D,
+  stroke: Stroke,
+  brush: BrushConfig,
+  isComplete: boolean,
+  strokePathCache: Map<string, { pointCount: number; path: Path2D }>,
+  activeStrokeCache: ActiveStrokeCache | null
+): number {
+  if (stroke.points.length === 0) return 0;
+  if (!isComplete && activeStrokeCache && stroke.points.length > 1) {
+    const resolved = activeStrokeCache.resolve(stroke, brush);
+    ctx.save();
+    ctx.globalAlpha = brush.opacity;
+    ctx.globalCompositeOperation = strokeCompositeOperation(brush.kind);
+    ctx.fillStyle = brush.color;
+    for (const path of resolved.bakedPaths) ctx.fill(path);
+    ctx.fill(resolved.tailPath);
+    ctx.restore();
+    return resolved.outlineCount;
+  }
+
+  if (stroke.points.length === 1) {
+    ctx.save();
+    ctx.globalAlpha = brush.opacity;
+    ctx.globalCompositeOperation = strokeCompositeOperation(brush.kind);
+    ctx.fillStyle = brush.color;
+    const p = clamp(Number.isFinite(stroke.points[0].pressure) ? stroke.points[0].pressure : 0.45, 0.05, 1);
+    const scale = brush.pressure === "off" ? 1 : (brush.kind === "ballpoint" ? 0.85 + 0.25 * p : 0.55 + 0.72 * Math.pow(p, 0.8));
+    ctx.beginPath();
+    ctx.arc(stroke.points[0].x, stroke.points[0].y, (brush.size * scale) / 2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+    return 1;
+  }
+
+  const cached = strokePathCache.get(stroke.id);
+  let path: Path2D;
+  let outlineCount = 0;
+  if (isComplete && cached?.pointCount === stroke.points.length) {
+    path = cached.path;
+  } else {
+    const built = buildCalligraphyPath(stroke.points, brush, isComplete);
+    path = built.path;
+    outlineCount = built.outlineCount;
+    if (isComplete) strokePathCache.set(stroke.id, { pointCount: stroke.points.length, path });
+  }
+
+  ctx.save();
+  ctx.globalAlpha = brush.opacity;
+  ctx.globalCompositeOperation = strokeCompositeOperation(brush.kind);
+  ctx.fillStyle = brush.color;
+  ctx.fill(path);
+  ctx.restore();
+  return outlineCount;
+}

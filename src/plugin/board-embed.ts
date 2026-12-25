@@ -3,7 +3,8 @@ import { NotePreview } from "../assets/note-preview-cache";
 import { parseBoard } from "../model/board";
 import { visitElement } from "../model/element-visitor";
 import { BoardData, PluginSettings } from "../model/types";
-import { drawImageElement, drawStrokeElement } from "../rendering/canvas-painter";
+import { drawImageElement, drawStrokeElement, resolveBrushForStroke } from "../rendering/canvas-painter";
+import { drawCalligraphyStroke, isCalligraphyBrush } from "../rendering/ink-engine";
 import { drawNoteCardElement, drawShapeElement, drawTextElement } from "../rendering/element-painter";
 import { adaptStrokeForDarkCanvas } from "../rendering/dark-theme-colors";
 import { drawPaperBackground, isDarkPaper, isObsidianDarkTheme } from "../rendering/paper-background";
@@ -56,7 +57,13 @@ export function renderBoardPreviewToCanvas(
         drawImageElement(ctx, image, img, img);
       },
       stroke: (stroke) => {
-        drawStrokeElement(ctx, adaptStrokeForDarkCanvas(stroke, darkCanvas), settings, true, cache, null);
+        const adapted = adaptStrokeForDarkCanvas(stroke, darkCanvas);
+        const brush = resolveBrushForStroke(adapted, settings);
+        if (isCalligraphyBrush(brush)) {
+          drawCalligraphyStroke(ctx, adapted, brush, true, cache, null);
+        } else {
+          drawStrokeElement(ctx, adapted, settings, true, cache, null);
+        }
       },
       text: (text) => drawTextElement(ctx, text, false, darkCanvas),
       note: (note) => drawNoteCardElement(ctx, note, notePreviews.get(note.path), darkCanvas),

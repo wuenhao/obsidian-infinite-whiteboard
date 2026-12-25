@@ -1,7 +1,7 @@
 import { App, Notice, Plugin, PluginSettingTab, Setting } from "obsidian";
-import { PaperPattern, PaperTone, PluginSettings } from "../model/types";
+import { PaperDensity, PaperPattern, PaperTone, PluginSettings } from "../model/types";
 import { FEEDBACK_EMAIL } from "../onboarding/guide-board";
-import { applyPaperToneSelection, PAPER_PATTERNS, PAPER_TONES } from "../rendering/paper-background";
+import { applyPaperToneSelection, PAPER_DENSITIES, PAPER_PATTERNS, PAPER_TONES } from "../rendering/paper-background";
 
 export interface SettingsTabHost extends Plugin {
   settings: PluginSettings;
@@ -45,6 +45,18 @@ export class InfiniteBoardSettingTab extends PluginSettingTab {
         for (const [key, label] of Object.entries(PAPER_PATTERNS)) dropdown.addOption(key, label);
         dropdown.setValue(this.plugin.settings.paper.pattern).onChange(async value => {
           this.plugin.settings.paper.pattern = value as PaperPattern;
+          await this.plugin.saveSettings();
+          this.plugin.refreshOpenViews();
+        });
+      });
+
+    new Setting(containerEl)
+      .setName("纸张间距")
+      .setDesc("调整方格、点阵与横线的疏密，匹配你的日常字号习惯。")
+      .addDropdown(dropdown => {
+        for (const [key, meta] of Object.entries(PAPER_DENSITIES)) dropdown.addOption(key, meta.label);
+        dropdown.setValue(this.plugin.settings.paper.density ?? "standard").onChange(async value => {
+          this.plugin.settings.paper.density = value as PaperDensity;
           await this.plugin.saveSettings();
           this.plugin.refreshOpenViews();
         });

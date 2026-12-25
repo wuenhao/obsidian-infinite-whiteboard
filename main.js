@@ -29,19 +29,19 @@ var SCHEMA_VERSION = 6;
 var DEFAULT_SETTINGS = {
   activeTool: "pen",
   brushes: {
-    ballpoint: { kind: "ballpoint", color: "#1c1c1e", size: 2.2, opacity: 1, pressure: "soft" },
-    pen: { kind: "pen", color: "#1c1c1e", size: 3.6, opacity: 1, pressure: "strong" },
+    ballpoint: { kind: "ballpoint", color: "#1c1c1e", size: 2.2, opacity: 1, pressure: "soft", inkEngine: "calligraphy", stabilization: 0.48, taper: 0.15 },
+    pen: { kind: "pen", color: "#1c1c1e", size: 3.6, opacity: 1, pressure: "strong", inkEngine: "calligraphy", stabilization: 0.38, taper: 0.65 },
     highlighter: { kind: "highlighter", color: "#ffd60a", size: 18, opacity: 0.32, pressure: "off" }
   },
   laser: { color: "#ff3b30", opacity: 1, size: 5, holdMs: 2e3, fadeMs: 500, glow: 12 },
   eraser: { mode: "partial", size: 28 },
   selectionMode: "lasso",
-  paper: { pattern: "grid", tone: "classic", followObsidianTheme: true, darkTone: "dark" },
+  paper: { pattern: "grid", tone: "classic", followObsidianTheme: true, darkTone: "dark", density: "standard" },
   holdToShape: true,
   favoriteBrushes: [
-    { id: "preset-black-ball", kind: "ballpoint", color: "#1c1c1e", size: 2.2, opacity: 1, pressure: "soft" },
-    { id: "preset-blue-pen", kind: "pen", color: "#007aff", size: 3.6, opacity: 1, pressure: "strong" },
-    { id: "preset-red-pen", kind: "pen", color: "#ff3b30", size: 3.2, opacity: 1, pressure: "standard" },
+    { id: "preset-black-ball", kind: "ballpoint", color: "#1c1c1e", size: 2.2, opacity: 1, pressure: "soft", inkEngine: "calligraphy", stabilization: 0.48, taper: 0.15 },
+    { id: "preset-blue-pen", kind: "pen", color: "#007aff", size: 3.6, opacity: 1, pressure: "strong", inkEngine: "calligraphy", stabilization: 0.38, taper: 0.65 },
+    { id: "preset-red-pen", kind: "pen", color: "#ff3b30", size: 3.2, opacity: 1, pressure: "standard", inkEngine: "calligraphy", stabilization: 0.38, taper: 0.65 },
     { id: "preset-yellow-hl", kind: "highlighter", color: "#ffd60a", size: 18, opacity: 0.35, pressure: "off" }
   ],
   boardGroups: {},
@@ -182,7 +182,7 @@ var textKeys = /* @__PURE__ */ new Set(["id", "type", "createdAt", "updatedAt", 
 var noteKeys = /* @__PURE__ */ new Set(["id", "type", "createdAt", "updatedAt", "locked", "path", "x", "y", "width", "height", "rotation", "title"]);
 var shapeKeys = /* @__PURE__ */ new Set(["id", "type", "createdAt", "updatedAt", "locked", "kind", "x", "y", "width", "height", "rotation", "strokeColor", "fillColor", "strokeWidth", "opacity", "label", "labelFontSize", "startElementId", "endElementId", "lineStyle", "routing"]);
 var validShapeKinds = /* @__PURE__ */ new Set(["rectangle", "ellipse", "diamond", "pill", "cylinder", "container", "line", "arrow"]);
-var brushKeys = /* @__PURE__ */ new Set(["kind", "color", "size", "opacity", "pressure"]);
+var brushKeys = /* @__PURE__ */ new Set(["kind", "color", "size", "opacity", "pressure", "inkEngine", "stabilization", "taper"]);
 var pointKeys = /* @__PURE__ */ new Set(["x", "y", "pressure", "time"]);
 var cameraKeys = /* @__PURE__ */ new Set(["x", "y", "zoom"]);
 var cropKeys = /* @__PURE__ */ new Set(["x", "y", "width", "height"]);
@@ -303,6 +303,12 @@ function validateElementList(list, version) {
         if (pressure !== void 0 && pressure !== "off" && pressure !== "soft" && pressure !== "standard" && pressure !== "strong") {
           throw new Error("Invalid pressure mode");
         }
+        const inkEngine = element.brush.inkEngine;
+        if (inkEngine !== void 0 && inkEngine !== "classic" && inkEngine !== "calligraphy") {
+          throw new Error("Invalid brush inkEngine");
+        }
+        checkFinite(element.brush.stabilization, "brush", "stabilization");
+        checkFinite(element.brush.taper, "brush", "taper");
       }
       const points = element.points;
       if (!Array.isArray(points)) throw new Error("Invalid points");
@@ -384,6 +390,19 @@ function normalizeStroke(value) {
     points[i] = point;
   }
   const now = (/* @__PURE__ */ new Date()).toISOString();
+  const inkEngine = rawBrush.inkEngine === "classic" || rawBrush.inkEngine === "calligraphy" ? rawBrush.inkEngine : void 0;
+  const stabilization = typeof rawBrush.stabilization === "number" && Number.isFinite(rawBrush.stabilization) ? Math.min(1, Math.max(0, rawBrush.stabilization)) : void 0;
+  const taper = typeof rawBrush.taper === "number" && Number.isFinite(rawBrush.taper) ? Math.min(1, Math.max(0, rawBrush.taper)) : void 0;
+  const normalizedBrush = {
+    kind,
+    color: typeof rawBrush.color === "string" ? rawBrush.color : color2,
+    size: Math.max(0.1, finite(rawBrush.size, size)),
+    opacity: Math.min(1, Math.max(0.01, finite(rawBrush.opacity, opacity))),
+    pressure
+  };
+  if (inkEngine !== void 0) normalizedBrush.inkEngine = inkEngine;
+  if (stabilization !== void 0) normalizedBrush.stabilization = stabilization;
+  if (taper !== void 0) normalizedBrush.taper = taper;
   return {
     id: typeof value.id === "string" && value.id ? value.id : makeId("stroke"),
     type: "stroke",
@@ -394,13 +413,7 @@ function normalizeStroke(value) {
     color: color2,
     size,
     opacity,
-    brush: {
-      kind,
-      color: typeof rawBrush.color === "string" ? rawBrush.color : color2,
-      size: Math.max(0.1, finite(rawBrush.size, size)),
-      opacity: Math.min(1, Math.max(0.01, finite(rawBrush.opacity, opacity))),
-      pressure
-    },
+    brush: normalizedBrush,
     points
   };
 }
@@ -626,13 +639,19 @@ function persistentElement(element) {
       color: element2.color,
       size: element2.size,
       opacity: element2.opacity,
-      brush: element2.brush ? {
-        kind: element2.brush.kind,
-        color: element2.brush.color,
-        size: element2.brush.size,
-        opacity: element2.brush.opacity,
-        pressure: element2.brush.pressure
-      } : void 0,
+      brush: element2.brush ? (() => {
+        const persistedBrush = {
+          kind: element2.brush.kind,
+          color: element2.brush.color,
+          size: element2.brush.size,
+          opacity: element2.brush.opacity,
+          pressure: element2.brush.pressure
+        };
+        if (element2.brush.inkEngine !== void 0) persistedBrush.inkEngine = element2.brush.inkEngine;
+        if (element2.brush.stabilization !== void 0) persistedBrush.stabilization = element2.brush.stabilization;
+        if (element2.brush.taper !== void 0) persistedBrush.taper = element2.brush.taper;
+        return persistedBrush;
+      })() : void 0,
       points: element2.points.map((point) => ({ x: point.x, y: point.y, pressure: point.pressure, time: point.time }))
     }),
     text: (element2) => ({
@@ -691,7 +710,7 @@ function serializeElementCached(element) {
     const first = len > 0 ? pts[0] : void 0;
     const last = len > 0 ? pts[len - 1] : void 0;
     const b = element.brush;
-    if (cached && cached.kind === "stroke" && cached.id === element.id && cached.createdAt === element.createdAt && cached.updatedAt === element.updatedAt && cached.locked === element.locked && cached.tool === element.tool && cached.color === element.color && cached.size === element.size && cached.opacity === element.opacity && cached.brushKind === (b == null ? void 0 : b.kind) && cached.brushColor === (b == null ? void 0 : b.color) && cached.brushSize === (b == null ? void 0 : b.size) && cached.brushOpacity === (b == null ? void 0 : b.opacity) && cached.brushPressure === (b == null ? void 0 : b.pressure) && cached.pointCount === len && cached.firstX === ((_a = first == null ? void 0 : first.x) != null ? _a : Number.NaN) && cached.firstY === ((_b = first == null ? void 0 : first.y) != null ? _b : Number.NaN) && cached.firstP === ((_c = first == null ? void 0 : first.pressure) != null ? _c : Number.NaN) && cached.firstT === ((_d = first == null ? void 0 : first.time) != null ? _d : Number.NaN) && cached.lastX === ((_e = last == null ? void 0 : last.x) != null ? _e : Number.NaN) && cached.lastY === ((_f = last == null ? void 0 : last.y) != null ? _f : Number.NaN) && cached.lastP === ((_g = last == null ? void 0 : last.pressure) != null ? _g : Number.NaN) && cached.lastT === ((_h = last == null ? void 0 : last.time) != null ? _h : Number.NaN)) {
+    if (cached && cached.kind === "stroke" && cached.id === element.id && cached.createdAt === element.createdAt && cached.updatedAt === element.updatedAt && cached.locked === element.locked && cached.tool === element.tool && cached.color === element.color && cached.size === element.size && cached.opacity === element.opacity && cached.brushKind === (b == null ? void 0 : b.kind) && cached.brushColor === (b == null ? void 0 : b.color) && cached.brushSize === (b == null ? void 0 : b.size) && cached.brushOpacity === (b == null ? void 0 : b.opacity) && cached.brushPressure === (b == null ? void 0 : b.pressure) && cached.brushInkEngine === (b == null ? void 0 : b.inkEngine) && cached.brushStabilization === (b == null ? void 0 : b.stabilization) && cached.brushTaper === (b == null ? void 0 : b.taper) && cached.pointCount === len && cached.firstX === ((_a = first == null ? void 0 : first.x) != null ? _a : Number.NaN) && cached.firstY === ((_b = first == null ? void 0 : first.y) != null ? _b : Number.NaN) && cached.firstP === ((_c = first == null ? void 0 : first.pressure) != null ? _c : Number.NaN) && cached.firstT === ((_d = first == null ? void 0 : first.time) != null ? _d : Number.NaN) && cached.lastX === ((_e = last == null ? void 0 : last.x) != null ? _e : Number.NaN) && cached.lastY === ((_f = last == null ? void 0 : last.y) != null ? _f : Number.NaN) && cached.lastP === ((_g = last == null ? void 0 : last.pressure) != null ? _g : Number.NaN) && cached.lastT === ((_h = last == null ? void 0 : last.time) != null ? _h : Number.NaN)) {
       return cached.json;
     }
     const json2 = JSON.stringify(persistentElement(element));
@@ -711,6 +730,9 @@ function serializeElementCached(element) {
       brushSize: b == null ? void 0 : b.size,
       brushOpacity: b == null ? void 0 : b.opacity,
       brushPressure: b == null ? void 0 : b.pressure,
+      brushInkEngine: b == null ? void 0 : b.inkEngine,
+      brushStabilization: b == null ? void 0 : b.stabilization,
+      brushTaper: b == null ? void 0 : b.taper,
       pointCount: len,
       firstX: (_i = first == null ? void 0 : first.x) != null ? _i : Number.NaN,
       firstY: (_j = first == null ? void 0 : first.y) != null ? _j : Number.NaN,
@@ -1578,6 +1600,460 @@ function strokeCompositeOperation(_kind) {
   return "source-over";
 }
 
+// src/rendering/ink-engine.ts
+function clamp(value, min, max) {
+  return value < min ? min : value > max ? max : value;
+}
+function smoothstep(edge0, edge1, x) {
+  if (edge1 <= edge0) return x >= edge1 ? 1 : 0;
+  const t = clamp((x - edge0) / (edge1 - edge0), 0, 1);
+  return t * t * (3 - 2 * t);
+}
+function isCalligraphyBrush(brush2) {
+  return brush2.kind !== "highlighter" && brush2.inkEngine === "calligraphy";
+}
+function oneEuroAlpha(cutoffHz, dtSec) {
+  const safeDt = Math.max(2e-3, Math.min(0.1, dtSec));
+  const tau = 1 / (2 * Math.PI * Math.max(0.15, cutoffHz));
+  return 1 / (1 + tau / safeDt);
+}
+function findChordDir(points, index, step, minDist = 1.8) {
+  const origin = points[index];
+  let i = index + step;
+  while (i >= 0 && i < points.length) {
+    const dx = step === 1 ? points[i].x - origin.x : origin.x - points[i].x;
+    const dy = step === 1 ? points[i].y - origin.y : origin.y - points[i].y;
+    const len = Math.hypot(dx, dy);
+    if (len >= minDist) return { x: dx / len, y: dy / len };
+    i += step;
+  }
+  return null;
+}
+function smoothCalligraphyPoints(points, stabilization = 0.38, cornerChord = 6.5) {
+  if (points.length === 0) return [];
+  const filtered = [{ ...points[0] }];
+  for (let i = 1; i < points.length - 1; i++) {
+    const prev = filtered[filtered.length - 1];
+    const curr = points[i];
+    if (Math.hypot(curr.x - prev.x, curr.y - prev.y) >= 0.2) {
+      filtered.push({ ...curr });
+    }
+  }
+  if (points.length > 1) {
+    const last = points[points.length - 1];
+    const prev = filtered[filtered.length - 1];
+    if (Math.hypot(last.x - prev.x, last.y - prev.y) >= 0.05 || filtered.length === 1) {
+      filtered.push({ ...last });
+    } else {
+      filtered[filtered.length - 1] = { ...last };
+    }
+  }
+  const n = filtered.length;
+  if (n < 3) return filtered;
+  const stab = clamp(stabilization, 0, 1);
+  if (stab <= 1e-3) return filtered;
+  const cornerWeight = new Array(n).fill(0);
+  cornerWeight[0] = 1;
+  cornerWeight[n - 1] = 1;
+  const safeChord = Math.max(4.5, cornerChord);
+  for (let i = 1; i < n - 1; i++) {
+    const inDir = findChordDir(filtered, i, -1, safeChord);
+    const outDir = findChordDir(filtered, i, 1, safeChord);
+    let weight = 0;
+    if (inDir && outDir) {
+      const cosTheta = inDir.x * outDir.x + inDir.y * outDir.y;
+      if (cosTheta <= 0.5) {
+        weight = 1;
+      } else if (cosTheta < 0.78) {
+        weight = (0.78 - cosTheta) / (0.78 - 0.5);
+      }
+    }
+    const prev = filtered[i - 1];
+    const curr = filtered[i];
+    const dt = Math.max(0, curr.time - prev.time);
+    const dist2 = Math.hypot(curr.x - prev.x, curr.y - prev.y);
+    if (dt > 55 && dist2 / Math.max(1, dt) < 0.08) {
+      weight = Math.max(weight, 0.85);
+    }
+    cornerWeight[i] = weight;
+  }
+  const minCutoff = 1.65 - 1.15 * stab;
+  const beta = 0.08 + 0.05 * (1 - stab);
+  const fwd = filtered.map((p) => ({ ...p }));
+  let speedEma = 0;
+  for (let i = 1; i < n - 1; i++) {
+    const prevRaw = filtered[i - 1];
+    const curr = filtered[i];
+    const dtMs = curr.time > prevRaw.time ? curr.time - prevRaw.time : 8;
+    const dtSec = dtMs / 1e3;
+    const instSpeed = Math.hypot(curr.x - prevRaw.x, curr.y - prevRaw.y) / Math.max(1, dtMs);
+    speedEma = speedEma === 0 ? instSpeed : speedEma * 0.6 + instSpeed * 0.4;
+    const cutoff = minCutoff + beta * speedEma * 1e3 * 0.025;
+    const alpha = oneEuroAlpha(cutoff, dtSec);
+    const prevF = fwd[i - 1];
+    const targetX = prevF.x + alpha * (curr.x - prevF.x);
+    const targetY = prevF.y + alpha * (curr.y - prevF.y);
+    const w = 1 - cornerWeight[i];
+    fwd[i].x = curr.x + (targetX - curr.x) * w;
+    fwd[i].y = curr.y + (targetY - curr.y) * w;
+  }
+  const out = fwd.map((p) => ({ ...p }));
+  const backMix = 0.34 * stab;
+  for (let i = n - 2; i >= 1; i--) {
+    const w = (1 - cornerWeight[i]) * backMix;
+    out[i].x = out[i].x * (1 - w) + out[i + 1].x * w;
+    out[i].y = out[i].y * (1 - w) + out[i + 1].y * w;
+  }
+  return out;
+}
+function centripetalCatmullRom(p0, p1, p2, p3, t) {
+  const distPow = (a, b) => {
+    const d = Math.hypot(b.x - a.x, b.y - a.y);
+    return Math.max(1e-3, Math.sqrt(d));
+  };
+  const t0 = 0;
+  const t1 = t0 + distPow(p0, p1);
+  const t2 = t1 + distPow(p1, p2);
+  const t3 = t2 + distPow(p2, p3);
+  const u = t1 + (t2 - t1) * t;
+  const lerpPt = (ax, ay, bx, by, ta, tb) => {
+    const denom = tb - ta;
+    if (denom <= 1e-6) return { x: ax, y: ay };
+    const f1 = (tb - u) / denom;
+    const f2 = (u - ta) / denom;
+    return { x: ax * f1 + bx * f2, y: ay * f1 + by * f2 };
+  };
+  const a1 = lerpPt(p0.x, p0.y, p1.x, p1.y, t0, t1);
+  const a2 = lerpPt(p1.x, p1.y, p2.x, p2.y, t1, t2);
+  const a3 = lerpPt(p2.x, p2.y, p3.x, p3.y, t2, t3);
+  const b1 = lerpPt(a1.x, a1.y, a2.x, a2.y, t0, t2);
+  const b2 = lerpPt(a2.x, a2.y, a3.x, a3.y, t1, t3);
+  return lerpPt(b1.x, b1.y, b2.x, b2.y, t1, t2);
+}
+function resampleCentripetal(points, spacing) {
+  if (points.length < 2) return points.map((p) => ({ ...p }));
+  const safeSpacing = Math.max(0.45, spacing);
+  const result = [];
+  for (let i = 0; i < points.length - 1; i++) {
+    const p1 = points[i];
+    const p2 = points[i + 1];
+    const p0 = i > 0 ? points[i - 1] : { x: p1.x * 2 - p2.x, y: p1.y * 2 - p2.y, pressure: p1.pressure, time: p1.time };
+    const p3 = i + 2 < points.length ? points[i + 2] : { x: p2.x * 2 - p1.x, y: p2.y * 2 - p1.y, pressure: p2.pressure, time: p2.time };
+    const segLen = Math.hypot(p2.x - p1.x, p2.y - p1.y);
+    const steps = Math.max(1, Math.min(48, Math.ceil(segLen / safeSpacing)));
+    for (let s = 0; s < steps; s++) {
+      const t = s / steps;
+      const pos = centripetalCatmullRom(p0, p1, p2, p3, t);
+      result.push({
+        x: pos.x,
+        y: pos.y,
+        pressure: p1.pressure + (p2.pressure - p1.pressure) * t,
+        time: p1.time + (p2.time - p1.time) * t
+      });
+    }
+  }
+  result.push({ ...points[points.length - 1] });
+  return result;
+}
+function pressureRange(brush2) {
+  if (brush2.pressure === "off") return { min: 1, max: 1 };
+  if (brush2.kind === "ballpoint") {
+    if (brush2.pressure === "soft") return { min: 0.86, max: 1.08 };
+    if (brush2.pressure === "standard") return { min: 0.78, max: 1.12 };
+    return { min: 0.72, max: 1.16 };
+  }
+  if (brush2.pressure === "soft") return { min: 0.68, max: 1.18 };
+  if (brush2.pressure === "standard") return { min: 0.48, max: 1.32 };
+  return { min: 0.34, max: 1.48 };
+}
+function velocityRange(brush2) {
+  if (brush2.pressure === "off") return { min: 1, max: 1 };
+  if (brush2.kind === "ballpoint") {
+    if (brush2.pressure === "soft") return { min: 0.9, max: 1.05 };
+    if (brush2.pressure === "standard") return { min: 0.84, max: 1.08 };
+    return { min: 0.78, max: 1.12 };
+  }
+  if (brush2.pressure === "soft") return { min: 0.84, max: 1.08 };
+  if (brush2.pressure === "standard") return { min: 0.66, max: 1.18 };
+  return { min: 0.5, max: 1.28 };
+}
+function computeCalligraphyRadii(samples, brush2, options = {}) {
+  var _a;
+  const n = samples.length;
+  if (n === 0) return [];
+  const baseRadius = Math.max(0.25, brush2.size / 2);
+  const isComplete = options.isComplete !== false;
+  const entryEnabled = options.entryTaper !== false;
+  const exitEnabled = options.exitTaper !== false;
+  const arc = new Array(n).fill(0);
+  const rawSpeed = new Array(n).fill(0);
+  let pMin = Number.POSITIVE_INFINITY;
+  let pMax = Number.NEGATIVE_INFINITY;
+  for (let i = 0; i < n; i++) {
+    const p = Number.isFinite(samples[i].pressure) ? clamp(samples[i].pressure, 0.02, 1) : 0.35;
+    if (p < pMin) pMin = p;
+    if (p > pMax) pMax = p;
+    if (i > 0) {
+      const dist2 = Math.hypot(samples[i].x - samples[i - 1].x, samples[i].y - samples[i - 1].y);
+      arc[i] = arc[i - 1] + dist2;
+      const dt = samples[i].time - samples[i - 1].time;
+      rawSpeed[i] = dt > 0.25 ? clamp(dist2 / dt, 0, 3.2) : rawSpeed[i - 1];
+    }
+  }
+  if (n > 1) rawSpeed[0] = rawSpeed[1];
+  const totalLen = arc[n - 1];
+  const speed = new Array(n).fill(0);
+  speed[0] = rawSpeed[0];
+  for (let i = 1; i < n; i++) speed[i] = speed[i - 1] * 0.72 + rawSpeed[i] * 0.28;
+  for (let i = n - 2; i >= 0; i--) speed[i] = speed[i] * 0.72 + speed[i + 1] * 0.28;
+  const hasStylusPressure = pMax - pMin > 0.04;
+  const filteredP = new Array(n).fill(0.5);
+  for (let i = 0; i < n; i++) {
+    const p0 = clamp(Number.isFinite(samples[Math.max(0, i - 1)].pressure) ? samples[Math.max(0, i - 1)].pressure : 0.35, 0.02, 1);
+    const p1 = clamp(Number.isFinite(samples[i].pressure) ? samples[i].pressure : 0.35, 0.02, 1);
+    const p2 = clamp(Number.isFinite(samples[Math.min(n - 1, i + 1)].pressure) ? samples[Math.min(n - 1, i + 1)].pressure : 0.35, 0.02, 1);
+    filteredP[i] = p0 * 0.22 + p1 * 0.56 + p2 * 0.22;
+  }
+  for (let i = 1; i < n; i++) {
+    const delta = clamp(filteredP[i] - filteredP[i - 1], -0.12, 0.12);
+    filteredP[i] = filteredP[i - 1] + delta;
+  }
+  const range = hasStylusPressure ? pressureRange(brush2) : velocityRange(brush2);
+  const rawRadii = new Array(n);
+  for (let i = 0; i < n; i++) {
+    const vNorm = clamp(speed[i] / 1.15, 0, 1);
+    let signal;
+    if (brush2.pressure === "off") {
+      signal = 1;
+    } else if (hasStylusPressure) {
+      signal = 0.82 * Math.pow(filteredP[i], 0.78) + 0.18 * (1 - 0.55 * vNorm);
+    } else {
+      signal = 1 - 0.58 * Math.pow(vNorm, 0.85);
+    }
+    const scale = brush2.pressure === "off" ? 1 : range.min + (range.max - range.min) * clamp(signal, 0, 1);
+    rawRadii[i] = baseRadius * scale;
+  }
+  const defaultTaper = brush2.kind === "pen" ? 0.65 : 0.15;
+  const rawTaper = clamp((_a = brush2.taper) != null ? _a : defaultTaper, 0, 1);
+  const dotFactor = smoothstep(brush2.size * 0.6, brush2.size * 2.5, totalLen);
+  const taper = rawTaper * dotFactor;
+  if (taper > 0.01 && totalLen > 0.5) {
+    if (entryEnabled) {
+      const entryDist = Math.min(totalLen * 0.22, brush2.size * (2.2 + 2.8 * taper));
+      const entryMin = Math.max(0.28, 1 - 0.58 * taper);
+      for (let i = 0; i < n; i++) {
+        if (arc[i] >= entryDist) break;
+        const factor = entryMin + (1 - entryMin) * smoothstep(0, entryDist, arc[i]);
+        rawRadii[i] *= factor;
+      }
+    }
+    if (exitEnabled) {
+      let exitVSum = 0;
+      let exitVCount = 0;
+      const tailFrom = Math.max(0, n - Math.min(8, Math.max(4, Math.floor(n * 0.18))));
+      for (let i = tailFrom; i < n; i++) {
+        exitVSum += rawSpeed[i];
+        exitVCount += 1;
+      }
+      const exitV = exitVCount > 0 ? exitVSum / exitVCount : 0;
+      const flickFactor = clamp((exitV - 0.15) / 0.85, 0, 1);
+      const fullExitDist = Math.min(
+        totalLen * (0.16 + 0.18 * flickFactor),
+        brush2.size * (1.2 + 1.4 * taper + (2 + 3.8 * taper) * flickFactor)
+      );
+      const fullExitMin = Math.max(
+        0.14,
+        (1 - 0.34 * taper) * (1 - flickFactor) + (1 - 0.84 * taper) * flickFactor
+      );
+      const exitDist = isComplete ? fullExitDist : Math.min(totalLen * 0.14, fullExitDist * 0.35);
+      const exitMin = isComplete ? fullExitMin : Math.max(0.45, 1 - (1 - fullExitMin) * 0.45);
+      for (let i = n - 1; i >= 0; i--) {
+        const distFromEnd = totalLen - arc[i];
+        if (distFromEnd >= exitDist) break;
+        const factor = exitMin + (1 - exitMin) * smoothstep(0, exitDist, distFromEnd);
+        rawRadii[i] *= factor;
+      }
+    }
+  }
+  for (let i = 0; i < n; i++) {
+    rawRadii[i] = Math.max(0.22, rawRadii[i]);
+  }
+  return rawRadii;
+}
+function buildCalligraphyGeometry(points, brush2, options = true) {
+  var _a;
+  const opts = typeof options === "boolean" ? { isComplete: options } : options;
+  const cornerChord = Math.max(5.5, brush2.size * 1.4);
+  const stabilized = smoothCalligraphyPoints(points, (_a = brush2.stabilization) != null ? _a : brush2.kind === "pen" ? 0.38 : 0.48, cornerChord);
+  const spacing = Math.max(0.5, Math.min(1.05, brush2.size * 0.26));
+  const samples = resampleCentripetal(stabilized, spacing);
+  if (samples.length < 2) {
+    return { samples, radii: samples.map(() => Math.max(0.25, brush2.size / 2)), outline: samples.map((p) => ({ ...p })), hasFold: false };
+  }
+  const radii = computeCalligraphyRadii(samples, brush2, opts);
+  const left = [];
+  const right = [];
+  for (let i = 0; i < samples.length; i++) {
+    const before = samples[Math.max(0, i - 1)];
+    const after = samples[Math.min(samples.length - 1, i + 1)];
+    const dx = after.x - before.x;
+    const dy = after.y - before.y;
+    const len = Math.max(1e-4, Math.hypot(dx, dy));
+    const nx = -dy / len;
+    const ny = dx / len;
+    const r = radii[i];
+    left.push({ ...samples[i], x: samples[i].x + nx * r, y: samples[i].y + ny * r });
+    right.push({ ...samples[i], x: samples[i].x - nx * r, y: samples[i].y - ny * r });
+  }
+  let hasFold = false;
+  for (let i = 0; i < samples.length - 1; i++) {
+    const cx = samples[i + 1].x - samples[i].x;
+    const cy = samples[i + 1].y - samples[i].y;
+    if (cx * cx + cy * cy < 1e-8) continue;
+    const lx = left[i + 1].x - left[i].x;
+    const ly = left[i + 1].y - left[i].y;
+    const rx = right[i + 1].x - right[i].x;
+    const ry = right[i + 1].y - right[i].y;
+    if (lx * cx + ly * cy < 0 || rx * cx + ry * cy < 0) {
+      hasFold = true;
+      break;
+    }
+  }
+  const outline = [...left];
+  const capSteps = 6;
+  const end = samples[samples.length - 1];
+  const endBefore = samples[samples.length - 2];
+  const endAngle = Math.atan2(end.y - endBefore.y, end.x - endBefore.x);
+  const endR = radii[radii.length - 1];
+  for (let step = 1; step <= capSteps; step++) {
+    const angle = endAngle + Math.PI / 2 - Math.PI * step / capSteps;
+    outline.push({ ...end, x: end.x + Math.cos(angle) * endR, y: end.y + Math.sin(angle) * endR });
+  }
+  for (let i = right.length - 2; i >= 0; i--) outline.push(right[i]);
+  const start = samples[0];
+  const startAfter = samples[1];
+  const startAngle = Math.atan2(startAfter.y - start.y, startAfter.x - start.x);
+  const startR = radii[0];
+  for (let step = 1; step <= capSteps; step++) {
+    const angle = startAngle - Math.PI / 2 - Math.PI * step / capSteps;
+    outline.push({ ...start, x: start.x + Math.cos(angle) * startR, y: start.y + Math.sin(angle) * startR });
+  }
+  return { samples, radii, outline, hasFold };
+}
+function geometryToPath(geom) {
+  const path = new Path2D();
+  if (geom.samples.length === 0) return path;
+  if (geom.hasFold) {
+    const { samples, radii } = geom;
+    const lastIdx = samples.length - 1;
+    const kept = [];
+    let i = 0;
+    while (i < lastIdx) {
+      kept.push(i);
+      const r = radii[i];
+      const step = Math.max(1, Math.min(3, Math.floor(r * 0.25 / 0.85)));
+      i += step;
+    }
+    kept.push(lastIdx);
+    for (let k = 0; k < kept.length; k++) {
+      const idx = kept[k];
+      const p = samples[idx];
+      const r = radii[idx];
+      if (r <= 0) continue;
+      path.moveTo(p.x + r, p.y);
+      path.arc(p.x, p.y, r, 0, Math.PI * 2, false);
+      path.closePath();
+    }
+    for (let k = 0; k < kept.length - 1; k++) {
+      const i0 = kept[k];
+      const i1 = kept[k + 1];
+      const p0 = samples[i0];
+      const p1 = samples[i1];
+      const r0 = radii[i0];
+      const r1 = radii[i1];
+      const dx = p1.x - p0.x;
+      const dy = p1.y - p0.y;
+      const dist2 = Math.hypot(dx, dy);
+      if (dist2 > Math.abs(r1 - r0) + 1e-4) {
+        const ux = dx / dist2;
+        const uy = dy / dist2;
+        const sinA = clamp((r0 - r1) / dist2, -1, 1);
+        const cosA = Math.sqrt(Math.max(0, 1 - sinA * sinA));
+        const n1x = ux * sinA - uy * cosA;
+        const n1y = uy * sinA + ux * cosA;
+        const n2x = ux * sinA + uy * cosA;
+        const n2y = uy * sinA - ux * cosA;
+        path.moveTo(p0.x + n2x * r0, p0.y + n2y * r0);
+        path.lineTo(p1.x + n2x * r1, p1.y + n2y * r1);
+        path.lineTo(p1.x + n1x * r1, p1.y + n1y * r1);
+        path.lineTo(p0.x + n1x * r0, p0.y + n1y * r0);
+        path.closePath();
+      }
+    }
+    return path;
+  }
+  const pts = geom.outline;
+  if (pts.length === 0) return path;
+  const last = pts[pts.length - 1];
+  path.moveTo((last.x + pts[0].x) / 2, (last.y + pts[0].y) / 2);
+  for (let i = 0; i < pts.length; i++) {
+    const point = pts[i];
+    const next = pts[(i + 1) % pts.length];
+    path.quadraticCurveTo(point.x, point.y, (point.x + next.x) / 2, (point.y + next.y) / 2);
+  }
+  path.closePath();
+  return path;
+}
+function buildCalligraphyPath(points, brush2, options = true) {
+  const geom = buildCalligraphyGeometry(points, brush2, options);
+  return { path: geometryToPath(geom), outlineCount: geom.outline.length };
+}
+function drawCalligraphyStroke(ctx, stroke, brush2, isComplete, strokePathCache, activeStrokeCache) {
+  if (stroke.points.length === 0) return 0;
+  if (!isComplete && activeStrokeCache && stroke.points.length > 1) {
+    const resolved = activeStrokeCache.resolve(stroke, brush2);
+    ctx.save();
+    ctx.globalAlpha = brush2.opacity;
+    ctx.globalCompositeOperation = strokeCompositeOperation(brush2.kind);
+    ctx.fillStyle = brush2.color;
+    for (const path2 of resolved.bakedPaths) ctx.fill(path2);
+    ctx.fill(resolved.tailPath);
+    ctx.restore();
+    return resolved.outlineCount;
+  }
+  if (stroke.points.length === 1) {
+    ctx.save();
+    ctx.globalAlpha = brush2.opacity;
+    ctx.globalCompositeOperation = strokeCompositeOperation(brush2.kind);
+    ctx.fillStyle = brush2.color;
+    const p = clamp(Number.isFinite(stroke.points[0].pressure) ? stroke.points[0].pressure : 0.45, 0.05, 1);
+    const scale = brush2.pressure === "off" ? 1 : brush2.kind === "ballpoint" ? 0.85 + 0.25 * p : 0.55 + 0.72 * Math.pow(p, 0.8);
+    ctx.beginPath();
+    ctx.arc(stroke.points[0].x, stroke.points[0].y, brush2.size * scale / 2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+    return 1;
+  }
+  const cached = strokePathCache.get(stroke.id);
+  let path;
+  let outlineCount = 0;
+  if (isComplete && (cached == null ? void 0 : cached.pointCount) === stroke.points.length) {
+    path = cached.path;
+  } else {
+    const built = buildCalligraphyPath(stroke.points, brush2, isComplete);
+    path = built.path;
+    outlineCount = built.outlineCount;
+    if (isComplete) strokePathCache.set(stroke.id, { pointCount: stroke.points.length, path });
+  }
+  ctx.save();
+  ctx.globalAlpha = brush2.opacity;
+  ctx.globalCompositeOperation = strokeCompositeOperation(brush2.kind);
+  ctx.fillStyle = brush2.color;
+  ctx.fill(path);
+  ctx.restore();
+  return outlineCount;
+}
+
 // src/rendering/active-stroke-cache.ts
 function centerlineToPath(points) {
   const path = new Path2D();
@@ -1675,7 +2151,8 @@ var ActiveStrokeCache = class {
   }
   resolve(stroke, brush2) {
     const points = stroke.points;
-    const isOutline = brush2.kind !== "highlighter" && brush2.pressure !== "off" && points.length > 1;
+    const calligraphy = isCalligraphyBrush(brush2) && points.length > 1;
+    const isOutline = calligraphy || brush2.kind !== "highlighter" && brush2.pressure !== "off" && points.length > 1;
     if (!this.state || this.state.strokeId !== stroke.id || points.length < this.state.committedEnd) {
       this.state = {
         strokeId: stroke.id,
@@ -1692,14 +2169,18 @@ var ActiveStrokeCache = class {
       const chunkStart = state.committedEnd === 0 ? 0 : Math.max(0, state.committedEnd - OVERLAP);
       const chunkEnd = state.committedEnd + CHUNK_STEP + OVERLAP;
       const slice = points.slice(chunkStart, Math.min(points.length, chunkEnd));
-      const path = isOutline ? outlineToPath(pressureOutline(slice, brush2.size, brush2.pressure)) : centerlineToPath(smoothCenterline(slice));
+      const path = calligraphy ? buildCalligraphyPath(slice, brush2, { isComplete: false, entryTaper: chunkStart === 0, exitTaper: false }).path : isOutline ? outlineToPath(pressureOutline(slice, brush2.size, brush2.pressure)) : centerlineToPath(smoothCenterline(slice));
       state.bakedPaths.push(path);
       state.committedEnd += CHUNK_STEP;
     }
     const tailStart = state.committedEnd === 0 ? 0 : Math.max(0, state.committedEnd - OVERLAP);
     if (state.tailStart !== tailStart || state.tailLength !== points.length - tailStart) {
       const tail = points.slice(tailStart);
-      if (isOutline) {
+      if (calligraphy) {
+        const built = buildCalligraphyPath(tail, brush2, { isComplete: false, entryTaper: tailStart === 0, exitTaper: true });
+        state.tailPath = built.path;
+        state.lastOutlineCount = built.outlineCount;
+      } else if (isOutline) {
         const outline = pressureOutline(tail, brush2.size, brush2.pressure);
         state.tailPath = outlineToPath(outline);
         state.lastOutlineCount = outline.length;
@@ -2200,8 +2681,8 @@ function relativeLuminance({ r, g, b }) {
   return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
 }
 function rgbToHex({ r, g, b }) {
-  const clamp = (v) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, "0");
-  return `#${clamp(r)}${clamp(g)}${clamp(b)}`;
+  const clamp2 = (v) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, "0");
+  return `#${clamp2(r)}${clamp2(g)}${clamp2(b)}`;
 }
 function liftDarkColoredInk({ r, g, b }, minLightness = 0.56) {
   const rn = r / 255;
@@ -2785,6 +3266,16 @@ var PAPER_PATTERNS = {
   plain: "\u7A7A\u767D"
 };
 var PAPER_PATTERN_ORDER = ["grid", "dots", "ruled", "plain"];
+var PAPER_DENSITIES = {
+  compact: { label: "\u7D27\u51D1", spacing: 24, thumbSize: 7 },
+  standard: { label: "\u6807\u51C6", spacing: 32, thumbSize: 9 },
+  wide: { label: "\u5BBD\u677E", spacing: 44, thumbSize: 12 }
+};
+var PAPER_DENSITY_ORDER = ["compact", "standard", "wide"];
+function paperSpacing(paper) {
+  var _a, _b;
+  return ((_b = PAPER_DENSITIES[(_a = paper.density) != null ? _a : "standard"]) != null ? _b : PAPER_DENSITIES.standard).spacing;
+}
 function nextPaperPattern(current) {
   const index = PAPER_PATTERN_ORDER.indexOf(current);
   return PAPER_PATTERN_ORDER[(index + 1) % PAPER_PATTERN_ORDER.length];
@@ -2841,7 +3332,7 @@ function drawPaperBackground(ctx, width, height, camera, paper, obsidianDark = i
   ctx.fillStyle = tone.bg;
   ctx.fillRect(0, 0, width, height);
   if (paper.pattern === "plain") return;
-  const base = 32 * camera.zoom;
+  const base = paperSpacing(paper) * camera.zoom;
   if (base < 9) return;
   const offsetX = (camera.x % base + base) % base;
   const offsetY = (camera.y % base + base) % base;
@@ -2920,7 +3411,13 @@ function renderBoardPreviewToCanvas(canvas, board, settings, images = /* @__PURE
         drawImageElement(ctx, image, img, img);
       },
       stroke: (stroke) => {
-        drawStrokeElement(ctx, adaptStrokeForDarkCanvas(stroke, darkCanvas), settings, true, cache, null);
+        const adapted = adaptStrokeForDarkCanvas(stroke, darkCanvas);
+        const brush2 = resolveBrushForStroke(adapted, settings);
+        if (isCalligraphyBrush(brush2)) {
+          drawCalligraphyStroke(ctx, adapted, brush2, true, cache, null);
+        } else {
+          drawStrokeElement(ctx, adapted, settings, true, cache, null);
+        }
       },
       text: (text) => drawTextElement(ctx, text, false, darkCanvas),
       note: (note) => drawNoteCardElement(ctx, note, notePreviews.get(note.path), darkCanvas),
@@ -3738,10 +4235,12 @@ function registerPluginCommands(plugin, getActiveView) {
 
 // src/plugin/settings.ts
 var TOOLS = ["ballpoint", "pen", "highlighter", "laser", "eraser", "select", "hand"];
+var INK_ENGINES = ["classic", "calligraphy"];
 var PRESSURE_MODES = ["off", "soft", "standard", "strong"];
 var ERASER_MODES = ["partial", "stroke"];
 var SELECTION_MODES = ["lasso", "rectangle"];
 var PAPER_PATTERNS2 = ["grid", "dots", "ruled", "plain"];
+var PAPER_DENSITIES2 = ["compact", "standard", "wide"];
 var PAPER_TONES2 = ["classic", "warm", "pure", "dark", "midnight"];
 var DARK_PAPER_TONES2 = ["dark", "midnight"];
 var SHAPE_BAR_DOCKS = ["left", "top", "right"];
@@ -3752,14 +4251,21 @@ function color(value, fallback) {
   return typeof value === "string" && /^#[0-9a-f]{6}$/i.test(value) ? value : fallback;
 }
 function brush(kind, loaded) {
+  var _a, _b, _c;
   const defaults = DEFAULT_SETTINGS.brushes[kind];
-  return {
+  const base = {
     kind,
     color: color(loaded == null ? void 0 : loaded.color, defaults.color),
     size: numberInRange(loaded == null ? void 0 : loaded.size, defaults.size, 0.5, 64),
     opacity: numberInRange(loaded == null ? void 0 : loaded.opacity, defaults.opacity, 0.01, 1),
     pressure: (loaded == null ? void 0 : loaded.pressure) && PRESSURE_MODES.includes(loaded.pressure) ? loaded.pressure : defaults.pressure
   };
+  if (kind !== "highlighter") {
+    base.inkEngine = (loaded == null ? void 0 : loaded.inkEngine) && INK_ENGINES.includes(loaded.inkEngine) ? loaded.inkEngine : (_a = defaults.inkEngine) != null ? _a : "calligraphy";
+    base.stabilization = numberInRange(loaded == null ? void 0 : loaded.stabilization, (_b = defaults.stabilization) != null ? _b : 0.38, 0, 1);
+    base.taper = numberInRange(loaded == null ? void 0 : loaded.taper, (_c = defaults.taper) != null ? _c : kind === "pen" ? 0.65 : 0.15, 0, 1);
+  }
+  return base;
 }
 function laser(loaded) {
   var _a;
@@ -3822,7 +4328,7 @@ function mergeBoardBookmarks(loaded) {
   return out;
 }
 function mergeSettings(loaded) {
-  var _a, _b, _c, _d, _e, _f, _g, _h, _i, _j;
+  var _a, _b, _c, _d, _e, _f, _g, _h, _i, _j, _k;
   const activeTool = (loaded == null ? void 0 : loaded.activeTool) && TOOLS.includes(loaded.activeTool) ? loaded.activeTool : DEFAULT_SETTINGS.activeTool;
   return {
     ...structuredClone(DEFAULT_SETTINGS),
@@ -3843,7 +4349,8 @@ function mergeSettings(loaded) {
       pattern: ((_f = loaded == null ? void 0 : loaded.paper) == null ? void 0 : _f.pattern) && PAPER_PATTERNS2.includes(loaded.paper.pattern) ? loaded.paper.pattern : DEFAULT_SETTINGS.paper.pattern,
       tone: ((_g = loaded == null ? void 0 : loaded.paper) == null ? void 0 : _g.tone) && PAPER_TONES2.includes(loaded.paper.tone) ? loaded.paper.tone : DEFAULT_SETTINGS.paper.tone,
       followObsidianTheme: typeof ((_h = loaded == null ? void 0 : loaded.paper) == null ? void 0 : _h.followObsidianTheme) === "boolean" ? loaded.paper.followObsidianTheme : true,
-      darkTone: ((_i = loaded == null ? void 0 : loaded.paper) == null ? void 0 : _i.darkTone) && DARK_PAPER_TONES2.includes(loaded.paper.darkTone) ? loaded.paper.darkTone : "dark"
+      darkTone: ((_i = loaded == null ? void 0 : loaded.paper) == null ? void 0 : _i.darkTone) && DARK_PAPER_TONES2.includes(loaded.paper.darkTone) ? loaded.paper.darkTone : "dark",
+      density: ((_j = loaded == null ? void 0 : loaded.paper) == null ? void 0 : _j.density) && PAPER_DENSITIES2.includes(loaded.paper.density) ? loaded.paper.density : "standard"
     },
     holdToShape: typeof (loaded == null ? void 0 : loaded.holdToShape) === "boolean" ? loaded.holdToShape : DEFAULT_SETTINGS.holdToShape,
     favoriteBrushes: mergeFavoriteBrushes(loaded == null ? void 0 : loaded.favoriteBrushes),
@@ -3852,7 +4359,7 @@ function mergeSettings(loaded) {
     shapeBarDock: (loaded == null ? void 0 : loaded.shapeBarDock) && SHAPE_BAR_DOCKS.includes(loaded.shapeBarDock) ? loaded.shapeBarDock : DEFAULT_SETTINGS.shapeBarDock,
     onboarding: {
       welcomeGuideVersion: numberInRange(
-        (_j = loaded == null ? void 0 : loaded.onboarding) == null ? void 0 : _j.welcomeGuideVersion,
+        (_k = loaded == null ? void 0 : loaded.onboarding) == null ? void 0 : _k.welcomeGuideVersion,
         DEFAULT_SETTINGS.onboarding.welcomeGuideVersion,
         0,
         100
@@ -3882,6 +4389,15 @@ var InfiniteBoardSettingTab = class extends import_obsidian5.PluginSettingTab {
       for (const [key, label] of Object.entries(PAPER_PATTERNS)) dropdown.addOption(key, label);
       dropdown.setValue(this.plugin.settings.paper.pattern).onChange(async (value) => {
         this.plugin.settings.paper.pattern = value;
+        await this.plugin.saveSettings();
+        this.plugin.refreshOpenViews();
+      });
+    });
+    new import_obsidian5.Setting(containerEl).setName("\u7EB8\u5F20\u95F4\u8DDD").setDesc("\u8C03\u6574\u65B9\u683C\u3001\u70B9\u9635\u4E0E\u6A2A\u7EBF\u7684\u758F\u5BC6\uFF0C\u5339\u914D\u4F60\u7684\u65E5\u5E38\u5B57\u53F7\u4E60\u60EF\u3002").addDropdown((dropdown) => {
+      var _a;
+      for (const [key, meta] of Object.entries(PAPER_DENSITIES)) dropdown.addOption(key, meta.label);
+      dropdown.setValue((_a = this.plugin.settings.paper.density) != null ? _a : "standard").onChange(async (value) => {
+        this.plugin.settings.paper.density = value;
         await this.plugin.saveSettings();
         this.plugin.refreshOpenViews();
       });
@@ -7082,6 +7598,19 @@ function repairStroke(value, seenIds, warnings, index) {
     warnings.push(`\u7B14\u8FF9 #${index + 1} ID \u91CD\u590D\uFF0C\u5DF2\u5206\u914D\u65B0 ID`);
   }
   seenIds.add(id);
+  const inkEngine = rawBrush.inkEngine === "classic" || rawBrush.inkEngine === "calligraphy" ? rawBrush.inkEngine : void 0;
+  const stabilization = typeof rawBrush.stabilization === "number" && Number.isFinite(rawBrush.stabilization) ? Math.min(1, Math.max(0, rawBrush.stabilization)) : void 0;
+  const taper = typeof rawBrush.taper === "number" && Number.isFinite(rawBrush.taper) ? Math.min(1, Math.max(0, rawBrush.taper)) : void 0;
+  const repairedBrush = {
+    kind,
+    color: typeof rawBrush.color === "string" && rawBrush.color ? rawBrush.color : color2,
+    size: Math.max(0.1, finite2(rawBrush.size, size)),
+    opacity: Math.min(1, Math.max(0.01, finite2(rawBrush.opacity, opacity))),
+    pressure
+  };
+  if (inkEngine !== void 0) repairedBrush.inkEngine = inkEngine;
+  if (stabilization !== void 0) repairedBrush.stabilization = stabilization;
+  if (taper !== void 0) repairedBrush.taper = taper;
   return {
     id,
     type: "stroke",
@@ -7092,13 +7621,7 @@ function repairStroke(value, seenIds, warnings, index) {
     color: color2,
     size,
     opacity,
-    brush: {
-      kind,
-      color: typeof rawBrush.color === "string" && rawBrush.color ? rawBrush.color : color2,
-      size: Math.max(0.1, finite2(rawBrush.size, size)),
-      opacity: Math.min(1, Math.max(0.01, finite2(rawBrush.opacity, opacity))),
-      pressure
-    },
+    brush: repairedBrush,
     points
   };
 }
@@ -7757,7 +8280,13 @@ var BoardIoController = class {
             drawImageElement(ctx, image, img, img);
           },
           stroke: (stroke) => {
-            drawStrokeElement(ctx, adaptStrokeForDarkCanvas(stroke, darkCanvas), settings, true, this.host.strokePathCache, null);
+            const adapted = adaptStrokeForDarkCanvas(stroke, darkCanvas);
+            const brush2 = resolveBrushForStroke(adapted, settings);
+            if (isCalligraphyBrush(brush2)) {
+              drawCalligraphyStroke(ctx, adapted, brush2, true, this.host.strokePathCache, null);
+            } else {
+              drawStrokeElement(ctx, adapted, settings, true, this.host.strokePathCache, null);
+            }
           },
           text: (text) => drawTextElement(ctx, text, false, darkCanvas),
           note: (note) => {
@@ -8048,6 +8577,64 @@ var import_obsidian11 = require("obsidian");
 function isConfigurableTool(tool) {
   return tool === "ballpoint" || tool === "pen" || tool === "highlighter" || tool === "laser" || tool === "eraser" || tool === "select";
 }
+var PREVIEW_SAMPLE_POINTS = [
+  { x: 18, y: 44, pressure: 0.22, time: 0 },
+  { x: 34, y: 34, pressure: 0.42, time: 28 },
+  { x: 56, y: 21, pressure: 0.68, time: 58 },
+  { x: 82, y: 17, pressure: 0.85, time: 92 },
+  { x: 112, y: 26, pressure: 0.72, time: 130 },
+  { x: 140, y: 38, pressure: 0.48, time: 162 },
+  { x: 162, y: 42, pressure: 0.78, time: 205 },
+  { x: 188, y: 29, pressure: 0.66, time: 242 },
+  { x: 214, y: 18, pressure: 0.82, time: 278 },
+  { x: 238, y: 36, pressure: 0.64, time: 312 },
+  { x: 256, y: 45, pressure: 0.44, time: 334 },
+  { x: 278, y: 36, pressure: 0.28, time: 350 },
+  { x: 298, y: 22, pressure: 0.14, time: 362 }
+];
+function drawLiveBrushPreview(canvas, brush2, darkCanvas) {
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return;
+  const cssW = 320;
+  const cssH = 64;
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  if (canvas.width !== Math.round(cssW * dpr) || canvas.height !== Math.round(cssH * dpr)) {
+    canvas.width = Math.round(cssW * dpr);
+    canvas.height = Math.round(cssH * dpr);
+  }
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, cssW, cssH);
+  ctx.save();
+  ctx.strokeStyle = darkCanvas ? "rgba(255, 255, 255, 0.08)" : "rgba(60, 60, 67, 0.09)";
+  ctx.lineWidth = 1;
+  ctx.setLineDash([4, 4]);
+  ctx.beginPath();
+  ctx.moveTo(14, 46);
+  ctx.lineTo(cssW - 14, 46);
+  ctx.stroke();
+  ctx.restore();
+  const displayColor = adaptInkColorForCanvas(brush2.color, darkCanvas);
+  const previewBrush = { ...brush2, size: Math.min(18, brush2.size) };
+  ctx.save();
+  ctx.globalAlpha = previewBrush.opacity;
+  if (isCalligraphyBrush(previewBrush)) {
+    const built = buildCalligraphyPath(PREVIEW_SAMPLE_POINTS, previewBrush, true);
+    ctx.fillStyle = displayColor;
+    ctx.fill(built.path);
+  } else if (previewBrush.pressure !== "off") {
+    const outline = pressureOutline(PREVIEW_SAMPLE_POINTS, previewBrush.size, previewBrush.pressure);
+    ctx.fillStyle = displayColor;
+    ctx.fill(outlineToPath(outline));
+  } else {
+    const line = smoothCenterline(PREVIEW_SAMPLE_POINTS);
+    ctx.strokeStyle = displayColor;
+    ctx.lineWidth = previewBrush.size;
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    ctx.stroke(centerlineToPath(line));
+  }
+  ctx.restore();
+}
 var BrushSettingsPanel = class {
   constructor(panel, settings, actions) {
     this.panel = panel;
@@ -8063,7 +8650,7 @@ var BrushSettingsPanel = class {
     for (const cleanup of this.rangeCleanups.splice(0)) cleanup();
   }
   render(tool, colorOnlyRequested) {
-    var _a, _b, _c, _d;
+    var _a, _b, _c, _d, _e, _f;
     this.dispose();
     this.panel.empty();
     if (!isConfigurableTool(tool)) {
@@ -8091,6 +8678,8 @@ var BrushSettingsPanel = class {
     });
     (0, import_obsidian11.setIcon)(close, "x");
     close.addEventListener("click", this.actions.close, { signal });
+    let refreshPreview = () => {
+    };
     const addRange = (label, minimum, maximum, step, current, format, apply) => {
       const section = this.panel.createDiv({ cls: "infinite-board-brush-section infinite-board-range-section" });
       const heading = section.createDiv({ cls: "infinite-board-range-heading" });
@@ -8103,17 +8692,11 @@ var BrushSettingsPanel = class {
       if (colorOnly) input.addClass("is-opacity-range");
       this.rangeCleanups.push(bindRangeDrag(input));
       input.addEventListener("input", () => {
-        var _a2;
         const value = Number(input.value);
         apply(value);
         output.textContent = format(value);
         this.actions.updateButtons();
-        const stroke = this.panel.querySelector(".infinite-board-brush-preview-stroke");
-        const config = activeColorConfig();
-        if (stroke && config) {
-          stroke.style.strokeWidth = `${Math.min(24, config.size)}px`;
-          stroke.style.opacity = String((_a2 = config.opacity) != null ? _a2 : 1);
-        }
+        refreshPreview();
         this.actions.scheduleRender();
       }, { signal });
       input.addEventListener("change", () => {
@@ -8121,15 +8704,17 @@ var BrushSettingsPanel = class {
         this.render(tool, colorOnlyRequested);
       }, { signal });
     };
-    const addNamedOptions = (label, values, current, labels, apply) => {
+    const addNamedOptions = (label, values, current, labels, apply, dataAttr) => {
       const section = this.panel.createDiv({ cls: "infinite-board-brush-section" });
       section.createDiv({ cls: "infinite-board-brush-label", text: label });
       const options = section.createDiv({ cls: "infinite-board-options" });
       for (const value of values) {
+        const attr = { type: "button", "aria-pressed": current === value ? "true" : "false" };
+        if (dataAttr) attr[dataAttr] = value;
         const option = options.createEl("button", {
           cls: `infinite-board-option${current === value ? " is-active" : ""}`,
           text: labels[value],
-          attr: { type: "button", "aria-pressed": current === value ? "true" : "false" }
+          attr
         });
         option.addEventListener("click", () => {
           apply(value);
@@ -8186,21 +8771,40 @@ var BrushSettingsPanel = class {
     }
     const colorConfig = activeColorConfig();
     if (!colorConfig || !isColorTool(tool)) return;
+    const darkCanvas = isDarkPaper(this.settings.paper);
     const preview = this.panel.createDiv({ cls: "infinite-board-brush-preview", attr: { "aria-label": "\u7B14\u5237\u6548\u679C\u9884\u89C8" } });
-    const previewSvg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-    previewSvg.setAttribute("class", "infinite-board-brush-preview-svg");
-    previewSvg.setAttribute("viewBox", "0 0 320 64");
-    previewSvg.setAttribute("aria-hidden", "true");
-    const previewStroke = document.createElementNS("http://www.w3.org/2000/svg", "path");
-    previewStroke.setAttribute("class", `infinite-board-brush-preview-stroke is-${tool}`);
-    previewStroke.setAttribute("d", "M 18 42 C 76 12, 126 14, 166 34 S 246 54, 302 20");
-    previewStroke.style.stroke = colorConfig.color;
-    previewStroke.style.color = colorConfig.color;
-    const previewOpacity = tool === "laser" ? (_d = this.settings.laser.opacity) != null ? _d : 1 : this.settings.brushes[tool].opacity;
-    previewStroke.style.opacity = String(previewOpacity);
-    previewStroke.style.strokeWidth = `${Math.min(24, tool === "laser" ? this.settings.laser.size : this.settings.brushes[tool].size)}px`;
-    previewSvg.appendChild(previewStroke);
-    preview.appendChild(previewSvg);
+    if (tool === "pen" || tool === "ballpoint") {
+      const brush3 = this.settings.brushes[tool];
+      const previewCanvas = preview.createEl("canvas", {
+        cls: "infinite-board-brush-preview-canvas",
+        attr: { width: "320", height: "64", "aria-label": "\u5B9E\u65F6\u7B14\u8FF9\u5F15\u64CE\u9884\u89C8" }
+      });
+      refreshPreview = () => drawLiveBrushPreview(previewCanvas, brush3, darkCanvas);
+      refreshPreview();
+    } else {
+      const previewSvg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+      previewSvg.setAttribute("class", "infinite-board-brush-preview-svg");
+      previewSvg.setAttribute("viewBox", "0 0 320 64");
+      previewSvg.setAttribute("aria-hidden", "true");
+      const previewStroke = document.createElementNS("http://www.w3.org/2000/svg", "path");
+      previewStroke.setAttribute("class", `infinite-board-brush-preview-stroke is-${tool}`);
+      previewStroke.setAttribute("d", "M 18 42 C 76 12, 126 14, 166 34 S 246 54, 302 20");
+      previewStroke.style.stroke = colorConfig.color;
+      previewStroke.style.color = colorConfig.color;
+      const previewOpacity = tool === "laser" ? (_d = this.settings.laser.opacity) != null ? _d : 1 : this.settings.brushes[tool].opacity;
+      previewStroke.style.opacity = String(previewOpacity);
+      previewStroke.style.strokeWidth = `${Math.min(24, tool === "laser" ? this.settings.laser.size : this.settings.brushes[tool].size)}px`;
+      previewSvg.appendChild(previewStroke);
+      preview.appendChild(previewSvg);
+      refreshPreview = () => {
+        var _a2;
+        const config = activeColorConfig();
+        if (config) {
+          previewStroke.style.strokeWidth = `${Math.min(24, config.size)}px`;
+          previewStroke.style.opacity = String((_a2 = config.opacity) != null ? _a2 : 1);
+        }
+      };
+    }
     if (tool === "laser") {
       const laser2 = this.settings.laser;
       addRange("\u7C97\u7EC6", 1, 16, 0.5, laser2.size, (value) => `${value} px`, (value) => laser2.size = value);
@@ -8262,6 +8866,27 @@ var BrushSettingsPanel = class {
       addRange("\u538B\u611F\u5F3A\u5EA6", 0, 3, 1, index, (value) => `${Math.round(value / 3 * 100)}%`, (value) => {
         brush2.pressure = pressureValues[Math.max(0, Math.min(3, Math.round(value)))];
       });
+      const currentEngine = brush2.inkEngine === "classic" ? "classic" : "calligraphy";
+      addNamedOptions(
+        "\u7B14\u8FF9\u98CE\u683C",
+        ["calligraphy", "classic"],
+        currentEngine,
+        { calligraphy: "\u4E66\u6CD5\u7B14\u950B", classic: "\u7ECF\u5178\u539F\u7248" },
+        (value) => {
+          brush2.inkEngine = value;
+        },
+        "data-ink-engine"
+      );
+      if (currentEngine === "calligraphy") {
+        const defaultStab = tool === "pen" ? 0.38 : 0.48;
+        const defaultTaper = tool === "pen" ? 0.65 : 0.15;
+        addRange("\u7A33\u7B14\u9632\u6296", 0, 100, 5, Math.round(((_e = brush2.stabilization) != null ? _e : defaultStab) * 100), (value) => `${Math.round(value)}%`, (value) => {
+          brush2.stabilization = value / 100;
+        });
+        addRange("\u7B14\u950B\u51FA\u950B", 0, 100, 5, Math.round(((_f = brush2.taper) != null ? _f : defaultTaper) * 100), (value) => `${Math.round(value)}%`, (value) => {
+          brush2.taper = value / 100;
+        });
+      }
     }
   }
 };
@@ -11064,7 +11689,7 @@ var PaperMenuPanel = class {
     this.listenerController = null;
   }
   render() {
-    var _a;
+    var _a, _b, _c, _d;
     this.dispose();
     const controller = new AbortController();
     this.listenerController = controller;
@@ -11107,10 +11732,37 @@ var PaperMenuPanel = class {
         cls: `infinite-board-paper-thumb is-${pattern}${activeTone.isDark ? " is-dark" : ""}`,
         attr: { "aria-hidden": "true" }
       });
+      const activeDensityKey = (_b = this.settings.paper.density) != null ? _b : "standard";
+      const thumbStep = ((_c = PAPER_DENSITIES[activeDensityKey]) != null ? _c : PAPER_DENSITIES.standard).thumbSize;
       thumb.style.setProperty("--paper-preview-bg", activeTone.bg);
       thumb.style.setProperty("--paper-preview-line", activeTone.line);
+      thumb.style.setProperty("--paper-preview-step", `${thumbStep}px`);
       card.createSpan({ cls: "infinite-board-paper-label", text: label });
       card.addEventListener("click", () => this.actions.setPaperPattern(pattern), { signal });
+    }
+    patternCard.createDiv({ cls: "infinite-board-freeform-divider", attr: { role: "separator" } });
+    const densityRow = patternCard.createDiv({
+      cls: `infinite-board-density-row${this.settings.paper.pattern === "plain" ? " is-disabled" : ""}`,
+      attr: { role: "group", "aria-label": "\u7EBF\u6761\u95F4\u8DDD" }
+    });
+    densityRow.createSpan({ cls: "infinite-board-density-label", text: "\u95F4\u8DDD" });
+    const densityTrack = densityRow.createDiv({ cls: "infinite-board-density-track" });
+    const currentDensity = (_d = this.settings.paper.density) != null ? _d : "standard";
+    for (const density of PAPER_DENSITY_ORDER) {
+      const meta = PAPER_DENSITIES[density];
+      const selected = currentDensity === density;
+      const chip = densityTrack.createEl("button", {
+        cls: `infinite-board-density-chip${selected ? " is-active" : ""}`,
+        text: meta.label,
+        attr: {
+          type: "button",
+          "aria-pressed": selected ? "true" : "false",
+          "aria-label": `\u7EBF\u6761\u95F4\u8DDD\uFF1A${meta.label}`,
+          "data-paper-density": density
+        }
+      });
+      chip.disabled = this.settings.paper.pattern === "plain";
+      chip.addEventListener("click", () => this.actions.setPaperDensity(density), { signal });
     }
     this.container.createDiv({ cls: "infinite-board-freeform-section-label", text: "\u58C1\u7EB8\u989C\u8272" });
     const colorCard = this.container.createDiv({ cls: "infinite-board-freeform-card infinite-board-freeform-paper-card" });
@@ -11634,6 +12286,12 @@ function buildBoardUi(host) {
     close: () => host.hidePaperMenu(),
     setPaperPattern: (pattern) => {
       host.settings.paper.pattern = pattern;
+      host.saveSettings();
+      host.refreshOpenViews();
+      paperMenuView.render();
+    },
+    setPaperDensity: (density) => {
+      host.settings.paper.density = density;
       host.saveSettings();
       host.refreshOpenViews();
       paperMenuView.render();
@@ -14981,9 +15639,18 @@ var InfiniteBoardView = class extends import_obsidian25.FileView {
   drawStroke(ctx, stroke, darkCanvas = isDarkPaper(this.plugin.settings.paper)) {
     var _a;
     const isComplete = ((_a = this.currentStroke) == null ? void 0 : _a.id) !== stroke.id;
-    const count = drawStrokeElement(
+    const adapted = adaptStrokeForDarkCanvas(stroke, darkCanvas);
+    const brush2 = resolveBrushForStroke(adapted, this.plugin.settings);
+    const count = isCalligraphyBrush(brush2) ? drawCalligraphyStroke(
       ctx,
-      adaptStrokeForDarkCanvas(stroke, darkCanvas),
+      adapted,
+      brush2,
+      isComplete,
+      this.strokePathCache,
+      isComplete ? null : this.activeStrokeCache
+    ) : drawStrokeElement(
+      ctx,
+      adapted,
       this.plugin.settings,
       isComplete,
       this.strokePathCache,
@@ -15582,10 +16249,11 @@ var InfiniteBoardView = class extends import_obsidian25.FileView {
     const stroke = this.currentStroke;
     if (!stroke) return;
     let appended = false;
+    const minStep = Math.max(0.05, Math.min(0.45, 0.24 / Math.max(0.25, this.data.camera.zoom)));
     for (const sample of samples) {
       const world = this.screenToWorld(this.eventPoint(sample));
       const previous = stroke.points[stroke.points.length - 1];
-      if (!previous || Math.hypot(world.x - previous.x, world.y - previous.y) > 0.18) {
+      if (!previous || Math.hypot(world.x - previous.x, world.y - previous.y) > minStep) {
         stroke.points.push(this.makePoint(world, sample, (_a = previous == null ? void 0 : previous.pressure) != null ? _a : 0.25));
         appended = true;
       }
@@ -15676,13 +16344,20 @@ var InfiniteBoardView = class extends import_obsidian25.FileView {
     (_a = this.minimapView) == null ? void 0 : _a.toggle();
   }
   applyBrushPreset(preset) {
-    this.plugin.settings.brushes[preset.kind] = {
+    var _a, _b, _c;
+    const nextBrush = {
       kind: preset.kind,
       color: preset.color,
       size: preset.size,
       opacity: preset.opacity,
       pressure: preset.pressure
     };
+    if (preset.kind !== "highlighter") {
+      nextBrush.inkEngine = (_a = preset.inkEngine) != null ? _a : "calligraphy";
+      nextBrush.stabilization = (_b = preset.stabilization) != null ? _b : preset.kind === "pen" ? 0.38 : 0.48;
+      nextBrush.taper = (_c = preset.taper) != null ? _c : preset.kind === "pen" ? 0.65 : 0.15;
+    }
+    this.plugin.settings.brushes[preset.kind] = nextBrush;
     this.colorSources.set(preset.kind, inferredColorSource(preset.color));
     this.setTool(preset.kind, true);
     this.updateToolButtons();

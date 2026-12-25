@@ -1,4 +1,4 @@
-import { Camera, DarkPaperTone, LightPaperTone, PaperPattern, PaperSettings, PaperTone } from "../model/types";
+import { Camera, DarkPaperTone, LightPaperTone, PaperDensity, PaperPattern, PaperSettings, PaperTone } from "../model/types";
 
 export interface PaperToneMeta {
   label: string;
@@ -27,6 +27,18 @@ export const PAPER_PATTERNS: Record<PaperPattern, string> = {
 };
 
 export const PAPER_PATTERN_ORDER: readonly PaperPattern[] = ["grid", "dots", "ruled", "plain"];
+
+export const PAPER_DENSITIES: Record<PaperDensity, { label: string; spacing: number; thumbSize: number }> = {
+  compact: { label: "紧凑", spacing: 24, thumbSize: 7 },
+  standard: { label: "标准", spacing: 32, thumbSize: 9 },
+  wide: { label: "宽松", spacing: 44, thumbSize: 12 }
+};
+
+export const PAPER_DENSITY_ORDER: readonly PaperDensity[] = ["compact", "standard", "wide"];
+
+export function paperSpacing(paper: PaperSettings): number {
+  return (PAPER_DENSITIES[paper.density ?? "standard"] ?? PAPER_DENSITIES.standard).spacing;
+}
 
 export function nextPaperPattern(current: PaperPattern): PaperPattern {
   const index = PAPER_PATTERN_ORDER.indexOf(current);
@@ -100,7 +112,7 @@ export function drawPaperBackground(
   ctx.fillRect(0, 0, width, height);
 
   if (paper.pattern === "plain") return;
-  const base = 32 * camera.zoom;
+  const base = paperSpacing(paper) * camera.zoom;
   if (base < 9) return;
   const offsetX = ((camera.x % base) + base) % base;
   const offsetY = ((camera.y % base) + base) % base;

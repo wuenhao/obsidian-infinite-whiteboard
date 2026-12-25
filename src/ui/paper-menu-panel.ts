@@ -1,10 +1,12 @@
 import { setIcon } from "obsidian";
-import { PaperPattern, PaperTone, PluginSettings } from "../model/types";
+import { PaperDensity, PaperPattern, PaperTone, PluginSettings } from "../model/types";
 import {
   DARK_PAPER_TONES,
   isDarkPaper,
   isObsidianDarkTheme,
   LIGHT_PAPER_TONES,
+  PAPER_DENSITIES,
+  PAPER_DENSITY_ORDER,
   PAPER_PATTERNS,
   PAPER_PATTERN_ORDER,
   PAPER_TONES,
@@ -14,6 +16,7 @@ import {
 export interface PaperMenuPanelActions {
   close(): void;
   setPaperPattern(pattern: PaperPattern): void;
+  setPaperDensity(density: PaperDensity): void;
   setPaperTone(tone: PaperTone): void;
   toggleFollowObsidianTheme(): void;
 }
@@ -85,10 +88,38 @@ export class PaperMenuPanel {
         cls: `infinite-board-paper-thumb is-${pattern}${activeTone.isDark ? " is-dark" : ""}`,
         attr: { "aria-hidden": "true" }
       });
+      const activeDensityKey: PaperDensity = this.settings.paper.density ?? "standard";
+      const thumbStep = (PAPER_DENSITIES[activeDensityKey] ?? PAPER_DENSITIES.standard).thumbSize;
       thumb.style.setProperty("--paper-preview-bg", activeTone.bg);
       thumb.style.setProperty("--paper-preview-line", activeTone.line);
+      thumb.style.setProperty("--paper-preview-step", `${thumbStep}px`);
       card.createSpan({ cls: "infinite-board-paper-label", text: label });
       card.addEventListener("click", () => this.actions.setPaperPattern(pattern), { signal });
+    }
+
+    patternCard.createDiv({ cls: "infinite-board-freeform-divider", attr: { role: "separator" } });
+    const densityRow = patternCard.createDiv({
+      cls: `infinite-board-density-row${this.settings.paper.pattern === "plain" ? " is-disabled" : ""}`,
+      attr: { role: "group", "aria-label": "线条间距" }
+    });
+    densityRow.createSpan({ cls: "infinite-board-density-label", text: "间距" });
+    const densityTrack = densityRow.createDiv({ cls: "infinite-board-density-track" });
+    const currentDensity: PaperDensity = this.settings.paper.density ?? "standard";
+    for (const density of PAPER_DENSITY_ORDER) {
+      const meta = PAPER_DENSITIES[density];
+      const selected = currentDensity === density;
+      const chip = densityTrack.createEl("button", {
+        cls: `infinite-board-density-chip${selected ? " is-active" : ""}`,
+        text: meta.label,
+        attr: {
+          type: "button",
+          "aria-pressed": selected ? "true" : "false",
+          "aria-label": `线条间距：${meta.label}`,
+          "data-paper-density": density
+        }
+      });
+      chip.disabled = this.settings.paper.pattern === "plain";
+      chip.addEventListener("click", () => this.actions.setPaperDensity(density), { signal });
     }
 
     // Group 2: Wallpaper Color (Light row + Dark row)

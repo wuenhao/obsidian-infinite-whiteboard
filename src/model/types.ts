@@ -1,10 +1,12 @@
 export const SCHEMA_VERSION = 6;
 
 export type BrushKind = "ballpoint" | "pen" | "highlighter";
+export type InkEngine = "classic" | "calligraphy";
 export type PressureMode = "off" | "soft" | "standard" | "strong";
 export type EraserMode = "partial" | "stroke";
 export type SelectionMode = "lasso" | "rectangle";
 export type PaperPattern = "grid" | "dots" | "ruled" | "plain";
+export type PaperDensity = "compact" | "standard" | "wide";
 export type LightPaperTone = "classic" | "warm" | "pure";
 export type DarkPaperTone = "dark" | "midnight";
 export type PaperTone = LightPaperTone | DarkPaperTone;
@@ -15,6 +17,7 @@ export interface PaperSettings {
   tone: PaperTone;
   followObsidianTheme?: boolean;
   darkTone?: DarkPaperTone;
+  density?: PaperDensity;
 }
 
 export interface BrushConfig {
@@ -23,6 +26,9 @@ export interface BrushConfig {
   size: number;
   opacity: number;
   pressure: PressureMode;
+  inkEngine?: InkEngine;
+  stabilization?: number;
+  taper?: number;
 }
 
 export interface BrushPreset extends BrushConfig {
@@ -64,19 +70,19 @@ export interface PluginSettings {
 export const DEFAULT_SETTINGS: PluginSettings = {
   activeTool: "pen",
   brushes: {
-    ballpoint: { kind: "ballpoint", color: "#1c1c1e", size: 2.2, opacity: 1, pressure: "soft" },
-    pen: { kind: "pen", color: "#1c1c1e", size: 3.6, opacity: 1, pressure: "strong" },
+    ballpoint: { kind: "ballpoint", color: "#1c1c1e", size: 2.2, opacity: 1, pressure: "soft", inkEngine: "calligraphy", stabilization: 0.48, taper: 0.15 },
+    pen: { kind: "pen", color: "#1c1c1e", size: 3.6, opacity: 1, pressure: "strong", inkEngine: "calligraphy", stabilization: 0.38, taper: 0.65 },
     highlighter: { kind: "highlighter", color: "#ffd60a", size: 18, opacity: 0.32, pressure: "off" }
   },
   laser: { color: "#ff3b30", opacity: 1, size: 5, holdMs: 2000, fadeMs: 500, glow: 12 },
   eraser: { mode: "partial", size: 28 },
   selectionMode: "lasso",
-  paper: { pattern: "grid", tone: "classic", followObsidianTheme: true, darkTone: "dark" },
+  paper: { pattern: "grid", tone: "classic", followObsidianTheme: true, darkTone: "dark", density: "standard" },
   holdToShape: true,
   favoriteBrushes: [
-    { id: "preset-black-ball", kind: "ballpoint", color: "#1c1c1e", size: 2.2, opacity: 1, pressure: "soft" },
-    { id: "preset-blue-pen", kind: "pen", color: "#007aff", size: 3.6, opacity: 1, pressure: "strong" },
-    { id: "preset-red-pen", kind: "pen", color: "#ff3b30", size: 3.2, opacity: 1, pressure: "standard" },
+    { id: "preset-black-ball", kind: "ballpoint", color: "#1c1c1e", size: 2.2, opacity: 1, pressure: "soft", inkEngine: "calligraphy", stabilization: 0.48, taper: 0.15 },
+    { id: "preset-blue-pen", kind: "pen", color: "#007aff", size: 3.6, opacity: 1, pressure: "strong", inkEngine: "calligraphy", stabilization: 0.38, taper: 0.65 },
+    { id: "preset-red-pen", kind: "pen", color: "#ff3b30", size: 3.2, opacity: 1, pressure: "standard", inkEngine: "calligraphy", stabilization: 0.38, taper: 0.65 },
     { id: "preset-yellow-hl", kind: "highlighter", color: "#ffd60a", size: 18, opacity: 0.35, pressure: "off" }
   ],
   boardGroups: {},

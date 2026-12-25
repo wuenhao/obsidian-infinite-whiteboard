@@ -16,7 +16,8 @@ import { ImageImportService } from "./image-import-service";
 import { ImageImportTask } from "./image-import-task";
 import { prepareImageRecovery } from "./image-recovery-service";
 import { buildSinglePagePdfFromJpeg, ExportOptions, planExportDimensions } from "../export/board-exporter";
-import { drawImageElement, drawStrokeElement } from "../rendering/canvas-painter";
+import { drawImageElement, drawStrokeElement, resolveBrushForStroke } from "../rendering/canvas-painter";
+import { drawCalligraphyStroke, isCalligraphyBrush } from "../rendering/ink-engine";
 import { drawNoteCardElement, drawShapeElement, drawTextElement } from "../rendering/element-painter";
 import { adaptStrokeForDarkCanvas } from "../rendering/dark-theme-colors";
 import { drawPaperBackground, isDarkPaper, isObsidianDarkTheme, paperBackgroundColor } from "../rendering/paper-background";
@@ -323,7 +324,13 @@ export class BoardIoController {
             drawImageElement(ctx, image, img, img);
           },
           stroke: stroke => {
-            drawStrokeElement(ctx, adaptStrokeForDarkCanvas(stroke, darkCanvas), settings, true, this.host.strokePathCache, null);
+            const adapted = adaptStrokeForDarkCanvas(stroke, darkCanvas);
+            const brush = resolveBrushForStroke(adapted, settings);
+            if (isCalligraphyBrush(brush)) {
+              drawCalligraphyStroke(ctx, adapted, brush, true, this.host.strokePathCache, null);
+            } else {
+              drawStrokeElement(ctx, adapted, settings, true, this.host.strokePathCache, null);
+            }
           },
           text: text => drawTextElement(ctx, text, false, darkCanvas),
           note: note => drawNoteCardElement(ctx, note, this.host.getNotePreview?.(note.path), darkCanvas),

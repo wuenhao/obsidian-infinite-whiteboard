@@ -1,4 +1,5 @@
 import { BrushConfig, Point, Stroke } from "../model/types";
+import { buildCalligraphyPath, isCalligraphyBrush } from "./ink-engine";
 import { getFoldedCapsuleGeometry, pressureOutline, smoothCenterline } from "./stroke-geometry";
 
 export function centerlineToPath(points: Point[]): Path2D {
@@ -115,7 +116,8 @@ export class ActiveStrokeCache {
 
   resolve(stroke: Stroke, brush: BrushConfig): { bakedPaths: readonly Path2D[]; tailPath: Path2D; outlineCount: number } {
     const points = stroke.points;
-    const isOutline = brush.kind !== "highlighter" && brush.pressure !== "off" && points.length > 1;
+    const calligraphy = isCalligraphyBrush(brush) && points.length > 1;
+    const isOutline = calligraphy || (brush.kind !== "highlighter" && brush.pressure !== "off" && points.length > 1);
     if (!this.state || this.state.strokeId !== stroke.id || points.length < this.state.committedEnd) {
       this.state = {
         strokeId: stroke.id,
@@ -134,9 +136,11 @@ export class ActiveStrokeCache {
       const chunkStart = state.committedEnd === 0 ? 0 : Math.max(0, state.committedEnd - OVERLAP);
       const chunkEnd = state.committedEnd + CHUNK_STEP + OVERLAP;
       const slice = points.slice(chunkStart, Math.min(points.length, chunkEnd));
-      const path = isOutline
-        ? outlineToPath(pressureOutline(slice, brush.size, brush.pressure))
-        : centerlineToPath(smoothCenterline(slice));
+      const path = calligraphy
+        ? buildCalligraphyPath(slice, brush, { isComplete: false, entryTaper: chunkStart === 0, exitTaper: false }).path
+        : isOutline
+          ? outlineToPath(pressureOutline(slice, brush.size, brush.pressure))
+          : centerlineToPath(smoothCenterline(slice));
       state.bakedPaths.push(path);
       state.committedEnd += CHUNK_STEP;
     }
@@ -144,7 +148,11 @@ export class ActiveStrokeCache {
     const tailStart = state.committedEnd === 0 ? 0 : Math.max(0, state.committedEnd - OVERLAP);
     if (state.tailStart !== tailStart || state.tailLength !== points.length - tailStart) {
       const tail = points.slice(tailStart);
-      if (isOutline) {
+      if (calligraphy) {
+        const built = buildCalligraphyPath(tail, brush, { isComplete: false, entryTaper: tailStart === 0, exitTaper: true });
+        state.tailPath = built.path;
+        state.lastOutlineCount = built.outlineCount;
+      } else if (isOutline) {
         const outline = pressureOutline(tail, brush.size, brush.pressure);
         state.tailPath = outlineToPath(outline);
         state.lastOutlineCount = outline.length;

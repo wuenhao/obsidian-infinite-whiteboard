@@ -1,5 +1,10 @@
 import { setIcon } from "obsidian";
-import { BrushKind, BrushPreset, EraserMode, PluginSettings, PressureMode, SelectionMode, Tool } from "../model/types";
+import { BrushConfig, BrushKind, BrushPreset, EraserMode, InkEngine, PluginSettings, Point, PressureMode, SelectionMode, Tool } from "../model/types";
+import { adaptInkColorForCanvas } from "../rendering/dark-theme-colors";
+import { buildCalligraphyPath, isCalligraphyBrush } from "../rendering/ink-engine";
+import { isDarkPaper } from "../rendering/paper-background";
+import { centerlineToPath, outlineToPath } from "../rendering/active-stroke-cache";
+import { pressureOutline, smoothCenterline } from "../rendering/stroke-geometry";
 import { ColorSource, isColorTool, MORE_COLORS } from "./creative-toolbar";
 import { bindRangeDrag } from "./touch-controls";
 
@@ -17,6 +22,70 @@ export interface BrushPanelActions {
   colorSource(tool: BrushKind | "laser", color: string): ColorSource;
   setMoreColor(tool: BrushKind | "laser"): void;
   applyPreset(preset: BrushPreset): void;
+}
+
+/** Realistic synthetic handwriting sample: gentle entry -> firm curve -> crisp sweep -> flick-out tail. */
+const PREVIEW_SAMPLE_POINTS: readonly Point[] = [
+  { x: 18, y: 44, pressure: 0.22, time: 0 },
+  { x: 34, y: 34, pressure: 0.42, time: 28 },
+  { x: 56, y: 21, pressure: 0.68, time: 58 },
+  { x: 82, y: 17, pressure: 0.85, time: 92 },
+  { x: 112, y: 26, pressure: 0.72, time: 130 },
+  { x: 140, y: 38, pressure: 0.48, time: 162 },
+  { x: 162, y: 42, pressure: 0.78, time: 205 },
+  { x: 188, y: 29, pressure: 0.66, time: 242 },
+  { x: 214, y: 18, pressure: 0.82, time: 278 },
+  { x: 238, y: 36, pressure: 0.64, time: 312 },
+  { x: 256, y: 45, pressure: 0.44, time: 334 },
+  { x: 278, y: 36, pressure: 0.28, time: 350 },
+  { x: 298, y: 22, pressure: 0.14, time: 362 }
+];
+
+function drawLiveBrushPreview(canvas: HTMLCanvasElement, brush: BrushConfig, darkCanvas: boolean): void {
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return;
+  const cssW = 320;
+  const cssH = 64;
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  if (canvas.width !== Math.round(cssW * dpr) || canvas.height !== Math.round(cssH * dpr)) {
+    canvas.width = Math.round(cssW * dpr);
+    canvas.height = Math.round(cssH * dpr);
+  }
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, cssW, cssH);
+
+  // Subtle baseline guide rule
+  ctx.save();
+  ctx.strokeStyle = darkCanvas ? "rgba(255, 255, 255, 0.08)" : "rgba(60, 60, 67, 0.09)";
+  ctx.lineWidth = 1;
+  ctx.setLineDash([4, 4]);
+  ctx.beginPath();
+  ctx.moveTo(14, 46);
+  ctx.lineTo(cssW - 14, 46);
+  ctx.stroke();
+  ctx.restore();
+
+  const displayColor = adaptInkColorForCanvas(brush.color, darkCanvas);
+  const previewBrush: BrushConfig = { ...brush, size: Math.min(18, brush.size) };
+  ctx.save();
+  ctx.globalAlpha = previewBrush.opacity;
+  if (isCalligraphyBrush(previewBrush)) {
+    const built = buildCalligraphyPath(PREVIEW_SAMPLE_POINTS, previewBrush, true);
+    ctx.fillStyle = displayColor;
+    ctx.fill(built.path);
+  } else if (previewBrush.pressure !== "off") {
+    const outline = pressureOutline(PREVIEW_SAMPLE_POINTS as Point[], previewBrush.size, previewBrush.pressure);
+    ctx.fillStyle = displayColor;
+    ctx.fill(outlineToPath(outline));
+  } else {
+    const line = smoothCenterline(PREVIEW_SAMPLE_POINTS as Point[]);
+    ctx.strokeStyle = displayColor;
+    ctx.lineWidth = previewBrush.size;
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    ctx.stroke(centerlineToPath(line));
+  }
+  ctx.restore();
 }
 
 /** Owns the settings DOM and disposes listeners from every previous render. */
@@ -61,6 +130,8 @@ export class BrushSettingsPanel {
     setIcon(close, "x");
     close.addEventListener("click", this.actions.close, { signal });
 
+    let refreshPreview = (): void => {};
+
     const addRange = (
       label: string, minimum: number, maximum: number, step: number, current: number,
       format: (value: number) => string, apply: (value: number) => void
@@ -80,12 +151,7 @@ export class BrushSettingsPanel {
         apply(value);
         output.textContent = format(value);
         this.actions.updateButtons();
-        const stroke = this.panel.querySelector<SVGPathElement>(".infinite-board-brush-preview-stroke");
-        const config = activeColorConfig();
-        if (stroke && config) {
-          stroke.style.strokeWidth = `${Math.min(24, config.size)}px`;
-          stroke.style.opacity = String(config.opacity ?? 1);
-        }
+        refreshPreview();
         this.actions.scheduleRender();
       }, { signal });
       input.addEventListener("change", () => {
@@ -95,16 +161,18 @@ export class BrushSettingsPanel {
     };
 
     const addNamedOptions = <Value extends string>(
-      label: string, values: readonly Value[], current: Value, labels: Record<Value, string>, apply: (value: Value) => void
+      label: string, values: readonly Value[], current: Value, labels: Record<Value, string>, apply: (value: Value) => void, dataAttr?: string
     ): void => {
       const section = this.panel.createDiv({ cls: "infinite-board-brush-section" });
       section.createDiv({ cls: "infinite-board-brush-label", text: label });
       const options = section.createDiv({ cls: "infinite-board-options" });
       for (const value of values) {
+        const attr: Record<string, string> = { type: "button", "aria-pressed": current === value ? "true" : "false" };
+        if (dataAttr) attr[dataAttr] = value;
         const option = options.createEl("button", {
           cls: `infinite-board-option${current === value ? " is-active" : ""}`,
           text: labels[value],
-          attr: { type: "button", "aria-pressed": current === value ? "true" : "false" }
+          attr
         });
         option.addEventListener("click", () => {
           apply(value);
@@ -164,21 +232,40 @@ export class BrushSettingsPanel {
 
     const colorConfig = activeColorConfig();
     if (!colorConfig || !isColorTool(tool)) return;
+    const darkCanvas = isDarkPaper(this.settings.paper);
     const preview = this.panel.createDiv({ cls: "infinite-board-brush-preview", attr: { "aria-label": "笔刷效果预览" } });
-    const previewSvg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-    previewSvg.setAttribute("class", "infinite-board-brush-preview-svg");
-    previewSvg.setAttribute("viewBox", "0 0 320 64");
-    previewSvg.setAttribute("aria-hidden", "true");
-    const previewStroke = document.createElementNS("http://www.w3.org/2000/svg", "path");
-    previewStroke.setAttribute("class", `infinite-board-brush-preview-stroke is-${tool}`);
-    previewStroke.setAttribute("d", "M 18 42 C 76 12, 126 14, 166 34 S 246 54, 302 20");
-    previewStroke.style.stroke = colorConfig.color;
-    previewStroke.style.color = colorConfig.color;
-    const previewOpacity = tool === "laser" ? (this.settings.laser.opacity ?? 1) : this.settings.brushes[tool].opacity;
-    previewStroke.style.opacity = String(previewOpacity);
-    previewStroke.style.strokeWidth = `${Math.min(24, tool === "laser" ? this.settings.laser.size : this.settings.brushes[tool].size)}px`;
-    previewSvg.appendChild(previewStroke);
-    preview.appendChild(previewSvg);
+
+    if (tool === "pen" || tool === "ballpoint") {
+      const brush = this.settings.brushes[tool];
+      const previewCanvas = preview.createEl("canvas", {
+        cls: "infinite-board-brush-preview-canvas",
+        attr: { width: "320", height: "64", "aria-label": "实时笔迹引擎预览" }
+      });
+      refreshPreview = () => drawLiveBrushPreview(previewCanvas, brush, darkCanvas);
+      refreshPreview();
+    } else {
+      const previewSvg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+      previewSvg.setAttribute("class", "infinite-board-brush-preview-svg");
+      previewSvg.setAttribute("viewBox", "0 0 320 64");
+      previewSvg.setAttribute("aria-hidden", "true");
+      const previewStroke = document.createElementNS("http://www.w3.org/2000/svg", "path");
+      previewStroke.setAttribute("class", `infinite-board-brush-preview-stroke is-${tool}`);
+      previewStroke.setAttribute("d", "M 18 42 C 76 12, 126 14, 166 34 S 246 54, 302 20");
+      previewStroke.style.stroke = colorConfig.color;
+      previewStroke.style.color = colorConfig.color;
+      const previewOpacity = tool === "laser" ? (this.settings.laser.opacity ?? 1) : this.settings.brushes[tool].opacity;
+      previewStroke.style.opacity = String(previewOpacity);
+      previewStroke.style.strokeWidth = `${Math.min(24, tool === "laser" ? this.settings.laser.size : this.settings.brushes[tool].size)}px`;
+      previewSvg.appendChild(previewStroke);
+      preview.appendChild(previewSvg);
+      refreshPreview = () => {
+        const config = activeColorConfig();
+        if (config) {
+          previewStroke.style.strokeWidth = `${Math.min(24, config.size)}px`;
+          previewStroke.style.opacity = String(config.opacity ?? 1);
+        }
+      };
+    }
 
     if (tool === "laser") {
       const laser = this.settings.laser;
@@ -243,6 +330,25 @@ export class BrushSettingsPanel {
       addRange("压感强度", 0, 3, 1, index, (value) => `${Math.round(value / 3 * 100)}%`, (value) => {
         brush.pressure = pressureValues[Math.max(0, Math.min(3, Math.round(value)))];
       });
+      const currentEngine: InkEngine = brush.inkEngine === "classic" ? "classic" : "calligraphy";
+      addNamedOptions<InkEngine>(
+        "笔迹风格",
+        ["calligraphy", "classic"],
+        currentEngine,
+        { calligraphy: "书法笔锋", classic: "经典原版" },
+        (value) => { brush.inkEngine = value; },
+        "data-ink-engine"
+      );
+      if (currentEngine === "calligraphy") {
+        const defaultStab = tool === "pen" ? 0.38 : 0.48;
+        const defaultTaper = tool === "pen" ? 0.65 : 0.15;
+        addRange("稳笔防抖", 0, 100, 5, Math.round((brush.stabilization ?? defaultStab) * 100), (value) => `${Math.round(value)}%`, (value) => {
+          brush.stabilization = value / 100;
+        });
+        addRange("笔锋出锋", 0, 100, 5, Math.round((brush.taper ?? defaultTaper) * 100), (value) => `${Math.round(value)}%`, (value) => {
+          brush.taper = value / 100;
+        });
+      }
     }
   }
 }

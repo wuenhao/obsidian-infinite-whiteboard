@@ -83,6 +83,23 @@ function repairStroke(value: UnknownRecord, seenIds: Set<string>, warnings: stri
     warnings.push(`笔迹 #${index + 1} ID 重复，已分配新 ID`);
   }
   seenIds.add(id);
+  const inkEngine = rawBrush.inkEngine === "classic" || rawBrush.inkEngine === "calligraphy" ? rawBrush.inkEngine : undefined;
+  const stabilization = typeof rawBrush.stabilization === "number" && Number.isFinite(rawBrush.stabilization)
+    ? Math.min(1, Math.max(0, rawBrush.stabilization))
+    : undefined;
+  const taper = typeof rawBrush.taper === "number" && Number.isFinite(rawBrush.taper)
+    ? Math.min(1, Math.max(0, rawBrush.taper))
+    : undefined;
+  const repairedBrush: Stroke["brush"] = {
+    kind,
+    color: typeof rawBrush.color === "string" && rawBrush.color ? rawBrush.color : color,
+    size: Math.max(0.1, finite(rawBrush.size, size)),
+    opacity: Math.min(1, Math.max(0.01, finite(rawBrush.opacity, opacity))),
+    pressure
+  };
+  if (inkEngine !== undefined) repairedBrush.inkEngine = inkEngine;
+  if (stabilization !== undefined) repairedBrush.stabilization = stabilization;
+  if (taper !== undefined) repairedBrush.taper = taper;
   return {
     id,
     type: "stroke",
@@ -93,13 +110,7 @@ function repairStroke(value: UnknownRecord, seenIds: Set<string>, warnings: stri
     color,
     size,
     opacity,
-    brush: {
-      kind,
-      color: typeof rawBrush.color === "string" && rawBrush.color ? rawBrush.color : color,
-      size: Math.max(0.1, finite(rawBrush.size, size)),
-      opacity: Math.min(1, Math.max(0.01, finite(rawBrush.opacity, opacity))),
-      pressure
-    },
+    brush: repairedBrush,
     points
   };
 }

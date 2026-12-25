@@ -1,5 +1,5 @@
 import { Component, FileView, Notice, Platform, setIcon } from "obsidian";
-import { BrushKind, BrushPreset, PaperPattern, PaperTone, PluginSettings, ScreenPoint, ShapeKind, TextVariant, Tool } from "../model/types";
+import { BrushKind, BrushPreset, PaperDensity, PaperPattern, PaperTone, PluginSettings, ScreenPoint, ShapeKind, TextVariant, Tool } from "../model/types";
 import { FEEDBACK_EMAIL } from "../onboarding/guide-board";
 import { applyPaperToneSelection, toggleFollowObsidianTheme } from "../rendering/paper-background";
 import { ColorSource, isColorTool } from "../ui/creative-toolbar";
@@ -305,6 +305,12 @@ export function buildBoardUi(host: BoardUiHost): BoardUiRefs {
     close: () => host.hidePaperMenu(),
     setPaperPattern: (pattern: PaperPattern) => {
       host.settings.paper.pattern = pattern;
+      host.saveSettings();
+      host.refreshOpenViews();
+      paperMenuView.render();
+    },
+    setPaperDensity: (density: PaperDensity) => {
+      host.settings.paper.density = density;
       host.saveSettings();
       host.refreshOpenViews();
       paperMenuView.render();

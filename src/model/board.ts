@@ -68,6 +68,23 @@ function normalizeStroke(value: unknown): Stroke | null {
     points[i] = point;
   }
   const now = new Date().toISOString();
+  const inkEngine = rawBrush.inkEngine === "classic" || rawBrush.inkEngine === "calligraphy" ? rawBrush.inkEngine : undefined;
+  const stabilization = typeof rawBrush.stabilization === "number" && Number.isFinite(rawBrush.stabilization)
+    ? Math.min(1, Math.max(0, rawBrush.stabilization))
+    : undefined;
+  const taper = typeof rawBrush.taper === "number" && Number.isFinite(rawBrush.taper)
+    ? Math.min(1, Math.max(0, rawBrush.taper))
+    : undefined;
+  const normalizedBrush: Stroke["brush"] = {
+    kind,
+    color: typeof rawBrush.color === "string" ? rawBrush.color : color,
+    size: Math.max(0.1, finite(rawBrush.size, size)),
+    opacity: Math.min(1, Math.max(0.01, finite(rawBrush.opacity, opacity))),
+    pressure
+  };
+  if (inkEngine !== undefined) normalizedBrush.inkEngine = inkEngine;
+  if (stabilization !== undefined) normalizedBrush.stabilization = stabilization;
+  if (taper !== undefined) normalizedBrush.taper = taper;
   return {
     id: typeof value.id === "string" && value.id ? value.id : makeId("stroke"),
     type: "stroke",
@@ -78,13 +95,7 @@ function normalizeStroke(value: unknown): Stroke | null {
     color,
     size,
     opacity,
-    brush: {
-      kind,
-      color: typeof rawBrush.color === "string" ? rawBrush.color : color,
-      size: Math.max(0.1, finite(rawBrush.size, size)),
-      opacity: Math.min(1, Math.max(0.01, finite(rawBrush.opacity, opacity))),
-      pressure
-    },
+    brush: normalizedBrush,
     points
   };
 }

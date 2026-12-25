@@ -6,7 +6,7 @@ const textKeys = new Set(["id", "type", "createdAt", "updatedAt", "locked", "x",
 const noteKeys = new Set(["id", "type", "createdAt", "updatedAt", "locked", "path", "x", "y", "width", "height", "rotation", "title"]);
 const shapeKeys = new Set(["id", "type", "createdAt", "updatedAt", "locked", "kind", "x", "y", "width", "height", "rotation", "strokeColor", "fillColor", "strokeWidth", "opacity", "label", "labelFontSize", "startElementId", "endElementId", "lineStyle", "routing"]);
 const validShapeKinds = new Set(["rectangle", "ellipse", "diamond", "pill", "cylinder", "container", "line", "arrow"]);
-const brushKeys = new Set(["kind", "color", "size", "opacity", "pressure"]);
+const brushKeys = new Set(["kind", "color", "size", "opacity", "pressure", "inkEngine", "stabilization", "taper"]);
 const pointKeys = new Set(["x", "y", "pressure", "time"]);
 const cameraKeys = new Set(["x", "y", "zoom"]);
 const cropKeys = new Set(["x", "y", "width", "height"]);
@@ -132,6 +132,12 @@ function validateElementList(list: unknown, version: unknown): void {
         if (pressure !== undefined && pressure !== "off" && pressure !== "soft" && pressure !== "standard" && pressure !== "strong") {
           throw new Error("Invalid pressure mode");
         }
+        const inkEngine = element.brush.inkEngine;
+        if (inkEngine !== undefined && inkEngine !== "classic" && inkEngine !== "calligraphy") {
+          throw new Error("Invalid brush inkEngine");
+        }
+        checkFinite(element.brush.stabilization, "brush", "stabilization");
+        checkFinite(element.brush.taper, "brush", "taper");
       }
       const points = element.points;
       if (!Array.isArray(points)) throw new Error("Invalid points");
