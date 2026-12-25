@@ -27,6 +27,44 @@ export function centerlineToPath(points: Point[]): Path2D {
   return path;
 }
 
+function appendFoldedCapsuleRange(path: Path2D, samples: readonly Point[], radii: readonly number[], indices: readonly number[]): void {
+  for (let k = 0; k < indices.length; k++) {
+    const idx = indices[k];
+    const p = samples[idx];
+    const r = radii[idx];
+    if (r <= 0) continue;
+    path.moveTo(p.x + r, p.y);
+    path.arc(p.x, p.y, r, 0, Math.PI * 2, false);
+    path.closePath();
+  }
+  for (let k = 0; k < indices.length - 1; k++) {
+    const i0 = indices[k];
+    const i1 = indices[k + 1];
+    const p0 = samples[i0];
+    const p1 = samples[i1];
+    const r0 = radii[i0];
+    const r1 = radii[i1];
+    const dx = p1.x - p0.x;
+    const dy = p1.y - p0.y;
+    const dist = Math.hypot(dx, dy);
+    if (dist > Math.abs(r1 - r0) + 1e-4) {
+      const ux = dx / dist;
+      const uy = dy / dist;
+      const sinA = Math.max(-1, Math.min(1, (r0 - r1) / dist));
+      const cosA = Math.sqrt(Math.max(0, 1 - sinA * sinA));
+      const n1x = ux * sinA - uy * cosA;
+      const n1y = uy * sinA + ux * cosA;
+      const n2x = ux * sinA + uy * cosA;
+      const n2y = uy * sinA - ux * cosA;
+      path.moveTo(p0.x + n2x * r0, p0.y + n2y * r0);
+      path.lineTo(p1.x + n2x * r1, p1.y + n2y * r1);
+      path.lineTo(p1.x + n1x * r1, p1.y + n1y * r1);
+      path.lineTo(p0.x + n1x * r0, p0.y + n1y * r0);
+      path.closePath();
+    }
+  }
+}
+
 export function outlineToPath(points: Point[]): Path2D {
   const path = new Path2D();
   if (!points.length) return path;
@@ -44,40 +82,18 @@ export function outlineToPath(points: Point[]): Path2D {
     }
     kept.push(lastIdx);
 
-    for (let k = 0; k < kept.length; k++) {
-      const idx = kept[k];
-      const p = samples[idx];
-      const r = radii[idx];
-      if (r <= 0) continue;
-      path.moveTo(p.x + r, p.y);
-      path.arc(p.x, p.y, r, 0, Math.PI * 2, false);
-      path.closePath();
+    const maxPerChunk = 180;
+    if (kept.length <= maxPerChunk || typeof path.addPath !== "function") {
+      appendFoldedCapsuleRange(path, samples, radii, kept);
+      return path;
     }
-    for (let k = 0; k < kept.length - 1; k++) {
-      const i0 = kept[k];
-      const i1 = kept[k + 1];
-      const p0 = samples[i0];
-      const p1 = samples[i1];
-      const r0 = radii[i0];
-      const r1 = radii[i1];
-      const dx = p1.x - p0.x;
-      const dy = p1.y - p0.y;
-      const dist = Math.hypot(dx, dy);
-      if (dist > Math.abs(r1 - r0) + 1e-4) {
-        const ux = dx / dist;
-        const uy = dy / dist;
-        const sinA = Math.max(-1, Math.min(1, (r0 - r1) / dist));
-        const cosA = Math.sqrt(Math.max(0, 1 - sinA * sinA));
-        const n1x = ux * sinA - uy * cosA;
-        const n1y = uy * sinA + ux * cosA;
-        const n2x = ux * sinA + uy * cosA;
-        const n2y = uy * sinA - ux * cosA;
-        path.moveTo(p0.x + n2x * r0, p0.y + n2y * r0);
-        path.lineTo(p1.x + n2x * r1, p1.y + n2y * r1);
-        path.lineTo(p1.x + n1x * r1, p1.y + n1y * r1);
-        path.lineTo(p0.x + n1x * r0, p0.y + n1y * r0);
-        path.closePath();
-      }
+    for (let start = 0; start < kept.length - 1; ) {
+      const end = Math.min(kept.length - 1, start + maxPerChunk - 1);
+      const chunk = new Path2D();
+      appendFoldedCapsuleRange(chunk, samples, radii, kept.slice(start, end + 1));
+      path.addPath(chunk);
+      if (end >= kept.length - 1) break;
+      start = end;
     }
     return path;
   }

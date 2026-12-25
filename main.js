@@ -2938,15 +2938,19 @@ function oneEuroAlpha(cutoffHz, dtSec) {
   const tau = 1 / (2 * Math.PI * Math.max(0.15, cutoffHz));
   return 1 / (1 + tau / safeDt);
 }
-function findChordDir(points, index, step, minDist = 1.8) {
+var MAX_CALLIGRAPHY_SAMPLES = 8e3;
+var MAX_FOLD_CAPSULES_PER_PATH = 180;
+function findChordDir(points, index, step, minDist = 1.8, maxSteps = 48) {
   const origin = points[index];
   let i = index + step;
-  while (i >= 0 && i < points.length) {
+  let steps = 0;
+  while (i >= 0 && i < points.length && steps < maxSteps) {
     const dx = step === 1 ? points[i].x - origin.x : origin.x - points[i].x;
     const dy = step === 1 ? points[i].y - origin.y : origin.y - points[i].y;
     const len = Math.hypot(dx, dy);
     if (len >= minDist) return { x: dx / len, y: dy / len };
     i += step;
+    steps += 1;
   }
   return null;
 }
@@ -3042,12 +3046,14 @@ function centripetalCatmullRomAt(p0, p1, p2, p3, t0, t1, t2, t3, u) {
   const b2 = lerpPt(a2.x, a2.y, a3.x, a3.y, t1, t3);
   return lerpPt(b1.x, b1.y, b2.x, b2.y, t1, t2);
 }
-function resampleCentripetal(points, spacing) {
+function resampleCentripetal(points, spacing, maxSamples = MAX_CALLIGRAPHY_SAMPLES * 2) {
   if (points.length < 2) return points.map((p) => ({ ...p }));
   const safeSpacing = Math.max(0.45, spacing);
+  const hardLimit = Math.max(64, maxSamples);
   const distPow = (a, b) => Math.max(1e-3, Math.sqrt(Math.hypot(b.x - a.x, b.y - a.y)));
   const result = [];
   for (let i = 0; i < points.length - 1; i++) {
+    if (result.length >= hardLimit - 1) break;
     const p1 = points[i];
     const p2 = points[i + 1];
     const p0 = i > 0 ? points[i - 1] : { x: p1.x * 2 - p2.x, y: p1.y * 2 - p2.y, pressure: p1.pressure, time: p1.time };
@@ -3059,6 +3065,7 @@ function resampleCentripetal(points, spacing) {
     const segLen = Math.hypot(p2.x - p1.x, p2.y - p1.y);
     const steps = Math.max(1, Math.min(48, Math.ceil(segLen / safeSpacing)));
     for (let s = 0; s < steps; s++) {
+      if (result.length >= hardLimit - 1) break;
       const t4 = s / steps;
       const u = t1 + (t2 - t1) * t4;
       const pos = centripetalCatmullRomAt(p0, p1, p2, p3, t0, t1, t2, t3, u);
@@ -3203,7 +3210,12 @@ function buildCalligraphyGeometry(points, brush2, options = true) {
   const opts = typeof options === "boolean" ? { isComplete: options } : options;
   const cornerChord = Math.max(5.5, brush2.size * 1.4);
   const stabilized = smoothCalligraphyPoints(points, (_a = brush2.stabilization) != null ? _a : brush2.kind === "pen" ? 0.38 : 0.48, cornerChord);
-  const spacing = Math.max(0.5, Math.min(1.05, brush2.size * 0.26));
+  const baseSpacing = Math.max(0.5, Math.min(1.05, brush2.size * 0.26));
+  let polyLen = 0;
+  for (let i = 1; i < stabilized.length; i++) {
+    polyLen += Math.hypot(stabilized[i].x - stabilized[i - 1].x, stabilized[i].y - stabilized[i - 1].y);
+  }
+  const spacing = Math.max(baseSpacing, polyLen / MAX_CALLIGRAPHY_SAMPLES);
   const samples = resampleCentripetal(stabilized, spacing);
   if (samples.length < 2) {
     return { samples, radii: samples.map(() => Math.max(0.25, brush2.size / 2)), outline: samples.map((p) => ({ ...p })), hasFold: false };
@@ -3258,56 +3270,61 @@ function buildCalligraphyGeometry(points, brush2, options = true) {
   }
   return { samples, radii, outline, hasFold };
 }
+function appendFoldedCapsules(path, samples, radii, indices) {
+  for (let k = 0; k < indices.length; k++) {
+    const idx = indices[k];
+    const p = samples[idx];
+    const r = radii[idx];
+    if (r <= 0) continue;
+    path.moveTo(p.x + r, p.y);
+    path.arc(p.x, p.y, r, 0, Math.PI * 2, false);
+    path.closePath();
+  }
+  for (let k = 0; k < indices.length - 1; k++) {
+    const i0 = indices[k];
+    const i1 = indices[k + 1];
+    const p0 = samples[i0];
+    const p1 = samples[i1];
+    const r0 = radii[i0];
+    const r1 = radii[i1];
+    const dx = p1.x - p0.x;
+    const dy = p1.y - p0.y;
+    const dist2 = Math.hypot(dx, dy);
+    if (dist2 > Math.abs(r1 - r0) + 1e-4) {
+      const ux = dx / dist2;
+      const uy = dy / dist2;
+      const sinA = clamp((r0 - r1) / dist2, -1, 1);
+      const cosA = Math.sqrt(Math.max(0, 1 - sinA * sinA));
+      const n1x = ux * sinA - uy * cosA;
+      const n1y = uy * sinA + ux * cosA;
+      const n2x = ux * sinA + uy * cosA;
+      const n2y = uy * sinA - ux * cosA;
+      path.moveTo(p0.x + n2x * r0, p0.y + n2y * r0);
+      path.lineTo(p1.x + n2x * r1, p1.y + n2y * r1);
+      path.lineTo(p1.x + n1x * r1, p1.y + n1y * r1);
+      path.lineTo(p0.x + n1x * r0, p0.y + n1y * r0);
+      path.closePath();
+    }
+  }
+}
+function collectFoldedIndices(samples, radii) {
+  const lastIdx = samples.length - 1;
+  const kept = [];
+  let i = 0;
+  while (i < lastIdx) {
+    kept.push(i);
+    const r = radii[i];
+    const step = Math.max(1, Math.min(3, Math.floor(r * 0.25 / 0.85)));
+    i += step;
+  }
+  kept.push(lastIdx);
+  return kept;
+}
 function geometryToPath(geom) {
   const path = new Path2D();
   if (geom.samples.length === 0) return path;
   if (geom.hasFold) {
-    const { samples, radii } = geom;
-    const lastIdx = samples.length - 1;
-    const kept = [];
-    let i = 0;
-    while (i < lastIdx) {
-      kept.push(i);
-      const r = radii[i];
-      const step = Math.max(1, Math.min(3, Math.floor(r * 0.25 / 0.85)));
-      i += step;
-    }
-    kept.push(lastIdx);
-    for (let k = 0; k < kept.length; k++) {
-      const idx = kept[k];
-      const p = samples[idx];
-      const r = radii[idx];
-      if (r <= 0) continue;
-      path.moveTo(p.x + r, p.y);
-      path.arc(p.x, p.y, r, 0, Math.PI * 2, false);
-      path.closePath();
-    }
-    for (let k = 0; k < kept.length - 1; k++) {
-      const i0 = kept[k];
-      const i1 = kept[k + 1];
-      const p0 = samples[i0];
-      const p1 = samples[i1];
-      const r0 = radii[i0];
-      const r1 = radii[i1];
-      const dx = p1.x - p0.x;
-      const dy = p1.y - p0.y;
-      const dist2 = Math.hypot(dx, dy);
-      if (dist2 > Math.abs(r1 - r0) + 1e-4) {
-        const ux = dx / dist2;
-        const uy = dy / dist2;
-        const sinA = clamp((r0 - r1) / dist2, -1, 1);
-        const cosA = Math.sqrt(Math.max(0, 1 - sinA * sinA));
-        const n1x = ux * sinA - uy * cosA;
-        const n1y = uy * sinA + ux * cosA;
-        const n2x = ux * sinA + uy * cosA;
-        const n2y = uy * sinA - ux * cosA;
-        path.moveTo(p0.x + n2x * r0, p0.y + n2y * r0);
-        path.lineTo(p1.x + n2x * r1, p1.y + n2y * r1);
-        path.lineTo(p1.x + n1x * r1, p1.y + n1y * r1);
-        path.lineTo(p0.x + n1x * r0, p0.y + n1y * r0);
-        path.closePath();
-      }
-    }
+    appendFoldedCapsules(path, geom.samples, geom.radii, collectFoldedIndices(geom.samples, geom.radii));
     return path;
   }
   const pts = geom.outline;
@@ -3322,11 +3339,43 @@ function geometryToPath(geom) {
   path.closePath();
   return path;
 }
+function geometryToPaths(geom, maxCapsulesPerPath = MAX_FOLD_CAPSULES_PER_PATH, preserveSinglePathBelow = 0) {
+  if (geom.samples.length === 0) return [];
+  if (!geom.hasFold) return [geometryToPath(geom)];
+  const kept = collectFoldedIndices(geom.samples, geom.radii);
+  const chunkLimit = Math.max(2, maxCapsulesPerPath);
+  if (kept.length <= chunkLimit || preserveSinglePathBelow > 0 && kept.length <= preserveSinglePathBelow) {
+    const path = new Path2D();
+    appendFoldedCapsules(path, geom.samples, geom.radii, kept);
+    return [path];
+  }
+  const paths = [];
+  let start = 0;
+  while (start < kept.length - 1) {
+    const end = Math.min(kept.length - 1, start + chunkLimit - 1);
+    const slice = kept.slice(start, end + 1);
+    const path = new Path2D();
+    appendFoldedCapsules(path, geom.samples, geom.radii, slice);
+    paths.push(path);
+    if (end >= kept.length - 1) break;
+    start = end;
+  }
+  return paths;
+}
 function buildCalligraphyPath(points, brush2, options = true) {
   const geom = buildCalligraphyGeometry(points, brush2, options);
   return { path: geometryToPath(geom), outlineCount: geom.outline.length };
 }
+function buildCalligraphyPaths(points, brush2, options = true) {
+  const geom = buildCalligraphyGeometry(points, brush2, options);
+  const preserveSinglePathBelow = brush2.opacity < 0.99 ? 500 : 0;
+  return {
+    paths: geometryToPaths(geom, MAX_FOLD_CAPSULES_PER_PATH, preserveSinglePathBelow),
+    outlineCount: geom.outline.length
+  };
+}
 function drawCalligraphyStroke(ctx, stroke, brush2, isComplete, strokePathCache, activeStrokeCache) {
+  var _a, _b;
   if (stroke.points.length === 0) return 0;
   if (!isComplete && activeStrokeCache && stroke.points.length > 1) {
     const resolved = activeStrokeCache.resolve(stroke, brush2);
@@ -3334,7 +3383,7 @@ function drawCalligraphyStroke(ctx, stroke, brush2, isComplete, strokePathCache,
     ctx.globalAlpha = brush2.opacity;
     ctx.globalCompositeOperation = strokeCompositeOperation(brush2.kind);
     ctx.fillStyle = brush2.color;
-    for (const path2 of resolved.bakedPaths) ctx.fill(path2);
+    for (const path of resolved.bakedPaths) ctx.fill(path);
     ctx.fill(resolved.tailPath);
     ctx.restore();
     return resolved.outlineCount;
@@ -3353,27 +3402,28 @@ function drawCalligraphyStroke(ctx, stroke, brush2, isComplete, strokePathCache,
     return 1;
   }
   const cached = strokePathCache.get(stroke.id);
-  let path;
+  let paths;
   let outlineCount = 0;
   if (isComplete && (cached == null ? void 0 : cached.pointCount) === stroke.points.length) {
-    path = cached.path;
+    paths = (_a = cached.paths) != null ? _a : [cached.path];
   } else {
-    const built = buildCalligraphyPath(stroke.points, brush2, isComplete);
-    path = built.path;
+    const built = buildCalligraphyPaths(stroke.points, brush2, isComplete);
+    paths = built.paths;
     outlineCount = built.outlineCount;
     if (isComplete) {
       if (strokePathCache.size >= 3e3) {
         const oldest = strokePathCache.keys().next().value;
         if (oldest !== void 0) strokePathCache.delete(oldest);
       }
-      strokePathCache.set(stroke.id, { pointCount: stroke.points.length, path });
+      const entry = { pointCount: stroke.points.length, path: (_b = paths[0]) != null ? _b : new Path2D(), paths };
+      strokePathCache.set(stroke.id, entry);
     }
   }
   ctx.save();
   ctx.globalAlpha = brush2.opacity;
   ctx.globalCompositeOperation = strokeCompositeOperation(brush2.kind);
   ctx.fillStyle = brush2.color;
-  ctx.fill(path);
+  for (const path of paths) ctx.fill(path);
   ctx.restore();
   return outlineCount;
 }
@@ -3403,6 +3453,43 @@ function centerlineToPath(points) {
   }
   return path;
 }
+function appendFoldedCapsuleRange(path, samples, radii, indices) {
+  for (let k = 0; k < indices.length; k++) {
+    const idx = indices[k];
+    const p = samples[idx];
+    const r = radii[idx];
+    if (r <= 0) continue;
+    path.moveTo(p.x + r, p.y);
+    path.arc(p.x, p.y, r, 0, Math.PI * 2, false);
+    path.closePath();
+  }
+  for (let k = 0; k < indices.length - 1; k++) {
+    const i0 = indices[k];
+    const i1 = indices[k + 1];
+    const p0 = samples[i0];
+    const p1 = samples[i1];
+    const r0 = radii[i0];
+    const r1 = radii[i1];
+    const dx = p1.x - p0.x;
+    const dy = p1.y - p0.y;
+    const dist2 = Math.hypot(dx, dy);
+    if (dist2 > Math.abs(r1 - r0) + 1e-4) {
+      const ux = dx / dist2;
+      const uy = dy / dist2;
+      const sinA = Math.max(-1, Math.min(1, (r0 - r1) / dist2));
+      const cosA = Math.sqrt(Math.max(0, 1 - sinA * sinA));
+      const n1x = ux * sinA - uy * cosA;
+      const n1y = uy * sinA + ux * cosA;
+      const n2x = ux * sinA + uy * cosA;
+      const n2y = uy * sinA - ux * cosA;
+      path.moveTo(p0.x + n2x * r0, p0.y + n2y * r0);
+      path.lineTo(p1.x + n2x * r1, p1.y + n2y * r1);
+      path.lineTo(p1.x + n1x * r1, p1.y + n1y * r1);
+      path.lineTo(p0.x + n1x * r0, p0.y + n1y * r0);
+      path.closePath();
+    }
+  }
+}
 function outlineToPath(points) {
   const path = new Path2D();
   if (!points.length) return path;
@@ -3419,40 +3506,18 @@ function outlineToPath(points) {
       i += step;
     }
     kept.push(lastIdx);
-    for (let k = 0; k < kept.length; k++) {
-      const idx = kept[k];
-      const p = samples[idx];
-      const r = radii[idx];
-      if (r <= 0) continue;
-      path.moveTo(p.x + r, p.y);
-      path.arc(p.x, p.y, r, 0, Math.PI * 2, false);
-      path.closePath();
+    const maxPerChunk = 180;
+    if (kept.length <= maxPerChunk || typeof path.addPath !== "function") {
+      appendFoldedCapsuleRange(path, samples, radii, kept);
+      return path;
     }
-    for (let k = 0; k < kept.length - 1; k++) {
-      const i0 = kept[k];
-      const i1 = kept[k + 1];
-      const p0 = samples[i0];
-      const p1 = samples[i1];
-      const r0 = radii[i0];
-      const r1 = radii[i1];
-      const dx = p1.x - p0.x;
-      const dy = p1.y - p0.y;
-      const dist2 = Math.hypot(dx, dy);
-      if (dist2 > Math.abs(r1 - r0) + 1e-4) {
-        const ux = dx / dist2;
-        const uy = dy / dist2;
-        const sinA = Math.max(-1, Math.min(1, (r0 - r1) / dist2));
-        const cosA = Math.sqrt(Math.max(0, 1 - sinA * sinA));
-        const n1x = ux * sinA - uy * cosA;
-        const n1y = uy * sinA + ux * cosA;
-        const n2x = ux * sinA + uy * cosA;
-        const n2y = uy * sinA - ux * cosA;
-        path.moveTo(p0.x + n2x * r0, p0.y + n2y * r0);
-        path.lineTo(p1.x + n2x * r1, p1.y + n2y * r1);
-        path.lineTo(p1.x + n1x * r1, p1.y + n1y * r1);
-        path.lineTo(p0.x + n1x * r0, p0.y + n1y * r0);
-        path.closePath();
-      }
+    for (let start = 0; start < kept.length - 1; ) {
+      const end = Math.min(kept.length - 1, start + maxPerChunk - 1);
+      const chunk = new Path2D();
+      appendFoldedCapsuleRange(chunk, samples, radii, kept.slice(start, end + 1));
+      path.addPath(chunk);
+      if (end >= kept.length - 1) break;
+      start = end;
     }
     return path;
   }

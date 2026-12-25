@@ -12,6 +12,7 @@ import { ZH } from "../src/i18n/zh";
 import { EN } from "../src/i18n/en";
 import { SCHEMA_VERSION } from "../src/model/types";
 import { mergeSettings } from "../src/plugin/settings";
+import { buildCalligraphyGeometry, geometryToPaths } from "../src/rendering/ink-engine";
 import { getFoldedCapsuleGeometry, pressureOutline, pressureScale, smoothCenterline, stabilizePressure } from "../src/rendering/stroke-geometry";
 import { HoldToShapeScheduler } from "../src/tools/board-edit-helpers";
 import { strokeCompositeOperation } from "../src/rendering/stroke-paint";
@@ -2862,5 +2863,51 @@ test("mergeSettings validates language setting and paper tones expose dot visibi
   for (const [key, meta] of Object.entries(PAPER_TONES)) {
     assert.match(meta.dot, /^#[0-9a-f]{6}$/i, `paper tone ${key} must define hex dot color`);
     assert.ok(meta.dotAlpha >= 0.7 && meta.dotAlpha <= 1, `paper tone ${key} dotAlpha must stay clearly visible`);
+  }
+});
+
+test("huge folded calligraphy strokes cap resampling and chunk Path2D output", () => {
+  const pts = [];
+  for (let i = 0; i < 8000; i++) {
+    const cluster = i >= 3000 && i < 3600;
+    const x = cluster ? 100 + (i % 3) * 0.25 : 100 + Math.sin(i * 0.28) * 140 + (i % 2) * 0.8;
+    const y = cluster ? 200 + (i % 2) * 0.25 : 200 + Math.cos(i * 0.31) * 90 + (i % 3) * 0.7;
+    pts.push({ x, y, pressure: 0.4 + 0.3 * Math.sin(i * 0.1), time: i * 4 });
+  }
+  const brush = {
+    kind: "pen" as const,
+    color: "#1c1c1e",
+    size: 7.5,
+    opacity: 1,
+    pressure: "standard" as const,
+    inkEngine: "calligraphy" as const,
+    stabilization: 0.42,
+    taper: 0.65
+  };
+  const started = performance.now();
+  const geom = buildCalligraphyGeometry(pts, brush, true);
+  const elapsed = performance.now() - started;
+  assert.ok(elapsed < 200, `buildCalligraphyGeometry took too long: ${elapsed.toFixed(1)}ms`);
+  assert.ok(geom.samples.length <= 16000, `samples exploded to ${geom.samples.length}`);
+  assert.equal(geom.hasFold, true);
+
+  const prevPath2D = (globalThis as { Path2D?: unknown }).Path2D;
+  class StubPath2D {
+    ops = 0;
+    moveTo() { this.ops++; }
+    lineTo() { this.ops++; }
+    arc() { this.ops++; }
+    quadraticCurveTo() { this.ops++; }
+    closePath() { this.ops++; }
+  }
+  (globalThis as { Path2D?: unknown }).Path2D = StubPath2D;
+  try {
+    const paths = geometryToPaths(geom);
+    assert.ok(paths.length > 1, `expected chunked Path2D[], got ${paths.length}`);
+    for (const p of paths) {
+      assert.ok((p as unknown as StubPath2D).ops <= 1600, `chunk exceeded safe subpath budget: ${(p as unknown as StubPath2D).ops}`);
+    }
+  } finally {
+    (globalThis as { Path2D?: unknown }).Path2D = prevPath2D;
   }
 });
