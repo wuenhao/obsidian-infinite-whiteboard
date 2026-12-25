@@ -68,6 +68,10 @@
   -webkit-touch-callout: none;
 }
 
+.infinite-board-input-frame.is-ios-frame-resync {
+  transform: translate3d(0, 0.01px, 0);
+}
+
 .infinite-board-canvas[data-tool="ballpoint"],
 .infinite-board-canvas[data-tool="pen"],
 .infinite-board-canvas[data-tool="highlighter"],
@@ -2896,6 +2900,12 @@ body .infinite-board-view button.infinite-board-bookmark-chip {
 
 .infinite-board-text-editor.is-sticky {
   border-radius: 6px;
+}
+
+.infinite-board-text-editor.is-closing {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
 }
 
 .infinite-board-text-editor.is-shape-label {

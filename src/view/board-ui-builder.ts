@@ -436,6 +436,7 @@ export function buildBoardUi(host: BoardUiHost): BoardUiRefs {
 
   const resizeObserver = new ResizeObserver(() => host.resizeCanvas());
   resizeObserver.observe(host.contentEl);
+  resizeObserver.observe(canvas);
 
   return {
     toolbarUi,

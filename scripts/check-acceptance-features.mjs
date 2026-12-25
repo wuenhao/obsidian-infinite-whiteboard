@@ -715,7 +715,7 @@ try {
         });
       }, { mode: vp.mode, theme, polyfills: domPolyfills });
       await vpPage.addScriptTag({ content: mainJs + "\nwindow.ViewUnderTest = InfiniteBoardView; window.SettingsUnderTest = DEFAULT_SETTINGS;" });
-      const check = await vpPage.evaluate(() => {
+      const check = await vpPage.evaluate(async () => {
         const view = new window.ViewUnderTest({}, {
           manifest: { id: "infinite-board-dev", version: "0.4.84" },
           settings: structuredClone(window.SettingsUnderTest),
@@ -854,11 +854,14 @@ try {
         dispatchPointer(canvasEl, "pointerdown", outX, outY, 104);
         dispatchPointer(canvasEl, "pointermove", outX + 20, outY + 20, 104);
         dispatchPointer(canvasEl, "pointerup", outX + 20, outY + 20, 104);
+        const closedImmediately = document.querySelector(".infinite-board-text-editor:not(.is-closing)") === null;
+        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
         const rectAfter = view.data.elements.find((e) => e.id === "hmi-rect");
         const textEditFlow = {
           editorOpened,
           editorFocusedOnOpen,
           stayedOpenAfterPaddingClick,
+          closedImmediately,
           closedAfterOutsideClick: document.querySelector(".infinite-board-text-editor") === null,
           label: rectAfter?.label ?? null,
           x: rectAfter?.x ?? null,
@@ -912,7 +915,8 @@ try {
       assert.ok(check.textEditFlow.editorOpened, `${theme}/${vp.mode} double-tap shape must open text editor: ${JSON.stringify(check.textEditFlow)}`);
       assert.ok(check.textEditFlow.editorFocusedOnOpen, `${theme}/${vp.mode} text editor textarea must be focused synchronously on open: ${JSON.stringify(check.textEditFlow)}`);
       assert.ok(check.textEditFlow.stayedOpenAfterPaddingClick, `${theme}/${vp.mode} clicking padding inside shape editor must keep editor open: ${JSON.stringify(check.textEditFlow)}`);
-      assert.ok(check.textEditFlow.closedAfterOutsideClick, `${theme}/${vp.mode} single-click outside shape must close editor: ${JSON.stringify(check.textEditFlow)}`);
+      assert.ok(check.textEditFlow.closedImmediately, `${theme}/${vp.mode} single-click outside shape must immediately close/hide editor: ${JSON.stringify(check.textEditFlow)}`);
+      assert.ok(check.textEditFlow.closedAfterOutsideClick, `${theme}/${vp.mode} single-click outside shape must remove editor DOM after rAF: ${JSON.stringify(check.textEditFlow)}`);
       assert.equal(check.textEditFlow.label, "流程节点A", `${theme}/${vp.mode} shape label must persist after outside click`);
       assert.equal(check.textEditFlow.x, 200, `${theme}/${vp.mode} double-tap jitter must not move shape x`);
       assert.equal(check.textEditFlow.y, 200, `${theme}/${vp.mode} double-tap jitter must not move shape y`);

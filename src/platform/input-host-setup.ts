@@ -17,6 +17,7 @@ export interface InputHostSetupCallbacks {
   isEditingAllowed(): boolean;
   isTextEditing(): boolean;
   commitTextEditor(clearSelection?: boolean): void;
+  onViewportGeometryChanged(): void;
   usesCanvasPointerInput(): boolean;
   isCanvasInputEvent(event: Event): boolean;
   pointInsideView(clientX: number, clientY: number): boolean;
@@ -187,9 +188,23 @@ export function registerInputWindowEvents(host: InputHostSetupCallbacks): void {
     event.preventDefault();
     host.traceInput("selectstart-blocked", `target=${formatTraceTarget(event.target)}`);
   }, { capture: true, passive: false });
+  host.uiEvents.registerDomEvent(inputWindow, "resize", () => {
+    host.onViewportGeometryChanged();
+  }, { passive: true });
+  if (typeof window !== "undefined" && window.visualViewport) {
+    const visualViewport = window.visualViewport;
+    const onVisualViewport = (): void => host.onViewportGeometryChanged();
+    visualViewport.addEventListener("resize", onVisualViewport, { passive: true });
+    visualViewport.addEventListener("scroll", onVisualViewport, { passive: true });
+    host.uiEvents.register(() => {
+      visualViewport.removeEventListener("resize", onVisualViewport);
+      visualViewport.removeEventListener("scroll", onVisualViewport);
+    });
+  }
   host.uiEvents.registerDomEvent(inputDocument, "scroll", (event) => {
     host.recordInputDocumentScroll();
     host.traceInput("input-scroll", `target=${formatTraceTarget(event.target)}`);
+    if (host.useIosTouchEvents && !host.isTextEditing()) host.onViewportGeometryChanged();
   }, { capture: true, passive: true });
   if (inputDocument !== document) {
     host.uiEvents.registerDomEvent(document, "pointerdown", (event) => {
@@ -200,6 +215,7 @@ export function registerInputWindowEvents(host: InputHostSetupCallbacks): void {
     host.uiEvents.registerDomEvent(document, "scroll", (event) => {
       host.recordHostDocumentScroll();
       host.traceInput("host-scroll", `target=${formatTraceTarget(event.target)}`);
+      if (host.useIosTouchEvents && !host.isTextEditing()) host.onViewportGeometryChanged();
     }, { capture: true, passive: true });
   }
   host.uiEvents.registerDomEvent(inputWindow, "pointerdown", (event) => {

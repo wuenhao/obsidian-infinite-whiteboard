@@ -24,6 +24,7 @@ import { alignElements, cropImage, cropImageFromHandle, distributeElements, reor
 import { handleBoardKeyDown } from "../src/view/board-keyboard-shortcuts";
 import { buildNoteExcerpt } from "../src/assets/note-excerpt";
 import { findStylusTouch, isStylusOnlyTouchList, isStylusPointer, shouldRecoverMissingStylus, shouldRecoverPenPointerMove, shouldStartStylusTouchFallback, usesCanvasPointerCapture, usesNativeStylusTouch } from "../src/platform/stylus";
+import { IosViewportResyncController, resetAncestorScrollOffsets } from "../src/platform/ios-viewport-resync";
 import { SelectionController } from "../src/selection/controller";
 import { DeleteElementsCommand, InsertElementsCommand, ReorderElementsCommand, UpdateElementsCommand } from "../src/history/element-commands";
 import { ElementSpatialIndex } from "../src/rendering/spatial-index";
@@ -2502,4 +2503,81 @@ test("move drag deadzone ignores tap jitter for desktop and touch so double-tap 
   assert.ok(edit !== null);
   assert.equal(box.x, 112);
   assert.equal(box.y, 110);
+});
+
+test("ios viewport resync zeroes scrolled ancestors and runs 2-frame WKWebView nudge", () => {
+  const docRoot = { scrollTop: 120, scrollLeft: 0, parentElement: null };
+  const docBody = { scrollTop: 64, scrollLeft: 8, parentElement: docRoot };
+  const parent = { scrollTop: 18, scrollLeft: 0, parentElement: docBody, ownerDocument: { body: docBody, documentElement: docRoot } };
+  const contentEl = { scrollTop: 40, scrollLeft: 5, parentElement: parent, ownerDocument: { body: docBody, documentElement: docRoot } };
+  assert.equal(resetAncestorScrollOffsets(contentEl), 4);
+  assert.equal(contentEl.scrollTop, 0);
+  assert.equal(parent.scrollTop, 0);
+  assert.equal(docBody.scrollTop, 0);
+  assert.equal(docRoot.scrollTop, 0);
+
+  const classes = new Set<string>();
+  const frameDocBody = { scrollTop: 22, scrollLeft: 0 };
+  const frameDocRoot = { scrollTop: 0, scrollLeft: 0 };
+  const frameScrolls: Array<[number, number]> = [];
+  const winScrolls: Array<[number, number]> = [];
+  const timers: Array<{ id: number; delay: number; fn: () => void; cleared: boolean }> = [];
+  const rafs: Array<{ id: number; fn: () => void; cancelled: boolean }> = [];
+  let nextId = 1;
+  let editing = false;
+  let resizes = 0;
+  const traces: string[] = [];
+
+  const mockWin = {
+    scrollX: 0,
+    scrollY: 160,
+    scrollTo: (x: number, y: number) => { winScrolls.push([x, y]); mockWin.scrollX = x; mockWin.scrollY = y; },
+    visualViewport: { offsetTop: 160, offsetLeft: 0 },
+    setTimeout: (fn: () => void, delay: number) => { const id = nextId++; timers.push({ id, delay, fn, cleared: false }); return id; },
+    clearTimeout: (id: number) => { const t = timers.find((x) => x.id === id); if (t) t.cleared = true; },
+    requestAnimationFrame: (fn: () => void) => { const id = nextId++; rafs.push({ id, fn, cancelled: false }); return id; },
+    cancelAnimationFrame: (id: number) => { const r = rafs.find((x) => x.id === id); if (r) r.cancelled = true; }
+  };
+
+  const ctrl = new IosViewportResyncController({
+    getContentEl: () => contentEl,
+    getInputFrame: () => ({
+      classList: { add: (c) => classes.add(c), remove: (c) => classes.delete(c) },
+      contentDocument: { body: frameDocBody, documentElement: frameDocRoot },
+      contentWindow: { scrollTo: (x, y) => frameScrolls.push([x, y]) }
+    }),
+    isIosInput: () => true,
+    isTextEditing: () => editing,
+    onResizeCanvas: () => { resizes += 1; },
+    onTrace: (e) => traces.push(e),
+    win: mockWin
+  });
+
+  ctrl.schedulePostEditResync();
+  assert.deepEqual(timers.map((t) => t.delay), [60, 280, 520]);
+
+  // First post-edit timer fires while not editing: clears scroll + starts 2-frame nudge
+  timers[0].fn();
+  assert.equal(frameDocBody.scrollTop, 0);
+  assert.ok(classes.has("is-ios-frame-resync"));
+  assert.deepEqual(winScrolls.slice(0, 2), [[0, 0], [0, 1]]);
+  assert.equal(rafs.length, 1);
+
+  // Frame 2 restores scrollTo(0, 0), removes class, resizes canvas, emits trace
+  rafs[0].fn();
+  assert.equal(mockWin.scrollY, 0);
+  assert.equal(classes.has("is-ios-frame-resync"), false);
+  assert.ok(resizes >= 2);
+  assert.ok(traces.includes("ios-viewport-resync"));
+
+  // While editing is active, post-edit timers & viewport change must not nudge
+  const scrollsBefore = winScrolls.length;
+  editing = true;
+  timers[1].fn();
+  ctrl.onVisualViewportChange();
+  assert.equal(winScrolls.length, scrollsBefore);
+
+  // Dispose cancels all pending timers and rAF
+  ctrl.dispose();
+  assert.ok(timers.every((t) => t.cleared));
 });

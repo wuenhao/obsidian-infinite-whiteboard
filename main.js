@@ -4756,9 +4756,23 @@ function registerInputWindowEvents(host) {
     event.preventDefault();
     host.traceInput("selectstart-blocked", `target=${formatTraceTarget(event.target)}`);
   }, { capture: true, passive: false });
+  host.uiEvents.registerDomEvent(inputWindow, "resize", () => {
+    host.onViewportGeometryChanged();
+  }, { passive: true });
+  if (typeof window !== "undefined" && window.visualViewport) {
+    const visualViewport = window.visualViewport;
+    const onVisualViewport = () => host.onViewportGeometryChanged();
+    visualViewport.addEventListener("resize", onVisualViewport, { passive: true });
+    visualViewport.addEventListener("scroll", onVisualViewport, { passive: true });
+    host.uiEvents.register(() => {
+      visualViewport.removeEventListener("resize", onVisualViewport);
+      visualViewport.removeEventListener("scroll", onVisualViewport);
+    });
+  }
   host.uiEvents.registerDomEvent(inputDocument, "scroll", (event) => {
     host.recordInputDocumentScroll();
     host.traceInput("input-scroll", `target=${formatTraceTarget(event.target)}`);
+    if (host.useIosTouchEvents && !host.isTextEditing()) host.onViewportGeometryChanged();
   }, { capture: true, passive: true });
   if (inputDocument !== document) {
     host.uiEvents.registerDomEvent(document, "pointerdown", (event) => {
@@ -4769,6 +4783,7 @@ function registerInputWindowEvents(host) {
     host.uiEvents.registerDomEvent(document, "scroll", (event) => {
       host.recordHostDocumentScroll();
       host.traceInput("host-scroll", `target=${formatTraceTarget(event.target)}`);
+      if (host.useIosTouchEvents && !host.isTextEditing()) host.onViewportGeometryChanged();
     }, { capture: true, passive: true });
   }
   host.uiEvents.registerDomEvent(inputWindow, "pointerdown", (event) => {
@@ -4847,6 +4862,153 @@ function registerHostScribbleAndPenButtons(host) {
     lastPenActivatedButton = null;
   }, { capture: true, passive: false });
 }
+
+// src/platform/ios-viewport-resync.ts
+var POST_EDIT_DELAYS_MS = [60, 280, 520];
+var VIEWPORT_DEBOUNCE_DELAYS_MS = [90, 320];
+var FRAME_RESYNC_CLASS = "is-ios-frame-resync";
+function resetAncestorScrollOffsets(start) {
+  var _a, _b;
+  if (!start) return 0;
+  let resetCount = 0;
+  const seen = /* @__PURE__ */ new Set();
+  const clear = (el) => {
+    if (!el || seen.has(el)) return;
+    seen.add(el);
+    if (el.scrollTop !== 0 || el.scrollLeft !== 0) {
+      el.scrollTop = 0;
+      el.scrollLeft = 0;
+      resetCount += 1;
+    }
+  };
+  let cursor = start;
+  while (cursor) {
+    clear(cursor);
+    cursor = cursor.parentElement;
+  }
+  clear((_a = start.ownerDocument) == null ? void 0 : _a.body);
+  clear((_b = start.ownerDocument) == null ? void 0 : _b.documentElement);
+  return resetCount;
+}
+var IosViewportResyncController = class {
+  constructor(host) {
+    this.host = host;
+    this.postEditTimers = [];
+    this.viewportTimers = [];
+    this.nudgeFrame = 0;
+    this.nudgeInFlight = false;
+  }
+  getWin() {
+    if (this.host.win) return this.host.win;
+    return typeof window !== "undefined" ? window : null;
+  }
+  clearTimers(list, win) {
+    if (win) {
+      for (const id of list) win.clearTimeout(id);
+    }
+    list.length = 0;
+  }
+  cancelNudge(win) {
+    var _a;
+    if (this.nudgeFrame && win) win.cancelAnimationFrame(this.nudgeFrame);
+    this.nudgeFrame = 0;
+    this.nudgeInFlight = false;
+    (_a = this.host.getInputFrame()) == null ? void 0 : _a.classList.remove(FRAME_RESYNC_CLASS);
+  }
+  resyncNow(forceFrameNudge = false) {
+    var _a;
+    const win = this.getWin();
+    const contentEl = this.host.getContentEl();
+    const inputFrame = this.host.getInputFrame();
+    let resetCount = resetAncestorScrollOffsets(contentEl);
+    const frameDoc = inputFrame == null ? void 0 : inputFrame.contentDocument;
+    for (const el of [frameDoc == null ? void 0 : frameDoc.body, frameDoc == null ? void 0 : frameDoc.documentElement]) {
+      if (el && (el.scrollTop !== 0 || el.scrollLeft !== 0)) {
+        el.scrollTop = 0;
+        el.scrollLeft = 0;
+        resetCount += 1;
+      }
+    }
+    try {
+      (_a = inputFrame == null ? void 0 : inputFrame.contentWindow) == null ? void 0 : _a.scrollTo(0, 0);
+    } catch (e) {
+    }
+    const hadHostScroll = win ? win.scrollX !== 0 || win.scrollY !== 0 : false;
+    const vvOffset = (win == null ? void 0 : win.visualViewport) ? win.visualViewport.offsetTop !== 0 || win.visualViewport.offsetLeft !== 0 : false;
+    if (hadHostScroll && win) {
+      try {
+        win.scrollTo(0, 0);
+      } catch (e) {
+      }
+    }
+    if (win && this.host.isIosInput() && !this.host.isTextEditing() && (forceFrameNudge || hadHostScroll || resetCount > 0 || vvOffset)) {
+      this.cancelNudge(win);
+      this.nudgeInFlight = true;
+      try {
+        win.scrollTo(0, 1);
+      } catch (e) {
+      }
+      inputFrame == null ? void 0 : inputFrame.classList.add(FRAME_RESYNC_CLASS);
+      this.nudgeFrame = win.requestAnimationFrame(() => {
+        var _a2, _b, _c;
+        this.nudgeFrame = 0;
+        this.nudgeInFlight = false;
+        try {
+          win.scrollTo(0, 0);
+        } catch (e) {
+        }
+        const frame = this.host.getInputFrame();
+        frame == null ? void 0 : frame.classList.remove(FRAME_RESYNC_CLASS);
+        try {
+          (_a2 = frame == null ? void 0 : frame.contentWindow) == null ? void 0 : _a2.scrollTo(0, 0);
+        } catch (e) {
+        }
+        this.host.onResizeCanvas();
+        (_c = (_b = this.host).onTrace) == null ? void 0 : _c.call(
+          _b,
+          "ios-viewport-resync",
+          `forced=${forceFrameNudge ? 1 : 0} hostScroll=${hadHostScroll ? 1 : 0} resets=${resetCount} vv=${vvOffset ? 1 : 0}`
+        );
+      });
+    }
+    this.host.onResizeCanvas();
+  }
+  schedulePostEditResync() {
+    const win = this.getWin();
+    this.clearTimers(this.postEditTimers, win);
+    if (!win) {
+      this.host.onResizeCanvas();
+      return;
+    }
+    for (const delay of POST_EDIT_DELAYS_MS) {
+      const id = win.setTimeout(() => {
+        if (this.host.isTextEditing()) return;
+        this.resyncNow(true);
+      }, delay);
+      this.postEditTimers.push(id);
+    }
+  }
+  onVisualViewportChange() {
+    this.host.onResizeCanvas();
+    if (!this.host.isIosInput() || this.host.isTextEditing() || this.nudgeInFlight) return;
+    const win = this.getWin();
+    if (!win) return;
+    this.clearTimers(this.viewportTimers, win);
+    for (const delay of VIEWPORT_DEBOUNCE_DELAYS_MS) {
+      const id = win.setTimeout(() => {
+        if (this.host.isTextEditing() || this.nudgeInFlight) return;
+        this.resyncNow(false);
+      }, delay);
+      this.viewportTimers.push(id);
+    }
+  }
+  dispose() {
+    const win = this.getWin();
+    this.clearTimers(this.postEditTimers, win);
+    this.clearTimers(this.viewportTimers, win);
+    this.cancelNudge(win);
+  }
+};
 
 // src/ui/touch-controls.ts
 function supportsPhoneFingerDrawing(tool) {
@@ -7978,7 +8140,7 @@ var TextEditorOverlay = class {
       textarea.blur();
     }
     const nextText = textarea.value;
-    this.teardown();
+    this.teardown(true);
     this.callbacks.onCommit(id, nextText);
     (_b = (_a = this.callbacks).onChange) == null ? void 0 : _b.call(_a);
   }
@@ -7986,15 +8148,19 @@ var TextEditorOverlay = class {
     var _a, _b;
     if (this.closed || !this.activeElement) return;
     const id = this.activeElement.id;
-    this.teardown();
+    const textarea = this.textarea;
+    this.closed = true;
+    if (textarea && document.activeElement === textarea) {
+      textarea.blur();
+    }
+    this.teardown(true);
     this.callbacks.onCancel(id);
-    this.autoSizeTextarea();
     (_b = (_a = this.callbacks).onChange) == null ? void 0 : _b.call(_a);
   }
   dispose() {
-    this.teardown();
+    this.teardown(false);
   }
-  teardown() {
+  teardown(deferIosRemoval = false) {
     var _a;
     this.closed = true;
     this.composing = false;
@@ -8004,8 +8170,14 @@ var TextEditorOverlay = class {
     this.controller = null;
     this.textarea = null;
     if (this.wrapper) {
-      this.wrapper.remove();
+      const wrapper = this.wrapper;
       this.wrapper = null;
+      if (deferIosRemoval && import_obsidian13.Platform.isIosApp) {
+        wrapper.classList.add("is-closing");
+        window.requestAnimationFrame(() => wrapper.remove());
+      } else {
+        wrapper.remove();
+      }
     }
   }
 };
@@ -10908,6 +11080,7 @@ function buildBoardUi(host) {
   host.uiEvents.registerDomEvent(canvas, "paste", (event) => void host.onPaste(event));
   const resizeObserver = new ResizeObserver(() => host.resizeCanvas());
   resizeObserver.observe(host.contentEl);
+  resizeObserver.observe(canvas);
   return {
     toolbarUi,
     toolbar: toolbarUi.toolbar,
@@ -12726,6 +12899,20 @@ var InfiniteBoardView = class extends import_obsidian24.FileView {
       scheduleRender: () => this.scheduleRender(),
       scheduleDiagnostics: () => this.scheduleDiagnostics()
     });
+    this.iosViewportResync = new IosViewportResyncController({
+      getContentEl: () => {
+        var _a;
+        return (_a = this.contentEl) != null ? _a : null;
+      },
+      getInputFrame: () => this.inputFrame,
+      isIosInput: () => this.useIosTouchEvents,
+      isTextEditing: () => {
+        var _a;
+        return Boolean((_a = this.textEditorOverlay) == null ? void 0 : _a.isActive());
+      },
+      onResizeCanvas: () => this.resizeCanvas(),
+      onTrace: (event, details) => this.traceInput(event, details)
+    });
     this.selectionActions = new SelectionActionsController({
       app: this.app,
       selection: this.selection,
@@ -13229,6 +13416,7 @@ var InfiniteBoardView = class extends import_obsidian24.FileView {
     this.diagnostics.clearTimer();
     this.holdShapeScheduler.clear();
     this.viewport.reset(false);
+    this.iosViewportResync.dispose();
     this.selectionActions.resetSession();
     this.orthoCache = null;
     this.elementLookupCache = null;
@@ -13282,6 +13470,7 @@ var InfiniteBoardView = class extends import_obsidian24.FileView {
         (_c = this.boardMenuView) == null ? void 0 : _c.dispose();
         (_d = this.insertMenuView) == null ? void 0 : _d.dispose();
         (_e = this.textEditorOverlay) == null ? void 0 : _e.dispose();
+        this.iosViewportResync.dispose();
         (_f = this.minimapView) == null ? void 0 : _f.dispose();
         (_g = this.shapeBarView) == null ? void 0 : _g.dispose();
         (_h = this.quickAddView) == null ? void 0 : _h.dispose();
@@ -13454,10 +13643,12 @@ var InfiniteBoardView = class extends import_obsidian24.FileView {
         this.selectionActions.commitTextEdit(id, nextText);
         this.invalidateSceneCache();
         this.scheduleRender();
+        this.iosViewportResync.schedulePostEditResync();
       },
       onCancel: () => {
         this.invalidateSceneCache();
         this.scheduleRender();
+        this.iosViewportResync.schedulePostEditResync();
       },
       onChange: () => {
         this.invalidateSceneCache();
@@ -13494,6 +13685,7 @@ var InfiniteBoardView = class extends import_obsidian24.FileView {
         return Boolean((_a = this.textEditorOverlay) == null ? void 0 : _a.isActive());
       },
       commitTextEditor: (clearSelection) => this.commitTextEditor(clearSelection),
+      onViewportGeometryChanged: () => this.iosViewportResync.onVisualViewportChange(),
       usesCanvasPointerInput: () => this.usesCanvasPointerInput(),
       isCanvasInputEvent: (event) => this.isCanvasInputEvent(event),
       pointInsideView: (x, y) => this.pointInsideView(x, y),

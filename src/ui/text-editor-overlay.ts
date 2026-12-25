@@ -206,7 +206,7 @@ export class TextEditorOverlay {
       textarea.blur();
     }
     const nextText = textarea.value;
-    this.teardown();
+    this.teardown(true);
     this.callbacks.onCommit(id, nextText);
     this.callbacks.onChange?.();
   }
@@ -214,17 +214,21 @@ export class TextEditorOverlay {
   cancel(): void {
     if (this.closed || !this.activeElement) return;
     const id = this.activeElement.id;
-    this.teardown();
+    const textarea = this.textarea;
+    this.closed = true;
+    if (textarea && document.activeElement === textarea) {
+      textarea.blur();
+    }
+    this.teardown(true);
     this.callbacks.onCancel(id);
-    this.autoSizeTextarea();
     this.callbacks.onChange?.();
   }
 
   dispose(): void {
-    this.teardown();
+    this.teardown(false);
   }
 
-  private teardown(): void {
+  private teardown(deferIosRemoval = false): void {
     this.closed = true;
     this.composing = false;
     this.activeElement = null;
@@ -233,8 +237,14 @@ export class TextEditorOverlay {
     this.controller = null;
     this.textarea = null;
     if (this.wrapper) {
-      this.wrapper.remove();
+      const wrapper = this.wrapper;
       this.wrapper = null;
+      if (deferIosRemoval && Platform.isIosApp) {
+        wrapper.classList.add("is-closing");
+        window.requestAnimationFrame(() => wrapper.remove());
+      } else {
+        wrapper.remove();
+      }
     }
   }
 }

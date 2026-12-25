@@ -43,6 +43,7 @@ import { Command } from "../history/command-history";
 import { InsertElementsCommand } from "../history/element-commands";
 import { findStylusTouch, findTouch, IosInputMode, isStylusPointer, shouldRecoverMissingStylus, shouldRecoverPenPointerMove, usesCanvasPointerCapture, usesNativeStylusTouch } from "../platform/stylus";
 import { createIsolatedDrawingCanvas, InputHostSetupCallbacks, registerHostScribbleAndPenButtons, registerInputWindowEvents } from "../platform/input-host-setup";
+import { IosViewportResyncController } from "../platform/ios-viewport-resync";
 import { PhoneFingerController } from "../platform/phone-finger-controller";
 import { TrackedInputTool } from "../platform/input-tool-metrics";
 import { serializeBoard } from "../persistence/serialization";
@@ -107,6 +108,7 @@ export class InfiniteBoardView extends FileView {
   private readonly syncController: BoardSyncController;
   private readonly diagnostics: InputDiagnosticsTracker;
   private readonly viewport: BoardViewportController;
+  private readonly iosViewportResync: IosViewportResyncController;
   private readonly selectionActions: SelectionActionsController;
   private readonly imageImportTasks = new Set<ImageImportTask>();
   private unloadingSession: BoardSessionToken | null = null;
@@ -311,6 +313,15 @@ export class InfiniteBoardView extends FileView {
       invalidateSceneCache: () => this.invalidateSceneCache(),
       scheduleRender: () => this.scheduleRender(),
       scheduleDiagnostics: () => this.scheduleDiagnostics()
+    });
+
+    this.iosViewportResync = new IosViewportResyncController({
+      getContentEl: () => this.contentEl ?? null,
+      getInputFrame: () => this.inputFrame,
+      isIosInput: () => this.useIosTouchEvents,
+      isTextEditing: () => Boolean(this.textEditorOverlay?.isActive()),
+      onResizeCanvas: () => this.resizeCanvas(),
+      onTrace: (event, details) => this.traceInput(event, details)
     });
 
     this.selectionActions = new SelectionActionsController({
@@ -659,6 +670,7 @@ export class InfiniteBoardView extends FileView {
     this.diagnostics.clearTimer();
     this.holdShapeScheduler.clear();
     this.viewport.reset(false);
+    this.iosViewportResync.dispose();
     this.selectionActions.resetSession();
     this.orthoCache = null;
     this.elementLookupCache = null;
@@ -712,6 +724,7 @@ export class InfiniteBoardView extends FileView {
         this.boardMenuView?.dispose();
         this.insertMenuView?.dispose();
         this.textEditorOverlay?.dispose();
+        this.iosViewportResync.dispose();
         this.minimapView?.dispose();
         this.shapeBarView?.dispose();
         this.quickAddView?.dispose();
@@ -854,10 +867,12 @@ export class InfiniteBoardView extends FileView {
         this.selectionActions.commitTextEdit(id, nextText);
         this.invalidateSceneCache();
         this.scheduleRender();
+        this.iosViewportResync.schedulePostEditResync();
       },
       onCancel: () => {
         this.invalidateSceneCache();
         this.scheduleRender();
+        this.iosViewportResync.schedulePostEditResync();
       },
       onChange: () => {
         this.invalidateSceneCache();
@@ -892,6 +907,7 @@ export class InfiniteBoardView extends FileView {
       isEditingAllowed: () => this.editingAllowed,
       isTextEditing: () => Boolean(this.textEditorOverlay?.isActive()),
       commitTextEditor: (clearSelection) => this.commitTextEditor(clearSelection),
+      onViewportGeometryChanged: () => this.iosViewportResync.onVisualViewportChange(),
       usesCanvasPointerInput: () => this.usesCanvasPointerInput(),
       isCanvasInputEvent: (event) => this.isCanvasInputEvent(event),
       pointInsideView: (x, y) => this.pointInsideView(x, y),
