@@ -100,6 +100,7 @@ interface CachedShapeEntry {
   strokeWidth: number;
   opacity: number | undefined;
   label: string | undefined;
+  labelFontSize: number | undefined;
   startElementId: string | undefined;
   endElementId: string | undefined;
   lineStyle: string | undefined;
@@ -182,6 +183,7 @@ function persistentElement(element: BoardElement): BoardElement {
       strokeWidth: element.strokeWidth,
       opacity: element.opacity,
       label: element.label,
+      labelFontSize: element.labelFontSize,
       startElementId: element.startElementId,
       endElementId: element.endElementId,
       lineStyle: element.lineStyle,
@@ -355,6 +357,7 @@ function serializeElementCached(element: BoardElement): string {
       cached.strokeWidth === element.strokeWidth &&
       cached.opacity === element.opacity &&
       cached.label === element.label &&
+      cached.labelFontSize === element.labelFontSize &&
       cached.startElementId === element.startElementId &&
       cached.endElementId === element.endElementId &&
       cached.lineStyle === element.lineStyle &&
@@ -381,6 +384,7 @@ function serializeElementCached(element: BoardElement): string {
       strokeWidth: element.strokeWidth,
       opacity: element.opacity,
       label: element.label,
+      labelFontSize: element.labelFontSize,
       startElementId: element.startElementId,
       endElementId: element.endElementId,
       lineStyle: element.lineStyle,

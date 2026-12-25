@@ -1,4 +1,27 @@
-import { BoardElement, Stroke } from "../model/types";
+import { BoardElement, BoardShape, Stroke } from "../model/types";
+
+export const FONT_SIZE_PRESETS = [12, 14, 18, 24, 32] as const;
+
+export function defaultShapeLabelFontSize(shape: BoardShape): number {
+  return shape.kind === "container" ? 13 : 14;
+}
+
+export function elementFontSize(element: BoardElement): number | null {
+  if (element.type === "text") return element.fontSize;
+  if (element.type === "shape") return element.labelFontSize ?? defaultShapeLabelFontSize(element);
+  return null;
+}
+
+export function stepFontSizeValue(current: number, direction: 1 | -1, max = 96): number {
+  let step: number;
+  if (direction > 0) {
+    step = current < 20 ? 2 : current < 40 ? 4 : 8;
+  } else {
+    step = current <= 20 ? 2 : current <= 40 ? 4 : 8;
+  }
+  const next = current + direction * step;
+  return Math.round(Math.min(max, Math.max(10, next)));
+}
 
 export interface StrokeStyleEdit {
   before: Stroke[];
@@ -171,6 +194,63 @@ export function adjustSelectedFontOrWidth(
       if (Math.abs(nextWidth - element.strokeWidth) < 0.1) continue;
       before.push(element);
       after.push({ ...element, strokeWidth: nextWidth, updatedAt: now });
+    }
+  }
+  return after.length > 0 ? { before, after } : null;
+}
+
+export function setSelectedFontSize(
+  elements: readonly BoardElement[],
+  selectedIds: ReadonlySet<string>,
+  fontSize: number,
+  now = new Date().toISOString()
+): ElementStyleEdit | null {
+  if (!Number.isFinite(fontSize) || fontSize <= 0) return null;
+  const before: BoardElement[] = [];
+  const after: BoardElement[] = [];
+  for (const element of elements) {
+    if (element.locked || !selectedIds.has(element.id)) continue;
+    if (element.type === "text") {
+      const next = Math.round(Math.min(96, Math.max(10, fontSize)));
+      if (Math.abs(next - element.fontSize) < 0.1) continue;
+      before.push(element);
+      after.push({ ...element, fontSize: next, updatedAt: now });
+    } else if (element.type === "shape") {
+      const clamped = Math.round(Math.min(72, Math.max(10, fontSize)));
+      const def = defaultShapeLabelFontSize(element);
+      const next = clamped === def ? undefined : clamped;
+      const cur = element.labelFontSize ?? def;
+      if (Math.abs(clamped - cur) < 0.1 && (element.labelFontSize === next)) continue;
+      before.push(element);
+      after.push({ ...element, labelFontSize: next, updatedAt: now });
+    }
+  }
+  return after.length > 0 ? { before, after } : null;
+}
+
+export function stepSelectedFontSize(
+  elements: readonly BoardElement[],
+  selectedIds: ReadonlySet<string>,
+  direction: 1 | -1,
+  now = new Date().toISOString()
+): ElementStyleEdit | null {
+  const before: BoardElement[] = [];
+  const after: BoardElement[] = [];
+  for (const element of elements) {
+    if (element.locked || !selectedIds.has(element.id)) continue;
+    if (element.type === "text") {
+      const next = stepFontSizeValue(element.fontSize, direction, 96);
+      if (Math.abs(next - element.fontSize) < 0.1) continue;
+      before.push(element);
+      after.push({ ...element, fontSize: next, updatedAt: now });
+    } else if (element.type === "shape") {
+      const def = defaultShapeLabelFontSize(element);
+      const cur = element.labelFontSize ?? def;
+      const nextVal = stepFontSizeValue(cur, direction, 72);
+      if (Math.abs(nextVal - cur) < 0.1) continue;
+      const next = nextVal === def ? undefined : nextVal;
+      before.push(element);
+      after.push({ ...element, labelFontSize: next, updatedAt: now });
     }
   }
   return after.length > 0 ? { before, after } : null;

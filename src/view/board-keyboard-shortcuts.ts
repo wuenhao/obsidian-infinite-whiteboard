@@ -10,6 +10,7 @@ export interface BoardShortcutActions {
   cancelConnectMode?(): void;
   quickAddRight?(): boolean;
   editSelectedText?(): boolean;
+  stepSelectionFontSize?(direction: 1 | -1): void;
   hasSelection(): boolean;
   hasClipboard(): boolean;
   isBoardMenuOpen(): boolean;
@@ -68,6 +69,12 @@ export function handleBoardKeyDown(event: KeyboardEvent, actions: BoardShortcutA
     event.preventDefault();
     if (event.shiftKey) actions.ungroupSelection();
     else actions.groupSelection();
+  } else if (command && event.shiftKey && actions.hasSelection() && (event.key === ">" || event.key === ".")) {
+    event.preventDefault();
+    actions.stepSelectionFontSize?.(1);
+  } else if (command && event.shiftKey && actions.hasSelection() && (event.key === "<" || event.key === ",")) {
+    event.preventDefault();
+    actions.stepSelectionFontSize?.(-1);
   } else if ((event.key === "Delete" || event.key === "Backspace") && actions.hasSelection()) {
     event.preventDefault();
     actions.deleteSelection();

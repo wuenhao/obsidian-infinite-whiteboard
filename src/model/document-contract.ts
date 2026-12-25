@@ -4,7 +4,7 @@ const strokeKeys = new Set(["id", "type", "createdAt", "updatedAt", "locked", "t
 const imageKeys = new Set(["id", "type", "createdAt", "updatedAt", "locked", "path", "x", "y", "width", "height", "rotation", "crop"]);
 const textKeys = new Set(["id", "type", "createdAt", "updatedAt", "locked", "x", "y", "width", "height", "rotation", "text", "fontSize", "color", "backgroundColor", "variant"]);
 const noteKeys = new Set(["id", "type", "createdAt", "updatedAt", "locked", "path", "x", "y", "width", "height", "rotation", "title"]);
-const shapeKeys = new Set(["id", "type", "createdAt", "updatedAt", "locked", "kind", "x", "y", "width", "height", "rotation", "strokeColor", "fillColor", "strokeWidth", "opacity", "label", "startElementId", "endElementId", "lineStyle", "routing"]);
+const shapeKeys = new Set(["id", "type", "createdAt", "updatedAt", "locked", "kind", "x", "y", "width", "height", "rotation", "strokeColor", "fillColor", "strokeWidth", "opacity", "label", "labelFontSize", "startElementId", "endElementId", "lineStyle", "routing"]);
 const validShapeKinds = new Set(["rectangle", "ellipse", "diamond", "pill", "cylinder", "container", "line", "arrow"]);
 const brushKeys = new Set(["kind", "color", "size", "opacity", "pressure"]);
 const pointKeys = new Set(["x", "y", "pressure", "time"]);
@@ -112,6 +112,7 @@ function validateElementList(list: unknown, version: unknown): void {
       checkFinite(element.strokeWidth, "shape", "strokeWidth");
       checkFinite(element.opacity, "shape", "opacity");
       checkString(element.label, "shape", "label");
+      checkFinite(element.labelFontSize, "shape", "labelFontSize");
       checkString(element.startElementId, "shape", "startElementId");
       checkString(element.endElementId, "shape", "endElementId");
       if (element.lineStyle !== undefined && element.lineStyle !== "solid" && element.lineStyle !== "dashed") throw new Error("Invalid shape line style");

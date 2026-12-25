@@ -234,6 +234,7 @@ function repairShape(value: UnknownRecord, seenIds: Set<string>, warnings: strin
     strokeWidth: Math.min(32, Math.max(1, finite(value.strokeWidth, 2.5))),
     opacity: value.opacity !== undefined ? Math.min(1, Math.max(0.05, finite(value.opacity, 1))) : undefined,
     label: typeof value.label === "string" && value.label ? value.label : undefined,
+    labelFontSize: value.labelFontSize !== undefined ? Math.min(72, Math.max(10, finite(value.labelFontSize, 14))) : undefined,
     startElementId: typeof value.startElementId === "string" && value.startElementId ? value.startElementId : undefined,
     endElementId: typeof value.endElementId === "string" && value.endElementId ? value.endElementId : undefined,
     lineStyle: value.lineStyle === "solid" || value.lineStyle === "dashed" ? value.lineStyle : undefined,

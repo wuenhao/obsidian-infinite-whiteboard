@@ -335,49 +335,51 @@ function drawOrthogonalConnector(
   ctx.setLineDash([]);
   if (item.label && !hideLabelForEditor) {
     const mid = polylineMidpoint(points);
-    ctx.font = `500 14px ${CANVAS_FONT_FAMILY}`;
+    const fontSize = item.labelFontSize ?? 14;
+    ctx.font = `500 ${fontSize}px ${CANVAS_FONT_FAMILY}`;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     const measured = ctx.measureText(item.label).width;
-    const pw = Math.min(Math.max(38, measured + 18), 320);
-    const ph = 24;
+    const padX = Math.max(9, Math.round(fontSize * 0.65));
+    const pw = Math.min(Math.max(38, measured + padX * 2), 420);
+    const ph = Math.max(24, Math.round(fontSize * 1.65));
     ctx.save();
     ctx.shadowColor = "rgba(0, 0, 0, 0.08)";
     ctx.shadowBlur = 8;
     ctx.shadowOffsetY = 2;
-    roundedRectPath(ctx, mid.x - pw / 2, mid.y - ph / 2, pw, ph, 12);
+    roundedRectPath(ctx, mid.x - pw / 2, mid.y - ph / 2, pw, ph, ph / 2);
     ctx.fillStyle = "rgba(255, 255, 255, 0.96)";
     ctx.fill();
     ctx.restore();
-    roundedRectPath(ctx, mid.x - pw / 2, mid.y - ph / 2, pw, ph, 12);
+    roundedRectPath(ctx, mid.x - pw / 2, mid.y - ph / 2, pw, ph, ph / 2);
     ctx.strokeStyle = "rgba(60, 60, 67, 0.14)";
     ctx.lineWidth = 1;
     ctx.stroke();
     ctx.fillStyle = "#1c1c1e";
-    ctx.fillText(item.label, mid.x, mid.y + 0.5, pw - 12);
+    ctx.fillText(item.label, mid.x, mid.y + 0.5, pw - padX);
   }
   ctx.restore();
 }
 
 function drawContainerTitle(ctx: CanvasRenderingContext2D, item: BoardShape): void {
   const title = item.label || "分组域";
-  const fontSize = 12.5;
+  const fontSize = item.labelFontSize ?? 13;
   ctx.font = `600 ${fontSize}px ${CANVAS_FONT_FAMILY}`;
   const measured = ctx.measureText(title).width;
-  const padX = 10;
+  const padX = Math.max(10, Math.round(fontSize * 0.72));
   const pw = Math.min(Math.max(44, measured + padX * 2), Math.max(44, item.width - 24));
-  const ph = 24;
+  const ph = Math.max(24, Math.round(fontSize * 1.75));
   const x = -item.width / 2 + 12;
   const y = -item.height / 2 + 12;
   ctx.save();
   ctx.shadowColor = "rgba(0, 0, 0, 0.08)";
   ctx.shadowBlur = 8;
   ctx.shadowOffsetY = 2;
-  roundedRectPath(ctx, x, y, pw, ph, 12);
+  roundedRectPath(ctx, x, y, pw, ph, ph / 2);
   ctx.fillStyle = "rgba(255, 255, 255, 0.96)";
   ctx.fill();
   ctx.restore();
-  roundedRectPath(ctx, x, y, pw, ph, 12);
+  roundedRectPath(ctx, x, y, pw, ph, ph / 2);
   ctx.strokeStyle = "rgba(60, 60, 67, 0.14)";
   ctx.lineWidth = 1;
   ctx.stroke();
@@ -514,37 +516,39 @@ export function drawShapeElement(
   if (item.kind === "container") {
     if (!hideLabelForEditor) drawContainerTitle(ctx, item);
   } else if (item.label && !hideLabelForEditor) {
-    const fontSize = 14;
+    const fontSize = item.labelFontSize ?? 14;
     ctx.font = `500 ${fontSize}px ${CANVAS_FONT_FAMILY}`;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     if (item.kind === "line" || item.kind === "arrow") {
       const measured = ctx.measureText(item.label).width;
-      const pw = Math.min(Math.max(38, item.width), measured + 18);
-      const ph = 24;
+      const padX = Math.max(9, Math.round(fontSize * 0.65));
+      const pw = Math.min(Math.max(38, item.width), measured + padX * 2);
+      const ph = Math.max(24, Math.round(fontSize * 1.65));
       ctx.save();
       ctx.shadowColor = "rgba(0, 0, 0, 0.08)";
       ctx.shadowBlur = 8;
       ctx.shadowOffsetY = 2;
-      roundedRectPath(ctx, -pw / 2, -ph / 2, pw, ph, 12);
+      roundedRectPath(ctx, -pw / 2, -ph / 2, pw, ph, ph / 2);
       ctx.fillStyle = "rgba(255, 255, 255, 0.96)";
       ctx.fill();
       ctx.restore();
-      roundedRectPath(ctx, -pw / 2, -ph / 2, pw, ph, 12);
+      roundedRectPath(ctx, -pw / 2, -ph / 2, pw, ph, ph / 2);
       ctx.strokeStyle = "rgba(60, 60, 67, 0.14)";
       ctx.lineWidth = 1;
       ctx.stroke();
       ctx.fillStyle = "#1c1c1e";
-      ctx.fillText(item.label, 0, 0.5, pw - 12);
+      ctx.fillText(item.label, 0, 0.5, Math.max(12, pw - padX));
     } else {
       const labelCenterY = item.kind === "cylinder" ? capRy : 0;
-      const lines = wrapCanvasText(ctx, item.label, Math.max(20, item.width - 20), Math.max(1, Math.floor((item.height - 16) / 20)));
-      const totalH = lines.length * 20;
-      let ly = labelCenterY - totalH / 2 + 10;
+      const lineH = Math.max(16, Math.round(fontSize * 1.38));
+      const lines = wrapCanvasText(ctx, item.label, Math.max(20, item.width - 20), Math.max(1, Math.floor((item.height - 16) / lineH)));
+      const totalH = lines.length * lineH;
+      let ly = labelCenterY - totalH / 2 + lineH / 2;
       ctx.fillStyle = "#1c1c1e";
       for (const line of lines) {
         ctx.fillText(line, 0, ly);
-        ly += 20;
+        ly += lineH;
       }
     }
   }

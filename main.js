@@ -180,7 +180,7 @@ var strokeKeys = /* @__PURE__ */ new Set(["id", "type", "createdAt", "updatedAt"
 var imageKeys = /* @__PURE__ */ new Set(["id", "type", "createdAt", "updatedAt", "locked", "path", "x", "y", "width", "height", "rotation", "crop"]);
 var textKeys = /* @__PURE__ */ new Set(["id", "type", "createdAt", "updatedAt", "locked", "x", "y", "width", "height", "rotation", "text", "fontSize", "color", "backgroundColor", "variant"]);
 var noteKeys = /* @__PURE__ */ new Set(["id", "type", "createdAt", "updatedAt", "locked", "path", "x", "y", "width", "height", "rotation", "title"]);
-var shapeKeys = /* @__PURE__ */ new Set(["id", "type", "createdAt", "updatedAt", "locked", "kind", "x", "y", "width", "height", "rotation", "strokeColor", "fillColor", "strokeWidth", "opacity", "label", "startElementId", "endElementId", "lineStyle", "routing"]);
+var shapeKeys = /* @__PURE__ */ new Set(["id", "type", "createdAt", "updatedAt", "locked", "kind", "x", "y", "width", "height", "rotation", "strokeColor", "fillColor", "strokeWidth", "opacity", "label", "labelFontSize", "startElementId", "endElementId", "lineStyle", "routing"]);
 var validShapeKinds = /* @__PURE__ */ new Set(["rectangle", "ellipse", "diamond", "pill", "cylinder", "container", "line", "arrow"]);
 var brushKeys = /* @__PURE__ */ new Set(["kind", "color", "size", "opacity", "pressure"]);
 var pointKeys = /* @__PURE__ */ new Set(["x", "y", "pressure", "time"]);
@@ -283,6 +283,7 @@ function validateElementList(list, version) {
       checkFinite(element.strokeWidth, "shape", "strokeWidth");
       checkFinite(element.opacity, "shape", "opacity");
       checkString(element.label, "shape", "label");
+      checkFinite(element.labelFontSize, "shape", "labelFontSize");
       checkString(element.startElementId, "shape", "startElementId");
       checkString(element.endElementId, "shape", "endElementId");
       if (element.lineStyle !== void 0 && element.lineStyle !== "solid" && element.lineStyle !== "dashed") throw new Error("Invalid shape line style");
@@ -503,6 +504,7 @@ function normalizeShape(value) {
     strokeWidth: Math.min(32, Math.max(1, finite(value.strokeWidth, 2.5))),
     opacity: value.opacity !== void 0 ? Math.min(1, Math.max(0.05, finite(value.opacity, 1))) : void 0,
     label: typeof value.label === "string" && value.label ? value.label : void 0,
+    labelFontSize: value.labelFontSize !== void 0 ? Math.min(72, Math.max(10, finite(value.labelFontSize, 14))) : void 0,
     startElementId: typeof value.startElementId === "string" && value.startElementId ? value.startElementId : void 0,
     endElementId: typeof value.endElementId === "string" && value.endElementId ? value.endElementId : void 0,
     lineStyle: value.lineStyle === "solid" || value.lineStyle === "dashed" ? value.lineStyle : void 0,
@@ -672,6 +674,7 @@ function persistentElement(element) {
       strokeWidth: element2.strokeWidth,
       opacity: element2.opacity,
       label: element2.label,
+      labelFontSize: element2.labelFontSize,
       startElementId: element2.startElementId,
       endElementId: element2.endElementId,
       lineStyle: element2.lineStyle,
@@ -768,7 +771,7 @@ function serializeElementCached(element) {
     return json2;
   }
   if (element.type === "shape") {
-    if (cached && cached.kind === "shape" && cached.id === element.id && cached.createdAt === element.createdAt && cached.updatedAt === element.updatedAt && cached.locked === element.locked && cached.shapeKind === element.kind && cached.x === element.x && cached.y === element.y && cached.width === element.width && cached.height === element.height && cached.rotation === element.rotation && cached.strokeColor === element.strokeColor && cached.fillColor === element.fillColor && cached.strokeWidth === element.strokeWidth && cached.opacity === element.opacity && cached.label === element.label && cached.startElementId === element.startElementId && cached.endElementId === element.endElementId && cached.lineStyle === element.lineStyle && cached.routing === element.routing) {
+    if (cached && cached.kind === "shape" && cached.id === element.id && cached.createdAt === element.createdAt && cached.updatedAt === element.updatedAt && cached.locked === element.locked && cached.shapeKind === element.kind && cached.x === element.x && cached.y === element.y && cached.width === element.width && cached.height === element.height && cached.rotation === element.rotation && cached.strokeColor === element.strokeColor && cached.fillColor === element.fillColor && cached.strokeWidth === element.strokeWidth && cached.opacity === element.opacity && cached.label === element.label && cached.labelFontSize === element.labelFontSize && cached.startElementId === element.startElementId && cached.endElementId === element.endElementId && cached.lineStyle === element.lineStyle && cached.routing === element.routing) {
       return cached.json;
     }
     const json2 = JSON.stringify(persistentElement(element));
@@ -790,6 +793,7 @@ function serializeElementCached(element) {
       strokeWidth: element.strokeWidth,
       opacity: element.opacity,
       label: element.label,
+      labelFontSize: element.labelFontSize,
       startElementId: element.startElementId,
       endElementId: element.endElementId,
       lineStyle: element.lineStyle,
@@ -1864,23 +1868,26 @@ function drawRoundedHandlePill(ctx, center, width, height, angleDeg) {
   ctx.stroke();
   ctx.restore();
 }
-function drawRotateGlyph(ctx, center, zoom) {
-  const r = 4.6 / zoom;
+function drawRotateGlyph(ctx, center, zoom, active) {
+  const r = 4.9 / zoom;
+  const startAngle = Math.PI * 0.28;
+  const endAngle = Math.PI * 1.75;
   ctx.save();
-  ctx.strokeStyle = "#007aff";
-  ctx.lineWidth = 1.4 / zoom;
+  ctx.strokeStyle = active ? "#007aff" : "#3a3a3c";
+  ctx.lineWidth = 1.55 / zoom;
   ctx.lineCap = "round";
+  ctx.lineJoin = "round";
   ctx.beginPath();
-  ctx.arc(center.x, center.y, r, -Math.PI * 0.68, Math.PI * 0.92, false);
+  ctx.arc(center.x, center.y, r, startAngle, endAngle, false);
   ctx.stroke();
-  const tipAngle = -Math.PI * 0.68;
-  const tx = center.x + Math.cos(tipAngle) * r;
-  const ty = center.y + Math.sin(tipAngle) * r;
-  const arrow = 2.4 / zoom;
+  const tx = center.x + Math.cos(endAngle) * r;
+  const ty = center.y + Math.sin(endAngle) * r;
+  const tangentAngle = endAngle + Math.PI / 2;
+  const wing = 2.65 / zoom;
   ctx.beginPath();
-  ctx.moveTo(tx - arrow * 0.3, ty - arrow * 0.9);
+  ctx.moveTo(tx + Math.cos(tangentAngle + 2.38) * wing, ty + Math.sin(tangentAngle + 2.38) * wing);
   ctx.lineTo(tx, ty);
-  ctx.lineTo(tx + arrow * 0.95, ty - arrow * 0.1);
+  ctx.lineTo(tx + Math.cos(tangentAngle - 2.38) * wing, ty + Math.sin(tangentAngle - 2.38) * wing);
   ctx.stroke();
   ctx.restore();
 }
@@ -2036,26 +2043,34 @@ function drawSelectionOverlay(ctx, selected, bounds, editMode, dragView, zoom, e
           ctx.stroke();
         }
         ctx.restore();
+        const rotatingNow = (dragView == null ? void 0 : dragView.kind) === "rotate";
         const bottomAnchor = boxBottomCenterPoint(rotatableBox);
         const rotatePt = boxBottomRotationHandlePoint(rotatableBox, 28 / zoom);
+        const knobR = 10 / zoom;
+        const stemDx = rotatePt.x - bottomAnchor.x;
+        const stemDy = rotatePt.y - bottomAnchor.y;
+        const stemLen = Math.max(1e-3, Math.hypot(stemDx, stemDy));
+        const stemEndX = rotatePt.x - stemDx / stemLen * knobR;
+        const stemEndY = rotatePt.y - stemDy / stemLen * knobR;
         ctx.save();
-        ctx.strokeStyle = "#007aff";
-        ctx.lineWidth = 1.2 / zoom;
+        ctx.strokeStyle = rotatingNow ? "#007aff" : "rgba(0, 122, 255, 0.38)";
+        ctx.lineWidth = 1.15 / zoom;
         ctx.beginPath();
         ctx.moveTo(bottomAnchor.x, bottomAnchor.y);
-        ctx.lineTo(rotatePt.x, rotatePt.y);
+        ctx.lineTo(stemEndX, stemEndY);
         ctx.stroke();
-        ctx.shadowColor = "rgba(0, 0, 0, 0.18)";
-        ctx.shadowBlur = 5;
+        ctx.shadowColor = "rgba(0, 0, 0, 0.14)";
+        ctx.shadowBlur = 6;
         ctx.shadowOffsetY = 1.5;
-        ctx.lineWidth = 1.6 / zoom;
+        ctx.lineWidth = (rotatingNow ? 1.6 : 1.1) / zoom;
+        ctx.strokeStyle = rotatingNow ? "#007aff" : "rgba(60, 60, 67, 0.18)";
         ctx.fillStyle = "#ffffff";
         ctx.beginPath();
-        ctx.arc(rotatePt.x, rotatePt.y, 9.5 / zoom, 0, Math.PI * 2);
+        ctx.arc(rotatePt.x, rotatePt.y, knobR, 0, Math.PI * 2);
         ctx.fill();
         ctx.stroke();
         ctx.restore();
-        drawRotateGlyph(ctx, rotatePt, zoom);
+        drawRotateGlyph(ctx, rotatePt, zoom, rotatingNow);
       } else if (!activeEditMode) {
         ctx.save();
         ctx.shadowColor = "rgba(0, 0, 0, 0.18)";
@@ -2382,7 +2397,7 @@ function drawNoteCardElement(ctx, item, preview) {
   ctx.restore();
 }
 function drawOrthogonalConnector(ctx, item, points, hideLabelForEditor) {
-  var _a;
+  var _a, _b;
   ctx.save();
   ctx.globalAlpha = (_a = item.opacity) != null ? _a : 1;
   ctx.strokeStyle = item.strokeColor;
@@ -2432,48 +2447,51 @@ function drawOrthogonalConnector(ctx, item, points, hideLabelForEditor) {
   ctx.setLineDash([]);
   if (item.label && !hideLabelForEditor) {
     const mid = polylineMidpoint(points);
-    ctx.font = `500 14px ${CANVAS_FONT_FAMILY}`;
+    const fontSize = (_b = item.labelFontSize) != null ? _b : 14;
+    ctx.font = `500 ${fontSize}px ${CANVAS_FONT_FAMILY}`;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     const measured = ctx.measureText(item.label).width;
-    const pw = Math.min(Math.max(38, measured + 18), 320);
-    const ph = 24;
+    const padX = Math.max(9, Math.round(fontSize * 0.65));
+    const pw = Math.min(Math.max(38, measured + padX * 2), 420);
+    const ph = Math.max(24, Math.round(fontSize * 1.65));
     ctx.save();
     ctx.shadowColor = "rgba(0, 0, 0, 0.08)";
     ctx.shadowBlur = 8;
     ctx.shadowOffsetY = 2;
-    roundedRectPath(ctx, mid.x - pw / 2, mid.y - ph / 2, pw, ph, 12);
+    roundedRectPath(ctx, mid.x - pw / 2, mid.y - ph / 2, pw, ph, ph / 2);
     ctx.fillStyle = "rgba(255, 255, 255, 0.96)";
     ctx.fill();
     ctx.restore();
-    roundedRectPath(ctx, mid.x - pw / 2, mid.y - ph / 2, pw, ph, 12);
+    roundedRectPath(ctx, mid.x - pw / 2, mid.y - ph / 2, pw, ph, ph / 2);
     ctx.strokeStyle = "rgba(60, 60, 67, 0.14)";
     ctx.lineWidth = 1;
     ctx.stroke();
     ctx.fillStyle = "#1c1c1e";
-    ctx.fillText(item.label, mid.x, mid.y + 0.5, pw - 12);
+    ctx.fillText(item.label, mid.x, mid.y + 0.5, pw - padX);
   }
   ctx.restore();
 }
 function drawContainerTitle(ctx, item) {
+  var _a;
   const title = item.label || "\u5206\u7EC4\u57DF";
-  const fontSize = 12.5;
+  const fontSize = (_a = item.labelFontSize) != null ? _a : 13;
   ctx.font = `600 ${fontSize}px ${CANVAS_FONT_FAMILY}`;
   const measured = ctx.measureText(title).width;
-  const padX = 10;
+  const padX = Math.max(10, Math.round(fontSize * 0.72));
   const pw = Math.min(Math.max(44, measured + padX * 2), Math.max(44, item.width - 24));
-  const ph = 24;
+  const ph = Math.max(24, Math.round(fontSize * 1.75));
   const x = -item.width / 2 + 12;
   const y = -item.height / 2 + 12;
   ctx.save();
   ctx.shadowColor = "rgba(0, 0, 0, 0.08)";
   ctx.shadowBlur = 8;
   ctx.shadowOffsetY = 2;
-  roundedRectPath(ctx, x, y, pw, ph, 12);
+  roundedRectPath(ctx, x, y, pw, ph, ph / 2);
   ctx.fillStyle = "rgba(255, 255, 255, 0.96)";
   ctx.fill();
   ctx.restore();
-  roundedRectPath(ctx, x, y, pw, ph, 12);
+  roundedRectPath(ctx, x, y, pw, ph, ph / 2);
   ctx.strokeStyle = "rgba(60, 60, 67, 0.14)";
   ctx.lineWidth = 1;
   ctx.stroke();
@@ -2483,7 +2501,7 @@ function drawContainerTitle(ctx, item) {
   ctx.fillText(title, x + padX, y + ph / 2 + 0.5, Math.max(12, pw - padX * 2));
 }
 function drawShapeElement(ctx, item, hideLabelForEditor = false, orthoWorldPoints = null) {
-  var _a, _b;
+  var _a, _b, _c;
   if (orthoWorldPoints && orthoWorldPoints.length >= 2 && (item.kind === "line" || item.kind === "arrow")) {
     drawOrthogonalConnector(ctx, item, orthoWorldPoints, hideLabelForEditor);
     return;
@@ -2595,37 +2613,39 @@ function drawShapeElement(ctx, item, hideLabelForEditor = false, orthoWorldPoint
   if (item.kind === "container") {
     if (!hideLabelForEditor) drawContainerTitle(ctx, item);
   } else if (item.label && !hideLabelForEditor) {
-    const fontSize = 14;
+    const fontSize = (_c = item.labelFontSize) != null ? _c : 14;
     ctx.font = `500 ${fontSize}px ${CANVAS_FONT_FAMILY}`;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     if (item.kind === "line" || item.kind === "arrow") {
       const measured = ctx.measureText(item.label).width;
-      const pw = Math.min(Math.max(38, item.width), measured + 18);
-      const ph = 24;
+      const padX = Math.max(9, Math.round(fontSize * 0.65));
+      const pw = Math.min(Math.max(38, item.width), measured + padX * 2);
+      const ph = Math.max(24, Math.round(fontSize * 1.65));
       ctx.save();
       ctx.shadowColor = "rgba(0, 0, 0, 0.08)";
       ctx.shadowBlur = 8;
       ctx.shadowOffsetY = 2;
-      roundedRectPath(ctx, -pw / 2, -ph / 2, pw, ph, 12);
+      roundedRectPath(ctx, -pw / 2, -ph / 2, pw, ph, ph / 2);
       ctx.fillStyle = "rgba(255, 255, 255, 0.96)";
       ctx.fill();
       ctx.restore();
-      roundedRectPath(ctx, -pw / 2, -ph / 2, pw, ph, 12);
+      roundedRectPath(ctx, -pw / 2, -ph / 2, pw, ph, ph / 2);
       ctx.strokeStyle = "rgba(60, 60, 67, 0.14)";
       ctx.lineWidth = 1;
       ctx.stroke();
       ctx.fillStyle = "#1c1c1e";
-      ctx.fillText(item.label, 0, 0.5, pw - 12);
+      ctx.fillText(item.label, 0, 0.5, Math.max(12, pw - padX));
     } else {
       const labelCenterY = item.kind === "cylinder" ? capRy : 0;
-      const lines = wrapCanvasText(ctx, item.label, Math.max(20, item.width - 20), Math.max(1, Math.floor((item.height - 16) / 20)));
-      const totalH = lines.length * 20;
-      let ly = labelCenterY - totalH / 2 + 10;
+      const lineH = Math.max(16, Math.round(fontSize * 1.38));
+      const lines = wrapCanvasText(ctx, item.label, Math.max(20, item.width - 20), Math.max(1, Math.floor((item.height - 16) / lineH)));
+      const totalH = lines.length * lineH;
+      let ly = labelCenterY - totalH / 2 + lineH / 2;
       ctx.fillStyle = "#1c1c1e";
       for (const line of lines) {
         ctx.fillText(line, 0, ly);
-        ly += 20;
+        ly += lineH;
       }
     }
   }
@@ -7022,6 +7042,7 @@ function repairShape(value, seenIds, warnings, index) {
     strokeWidth: Math.min(32, Math.max(1, finite2(value.strokeWidth, 2.5))),
     opacity: value.opacity !== void 0 ? Math.min(1, Math.max(0.05, finite2(value.opacity, 1))) : void 0,
     label: typeof value.label === "string" && value.label ? value.label : void 0,
+    labelFontSize: value.labelFontSize !== void 0 ? Math.min(72, Math.max(10, finite2(value.labelFontSize, 14))) : void 0,
     startElementId: typeof value.startElementId === "string" && value.startElementId ? value.startElementId : void 0,
     endElementId: typeof value.endElementId === "string" && value.endElementId ? value.endElementId : void 0,
     lineStyle: value.lineStyle === "solid" || value.lineStyle === "dashed" ? value.lineStyle : void 0,
@@ -8185,7 +8206,7 @@ var TextEditorOverlay = class {
     }, 0);
   }
   reposition(camera, anchorWorld = this.anchorWorld) {
-    var _a, _b;
+    var _a, _b, _c, _d;
     const el = this.activeElement;
     const wrapper = this.wrapper;
     if (!el || !wrapper) return;
@@ -8195,8 +8216,9 @@ var TextEditorOverlay = class {
     const isTouch = Boolean(import_obsidian13.Platform.isMobile || import_obsidian13.Platform.isTablet);
     const minFs = isTouch ? 16 : 12;
     if (isContainer) {
-      const w2 = Math.max(150, Math.min(240, el.width * camera.zoom - 24));
-      const h2 = 32;
+      const baseFs2 = (_a = el.labelFontSize) != null ? _a : 13;
+      const w2 = Math.max(150, Math.min(280, el.width * camera.zoom - 24));
+      const h2 = Math.max(32, Math.round(baseFs2 * camera.zoom * 1.75));
       const sx = camera.x + (el.x + 12) * camera.zoom;
       const sy = camera.y + (el.y + 12) * camera.zoom;
       wrapper.style.setProperty("--ib-editor-x", `${sx}px`);
@@ -8204,22 +8226,23 @@ var TextEditorOverlay = class {
       wrapper.style.setProperty("--ib-editor-w", `${w2}px`);
       wrapper.style.setProperty("--ib-editor-h", `${h2}px`);
       wrapper.style.setProperty("--ib-editor-rot", `${el.rotation}deg`);
-      wrapper.style.setProperty("--ib-editor-fs", `${Math.max(minFs, 13 * camera.zoom)}px`);
+      wrapper.style.setProperty("--ib-editor-fs", `${Math.max(minFs, baseFs2 * camera.zoom)}px`);
       wrapper.style.setProperty("--ib-editor-color", "#1c1c1e");
       wrapper.style.setProperty("--ib-editor-bg", "rgba(255,255,255,0.98)");
       this.autoSizeTextarea();
       return;
     }
+    const baseFs = el.type === "text" ? el.fontSize : (_b = el.labelFontSize) != null ? _b : 14;
     const worldCx = anchorWorld ? anchorWorld.x : el.x + el.width / 2;
     const cylinderOffset = isCylinder ? Math.max(6, Math.min(el.height * 0.15, el.width * 0.16)) : 0;
     const worldCy = (anchorWorld ? anchorWorld.y : el.y + el.height / 2) + cylinderOffset;
     const cx = camera.x + worldCx * camera.zoom;
     const cy = camera.y + worldCy * camera.zoom;
-    const w = isLineLike ? Math.max(160, Math.min(260, el.width * camera.zoom)) : Math.max(110, el.width * camera.zoom);
-    const h = isLineLike ? 34 : Math.max(48, el.height * camera.zoom - (isCylinder ? cylinderOffset * camera.zoom : 0));
-    const fontSize = el.type === "text" ? Math.max(minFs, Math.min(96, el.fontSize * camera.zoom)) : Math.max(minFs, 14 * camera.zoom);
+    const w = isLineLike ? Math.max(160, Math.min(300, el.width * camera.zoom)) : Math.max(110, el.width * camera.zoom);
+    const h = isLineLike ? Math.max(34, Math.round(baseFs * camera.zoom * 1.75)) : Math.max(48, el.height * camera.zoom - (isCylinder ? cylinderOffset * camera.zoom : 0));
+    const fontSize = Math.max(minFs, Math.min(96, baseFs * camera.zoom));
     const color2 = el.type === "text" ? el.color : "#1c1c1e";
-    const bg = el.type === "text" ? el.variant === "sticky" ? (_a = el.backgroundColor) != null ? _a : "#fff3a3" : (_b = el.backgroundColor) != null ? _b : "rgba(255,255,255,0.96)" : isLineLike ? "rgba(255,255,255,0.98)" : "transparent";
+    const bg = el.type === "text" ? el.variant === "sticky" ? (_c = el.backgroundColor) != null ? _c : "#fff3a3" : (_d = el.backgroundColor) != null ? _d : "rgba(255,255,255,0.96)" : isLineLike ? "rgba(255,255,255,0.98)" : "transparent";
     wrapper.style.setProperty("--ib-editor-x", `${cx - w / 2}px`);
     wrapper.style.setProperty("--ib-editor-y", `${cy - h / 2}px`);
     wrapper.style.setProperty("--ib-editor-w", `${w}px`);
@@ -8948,51 +8971,171 @@ var CanvasPasteController = class {
 
 // src/ui/selection-toolbar-view.ts
 var import_obsidian16 = require("obsidian");
-var SINGLE_BOX_BASE = /* @__PURE__ */ new Set(["duplicate", "rotate", "lock", "copy-image", "ungroup", "delete"]);
-var MULTI_BOX_ACTIONS = /* @__PURE__ */ new Set([
-  "connect-arrow",
-  "group",
-  "ungroup",
-  "align-left",
-  "align-center-x",
-  "align-right",
-  "align-top",
-  "align-center-y",
-  "align-bottom",
-  "distribute-horizontal",
-  "distribute-vertical",
-  "grid-arrange",
-  "stroke-style",
-  "copy-image",
-  "duplicate",
-  "delete"
-]);
-var INK_STYLE_COLORS = ["#1c1c1e", "#007aff", "#34c759", "#ffd60a", "#ff3b30", "#8e44ad"];
-var FILL_STYLE_COLORS = ["#fff3a3", "#ffd6e7", "#d6ecff", "#d7f5dc", "#e8dcff", "#ffffff", "transparent"];
+
+// src/selection/stroke-style.ts
+var FONT_SIZE_PRESETS = [12, 14, 18, 24, 32];
+function defaultShapeLabelFontSize(shape) {
+  return shape.kind === "container" ? 13 : 14;
+}
+function elementFontSize(element) {
+  var _a;
+  if (element.type === "text") return element.fontSize;
+  if (element.type === "shape") return (_a = element.labelFontSize) != null ? _a : defaultShapeLabelFontSize(element);
+  return null;
+}
+function stepFontSizeValue(current, direction, max = 96) {
+  let step;
+  if (direction > 0) {
+    step = current < 20 ? 2 : current < 40 ? 4 : 8;
+  } else {
+    step = current <= 20 ? 2 : current <= 40 ? 4 : 8;
+  }
+  const next = current + direction * step;
+  return Math.round(Math.min(max, Math.max(10, next)));
+}
+function clampStrokeSize(stroke, size) {
+  const max = stroke.tool === "highlighter" ? 64 : 16;
+  return Number(Math.min(max, Math.max(1, size)).toFixed(1));
+}
+function recolorSelectedElements(elements, selectedIds, color2, target, now = (/* @__PURE__ */ new Date()).toISOString()) {
+  var _a, _b, _c, _d;
+  const isTransparent = target === "fill" && color2 === "transparent";
+  if (!isTransparent && !/^#[0-9a-f]{6}$/i.test(color2)) return null;
+  const before = [];
+  const after = [];
+  for (const element of elements) {
+    if (element.locked || !selectedIds.has(element.id)) continue;
+    if (element.type === "stroke" && target === "ink") {
+      const currentColor = ((_b = (_a = element.brush) == null ? void 0 : _a.color) != null ? _b : element.color).toLowerCase();
+      if (currentColor === color2.toLowerCase()) continue;
+      before.push(element);
+      after.push({
+        ...element,
+        color: color2,
+        brush: element.brush ? { ...element.brush, color: color2 } : void 0,
+        updatedAt: now
+      });
+    } else if (element.type === "text") {
+      if (target === "ink") {
+        if (element.color.toLowerCase() === color2.toLowerCase()) continue;
+        before.push(element);
+        after.push({ ...element, color: color2, updatedAt: now });
+      } else {
+        const nextBg = isTransparent ? void 0 : color2;
+        if (((_c = element.backgroundColor) != null ? _c : "").toLowerCase() === (nextBg != null ? nextBg : "").toLowerCase()) continue;
+        before.push(element);
+        after.push({ ...element, backgroundColor: nextBg, updatedAt: now });
+      }
+    } else if (element.type === "shape") {
+      if (target === "ink") {
+        if (element.strokeColor.toLowerCase() === color2.toLowerCase()) continue;
+        before.push(element);
+        after.push({ ...element, strokeColor: color2, updatedAt: now });
+      } else {
+        const nextFill = isTransparent ? void 0 : color2;
+        if (((_d = element.fillColor) != null ? _d : "").toLowerCase() === (nextFill != null ? nextFill : "").toLowerCase()) continue;
+        before.push(element);
+        after.push({ ...element, fillColor: nextFill, updatedAt: now });
+      }
+    }
+  }
+  return after.length > 0 ? { before, after } : null;
+}
+function adjustSelectedFontOrWidth(elements, selectedIds, factor, now = (/* @__PURE__ */ new Date()).toISOString()) {
+  var _a, _b;
+  if (!Number.isFinite(factor) || factor <= 0) return null;
+  const before = [];
+  const after = [];
+  for (const element of elements) {
+    if (element.locked || !selectedIds.has(element.id)) continue;
+    if (element.type === "stroke") {
+      const baseSize = (_b = (_a = element.brush) == null ? void 0 : _a.size) != null ? _b : element.size;
+      const nextSize = clampStrokeSize(element, baseSize * factor);
+      if (Math.abs(nextSize - baseSize) < 0.05) continue;
+      before.push(element);
+      after.push({
+        ...element,
+        size: nextSize,
+        brush: element.brush ? { ...element.brush, size: nextSize } : void 0,
+        updatedAt: now
+      });
+    } else if (element.type === "text") {
+      const nextFontSize = Number(Math.min(96, Math.max(10, element.fontSize * factor)).toFixed(1));
+      if (Math.abs(nextFontSize - element.fontSize) < 0.2) continue;
+      before.push(element);
+      after.push({ ...element, fontSize: nextFontSize, updatedAt: now });
+    } else if (element.type === "shape") {
+      const nextWidth = Number(Math.min(24, Math.max(1, element.strokeWidth * factor)).toFixed(1));
+      if (Math.abs(nextWidth - element.strokeWidth) < 0.1) continue;
+      before.push(element);
+      after.push({ ...element, strokeWidth: nextWidth, updatedAt: now });
+    }
+  }
+  return after.length > 0 ? { before, after } : null;
+}
+function setSelectedFontSize(elements, selectedIds, fontSize, now = (/* @__PURE__ */ new Date()).toISOString()) {
+  var _a;
+  if (!Number.isFinite(fontSize) || fontSize <= 0) return null;
+  const before = [];
+  const after = [];
+  for (const element of elements) {
+    if (element.locked || !selectedIds.has(element.id)) continue;
+    if (element.type === "text") {
+      const next = Math.round(Math.min(96, Math.max(10, fontSize)));
+      if (Math.abs(next - element.fontSize) < 0.1) continue;
+      before.push(element);
+      after.push({ ...element, fontSize: next, updatedAt: now });
+    } else if (element.type === "shape") {
+      const clamped = Math.round(Math.min(72, Math.max(10, fontSize)));
+      const def = defaultShapeLabelFontSize(element);
+      const next = clamped === def ? void 0 : clamped;
+      const cur = (_a = element.labelFontSize) != null ? _a : def;
+      if (Math.abs(clamped - cur) < 0.1 && element.labelFontSize === next) continue;
+      before.push(element);
+      after.push({ ...element, labelFontSize: next, updatedAt: now });
+    }
+  }
+  return after.length > 0 ? { before, after } : null;
+}
+function stepSelectedFontSize(elements, selectedIds, direction, now = (/* @__PURE__ */ new Date()).toISOString()) {
+  var _a;
+  const before = [];
+  const after = [];
+  for (const element of elements) {
+    if (element.locked || !selectedIds.has(element.id)) continue;
+    if (element.type === "text") {
+      const next = stepFontSizeValue(element.fontSize, direction, 96);
+      if (Math.abs(next - element.fontSize) < 0.1) continue;
+      before.push(element);
+      after.push({ ...element, fontSize: next, updatedAt: now });
+    } else if (element.type === "shape") {
+      const def = defaultShapeLabelFontSize(element);
+      const cur = (_a = element.labelFontSize) != null ? _a : def;
+      const nextVal = stepFontSizeValue(cur, direction, 72);
+      if (Math.abs(nextVal - cur) < 0.1) continue;
+      const next = nextVal === def ? void 0 : nextVal;
+      before.push(element);
+      after.push({ ...element, labelFontSize: next, updatedAt: now });
+    }
+  }
+  return after.length > 0 ? { before, after } : null;
+}
+
+// src/ui/selection-toolbar-view.ts
 var ACTION_GROUP = {
-  "edit-text": "primary",
   "open-note": "primary",
+  "crop": "primary",
   "stroke-style": "primary",
+  "arrange-menu": "arrange",
   "connect-arrow": "arrange",
   "group": "arrange",
   "ungroup": "arrange",
-  "align-left": "arrange",
-  "align-center-x": "arrange",
-  "align-right": "arrange",
-  "align-top": "arrange",
-  "align-center-y": "arrange",
-  "align-bottom": "arrange",
-  "distribute-horizontal": "arrange",
-  "distribute-vertical": "arrange",
-  "grid-arrange": "arrange",
   "duplicate": "transform",
-  "crop": "transform",
-  "rotate": "transform",
-  "lock": "transform",
-  "open": "transform",
-  "copy-image": "transform",
-  "delete": "danger"
+  "delete": "danger",
+  "more-menu": "danger"
 };
+var INK_STYLE_COLORS = ["#1c1c1e", "#007aff", "#34c759", "#ffd60a", "#ff3b30", "#8e44ad"];
+var FILL_STYLE_COLORS = ["#fff3a3", "#ffd6e7", "#d6ecff", "#d7f5dc", "#e8dcff", "#ffffff", "transparent"];
 function currentInkColor(elements) {
   var _a, _b;
   for (const el of elements) {
@@ -9012,83 +9155,107 @@ function currentFillColor(elements) {
   }
   return null;
 }
-function currentSizeLabel(elements) {
+function currentWidthLabel(elements) {
   var _a, _b;
-  const first = elements.find((el) => !el.locked && (el.type === "stroke" || el.type === "text" || el.type === "shape"));
+  const first = elements.find((el) => !el.locked && (el.type === "stroke" || el.type === "shape"));
   if (!first) return "\u2014";
-  if (first.type === "text") return `${Math.round(first.fontSize)}px`;
   if (first.type === "shape") return `${Number(first.strokeWidth.toFixed(1))}px`;
   if (first.type === "stroke") return `${Number(((_b = (_a = first.brush) == null ? void 0 : _a.size) != null ? _b : first.size).toFixed(1))}px`;
   return "\u2014";
+}
+function currentFontSummary(elements) {
+  const sizes = [];
+  for (const el of elements) {
+    if (el.locked) continue;
+    const size = elementFontSize(el);
+    if (size !== null) sizes.push(size);
+  }
+  if (sizes.length === 0) return { uniform: null, label: "\u2014" };
+  const first = Math.round(sizes[0]);
+  const allSame = sizes.every((size) => Math.abs(size - sizes[0]) < 0.25);
+  return allSame ? { uniform: first, label: `${first}px` } : { uniform: null, label: "\u6DF7\u5408" };
 }
 var SelectionToolbarView = class {
   constructor(callbacks) {
     this.callbacks = callbacks;
     this.el = null;
     this.stylePopover = null;
+    this.arrangePopover = null;
+    this.morePopover = null;
+    this.widthStepper = null;
     this.fillRow = null;
+    this.fontRow = null;
+    this.fontReadout = null;
     this.sizeReadout = null;
     this.extraRow = null;
     this.routingGroup = null;
-    this.layerGroup = null;
-    this.routingButtons = /* @__PURE__ */ new Map();
-    this.lineStyleButtons = /* @__PURE__ */ new Map();
-    this.styleOpen = false;
+    this.activePopover = "none";
     this.lastSelectionSig = "";
     this.lastLayoutSig = "";
     this.lastToolbarPosKey = "";
     this.lastPopoverPosKey = "";
     this.cachedToolbarW = 0;
     this.cachedToolbarH = 0;
-    this.cachedPopW = 0;
-    this.cachedPopH = 0;
+    this.cachedPopDims = /* @__PURE__ */ new Map();
     this.buttons = /* @__PURE__ */ new Map();
+    this.moreRows = /* @__PURE__ */ new Map();
+    this.arrangeButtons = /* @__PURE__ */ new Map();
     this.inkSwatches = /* @__PURE__ */ new Map();
     this.fillSwatches = /* @__PURE__ */ new Map();
+    this.fontChips = /* @__PURE__ */ new Map();
+    this.routingButtons = /* @__PURE__ */ new Map();
+    this.lineStyleButtons = /* @__PURE__ */ new Map();
     this.separators = [];
+  }
+  get styleOpen() {
+    return this.activePopover === "style";
+  }
+  set styleOpen(value) {
+    this.activePopover = value ? "style" : this.activePopover === "style" ? "none" : this.activePopover;
+  }
+  togglePopover(target) {
+    this.activePopover = this.activePopover === target ? "none" : target;
+    this.lastPopoverPosKey = "";
+    this.update();
+  }
+  closePopovers() {
+    if (this.activePopover === "none") return;
+    this.activePopover = "none";
+    this.lastPopoverPosKey = "";
+    this.update();
   }
   build(parent, uiEvents) {
     this.buttons.clear();
+    this.moreRows.clear();
+    this.arrangeButtons.clear();
     this.inkSwatches.clear();
     this.fillSwatches.clear();
+    this.fontChips.clear();
     this.routingButtons.clear();
     this.lineStyleButtons.clear();
     this.separators.length = 0;
+    this.cachedPopDims.clear();
+    this.activePopover = "none";
     const toolbar = parent.createDiv({ cls: "infinite-board-selection-toolbar" });
     toolbar.hidden = true;
     uiEvents.registerDomEvent(toolbar, "pointerdown", (event) => event.stopPropagation());
     uiEvents.registerDomEvent(toolbar, "touchstart", (event) => event.stopPropagation(), { passive: true });
     const actions = [
-      ["edit-text", "pencil", "\u7F16\u8F91\u6587\u5B57", () => this.callbacks.editText()],
       ["open-note", "external-link", "\u6253\u5F00\u5173\u8054\u7B14\u8BB0", () => this.callbacks.openNote()],
-      ["stroke-style", "palette", "\u4FEE\u6539\u989C\u8272\u4E0E\u6837\u5F0F", () => {
-        this.styleOpen = !this.styleOpen;
-        this.update();
-      }],
+      ["crop", "crop", "\u88C1\u526A", () => this.callbacks.toggleImageEditMode("crop")],
+      ["stroke-style", "palette", "\u989C\u8272\u3001\u7C97\u7EC6\u4E0E\u5B57\u53F7", () => this.togglePopover("style")],
+      ["arrange-menu", "layout-grid", "\u5BF9\u9F50\u4E0E\u6392\u5217", () => this.togglePopover("arrange")],
       ["connect-arrow", "arrow-right", "\u8FDE\u63A5\u7BAD\u5934", () => this.callbacks.connectArrow()],
       ["group", "group", "\u7EC4\u5408\u9009\u4E2D\u5143\u7D20", () => this.callbacks.groupSelection()],
       ["ungroup", "ungroup", "\u53D6\u6D88\u7EC4\u5408", () => this.callbacks.ungroupSelection()],
-      ["align-left", "align-start-vertical", "\u5DE6\u5BF9\u9F50", () => this.callbacks.align("left")],
-      ["align-center-x", "align-center-vertical", "\u6C34\u5E73\u5C45\u4E2D", () => this.callbacks.align("center-x")],
-      ["align-right", "align-end-vertical", "\u53F3\u5BF9\u9F50", () => this.callbacks.align("right")],
-      ["align-top", "align-start-horizontal", "\u9876\u5BF9\u9F50", () => this.callbacks.align("top")],
-      ["align-center-y", "align-center-horizontal", "\u5782\u76F4\u5C45\u4E2D", () => this.callbacks.align("center-y")],
-      ["align-bottom", "align-end-horizontal", "\u5E95\u5BF9\u9F50", () => this.callbacks.align("bottom")],
-      ["distribute-horizontal", "columns-3", "\u6C34\u5E73\u7B49\u8DDD\u5206\u5E03", () => this.callbacks.distribute("horizontal")],
-      ["distribute-vertical", "rows-3", "\u5782\u76F4\u7B49\u8DDD\u5206\u5E03", () => this.callbacks.distribute("vertical")],
-      ["grid-arrange", "layout-grid", "\u7F51\u683C\u5F0F\u6574\u7406", () => this.callbacks.gridArrange()],
       ["duplicate", "copy-plus", "\u5EFA\u7ACB\u526F\u672C", () => this.callbacks.duplicate()],
-      ["crop", "crop", "\u88C1\u526A", () => this.callbacks.toggleImageEditMode("crop")],
-      ["rotate", "rotate-cw", "\u987A\u65F6\u9488\u65CB\u8F6C 90\xB0", () => this.callbacks.rotate90()],
-      ["lock", "lock-keyhole", "\u9501\u5B9A", () => this.callbacks.toggleLock()],
-      ["open", "image", "\u6253\u5F00\u56FE\u7247\u67E5\u770B", () => this.callbacks.openImage()],
-      ["copy-image", "clipboard-copy", "\u590D\u5236\u4E3A\u9AD8\u6E05\u56FE\u7247", () => this.callbacks.copySelectionAsImage()],
-      ["delete", "trash-2", "\u5220\u9664", () => this.callbacks.deleteSelection()]
+      ["delete", "trash-2", "\u5220\u9664", () => this.callbacks.deleteSelection()],
+      ["more-menu", "more-horizontal", "\u66F4\u591A\u64CD\u4F5C", () => this.togglePopover("more")]
     ];
     let lastGroup = null;
     for (const [key, icon, label, action] of actions) {
       const group = ACTION_GROUP[key];
-      if (lastGroup && group !== lastGroup) {
+      if (lastGroup && group !== lastGroup && key !== "more-menu") {
         const sep = toolbar.createDiv({ cls: "infinite-board-selection-sep", attr: { role: "separator" } });
         this.separators.push({ el: sep, before: lastGroup, after: group });
       }
@@ -9102,14 +9269,17 @@ var SelectionToolbarView = class {
       uiEvents.registerDomEvent(button, "click", action);
       this.buttons.set(key, button);
     }
+    const bindPopoverGuards = (el) => {
+      uiEvents.registerDomEvent(el, "pointerdown", (event) => event.stopPropagation());
+      uiEvents.registerDomEvent(el, "touchstart", (event) => event.stopPropagation(), { passive: true });
+      uiEvents.registerDomEvent(el, "dblclick", (event) => event.stopPropagation());
+    };
     const popover = parent.createDiv({
       cls: "infinite-board-style-popover",
       attr: { role: "dialog", "aria-label": "\u8C03\u6574\u9009\u4E2D\u5143\u7D20\u6837\u5F0F" }
     });
     popover.hidden = true;
-    uiEvents.registerDomEvent(popover, "pointerdown", (event) => event.stopPropagation());
-    uiEvents.registerDomEvent(popover, "touchstart", (event) => event.stopPropagation(), { passive: true });
-    uiEvents.registerDomEvent(popover, "dblclick", (event) => event.stopPropagation());
+    bindPopoverGuards(popover);
     const inkRow = popover.createDiv({ cls: "infinite-board-style-row" });
     inkRow.createSpan({ cls: "infinite-board-style-row-label", text: "\u989C\u8272" });
     const inkSwatchesWrap = inkRow.createDiv({ cls: "infinite-board-style-swatches" });
@@ -9122,17 +9292,17 @@ var SelectionToolbarView = class {
       uiEvents.registerDomEvent(swatch, "click", () => this.callbacks.recolorSelection(color2, "ink"));
       this.inkSwatches.set(color2.toLowerCase(), swatch);
     }
-    const stepper = inkRow.createDiv({ cls: "infinite-board-style-stepper", attr: { role: "group", "aria-label": "\u7C97\u7EC6\u6216\u5B57\u53F7" } });
+    const stepper = inkRow.createDiv({ cls: "infinite-board-style-stepper", attr: { role: "group", "aria-label": "\u7EBF\u6761\u7C97\u7EC6" } });
     const thinner = stepper.createEl("button", {
       cls: "infinite-board-style-size-btn",
       text: "\u2212",
-      attr: { type: "button", "aria-label": "\u53D8\u7EC6\u6216\u7F29\u5C0F\u5B57\u53F7", title: "\u53D8\u7EC6 / \u7F29\u5C0F\u5B57\u53F7", "data-size-action": "thinner" }
+      attr: { type: "button", "aria-label": "\u53D8\u7EC6", title: "\u53D8\u7EC6", "data-size-action": "thinner" }
     });
     const readout = stepper.createSpan({ cls: "infinite-board-style-size-value", text: "\u2014" });
     const thicker = stepper.createEl("button", {
       cls: "infinite-board-style-size-btn",
       text: "+",
-      attr: { type: "button", "aria-label": "\u53D8\u7C97\u6216\u653E\u5927\u5B57\u53F7", title: "\u53D8\u7C97 / \u653E\u5927\u5B57\u53F7", "data-size-action": "thicker" }
+      attr: { type: "button", "aria-label": "\u53D8\u7C97", title: "\u53D8\u7C97", "data-size-action": "thicker" }
     });
     uiEvents.registerDomEvent(thinner, "click", () => this.callbacks.scaleStrokeSize(0.8));
     uiEvents.registerDomEvent(thicker, "click", () => this.callbacks.scaleStrokeSize(1.25));
@@ -9154,6 +9324,32 @@ var SelectionToolbarView = class {
       uiEvents.registerDomEvent(swatch, "click", () => this.callbacks.recolorSelection(fill, "fill"));
       this.fillSwatches.set(fill.toLowerCase(), swatch);
     }
+    const fontRow = popover.createDiv({ cls: "infinite-board-style-row infinite-board-font-row" });
+    fontRow.createSpan({ cls: "infinite-board-style-row-label", text: "\u5B57\u53F7" });
+    const fontGroup = fontRow.createDiv({ cls: "infinite-board-style-extra-group infinite-board-font-presets", attr: { role: "group", "aria-label": "\u7EDF\u4E00\u9009\u62E9\u5B57\u53F7" } });
+    for (const preset of FONT_SIZE_PRESETS) {
+      const chip = fontGroup.createEl("button", {
+        cls: "infinite-board-font-chip",
+        text: String(preset),
+        attr: { type: "button", "aria-label": `\u5B57\u53F7\u8BBE\u4E3A ${preset}`, title: `${preset}px`, "data-font-size": String(preset) }
+      });
+      uiEvents.registerDomEvent(chip, "click", () => this.callbacks.setFontSize(preset));
+      this.fontChips.set(preset, chip);
+    }
+    const fontStepper = fontRow.createDiv({ cls: "infinite-board-style-stepper infinite-board-font-stepper", attr: { role: "group", "aria-label": "\u52A0\u5927\u6216\u7F29\u5C0F\u5B57\u53F7" } });
+    const fontDown = fontStepper.createEl("button", {
+      cls: "infinite-board-font-step",
+      text: "A\u2212",
+      attr: { type: "button", "aria-label": "\u7F29\u5C0F\u5B57\u53F7", title: "\u7F29\u5C0F\u5B57\u53F7 (Cmd/Ctrl+Shift+<)", "data-font-step": "down" }
+    });
+    const fontReadout = fontStepper.createSpan({ cls: "infinite-board-style-size-value infinite-board-font-value", text: "\u2014" });
+    const fontUp = fontStepper.createEl("button", {
+      cls: "infinite-board-font-step",
+      text: "A+",
+      attr: { type: "button", "aria-label": "\u52A0\u5927\u5B57\u53F7", title: "\u52A0\u5927\u5B57\u53F7 (Cmd/Ctrl+Shift+>)", "data-font-step": "up" }
+    });
+    uiEvents.registerDomEvent(fontDown, "click", () => this.callbacks.stepFontSize(-1));
+    uiEvents.registerDomEvent(fontUp, "click", () => this.callbacks.stepFontSize(1));
     const extraRow = popover.createDiv({ cls: "infinite-board-style-row infinite-board-style-extra-row" });
     extraRow.hidden = true;
     const routingGroup = extraRow.createDiv({ cls: "infinite-board-style-extra-group", attr: { role: "group", "aria-label": "\u8FDE\u7EBF\u65B9\u5F0F" } });
@@ -9182,28 +9378,89 @@ var SelectionToolbarView = class {
       uiEvents.registerDomEvent(button, "click", () => this.callbacks.setLineStyle(style));
       this.lineStyleButtons.set(style, button);
     }
-    const layerGroup = extraRow.createDiv({ cls: "infinite-board-style-extra-group", attr: { role: "group", "aria-label": "\u56FE\u5C42\u987A\u5E8F" } });
-    for (const [layer, label] of [["front", "\u7F6E\u9876"], ["back", "\u7F6E\u5E95"]]) {
-      const button = layerGroup.createEl("button", {
-        cls: "infinite-board-style-chip",
-        text: label,
-        attr: { type: "button", "aria-label": `${label}\u6240\u9009\u56FE\u5F62`, title: label, "data-layer": layer }
+    const arrangePopover = parent.createDiv({
+      cls: "infinite-board-arrange-popover",
+      attr: { role: "dialog", "aria-label": "\u5BF9\u9F50\u4E0E\u6392\u5217" }
+    });
+    arrangePopover.hidden = true;
+    bindPopoverGuards(arrangePopover);
+    const addArrangeRow = (label, items) => {
+      const row = arrangePopover.createDiv({ cls: "infinite-board-arrange-row" });
+      row.createSpan({ cls: "infinite-board-style-row-label", text: label });
+      const group = row.createDiv({ cls: "infinite-board-arrange-group" });
+      for (const [key, icon, title, action] of items) {
+        const btn = group.createEl("button", {
+          cls: "infinite-board-arrange-btn",
+          attr: { type: "button", "aria-label": title, title, "data-action": key }
+        });
+        (0, import_obsidian16.setIcon)(btn, icon);
+        uiEvents.registerDomEvent(btn, "click", action);
+        this.arrangeButtons.set(key, btn);
+      }
+    };
+    addArrangeRow("\u6C34\u5E73", [
+      ["align-left", "align-start-vertical", "\u5DE6\u5BF9\u9F50", () => this.callbacks.align("left")],
+      ["align-center-x", "align-center-vertical", "\u6C34\u5E73\u5C45\u4E2D", () => this.callbacks.align("center-x")],
+      ["align-right", "align-end-vertical", "\u53F3\u5BF9\u9F50", () => this.callbacks.align("right")]
+    ]);
+    addArrangeRow("\u5782\u76F4", [
+      ["align-top", "align-start-horizontal", "\u9876\u5BF9\u9F50", () => this.callbacks.align("top")],
+      ["align-center-y", "align-center-horizontal", "\u5782\u76F4\u5C45\u4E2D", () => this.callbacks.align("center-y")],
+      ["align-bottom", "align-end-horizontal", "\u5E95\u5BF9\u9F50", () => this.callbacks.align("bottom")]
+    ]);
+    addArrangeRow("\u5206\u5E03", [
+      ["distribute-horizontal", "columns-3", "\u6C34\u5E73\u7B49\u8DDD\u5206\u5E03", () => this.callbacks.distribute("horizontal")],
+      ["distribute-vertical", "rows-3", "\u5782\u76F4\u7B49\u8DDD\u5206\u5E03", () => this.callbacks.distribute("vertical")],
+      ["grid-arrange", "layout-grid", "\u7F51\u683C\u5F0F\u6574\u7406", () => this.callbacks.gridArrange()]
+    ]);
+    const morePopover = parent.createDiv({
+      cls: "infinite-board-more-popover",
+      attr: { role: "menu", "aria-label": "\u66F4\u591A\u64CD\u4F5C" }
+    });
+    morePopover.hidden = true;
+    bindPopoverGuards(morePopover);
+    const moreActions = [
+      ["edit-text", "pencil", "\u7F16\u8F91\u6587\u5B57", () => this.callbacks.editText()],
+      ["rotate", "rotate-cw", "\u987A\u65F6\u9488\u65CB\u8F6C 90\xB0", () => this.callbacks.rotate90()],
+      ["open", "image", "\u6253\u5F00\u56FE\u7247\u67E5\u770B", () => this.callbacks.openImage()],
+      ["layer-front", "bring-to-front", "\u7F6E\u4E8E\u9876\u5C42", () => this.callbacks.reorderLayer("front")],
+      ["layer-back", "send-to-back", "\u7F6E\u4E8E\u5E95\u5C42", () => this.callbacks.reorderLayer("back")],
+      ["duplicate-more", "copy-plus", "\u5EFA\u7ACB\u526F\u672C", () => this.callbacks.duplicate()],
+      ["ungroup-more", "ungroup", "\u53D6\u6D88\u7EC4\u5408", () => this.callbacks.ungroupSelection()],
+      ["lock", "lock-keyhole", "\u9501\u5B9A", () => this.callbacks.toggleLock()],
+      ["copy-image", "clipboard-copy", "\u590D\u5236\u4E3A\u9AD8\u6E05\u56FE\u7247", () => this.callbacks.copySelectionAsImage()]
+    ];
+    for (const [key, icon, label, action] of moreActions) {
+      const row = morePopover.createEl("button", {
+        cls: "infinite-board-more-row",
+        attr: { type: "button", role: "menuitem", "aria-label": label, "data-action": key }
       });
-      uiEvents.registerDomEvent(button, "click", () => this.callbacks.reorderLayer(layer));
+      const iconSlot = row.createSpan({ cls: "infinite-board-more-icon", attr: { "aria-hidden": "true" } });
+      (0, import_obsidian16.setIcon)(iconSlot, icon);
+      row.createSpan({ cls: "infinite-board-more-label", text: label });
+      uiEvents.registerDomEvent(row, "click", () => {
+        this.closePopovers();
+        action();
+      });
+      this.moreRows.set(key, row);
     }
     this.stylePopover = popover;
+    this.arrangePopover = arrangePopover;
+    this.morePopover = morePopover;
+    this.widthStepper = stepper;
     this.fillRow = fillRow;
+    this.fontRow = fontRow;
+    this.fontReadout = fontReadout;
     this.sizeReadout = readout;
     this.extraRow = extraRow;
     this.routingGroup = routingGroup;
-    this.layerGroup = layerGroup;
     this.el = toolbar;
   }
   update() {
-    var _a, _b, _c, _d, _e;
+    var _a, _b, _c, _d;
     const toolbar = this.el;
     if (!toolbar) return;
-    if (this.callbacks.getTool() !== "select" && toolbar.hidden && (!this.stylePopover || this.stylePopover.hidden) && this.lastSelectionSig === "") {
+    if (this.callbacks.getTool() !== "select" && toolbar.hidden && (!this.stylePopover || this.stylePopover.hidden) && (!this.arrangePopover || this.arrangePopover.hidden) && (!this.morePopover || this.morePopover.hidden) && this.lastSelectionSig === "") {
       return;
     }
     const editingText = Boolean((_b = (_a = this.callbacks).isTextEditing) == null ? void 0 : _b.call(_a));
@@ -9212,27 +9469,33 @@ var SelectionToolbarView = class {
     const sig = selected.map((el) => el.id).join(",");
     if (sig !== this.lastSelectionSig) {
       this.lastSelectionSig = sig;
-      if (selected.length === 0) this.styleOpen = false;
+      if (selected.length === 0) this.activePopover = "none";
+      this.lastPopoverPosKey = "";
     }
     const allBoxes = selected.length > 0 && selected.every(isBoxElement);
     const singleBox = allBoxes && selected.length === 1;
     const singleItem = singleBox ? selected[0] : null;
     const multipleBoxes = allBoxes && selected.length > 1;
-    const strokeOrMixed = selected.length > 0 && !allBoxes;
     const hasStylable = selected.some((element) => !element.locked && (element.type === "stroke" || element.type === "text" || element.type === "shape"));
+    const hasWidthAdjustable = selected.some((element) => !element.locked && (element.type === "stroke" || element.type === "shape"));
     const hasFillable = selected.some((element) => !element.locked && (element.type === "text" || element.type === "shape" && !isLineLikeShape(element)));
+    const hasTextOrShape = selected.some((element) => !element.locked && (element.type === "text" || element.type === "shape"));
     const canConnect = selected.length === 2 && selected.every((element) => !element.locked && !isLineLikeShape(element));
     const grouped = selected.length > 0 && this.callbacks.isSelectionGrouped();
     const canGroup = selected.filter((element) => !element.locked).length >= 2;
     const anyUnlocked = selected.some((element) => !element.locked);
+    const shapes = selected.filter((element) => element.type === "shape" && !element.locked);
     if (!singleBox && this.callbacks.getEditMode()) this.callbacks.setImageEditMode(null);
     if (singleItem && singleItem.type !== "image" && this.callbacks.getEditMode() === "crop") {
       this.callbacks.setImageEditMode(null);
     }
-    if (!hasStylable) this.styleOpen = false;
+    if (!hasStylable && this.activePopover === "style") this.activePopover = "none";
+    if (!multipleBoxes && this.activePopover === "arrange") this.activePopover = "none";
     toolbar.hidden = selected.length === 0;
     if (selected.length === 0) {
-      if (this.stylePopover && !this.stylePopover.hidden) this.stylePopover.hidden = true;
+      if (this.stylePopover) this.stylePopover.hidden = true;
+      if (this.arrangePopover) this.arrangePopover.hidden = true;
+      if (this.morePopover) this.morePopover.hidden = true;
       this.lastLayoutSig = "";
       this.lastToolbarPosKey = "";
       this.lastPopoverPosKey = "";
@@ -9241,23 +9504,53 @@ var SelectionToolbarView = class {
     const visibleGroups = /* @__PURE__ */ new Set();
     for (const [key, button] of this.buttons) {
       let visible = false;
-      if (singleItem) {
-        visible = SINGLE_BOX_BASE.has(key) && (key !== "ungroup" || grouped);
-        if (singleItem.type === "image") visible = visible || key === "crop" || key === "open";
-        if (singleItem.type === "note") visible = visible || key === "open-note";
-        if (singleItem.type === "text" || singleItem.type === "shape") {
-          visible = visible || key === "edit-text" || key === "stroke-style" && hasStylable;
-        }
-      } else if (multipleBoxes) {
-        visible = MULTI_BOX_ACTIONS.has(key) && (key !== "group" || canGroup) && (key !== "ungroup" || grouped) && (key !== "stroke-style" || hasStylable) && (key !== "connect-arrow" || canConnect);
-      } else {
-        visible = key === "duplicate" || key === "copy-image" || key === "lock" || key === "delete" || key === "stroke-style" && hasStylable || key === "connect-arrow" && canConnect || key === "group" && canGroup || key === "ungroup" && grouped;
-      }
+      if (key === "open-note") visible = Boolean((singleItem == null ? void 0 : singleItem.type) === "note");
+      else if (key === "crop") visible = Boolean((singleItem == null ? void 0 : singleItem.type) === "image");
+      else if (key === "stroke-style") visible = hasStylable;
+      else if (key === "arrange-menu") visible = multipleBoxes;
+      else if (key === "connect-arrow") visible = canConnect;
+      else if (key === "group") visible = canGroup && !grouped;
+      else if (key === "ungroup") visible = grouped && multipleBoxes;
+      else if (key === "duplicate") visible = !multipleBoxes;
+      else if (key === "delete") visible = true;
+      else if (key === "more-menu") visible = true;
       button.hidden = !visible;
       button.disabled = false;
-      button.removeAttribute("aria-pressed");
       button.classList.remove("is-active");
+      button.removeAttribute("aria-pressed");
       if (visible) visibleGroups.add(ACTION_GROUP[key]);
+    }
+    const deleteBtn = this.buttons.get("delete");
+    if (deleteBtn) deleteBtn.disabled = !anyUnlocked;
+    const cropBtn = this.buttons.get("crop");
+    if (cropBtn && (singleItem == null ? void 0 : singleItem.type) === "image") {
+      const locked = Boolean(singleItem.locked);
+      cropBtn.disabled = locked;
+      const active = !locked && this.callbacks.getEditMode() === "crop";
+      cropBtn.classList.toggle("is-active", active);
+      cropBtn.setAttribute("aria-pressed", active ? "true" : "false");
+    }
+    const styleBtn = this.buttons.get("stroke-style");
+    if (styleBtn) {
+      const active = this.activePopover === "style" && hasStylable;
+      styleBtn.classList.toggle("is-active", active);
+      styleBtn.setAttribute("aria-pressed", active ? "true" : "false");
+      styleBtn.setAttribute("aria-expanded", active ? "true" : "false");
+    }
+    const arrangeBtn = this.buttons.get("arrange-menu");
+    if (arrangeBtn) {
+      const active = this.activePopover === "arrange" && multipleBoxes;
+      arrangeBtn.classList.toggle("is-active", active);
+      arrangeBtn.setAttribute("aria-pressed", active ? "true" : "false");
+      arrangeBtn.setAttribute("aria-expanded", active ? "true" : "false");
+      arrangeBtn.disabled = selected.some((el) => el.locked);
+    }
+    const moreBtn = this.buttons.get("more-menu");
+    if (moreBtn) {
+      const active = this.activePopover === "more";
+      moreBtn.classList.toggle("is-active", active);
+      moreBtn.setAttribute("aria-pressed", active ? "true" : "false");
+      moreBtn.setAttribute("aria-expanded", active ? "true" : "false");
     }
     const groupOrder = ["primary", "arrange", "transform", "danger"];
     for (const sep of this.separators) {
@@ -9268,60 +9561,11 @@ var SelectionToolbarView = class {
       const isLastBetween = !this.separators.some((other) => other !== sep && groupOrder.indexOf(other.before) > beforeIdx && groupOrder.indexOf(other.after) <= afterIdx && visibleGroups.has(other.before));
       sep.el.hidden = !(hasLeft && hasRight && isLastBetween);
     }
-    if (singleItem) {
-      const locked = Boolean(singleItem.locked);
-      for (const key of ["crop", "rotate", "edit-text", "stroke-style", "delete"]) {
-        const button = this.buttons.get(key);
-        if (button) button.disabled = locked;
-      }
-      const lockButton = this.buttons.get("lock");
-      if (lockButton) {
-        const label = locked ? "\u89E3\u9501" : "\u9501\u5B9A";
-        lockButton.setAttribute("aria-label", label);
-        lockButton.setAttribute("title", label);
-        (0, import_obsidian16.setIcon)(lockButton, locked ? "lock-open" : "lock-keyhole");
-      }
-      for (const mode of ["crop"]) {
-        const button = this.buttons.get(mode);
-        const active = !locked && this.callbacks.getEditMode() === mode;
-        button == null ? void 0 : button.classList.toggle("is-active", active);
-        button == null ? void 0 : button.setAttribute("aria-pressed", active ? "true" : "false");
-      }
-      if (locked && this.callbacks.getEditMode()) this.callbacks.setImageEditMode(null);
-    } else if (multipleBoxes) {
-      const disabled = selected.some((element) => element.locked);
-      for (const buttonKey of MULTI_BOX_ACTIONS) {
-        if (buttonKey === "copy-image" || buttonKey === "duplicate" || buttonKey === "ungroup" || buttonKey === "stroke-style") continue;
-        const element = this.buttons.get(buttonKey);
-        if (element) element.disabled = disabled || buttonKey.startsWith("distribute-") && selected.length < 3;
-      }
-    } else {
-      const deleteButton = this.buttons.get("delete");
-      if (deleteButton) deleteButton.disabled = !anyUnlocked;
-      const lockButton = this.buttons.get("lock");
-      if (lockButton) {
-        const allLocked = selected.every((element) => element.locked);
-        const label = allLocked ? "\u89E3\u9501" : "\u9501\u5B9A";
-        lockButton.setAttribute("aria-label", label);
-        lockButton.setAttribute("title", label);
-        (0, import_obsidian16.setIcon)(lockButton, allLocked ? "lock-open" : "lock-keyhole");
-      }
-    }
-    const styleBtn = this.buttons.get("stroke-style");
-    if (styleBtn) {
-      const styleActive = this.styleOpen && hasStylable;
-      styleBtn.classList.toggle("is-active", styleActive);
-      styleBtn.setAttribute("aria-pressed", styleActive ? "true" : "false");
-      styleBtn.setAttribute("aria-expanded", styleActive ? "true" : "false");
-    }
-    toolbar.classList.toggle("is-single-image", singleBox);
-    toolbar.classList.toggle("is-multi-image", multipleBoxes);
-    toolbar.classList.toggle("is-stroke-selection", strokeOrMixed);
     const bounds = this.callbacks.getBounds();
     if (!bounds) return;
     const camera = this.callbacks.getCamera();
     const canvasSize = this.callbacks.getCanvasSize();
-    const layoutSig = `${sig}|${this.styleOpen ? 1 : 0}|${hasFillable ? 1 : 0}|${(_e = this.callbacks.getEditMode()) != null ? _e : ""}|${selected.filter((el) => el.type === "shape").length}`;
+    const layoutSig = `${sig}|${this.activePopover}|${hasFillable ? 1 : 0}|${hasTextOrShape ? 1 : 0}|${shapes.length}|${grouped ? 1 : 0}`;
     const needMeasure = layoutSig !== this.lastLayoutSig || this.cachedToolbarW === 0;
     if (needMeasure) {
       this.cachedToolbarW = toolbar.offsetWidth;
@@ -9342,73 +9586,114 @@ var SelectionToolbarView = class {
       toolbar.style.left = `${toolbarLeft}px`;
       toolbar.style.top = `${toolbarTop}px`;
     }
-    const popover = this.stylePopover;
-    if (!popover) return;
-    const showPopover = hasStylable && this.styleOpen;
-    popover.hidden = !showPopover;
-    if (!showPopover) return;
-    const activeInk = currentInkColor(selected);
-    for (const [color2, swatch] of this.inkSwatches) {
-      const active = activeInk === color2;
-      swatch.classList.toggle("is-active", active);
-      swatch.setAttribute("aria-pressed", active ? "true" : "false");
-    }
-    const activeFill = currentFillColor(selected);
-    for (const [fill, swatch] of this.fillSwatches) {
-      const active = activeFill === fill;
-      swatch.classList.toggle("is-active", active);
-      swatch.setAttribute("aria-pressed", active ? "true" : "false");
-    }
-    if (this.fillRow) this.fillRow.hidden = !hasFillable;
-    if (this.sizeReadout) this.sizeReadout.setText(currentSizeLabel(selected));
-    const shapes = selected.filter((element) => element.type === "shape" && !element.locked);
-    const lineShapes = shapes.filter((shape) => isLineLikeShape(shape));
-    const boxShapes = shapes.filter((shape) => !isLineLikeShape(shape));
-    if (this.extraRow) this.extraRow.hidden = shapes.length === 0;
-    if (this.routingGroup) this.routingGroup.hidden = lineShapes.length === 0;
-    if (this.layerGroup) this.layerGroup.hidden = boxShapes.length === 0;
-    if (shapes.length > 0) {
-      const routings = lineShapes.map((shape) => {
-        var _a2;
-        return (_a2 = shape.routing) != null ? _a2 : "straight";
-      });
-      const activeRouting = routings.length > 0 && routings.every((value) => value === routings[0]) ? routings[0] : null;
-      for (const [routing, button] of this.routingButtons) {
-        const active = routing === activeRouting;
-        button.classList.toggle("is-active", active);
-        button.setAttribute("aria-pressed", active ? "true" : "false");
+    if (this.stylePopover) this.stylePopover.hidden = this.activePopover !== "style";
+    if (this.arrangePopover) this.arrangePopover.hidden = this.activePopover !== "arrange";
+    if (this.morePopover) this.morePopover.hidden = this.activePopover !== "more";
+    if (this.activePopover === "none") return;
+    if (this.activePopover === "style") {
+      const activeInk = currentInkColor(selected);
+      for (const [color2, swatch] of this.inkSwatches) {
+        const active = activeInk === color2;
+        swatch.classList.toggle("is-active", active);
+        swatch.setAttribute("aria-pressed", active ? "true" : "false");
       }
-      const styles = shapes.map((shape) => {
-        var _a2;
-        return (_a2 = shape.lineStyle) != null ? _a2 : shape.kind === "container" ? "dashed" : "solid";
-      });
-      const activeStyle = styles.every((value) => value === styles[0]) ? styles[0] : null;
-      for (const [style, button] of this.lineStyleButtons) {
-        const active = style === activeStyle;
-        button.classList.toggle("is-active", active);
-        button.setAttribute("aria-pressed", active ? "true" : "false");
+      if (this.widthStepper) this.widthStepper.hidden = !hasWidthAdjustable;
+      if (this.sizeReadout) this.sizeReadout.setText(currentWidthLabel(selected));
+      const activeFill = currentFillColor(selected);
+      for (const [fill, swatch] of this.fillSwatches) {
+        const active = activeFill === fill;
+        swatch.classList.toggle("is-active", active);
+        swatch.setAttribute("aria-pressed", active ? "true" : "false");
+      }
+      if (this.fillRow) this.fillRow.hidden = !hasFillable;
+      if (this.fontRow) this.fontRow.hidden = !hasTextOrShape;
+      if (hasTextOrShape) {
+        const fontSummary = currentFontSummary(selected);
+        if (this.fontReadout) this.fontReadout.setText(fontSummary.label);
+        for (const [preset, chip] of this.fontChips) {
+          const active = fontSummary.uniform === preset;
+          chip.classList.toggle("is-active", active);
+          chip.setAttribute("aria-pressed", active ? "true" : "false");
+        }
+      }
+      const lineShapes = shapes.filter((shape) => isLineLikeShape(shape));
+      if (this.extraRow) this.extraRow.hidden = shapes.length === 0;
+      if (this.routingGroup) this.routingGroup.hidden = lineShapes.length === 0;
+      if (shapes.length > 0) {
+        const routings = lineShapes.map((shape) => {
+          var _a2;
+          return (_a2 = shape.routing) != null ? _a2 : "straight";
+        });
+        const activeRouting = routings.length > 0 && routings.every((value) => value === routings[0]) ? routings[0] : null;
+        for (const [routing, button] of this.routingButtons) {
+          const active = routing === activeRouting;
+          button.classList.toggle("is-active", active);
+          button.setAttribute("aria-pressed", active ? "true" : "false");
+        }
+        const styles = shapes.map((shape) => {
+          var _a2;
+          return (_a2 = shape.lineStyle) != null ? _a2 : shape.kind === "container" ? "dashed" : "solid";
+        });
+        const activeStyle = styles.every((value) => value === styles[0]) ? styles[0] : null;
+        for (const [style, button] of this.lineStyleButtons) {
+          const active = style === activeStyle;
+          button.classList.toggle("is-active", active);
+          button.setAttribute("aria-pressed", active ? "true" : "false");
+        }
+      }
+    } else if (this.activePopover === "arrange") {
+      const anyLocked = selected.some((el) => el.locked);
+      for (const [key, btn] of this.arrangeButtons) {
+        btn.disabled = anyLocked || key.startsWith("distribute-") && selected.length < 3;
+      }
+    } else if (this.activePopover === "more") {
+      const singleLocked = Boolean(singleItem == null ? void 0 : singleItem.locked);
+      for (const [key, row] of this.moreRows) {
+        let visible = false;
+        if (key === "edit-text") visible = Boolean(singleItem && (singleItem.type === "text" || singleItem.type === "shape") && !singleLocked);
+        else if (key === "rotate") visible = Boolean(singleItem && isBoxElement(singleItem) && !isLineLikeShape(singleItem) && !singleLocked);
+        else if (key === "open") visible = Boolean((singleItem == null ? void 0 : singleItem.type) === "image");
+        else if (key === "layer-front" || key === "layer-back") visible = shapes.length > 0;
+        else if (key === "duplicate-more") visible = multipleBoxes;
+        else if (key === "ungroup-more") visible = grouped && !multipleBoxes;
+        else if (key === "lock") {
+          visible = true;
+          const allLocked = selected.every((el) => el.locked);
+          const labelEl = row.querySelector(".infinite-board-more-label");
+          const label = allLocked ? "\u89E3\u9501" : "\u9501\u5B9A";
+          row.setAttribute("aria-label", label);
+          if (labelEl) labelEl.textContent = label;
+          const iconSlot = row.querySelector(".infinite-board-more-icon");
+          if (iconSlot) (0, import_obsidian16.setIcon)(iconSlot, allLocked ? "lock-open" : "lock-keyhole");
+        } else if (key === "copy-image") visible = true;
+        row.hidden = !visible;
       }
     }
-    const hasExtra = shapes.length > 0;
-    const fallbackH = 52 + (hasFillable ? 40 : 0) + (hasExtra ? 40 : 0);
-    if (needMeasure || this.cachedPopW === 0) {
-      this.cachedPopW = Math.max(280, popover.offsetWidth || 304);
-      this.cachedPopH = Math.max(fallbackH - 4, popover.offsetHeight || fallbackH);
+    const activeEl = this.activePopover === "style" ? this.stylePopover : this.activePopover === "arrange" ? this.arrangePopover : this.morePopover;
+    if (!activeEl) return;
+    const cached = this.cachedPopDims.get(this.activePopover);
+    if (needMeasure || !cached) {
+      const fallbackW = this.activePopover === "style" ? 320 : this.activePopover === "arrange" ? 210 : 188;
+      const fallbackH = this.activePopover === "style" ? 132 : this.activePopover === "arrange" ? 136 : 180;
+      const dims2 = {
+        w: Math.max(160, activeEl.offsetWidth || fallbackW),
+        h: Math.max(44, activeEl.offsetHeight || fallbackH)
+      };
+      this.cachedPopDims.set(this.activePopover, dims2);
       this.lastLayoutSig = layoutSig;
     }
-    const popW = this.cachedPopW;
-    const popH = this.cachedPopH;
-    const popLeft = Math.round(Math.max(8, Math.min(canvasSize.width - popW - 8, toolbarLeft - popW / 2)) * 2) / 2;
-    const aboveTop = toolbarTop - popH - 8;
+    const dims = this.cachedPopDims.get(this.activePopover);
+    const popLeft = Math.round(Math.max(8, Math.min(canvasSize.width - dims.w - 8, toolbarLeft - dims.w / 2)) * 2) / 2;
+    const aboveTop = toolbarTop - dims.h - 8;
     const belowTop = toolbarTop + toolbarHeight + 8;
     const elementBottom = camera.y + bounds.maxY * camera.zoom;
     const belowCardTop = elementBottom + 12;
-    const popTop = Math.round((aboveTop >= 8 ? aboveTop : belowCardTop + popH <= canvasSize.height - 104 ? belowCardTop : Math.max(8, Math.min(canvasSize.height - popH - 8, belowTop))) * 2) / 2;
-    const popPosKey = `${popLeft},${popTop}`;
+    const popTop = Math.round((aboveTop >= 8 ? aboveTop : belowCardTop + dims.h <= canvasSize.height - 104 ? belowCardTop : Math.max(8, Math.min(canvasSize.height - dims.h - 8, belowTop))) * 2) / 2;
+    const popPosKey = `${this.activePopover}:${popLeft},${popTop}`;
     if (popPosKey !== this.lastPopoverPosKey) {
       this.lastPopoverPosKey = popPosKey;
-      popover.style.setProperty("--ib-style-x", `${popLeft}px`);
-      popover.style.setProperty("--ib-style-y", `${popTop}px`);
+      activeEl.style.setProperty("--ib-style-x", `${popLeft}px`);
+      activeEl.style.setProperty("--ib-style-y", `${popTop}px`);
     }
   }
 };
@@ -9535,7 +9820,7 @@ var TOOL_KEY_MAP = {
   "7": "eraser"
 };
 function handleBoardKeyDown(event, actions) {
-  var _a, _b, _c, _d, _e, _f, _g, _h, _i;
+  var _a, _b, _c, _d, _e, _f, _g, _h, _i, _j, _k;
   const target = event.target;
   if (((_a = actions.isTextEditing) == null ? void 0 : _a.call(actions)) || event.isComposing || (target == null ? void 0 : target.tagName) === "TEXTAREA" || (target == null ? void 0 : target.tagName) === "INPUT" || (target == null ? void 0 : target.isContentEditable)) {
     return;
@@ -9561,16 +9846,22 @@ function handleBoardKeyDown(event, actions) {
     event.preventDefault();
     if (event.shiftKey) actions.ungroupSelection();
     else actions.groupSelection();
+  } else if (command && event.shiftKey && actions.hasSelection() && (event.key === ">" || event.key === ".")) {
+    event.preventDefault();
+    (_b = actions.stepSelectionFontSize) == null ? void 0 : _b.call(actions, 1);
+  } else if (command && event.shiftKey && actions.hasSelection() && (event.key === "<" || event.key === ",")) {
+    event.preventDefault();
+    (_c = actions.stepSelectionFontSize) == null ? void 0 : _c.call(actions, -1);
   } else if ((event.key === "Delete" || event.key === "Backspace") && actions.hasSelection()) {
     event.preventDefault();
     actions.deleteSelection();
   } else if (event.key === "Escape") {
-    if ((_b = actions.isConnectModeActive) == null ? void 0 : _b.call(actions)) {
-      (_c = actions.cancelConnectMode) == null ? void 0 : _c.call(actions);
+    if ((_d = actions.isConnectModeActive) == null ? void 0 : _d.call(actions)) {
+      (_e = actions.cancelConnectMode) == null ? void 0 : _e.call(actions);
       return;
     }
-    if ((_d = actions.isInsertMenuOpen) == null ? void 0 : _d.call(actions)) {
-      (_e = actions.hideInsertMenu) == null ? void 0 : _e.call(actions);
+    if ((_f = actions.isInsertMenuOpen) == null ? void 0 : _f.call(actions)) {
+      (_g = actions.hideInsertMenu) == null ? void 0 : _g.call(actions);
       return;
     }
     if (actions.isBoardMenuOpen()) {
@@ -9581,14 +9872,14 @@ function handleBoardKeyDown(event, actions) {
       actions.clearSelection();
       return;
     }
-    if ((_f = actions.isShapeBarOpen) == null ? void 0 : _f.call(actions)) {
-      (_g = actions.hideShapeBar) == null ? void 0 : _g.call(actions);
+    if ((_h = actions.isShapeBarOpen) == null ? void 0 : _h.call(actions)) {
+      (_i = actions.hideShapeBar) == null ? void 0 : _i.call(actions);
       return;
     }
     actions.clearSelection();
-  } else if (event.key === "Tab" && !command && ((_h = actions.quickAddRight) == null ? void 0 : _h.call(actions))) {
+  } else if (event.key === "Tab" && !command && ((_j = actions.quickAddRight) == null ? void 0 : _j.call(actions))) {
     event.preventDefault();
-  } else if ((event.key === "Enter" || event.key === "F2") && !command && !event.shiftKey && ((_i = actions.editSelectedText) == null ? void 0 : _i.call(actions))) {
+  } else if ((event.key === "Enter" || event.key === "F2") && !command && !event.shiftKey && ((_k = actions.editSelectedText) == null ? void 0 : _k.call(actions))) {
     event.preventDefault();
   } else {
     const tool = TOOL_KEY_MAP[event.key];
@@ -12013,88 +12304,6 @@ function arrangeElementsInGrid(elements, selectedIds, options = {}) {
   return { before, after };
 }
 
-// src/selection/stroke-style.ts
-function clampStrokeSize(stroke, size) {
-  const max = stroke.tool === "highlighter" ? 64 : 16;
-  return Number(Math.min(max, Math.max(1, size)).toFixed(1));
-}
-function recolorSelectedElements(elements, selectedIds, color2, target, now = (/* @__PURE__ */ new Date()).toISOString()) {
-  var _a, _b, _c, _d;
-  const isTransparent = target === "fill" && color2 === "transparent";
-  if (!isTransparent && !/^#[0-9a-f]{6}$/i.test(color2)) return null;
-  const before = [];
-  const after = [];
-  for (const element of elements) {
-    if (element.locked || !selectedIds.has(element.id)) continue;
-    if (element.type === "stroke" && target === "ink") {
-      const currentColor = ((_b = (_a = element.brush) == null ? void 0 : _a.color) != null ? _b : element.color).toLowerCase();
-      if (currentColor === color2.toLowerCase()) continue;
-      before.push(element);
-      after.push({
-        ...element,
-        color: color2,
-        brush: element.brush ? { ...element.brush, color: color2 } : void 0,
-        updatedAt: now
-      });
-    } else if (element.type === "text") {
-      if (target === "ink") {
-        if (element.color.toLowerCase() === color2.toLowerCase()) continue;
-        before.push(element);
-        after.push({ ...element, color: color2, updatedAt: now });
-      } else {
-        const nextBg = isTransparent ? void 0 : color2;
-        if (((_c = element.backgroundColor) != null ? _c : "").toLowerCase() === (nextBg != null ? nextBg : "").toLowerCase()) continue;
-        before.push(element);
-        after.push({ ...element, backgroundColor: nextBg, updatedAt: now });
-      }
-    } else if (element.type === "shape") {
-      if (target === "ink") {
-        if (element.strokeColor.toLowerCase() === color2.toLowerCase()) continue;
-        before.push(element);
-        after.push({ ...element, strokeColor: color2, updatedAt: now });
-      } else {
-        const nextFill = isTransparent ? void 0 : color2;
-        if (((_d = element.fillColor) != null ? _d : "").toLowerCase() === (nextFill != null ? nextFill : "").toLowerCase()) continue;
-        before.push(element);
-        after.push({ ...element, fillColor: nextFill, updatedAt: now });
-      }
-    }
-  }
-  return after.length > 0 ? { before, after } : null;
-}
-function adjustSelectedFontOrWidth(elements, selectedIds, factor, now = (/* @__PURE__ */ new Date()).toISOString()) {
-  var _a, _b;
-  if (!Number.isFinite(factor) || factor <= 0) return null;
-  const before = [];
-  const after = [];
-  for (const element of elements) {
-    if (element.locked || !selectedIds.has(element.id)) continue;
-    if (element.type === "stroke") {
-      const baseSize = (_b = (_a = element.brush) == null ? void 0 : _a.size) != null ? _b : element.size;
-      const nextSize = clampStrokeSize(element, baseSize * factor);
-      if (Math.abs(nextSize - baseSize) < 0.05) continue;
-      before.push(element);
-      after.push({
-        ...element,
-        size: nextSize,
-        brush: element.brush ? { ...element.brush, size: nextSize } : void 0,
-        updatedAt: now
-      });
-    } else if (element.type === "text") {
-      const nextFontSize = Number(Math.min(96, Math.max(10, element.fontSize * factor)).toFixed(1));
-      if (Math.abs(nextFontSize - element.fontSize) < 0.2) continue;
-      before.push(element);
-      after.push({ ...element, fontSize: nextFontSize, updatedAt: now });
-    } else if (element.type === "shape") {
-      const nextWidth = Number(Math.min(24, Math.max(1, element.strokeWidth * factor)).toFixed(1));
-      if (Math.abs(nextWidth - element.strokeWidth) < 0.1) continue;
-      before.push(element);
-      after.push({ ...element, strokeWidth: nextWidth, updatedAt: now });
-    }
-  }
-  return after.length > 0 ? { before, after } : null;
-}
-
 // src/selection/group-store.ts
 function pruneBoardGroups(groups, liveIds) {
   const next = {};
@@ -12477,6 +12686,20 @@ var SelectionActionsController = class {
     const edit = adjustSelectedFontOrWidth(this.host.getData().elements, this.host.selection.selectedIds, factor);
     if (!edit) return;
     this.recordSelectionUpdate(edit.before, edit.after, "\u8C03\u6574\u7C97\u7EC6\u6216\u5B57\u53F7");
+  }
+  setSelectionFontSize(fontSize) {
+    if (!this.host.isEditingAllowed()) return;
+    this.host.settleInputForCommand();
+    const edit = setSelectedFontSize(this.host.getData().elements, this.host.selection.selectedIds, fontSize);
+    if (!edit) return;
+    this.recordSelectionUpdate(edit.before, edit.after, "\u8C03\u6574\u5B57\u53F7");
+  }
+  stepSelectionFontSize(direction) {
+    if (!this.host.isEditingAllowed()) return;
+    this.host.settleInputForCommand();
+    const edit = stepSelectedFontSize(this.host.getData().elements, this.host.selection.selectedIds, direction);
+    if (!edit) return;
+    this.recordSelectionUpdate(edit.before, edit.after, "\u8C03\u6574\u5B57\u53F7");
   }
   viewportCenterWorld() {
     const size = this.host.getCanvasSize();
@@ -13110,6 +13333,8 @@ var InfiniteBoardView = class extends import_obsidian24.FileView {
       gridArrange: () => this.selectionActions.gridArrangeSelection(),
       recolorSelection: (color2, target) => this.selectionActions.recolorSelection(color2, target),
       scaleStrokeSize: (factor) => this.selectionActions.scaleSelectionStrokeSize(factor),
+      setFontSize: (size) => this.selectionActions.setSelectionFontSize(size),
+      stepFontSize: (direction) => this.selectionActions.stepSelectionFontSize(direction),
       groupSelection: () => this.selectionActions.groupSelection(),
       ungroupSelection: () => this.selectionActions.ungroupSelection(),
       isSelectionGrouped: () => this.selectionActions.isSelectionGrouped(),
@@ -15084,6 +15309,7 @@ var InfiniteBoardView = class extends import_obsidian24.FileView {
       cancelConnectMode: () => this.selectionActions.cancelConnectMode(),
       quickAddRight: () => this.selectionActions.quickAddConnectedNode("right") !== null,
       editSelectedText: () => this.selectionActions.editSelectedText(),
+      stepSelectionFontSize: (direction) => this.selectionActions.stepSelectionFontSize(direction),
       hasSelection: () => this.selection.selectedIds.size > 0,
       hasClipboard: () => this.elementClipboard.length > 0,
       isBoardMenuOpen: () => Boolean(this.boardMenuEl && !this.boardMenuEl.hidden),

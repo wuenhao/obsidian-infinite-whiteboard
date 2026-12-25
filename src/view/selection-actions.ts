@@ -10,7 +10,7 @@ import { AlignmentGuide, computeAlignmentGuides } from "../selection/alignment-g
 import { createConnectorElement, createShapeElement, flipConnectorDirection, planQuickAdd, QuickAddDirection } from "../selection/flowchart";
 import { arrangeElementsInGrid } from "../selection/grid-arrange";
 import { Alignment, alignElements, Distribution, distributeElements, reorderElements, rotateBox } from "../selection/operations";
-import { adjustSelectedFontOrWidth, recolorSelectedElements } from "../selection/stroke-style";
+import { adjustSelectedFontOrWidth, recolorSelectedElements, setSelectedFontSize, stepSelectedFontSize } from "../selection/stroke-style";
 import {
   BoardGroupsMap,
   expandIdsWithGroups,
@@ -387,6 +387,22 @@ export class SelectionActionsController {
     const edit = adjustSelectedFontOrWidth(this.host.getData().elements, this.host.selection.selectedIds, factor);
     if (!edit) return;
     this.recordSelectionUpdate(edit.before, edit.after, "调整粗细或字号");
+  }
+
+  setSelectionFontSize(fontSize: number): void {
+    if (!this.host.isEditingAllowed()) return;
+    this.host.settleInputForCommand();
+    const edit = setSelectedFontSize(this.host.getData().elements, this.host.selection.selectedIds, fontSize);
+    if (!edit) return;
+    this.recordSelectionUpdate(edit.before, edit.after, "调整字号");
+  }
+
+  stepSelectionFontSize(direction: 1 | -1): void {
+    if (!this.host.isEditingAllowed()) return;
+    this.host.settleInputForCommand();
+    const edit = stepSelectedFontSize(this.host.getData().elements, this.host.selection.selectedIds, direction);
+    if (!edit) return;
+    this.recordSelectionUpdate(edit.before, edit.after, "调整字号");
   }
 
   private viewportCenterWorld(): ScreenPoint {

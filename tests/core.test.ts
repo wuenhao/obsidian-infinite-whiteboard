@@ -3,7 +3,7 @@ import { cloneBoard, emptyBoard, parseBoard, parseBoardWithSourceVersion } from 
 import { repairDamagedBoard } from "../src/model/board-repair";
 import { recognizeHoldShape } from "../src/tools/hold-to-shape";
 import { arrangeElementsInGrid } from "../src/selection/grid-arrange";
-import { recolorSelectedStrokes, scaleSelectedStrokesSize } from "../src/selection/stroke-style";
+import { recolorSelectedStrokes, scaleSelectedStrokesSize, setSelectedFontSize, stepSelectedFontSize } from "../src/selection/stroke-style";
 import { expandIdsWithGroups, groupElementIds, hasGroupInSelection, pruneBoardGroups, ungroupElementIds } from "../src/selection/group-store";
 import { buildSinglePagePdfFromJpeg, planExportDimensions } from "../src/export/board-exporter";
 import { nextPaperPattern } from "../src/rendering/paper-background";
@@ -2630,4 +2630,59 @@ test("HoldToShapeScheduler throttles timer churn during rapid 240Hz samples", ()
   } finally {
     (globalThis as unknown as { window: unknown }).window = prevWindow;
   }
+});
+
+test("BoardShape.labelFontSize round-trips safely and font-size ops support single and mixed multi-selection", () => {
+  const now = "2026-12-25T00:00:00.000Z";
+  const board = emptyBoard();
+  const rect: BoardShape = {
+    id: "fs-shape", type: "shape", kind: "rectangle", createdAt: now, updatedAt: now,
+    x: 10, y: 10, width: 160, height: 100, rotation: 0, strokeColor: "#007aff", strokeWidth: 2,
+    label: "节点", labelFontSize: 24
+  };
+  const text: BoardText = {
+    id: "fs-text", type: "text", variant: "text", createdAt: now, updatedAt: now,
+    x: 200, y: 10, width: 160, height: 60, rotation: 0, text: "说明", fontSize: 16, color: "#1c1c1e"
+  };
+  board.elements.push(rect, text);
+  const parsed = parseBoard(serializeBoard(board));
+  const parsedShape = parsed.elements.find((e) => e.id === "fs-shape") as BoardShape;
+  assert.equal(parsedShape.labelFontSize, 24);
+
+  const repaired = repairDamagedBoard(serializeBoard(board));
+  assert.equal((repaired?.board.elements.find((e) => e.id === "fs-shape") as BoardShape)?.labelFontSize, 24);
+
+  // Uniform preset set across mixed shape + text selection
+  const selectedIds = new Set(["fs-shape", "fs-text"]);
+  const uniformEdit = setSelectedFontSize(parsed.elements, selectedIds, 18, now);
+  assert.ok(uniformEdit !== null);
+  assert.equal((uniformEdit.after[0] as BoardShape).labelFontSize, 18);
+  assert.equal((uniformEdit.after[1] as BoardText).fontSize, 18);
+
+  // Setting back to shape default (14) omits optional labelFontSize cleanly
+  const defaultEdit = setSelectedFontSize(parsed.elements, new Set(["fs-shape"]), 14, now);
+  assert.equal((defaultEdit?.after[0] as BoardShape).labelFontSize, undefined);
+
+  // Relative step preserves hierarchy across mixed multi-selection (shape 24 -> 28, text 16 -> 18)
+  const stepUp = stepSelectedFontSize(parsed.elements, selectedIds, 1, now);
+  assert.equal((stepUp?.after[0] as BoardShape).labelFontSize, 28);
+  assert.equal((stepUp?.after[1] as BoardText).fontSize, 18);
+
+  // Clamping: shape max 72, text max 96
+  const clamped = setSelectedFontSize(parsed.elements, selectedIds, 120, now);
+  assert.equal((clamped?.after[0] as BoardShape).labelFontSize, 72);
+  assert.equal((clamped?.after[1] as BoardText).fontSize, 96);
+
+  // Keyboard shortcut Cmd/Ctrl + Shift + > / <
+  const steps: number[] = [];
+  const baseActions = {
+    stepSelectionFontSize: (d: 1 | -1) => { steps.push(d); },
+    hasSelection: () => true, hasClipboard: () => false, isBoardMenuOpen: () => false,
+    hideBoardMenu: () => {}, undo: () => {}, redo: () => {}, duplicateSelection: () => {},
+    copySelection: () => {}, pasteCopiedElements: () => {}, groupSelection: () => {},
+    ungroupSelection: () => {}, deleteSelection: () => {}, clearSelection: () => {}, setTool: () => {}
+  };
+  handleBoardKeyDown({ key: ">", ctrlKey: false, metaKey: true, shiftKey: true, isComposing: false, target: null, preventDefault() {} } as unknown as KeyboardEvent, baseActions);
+  handleBoardKeyDown({ key: "<", ctrlKey: false, metaKey: true, shiftKey: true, isComposing: false, target: null, preventDefault() {} } as unknown as KeyboardEvent, baseActions);
+  assert.deepEqual(steps, [1, -1]);
 });

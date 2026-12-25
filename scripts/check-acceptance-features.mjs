@@ -530,6 +530,37 @@ try {
     const embedRendered = window.Helpers.renderBoardPreviewToCanvas(embedCanvas, view.data, plugin.settings);
     const embedHasPixels = embedRendered && embedCanvas.width > 0 && embedCanvas.height > 0;
 
+    // Verify compact primary bar + mutually exclusive popovers + mixed font-size adjustment
+    const visibleBarButtons = () => [...document.querySelectorAll(".infinite-board-selection-toolbar .infinite-board-selection-action")].filter((b) => !b.hidden).length;
+    view.selection.setSelected([shapeA.id]);
+    view.render();
+    const singleBarCount = visibleBarButtons();
+    view.selection.setSelected([shapeA.id, sticky.id]);
+    view.render();
+    const multiBarCount = visibleBarButtons();
+    document.querySelector('[data-action="stroke-style"]')?.click();
+    const styleOpenNow = !document.querySelector(".infinite-board-style-popover")?.hidden;
+    document.querySelector('[data-font-size="24"]')?.click();
+    const unified24 = view.data.elements.find((e) => e.id === shapeA.id)?.labelFontSize === 24
+      && view.data.elements.find((e) => e.id === sticky.id)?.fontSize === 24;
+    document.querySelector('[data-font-step="up"]')?.click();
+    const stepped28 = view.data.elements.find((e) => e.id === shapeA.id)?.labelFontSize === 28
+      && view.data.elements.find((e) => e.id === sticky.id)?.fontSize === 28;
+    view.undo();
+    view.undo();
+    view.selection.setSelected([shapeA.id, sticky.id]);
+    view.render();
+    document.querySelector('[data-action="stroke-style"]')?.click();
+    document.querySelector('[data-action="arrange-menu"]')?.click();
+    const arrangeMutexOk = !document.querySelector(".infinite-board-arrange-popover")?.hidden
+      && Boolean(document.querySelector(".infinite-board-style-popover")?.hidden);
+    document.querySelector('[data-action="more-menu"]')?.click();
+    const moreMutexOk = !document.querySelector(".infinite-board-more-popover")?.hidden
+      && Boolean(document.querySelector(".infinite-board-arrange-popover")?.hidden);
+    document.querySelector('[data-action="more-menu"]')?.click();
+    const compactToolbarDetail = { singleBarCount, multiBarCount, styleOpenNow, unified24, stepped28, arrangeMutexOk, moreMutexOk };
+    const compactToolbarOk = singleBarCount <= 4 && multiBarCount <= 6 && styleOpenNow && unified24 && stepped28 && arrangeMutexOk && moreMutexOk;
+
     // 8e. 单选盒元素时四向 + 手柄浮层必须可见（放在最后，避免影响既有断言的渲染时机）
     view.textEditorOverlay?.commitAndClose();
     const handleSource = view.selectionActions.insertShape('rectangle');
@@ -599,6 +630,8 @@ try {
       stickyTextOk,
       stylePopoverVisible,
       stickyBgOk,
+      compactToolbarOk,
+      compactToolbarDetail,
       connectorFollowed,
       connectorUndoOk
     };
@@ -664,6 +697,7 @@ try {
   assert.equal(featureResult.stickyTextOk, true, "Inline text editor Done button must persist sticky note text");
   assert.equal(featureResult.stylePopoverVisible, true, "Style format popover must render unclipped inside viewport bounds");
   assert.equal(featureResult.stickyBgOk, true, "Fill swatch click must update sticky note backgroundColor");
+  assert.equal(featureResult.compactToolbarOk, true, `Compact toolbar checks failed: ${JSON.stringify(featureResult.compactToolbarDetail)}`);
   assert.equal(featureResult.connectorFollowed, true, "Smart arrow connector must follow moved endpoint");
   assert.equal(featureResult.connectorUndoOk, true, "Single undo must restore both moved card and connector");
   assert.deepEqual(pageErrors, [], `Feature E2E page errors: ${pageErrors.join("; ")}`);
@@ -800,6 +834,22 @@ try {
         const swatches = [...document.querySelectorAll(".infinite-board-style-swatch")].map((btn) => ({
           w: btn.offsetWidth, h: btn.offsetHeight
         }));
+        const fontChips = [...document.querySelectorAll(".infinite-board-font-chip")].map((btn) => ({
+          w: btn.offsetWidth, h: btn.offsetHeight
+        }));
+        // Check arrange & more popovers geometry on tablet/desktop
+        view.selectionToolbarView.togglePopover?.("arrange");
+        view.selection.setSelected(["hmi-rect", "hmi-rect"]);
+        const moreBtnEl = document.querySelector('[data-action="more-menu"]');
+        moreBtnEl?.click();
+        const moreRows = [...document.querySelectorAll(".infinite-board-more-row")].filter((el) => !el.hidden).map((el) => {
+          const sr = el.querySelector("svg")?.getBoundingClientRect() ?? { width: 0, height: 0 };
+          return { w: el.offsetWidth, h: el.offsetHeight, sw: sr.width, sh: sr.height };
+        });
+        moreBtnEl?.click();
+        view.selection.setSelected(["hmi-rect"]);
+        view.selectionToolbarView.styleOpen = true;
+        view.selectionToolbarView.update();
 
         // E2E: double-tap shape (with realistic 1.5px jitter) -> click wrapper padding stays open
         // -> type text -> single-click canvas outside shape commits, clears selection, no move/drag.
@@ -969,6 +1019,8 @@ try {
           zoomSvgs,
           quickBtns,
           swatches,
+          fontChips,
+          moreRows,
           textEditFlow,
           zigzagCheck,
           penTapCheck
@@ -1005,6 +1057,14 @@ try {
       assert.ok(check.swatches.length >= 6, `${theme}/${vp.mode} must render style swatches`);
       for (const sw of check.swatches) {
         assert.ok(sw.w >= 20 && sw.w <= 26 && Math.abs(sw.w - sw.h) <= 2, `${theme}/${vp.mode} style swatch squashed into oval: ${JSON.stringify(sw)}`);
+      }
+      assert.equal(check.fontChips.length, 5, `${theme}/${vp.mode} must render 5 font preset chips`);
+      for (const fc of check.fontChips) {
+        assert.ok(fc.w >= 26 && fc.h >= 24, `${theme}/${vp.mode} font chip crushed: ${JSON.stringify(fc)}`);
+      }
+      assert.ok(check.moreRows.length >= 3, `${theme}/${vp.mode} must render visible more-menu rows`);
+      for (const mr of check.moreRows) {
+        assert.ok(mr.w >= 120 && mr.h >= 30 && mr.sw >= 14 && mr.sh >= 14, `${theme}/${vp.mode} more-menu row or icon crushed: ${JSON.stringify(mr)}`);
       }
       assert.ok(check.textEditFlow.editorOpened, `${theme}/${vp.mode} double-tap shape must open text editor: ${JSON.stringify(check.textEditFlow)}`);
       assert.ok(check.textEditFlow.editorFocusedOnOpen, `${theme}/${vp.mode} text editor textarea must be focused synchronously on open: ${JSON.stringify(check.textEditFlow)}`);

@@ -144,8 +144,9 @@ export class TextEditorOverlay {
     const minFs = isTouch ? 16 : 12;
 
     if (isContainer) {
-      const w = Math.max(150, Math.min(240, el.width * camera.zoom - 24));
-      const h = 32;
+      const baseFs = el.labelFontSize ?? 13;
+      const w = Math.max(150, Math.min(280, el.width * camera.zoom - 24));
+      const h = Math.max(32, Math.round(baseFs * camera.zoom * 1.75));
       const sx = camera.x + (el.x + 12) * camera.zoom;
       const sy = camera.y + (el.y + 12) * camera.zoom;
       wrapper.style.setProperty("--ib-editor-x", `${sx}px`);
@@ -153,23 +154,24 @@ export class TextEditorOverlay {
       wrapper.style.setProperty("--ib-editor-w", `${w}px`);
       wrapper.style.setProperty("--ib-editor-h", `${h}px`);
       wrapper.style.setProperty("--ib-editor-rot", `${el.rotation}deg`);
-      wrapper.style.setProperty("--ib-editor-fs", `${Math.max(minFs, 13 * camera.zoom)}px`);
+      wrapper.style.setProperty("--ib-editor-fs", `${Math.max(minFs, baseFs * camera.zoom)}px`);
       wrapper.style.setProperty("--ib-editor-color", "#1c1c1e");
       wrapper.style.setProperty("--ib-editor-bg", "rgba(255,255,255,0.98)");
       this.autoSizeTextarea();
       return;
     }
 
+    const baseFs = el.type === "text" ? el.fontSize : (el.labelFontSize ?? 14);
     const worldCx = anchorWorld ? anchorWorld.x : el.x + el.width / 2;
     const cylinderOffset = isCylinder ? Math.max(6, Math.min(el.height * 0.15, el.width * 0.16)) : 0;
     const worldCy = (anchorWorld ? anchorWorld.y : el.y + el.height / 2) + cylinderOffset;
     const cx = camera.x + worldCx * camera.zoom;
     const cy = camera.y + worldCy * camera.zoom;
-    const w = isLineLike ? Math.max(160, Math.min(260, el.width * camera.zoom)) : Math.max(110, el.width * camera.zoom);
-    const h = isLineLike ? 34 : Math.max(48, el.height * camera.zoom - (isCylinder ? cylinderOffset * camera.zoom : 0));
-    const fontSize = el.type === "text"
-      ? Math.max(minFs, Math.min(96, el.fontSize * camera.zoom))
-      : Math.max(minFs, 14 * camera.zoom);
+    const w = isLineLike ? Math.max(160, Math.min(300, el.width * camera.zoom)) : Math.max(110, el.width * camera.zoom);
+    const h = isLineLike
+      ? Math.max(34, Math.round(baseFs * camera.zoom * 1.75))
+      : Math.max(48, el.height * camera.zoom - (isCylinder ? cylinderOffset * camera.zoom : 0));
+    const fontSize = Math.max(minFs, Math.min(96, baseFs * camera.zoom));
     const color = el.type === "text" ? el.color : "#1c1c1e";
     const bg = el.type === "text"
       ? (el.variant === "sticky" ? (el.backgroundColor ?? "#fff3a3") : (el.backgroundColor ?? "rgba(255,255,255,0.96)"))

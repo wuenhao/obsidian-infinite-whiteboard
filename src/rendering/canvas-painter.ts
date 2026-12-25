@@ -175,24 +175,28 @@ function drawRoundedHandlePill(
   ctx.restore();
 }
 
-function drawRotateGlyph(ctx: CanvasRenderingContext2D, center: ScreenPoint, zoom: number): void {
-  const r = 4.6 / zoom;
+function drawRotateGlyph(ctx: CanvasRenderingContext2D, center: ScreenPoint, zoom: number, active: boolean): void {
+  const r = 4.9 / zoom;
+  const startAngle = Math.PI * 0.28;
+  const endAngle = Math.PI * 1.75;
   ctx.save();
-  ctx.strokeStyle = "#007aff";
-  ctx.lineWidth = 1.4 / zoom;
+  ctx.strokeStyle = active ? "#007aff" : "#3a3a3c";
+  ctx.lineWidth = 1.55 / zoom;
   ctx.lineCap = "round";
+  ctx.lineJoin = "round";
   ctx.beginPath();
-  ctx.arc(center.x, center.y, r, -Math.PI * 0.68, Math.PI * 0.92, false);
+  ctx.arc(center.x, center.y, r, startAngle, endAngle, false);
   ctx.stroke();
-  // Small arrowhead at end of arc
-  const tipAngle = -Math.PI * 0.68;
-  const tx = center.x + Math.cos(tipAngle) * r;
-  const ty = center.y + Math.sin(tipAngle) * r;
-  const arrow = 2.4 / zoom;
+
+  // Exact tangent chevron arrowhead at the clockwise tip of the single arc
+  const tx = center.x + Math.cos(endAngle) * r;
+  const ty = center.y + Math.sin(endAngle) * r;
+  const tangentAngle = endAngle + Math.PI / 2;
+  const wing = 2.65 / zoom;
   ctx.beginPath();
-  ctx.moveTo(tx - arrow * 0.3, ty - arrow * 0.9);
+  ctx.moveTo(tx + Math.cos(tangentAngle + 2.38) * wing, ty + Math.sin(tangentAngle + 2.38) * wing);
   ctx.lineTo(tx, ty);
-  ctx.lineTo(tx + arrow * 0.95, ty - arrow * 0.1);
+  ctx.lineTo(tx + Math.cos(tangentAngle - 2.38) * wing, ty + Math.sin(tangentAngle - 2.38) * wing);
   ctx.stroke();
   ctx.restore();
 }
@@ -365,27 +369,35 @@ export function drawSelectionOverlay(
           ctx.stroke();
         }
         ctx.restore();
-        // Direct bottom-centered rotation handle (Option 1A)
+        // Direct bottom-centered rotation handle (Apple single-arc knob)
+        const rotatingNow = dragView?.kind === "rotate";
         const bottomAnchor = boxBottomCenterPoint(rotatableBox);
         const rotatePt = boxBottomRotationHandlePoint(rotatableBox, 28 / zoom);
+        const knobR = 10 / zoom;
+        const stemDx = rotatePt.x - bottomAnchor.x;
+        const stemDy = rotatePt.y - bottomAnchor.y;
+        const stemLen = Math.max(0.001, Math.hypot(stemDx, stemDy));
+        const stemEndX = rotatePt.x - (stemDx / stemLen) * knobR;
+        const stemEndY = rotatePt.y - (stemDy / stemLen) * knobR;
         ctx.save();
-        ctx.strokeStyle = "#007aff";
-        ctx.lineWidth = 1.2 / zoom;
+        ctx.strokeStyle = rotatingNow ? "#007aff" : "rgba(0, 122, 255, 0.38)";
+        ctx.lineWidth = 1.15 / zoom;
         ctx.beginPath();
         ctx.moveTo(bottomAnchor.x, bottomAnchor.y);
-        ctx.lineTo(rotatePt.x, rotatePt.y);
+        ctx.lineTo(stemEndX, stemEndY);
         ctx.stroke();
-        ctx.shadowColor = "rgba(0, 0, 0, 0.18)";
-        ctx.shadowBlur = 5;
+        ctx.shadowColor = "rgba(0, 0, 0, 0.14)";
+        ctx.shadowBlur = 6;
         ctx.shadowOffsetY = 1.5;
-        ctx.lineWidth = 1.6 / zoom;
+        ctx.lineWidth = (rotatingNow ? 1.6 : 1.1) / zoom;
+        ctx.strokeStyle = rotatingNow ? "#007aff" : "rgba(60, 60, 67, 0.18)";
         ctx.fillStyle = "#ffffff";
         ctx.beginPath();
-        ctx.arc(rotatePt.x, rotatePt.y, 9.5 / zoom, 0, Math.PI * 2);
+        ctx.arc(rotatePt.x, rotatePt.y, knobR, 0, Math.PI * 2);
         ctx.fill();
         ctx.stroke();
         ctx.restore();
-        drawRotateGlyph(ctx, rotatePt, zoom);
+        drawRotateGlyph(ctx, rotatePt, zoom, rotatingNow);
       } else if (!activeEditMode) {
         ctx.save();
         ctx.shadowColor = "rgba(0, 0, 0, 0.18)";

@@ -174,6 +174,7 @@ export interface BoardShape extends ElementBase {
   strokeWidth: number;
   opacity?: number;
   label?: string;
+  labelFontSize?: number;
   startElementId?: string;
   endElementId?: string;
   lineStyle?: ShapeLineStyle;
