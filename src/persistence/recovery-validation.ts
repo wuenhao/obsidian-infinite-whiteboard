@@ -3,26 +3,105 @@ import { referencedAssetPaths } from "../model/element-visitor";
 import { BoardData } from "../model/types";
 import { RecoveryMetadata, RecoverySnapshotV1, RecoveryTextDraftV1 } from "./recovery-types";
 
-const textEncoder = new TextEncoder();
+export interface ContentMetrics {
+  readonly byteLength: number;
+  readonly checksum: string;
+}
+
+/**
+ * Single-pass zero-allocation UTF-8 byte counter and dual-32-bit FNV-1a checksum.
+ * Produces results bit-for-bit identical to TextEncoder + computeContentChecksum
+ * without allocating multi-megabyte temporary Uint8Array buffers.
+ */
+export function computeContentMetrics(raw: string, draftText?: string): ContentMetrics {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x01000193;
+  let byteIndex = 0;
+
+  const feedByte = (b: number): void => {
+    h1 ^= b;
+    h1 = Math.imul(h1, 0x01000193);
+    h2 ^= b ^ (byteIndex & 0xff);
+    h2 = Math.imul(h2, 0x85ebca6b);
+    byteIndex += 1;
+  };
+
+  const feedString = (str: string): number => {
+    const start = byteIndex;
+    const len = str.length;
+    for (let i = 0; i < len; i += 1) {
+      const code = str.charCodeAt(i);
+      if (code < 0x80) {
+        feedByte(code);
+      } else if (code < 0x800) {
+        feedByte(0xc0 | (code >> 6));
+        feedByte(0x80 | (code & 0x3f));
+      } else if (code >= 0xd800 && code <= 0xdbff) {
+        const next = i + 1 < len ? str.charCodeAt(i + 1) : 0;
+        if (next >= 0xdc00 && next <= 0xdfff) {
+          i += 1;
+          const cp = 0x10000 + ((code - 0xd800) << 10) + (next - 0xdc00);
+          feedByte(0xf0 | (cp >> 18));
+          feedByte(0x80 | ((cp >> 12) & 0x3f));
+          feedByte(0x80 | ((cp >> 6) & 0x3f));
+          feedByte(0x80 | (cp & 0x3f));
+        } else {
+          feedByte(0xef);
+          feedByte(0xbf);
+          feedByte(0xbd);
+        }
+      } else if (code >= 0xdc00 && code <= 0xdfff) {
+        feedByte(0xef);
+        feedByte(0xbf);
+        feedByte(0xbd);
+      } else {
+        feedByte(0xe0 | (code >> 12));
+        feedByte(0x80 | ((code >> 6) & 0x3f));
+        feedByte(0x80 | (code & 0x3f));
+      }
+    }
+    return byteIndex - start;
+  };
+
+  const rawBytes = feedString(raw);
+  let draftBytes = 0;
+  if (draftText !== undefined) {
+    feedByte(0);
+    draftBytes = feedString(draftText);
+  }
+  return {
+    byteLength: rawBytes + draftBytes,
+    checksum: `${(h1 >>> 0).toString(16).padStart(8, "0")}${(h2 >>> 0).toString(16).padStart(8, "0")}`
+  };
+}
 
 export function utf8ByteLength(text: string): number {
-  return textEncoder.encode(text).byteLength;
+  let bytes = 0;
+  const len = text.length;
+  for (let i = 0; i < len; i += 1) {
+    const code = text.charCodeAt(i);
+    if (code < 0x80) {
+      bytes += 1;
+    } else if (code < 0x800) {
+      bytes += 2;
+    } else if (code >= 0xd800 && code <= 0xdbff) {
+      const next = i + 1 < len ? text.charCodeAt(i + 1) : 0;
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        i += 1;
+        bytes += 4;
+      } else {
+        bytes += 3;
+      }
+    } else {
+      bytes += 3;
+    }
+  }
+  return bytes;
 }
 
 /** Deterministic dual-32-bit FNV-1a checksum over UTF-8 bytes for corruption detection. */
 export function computeContentChecksum(raw: string, draftText?: string): string {
-  const input = draftText === undefined ? raw : `${raw}\0${draftText}`;
-  const bytes = textEncoder.encode(input);
-  let h1 = 0x811c9dc5;
-  let h2 = 0x01000193;
-  for (let i = 0; i < bytes.length; i += 1) {
-    const b = bytes[i];
-    h1 ^= b;
-    h1 = Math.imul(h1, 0x01000193);
-    h2 ^= b ^ (i & 0xff);
-    h2 = Math.imul(h2, 0x85ebca6b);
-  }
-  return `${(h1 >>> 0).toString(16).padStart(8, "0")}${(h2 >>> 0).toString(16).padStart(8, "0")}`;
+  return computeContentMetrics(raw, draftText).checksum;
 }
 
 export function extractSnapshotAssetPaths(board: BoardData): string[] {

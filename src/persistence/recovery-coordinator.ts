@@ -16,7 +16,7 @@ import {
   RecoveryStorageMode,
   RecoveryTextDraftV1
 } from "./recovery-types";
-import { computeContentChecksum, extractSnapshotAssetPaths, utf8ByteLength } from "./recovery-validation";
+import { computeContentChecksum, computeContentMetrics, extractSnapshotAssetPaths, utf8ByteLength } from "./recovery-validation";
 import { serializeBoard } from "./serialization";
 import { UnsavedBoardRecovery } from "./unsaved-recovery";
 
@@ -54,6 +54,7 @@ export interface CaptureRecoveryParams {
   reason: RecoveryReason;
   board?: BoardData;
   raw?: string;
+  assetPaths?: string[];
   draft?: RecoveryTextDraftV1;
 }
 
@@ -934,11 +935,16 @@ export class BoardRecoveryCoordinator {
   ): Promise<RecoveryPutResult> {
     if (!this.vaultScope) return { stored: false, reason: "error" };
     try {
-      const board = params.board ?? (params.raw ? parseBoard(params.raw) : null);
+      let assetPaths: string[];
+      if (params.assetPaths !== undefined) {
+        assetPaths = params.assetPaths;
+      } else {
+        const board = params.board ?? (params.raw ? parseBoard(params.raw) : null);
+        assetPaths = board ? extractSnapshotAssetPaths(board) : [];
+      }
       const raw = params.raw ?? (params.board ? serializeBoard(params.board) : "");
       if (!raw) return { stored: false, reason: "error" };
-      const assetPaths = board ? extractSnapshotAssetPaths(board) : [];
-      const byteLength = utf8ByteLength(raw) + (params.draft ? utf8ByteLength(params.draft.text) : 0);
+      const { byteLength, checksum } = computeContentMetrics(raw, params.draft?.text);
       const snapshotId = preferredSnapshotId ?? makeId("rec");
       const verifiedOrphan = Boolean(
         params.draft &&
@@ -960,7 +966,7 @@ export class BoardRecoveryCoordinator {
         sourceSchemaVersion: params.sourceSchemaVersion,
         capturedAt: Date.now(),
         byteLength,
-        checksum: computeContentChecksum(raw, params.draft?.text),
+        checksum,
         reason: params.reason,
         raw,
         assetPaths,

@@ -62,6 +62,27 @@ export class SceneCache {
     return { canvas: this.canvas, reused: false, cachedCamera: this.cachedCamera, transformed: false };
   }
 
+  stamp(
+    source: HTMLCanvasElement,
+    camera: Camera,
+    draw: (context: CanvasRenderingContext2D) => void
+  ): boolean {
+    if (!this.valid || !this.canvas) return false;
+    if (this.canvas.width !== source.width || this.canvas.height !== source.height) return false;
+    if (this.key !== sceneCacheKey(source.width, source.height, camera)) return false;
+    const context = this.canvas.getContext("2d");
+    if (!context) return false;
+    const rect = source.getBoundingClientRect();
+    const ratio = source.width / Math.max(1, rect.width);
+    context.save();
+    context.setTransform(ratio, 0, 0, ratio, 0, 0);
+    context.translate(camera.x, camera.y);
+    context.scale(camera.zoom, camera.zoom);
+    draw(context);
+    context.restore();
+    return true;
+  }
+
   invalidate(): void {
     this.valid = false;
   }

@@ -56,6 +56,8 @@ export class BoardMinimapView {
   private dragging = false;
   private dragPointerId: number | null = null;
   private cachedDragOrtho: Map<string, ScreenPoint[]> | null = null;
+  private contentCanvas: HTMLCanvasElement | null = null;
+  private contentSig = "";
   private lastTransform: { bounds: Bounds; scale: number; offsetX: number; offsetY: number } | null = null;
 
   constructor(
@@ -175,6 +177,7 @@ export class BoardMinimapView {
     this.dragging = false;
     this.dragPointerId = null;
     this.cachedDragOrtho = null;
+    this.releaseContentCache();
   }
 
   scheduleUpdate(): void {
@@ -199,7 +202,17 @@ export class BoardMinimapView {
     this.dragging = false;
     this.dragPointerId = null;
     this.cachedDragOrtho = null;
+    this.releaseContentCache();
     this.lastTransform = null;
+  }
+
+  private releaseContentCache(): void {
+    if (this.contentCanvas) {
+      this.contentCanvas.width = 1;
+      this.contentCanvas.height = 1;
+    }
+    this.contentCanvas = null;
+    this.contentSig = "";
   }
 
   private clearTimer(): void {
@@ -297,10 +310,6 @@ export class BoardMinimapView {
     const paper = this.host.getPaper();
     const darkCanvas = isDarkPaper(paper);
     const dpr = 2;
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.fillStyle = paperBackgroundColor(paper);
-    ctx.fillRect(0, 0, MAP_WIDTH, MAP_HEIGHT);
-
     const data = this.host.getData();
     const canvasSize = this.host.getCanvasSize();
     const viewWorld: Bounds = {
@@ -323,137 +332,157 @@ export class BoardMinimapView {
     }
     const { bounds, scale, offsetX, offsetY } = transform;
 
+    const firstEl = data.elements.length > 0 ? data.elements[0] : null;
+    const lastEl = data.elements.length > 0 ? data.elements[data.elements.length - 1] : null;
+    const bookmarks = this.host.getBookmarks();
+    const nextSig = `${data.elements.length}|${firstEl?.id ?? ""}:${firstEl?.updatedAt ?? ""}|${lastEl?.id ?? ""}:${lastEl?.updatedAt ?? ""}|${paper.tone}:${paper.darkTone ?? ""}:${paper.pattern}:${paper.followObsidianTheme !== false ? 1 : 0}|${darkCanvas ? 1 : 0}|${bookmarks.length}|${Math.round(bounds.minX)},${Math.round(bounds.minY)},${Math.round(bounds.maxX)},${Math.round(bounds.maxY)}`;
+    if (!this.contentCanvas) {
+      this.contentCanvas = canvas.ownerDocument.createElement("canvas");
+      this.contentCanvas.width = MAP_WIDTH * dpr;
+      this.contentCanvas.height = MAP_HEIGHT * dpr;
+      this.contentSig = "";
+    }
     const toX = (wx: number) => offsetX + (wx - bounds.minX) * scale;
     const toY = (wy: number) => offsetY + (wy - bounds.minY) * scale;
-
-    let orthoPolylines: Map<string, ScreenPoint[]>;
-    if (this.dragging && this.cachedDragOrtho) {
-      orthoPolylines = this.cachedDragOrtho;
-    } else if (data.elements.some((el) => el.type === "shape" && el.routing === "orthogonal")) {
-      orthoPolylines = orthogonalConnectorPolylines(data.elements);
-      if (this.dragging) this.cachedDragOrtho = orthoPolylines;
-    } else {
-      orthoPolylines = new Map();
-      if (this.dragging) this.cachedDragOrtho = orthoPolylines;
-    }
-    for (const element of data.elements) {
-      visitElement(element, {
-        image: (image) => {
-          ctx.fillStyle = "rgba(0, 122, 255, 0.22)";
-          ctx.strokeStyle = "rgba(0, 122, 255, 0.5)";
-          ctx.lineWidth = 0.8;
-          ctx.fillRect(toX(image.x), toY(image.y), Math.max(2, image.width * scale), Math.max(2, image.height * scale));
-          ctx.strokeRect(toX(image.x), toY(image.y), Math.max(2, image.width * scale), Math.max(2, image.height * scale));
-        },
-        text: (text) => {
-          ctx.fillStyle = text.variant === "sticky"
-            ? (text.backgroundColor ?? "#fff3a3")
-            : (darkCanvas ? "rgba(235, 235, 245, 0.22)" : "rgba(60, 60, 67, 0.16)");
-          ctx.strokeStyle = darkCanvas ? "rgba(255, 255, 255, 0.22)" : "rgba(0, 0, 0, 0.18)";
-          ctx.lineWidth = 0.7;
-          ctx.fillRect(toX(text.x), toY(text.y), Math.max(2, text.width * scale), Math.max(2, text.height * scale));
-          ctx.strokeRect(toX(text.x), toY(text.y), Math.max(2, text.width * scale), Math.max(2, text.height * scale));
-        },
-        note: (note) => {
-          ctx.fillStyle = darkCanvas ? "#3a3a40" : "#ffffff";
-          ctx.strokeStyle = darkCanvas ? "rgba(10, 132, 255, 0.75)" : "rgba(0, 122, 255, 0.65)";
-          ctx.lineWidth = 0.9;
-          ctx.fillRect(toX(note.x), toY(note.y), Math.max(3, note.width * scale), Math.max(3, note.height * scale));
-          ctx.strokeRect(toX(note.x), toY(note.y), Math.max(3, note.width * scale), Math.max(3, note.height * scale));
-        },
-        shape: (shape) => {
-          ctx.strokeStyle = adaptInkColorForCanvas(shape.strokeColor, darkCanvas);
-          ctx.fillStyle = shape.fillColor ?? "transparent";
-          ctx.lineWidth = Math.max(0.8, shape.strokeWidth * scale);
-          const x = toX(shape.x);
-          const y = toY(shape.y);
-          const w = Math.max(2, shape.width * scale);
-          const h = Math.max(2, shape.height * scale);
-          const dashed = shape.lineStyle === "dashed" || (shape.kind === "container" && shape.lineStyle !== "solid");
-          ctx.setLineDash(dashed ? [3, 2] : []);
-          if (shape.kind === "line" || shape.kind === "arrow") {
-            const poly = orthoPolylines.get(shape.id);
-            ctx.beginPath();
-            if (poly && poly.length >= 2) {
-              ctx.moveTo(toX(poly[0].x), toY(poly[0].y));
-              for (let i = 1; i < poly.length; i += 1) ctx.lineTo(toX(poly[i].x), toY(poly[i].y));
-            } else {
-              ctx.moveTo(x, y + h / 2);
-              ctx.lineTo(x + w, y + h / 2);
-            }
-            ctx.stroke();
-          } else if (shape.kind === "container") {
-            ctx.fillStyle = "rgba(0, 122, 255, 0.06)";
-            ctx.fillRect(x, y, w, h);
-            ctx.strokeRect(x, y, w, h);
-          } else if (shape.kind === "cylinder") {
-            const ry = Math.max(1, Math.min(h * 0.3, w * 0.16));
-            ctx.beginPath();
-            ctx.moveTo(x, y + ry);
-            ctx.lineTo(x, y + h - ry);
-            ctx.ellipse(x + w / 2, y + h - ry, w / 2, ry, 0, Math.PI, 0, true);
-            ctx.lineTo(x + w, y + ry);
-            ctx.ellipse(x + w / 2, y + ry, w / 2, ry, 0, 0, Math.PI, false);
-            ctx.closePath();
-            if (shape.fillColor) ctx.fill();
-            ctx.stroke();
-            ctx.beginPath();
-            ctx.ellipse(x + w / 2, y + ry, w / 2, ry, 0, 0, Math.PI * 2);
-            ctx.stroke();
-          } else if (shape.kind === "ellipse") {
-            ctx.beginPath();
-            ctx.ellipse(x + w / 2, y + h / 2, w / 2, h / 2, 0, 0, Math.PI * 2);
-            if (shape.fillColor) ctx.fill();
-            ctx.stroke();
-          } else if (shape.kind === "diamond") {
-            ctx.beginPath();
-            ctx.moveTo(x + w / 2, y);
-            ctx.lineTo(x + w, y + h / 2);
-            ctx.lineTo(x + w / 2, y + h);
-            ctx.lineTo(x, y + h / 2);
-            ctx.closePath();
-            if (shape.fillColor) ctx.fill();
-            ctx.stroke();
-          } else if (shape.kind === "pill") {
-            minimapRoundedRect(ctx, x, y, w, h, Math.min(w, h) / 2);
-            if (shape.fillColor) ctx.fill();
-            ctx.stroke();
-          } else {
-            if (shape.fillColor) ctx.fillRect(x, y, w, h);
-            ctx.strokeRect(x, y, w, h);
-          }
-          ctx.setLineDash([]);
-        },
-        stroke: (stroke) => {
-          if (stroke.points.length === 0) return;
-          ctx.strokeStyle = adaptInkColorForCanvas(stroke.brush?.color ?? stroke.color, darkCanvas);
-          ctx.globalAlpha = Math.min(0.85, stroke.brush?.opacity ?? stroke.opacity ?? 1);
-          ctx.lineWidth = Math.max(0.8, Math.min(2.2, (stroke.brush?.size ?? stroke.size) * scale));
-          ctx.beginPath();
-          const step = Math.max(1, Math.floor(stroke.points.length / 24));
-          for (let i = 0; i < stroke.points.length; i += step) {
-            const px = toX(stroke.points[i].x);
-            const py = toY(stroke.points[i].y);
-            if (i === 0) ctx.moveTo(px, py);
-            else ctx.lineTo(px, py);
-          }
-          const last = stroke.points[stroke.points.length - 1];
-          ctx.lineTo(toX(last.x), toY(last.y));
-          ctx.stroke();
-          ctx.globalAlpha = 1;
+    if (this.contentSig !== nextSig) {
+      const bgCtx = this.contentCanvas.getContext("2d");
+      if (bgCtx) {
+        this.contentSig = nextSig;
+        bgCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        bgCtx.fillStyle = paperBackgroundColor(paper);
+        bgCtx.fillRect(0, 0, MAP_WIDTH, MAP_HEIGHT);
+        let orthoPolylines: Map<string, ScreenPoint[]>;
+        if (this.dragging && this.cachedDragOrtho) {
+          orthoPolylines = this.cachedDragOrtho;
+        } else if (data.elements.some((el) => el.type === "shape" && el.routing === "orthogonal")) {
+          orthoPolylines = orthogonalConnectorPolylines(data.elements);
+          if (this.dragging) this.cachedDragOrtho = orthoPolylines;
+        } else {
+          orthoPolylines = new Map();
+          if (this.dragging) this.cachedDragOrtho = orthoPolylines;
         }
-      });
+        for (const element of data.elements) {
+          visitElement(element, {
+            image: (image) => {
+              bgCtx.fillStyle = "rgba(0, 122, 255, 0.22)";
+              bgCtx.strokeStyle = "rgba(0, 122, 255, 0.5)";
+              bgCtx.lineWidth = 0.8;
+              bgCtx.fillRect(toX(image.x), toY(image.y), Math.max(2, image.width * scale), Math.max(2, image.height * scale));
+              bgCtx.strokeRect(toX(image.x), toY(image.y), Math.max(2, image.width * scale), Math.max(2, image.height * scale));
+            },
+            text: (text) => {
+              bgCtx.fillStyle = text.variant === "sticky"
+                ? (text.backgroundColor ?? "#fff3a3")
+                : (darkCanvas ? "rgba(235, 235, 245, 0.22)" : "rgba(60, 60, 67, 0.16)");
+              bgCtx.strokeStyle = darkCanvas ? "rgba(255, 255, 255, 0.22)" : "rgba(0, 0, 0, 0.18)";
+              bgCtx.lineWidth = 0.7;
+              bgCtx.fillRect(toX(text.x), toY(text.y), Math.max(2, text.width * scale), Math.max(2, text.height * scale));
+              bgCtx.strokeRect(toX(text.x), toY(text.y), Math.max(2, text.width * scale), Math.max(2, text.height * scale));
+            },
+            note: (note) => {
+              bgCtx.fillStyle = darkCanvas ? "#3a3a40" : "#ffffff";
+              bgCtx.strokeStyle = darkCanvas ? "rgba(10, 132, 255, 0.75)" : "rgba(0, 122, 255, 0.65)";
+              bgCtx.lineWidth = 0.9;
+              bgCtx.fillRect(toX(note.x), toY(note.y), Math.max(3, note.width * scale), Math.max(3, note.height * scale));
+              bgCtx.strokeRect(toX(note.x), toY(note.y), Math.max(3, note.width * scale), Math.max(3, note.height * scale));
+            },
+            shape: (shape) => {
+              bgCtx.strokeStyle = adaptInkColorForCanvas(shape.strokeColor, darkCanvas);
+              bgCtx.fillStyle = shape.fillColor ?? "transparent";
+              bgCtx.lineWidth = Math.max(0.8, shape.strokeWidth * scale);
+              const x = toX(shape.x);
+              const y = toY(shape.y);
+              const w = Math.max(2, shape.width * scale);
+              const h = Math.max(2, shape.height * scale);
+              const dashed = shape.lineStyle === "dashed" || (shape.kind === "container" && shape.lineStyle !== "solid");
+              bgCtx.setLineDash(dashed ? [3, 2] : []);
+              if (shape.kind === "line" || shape.kind === "arrow") {
+                const poly = orthoPolylines.get(shape.id);
+                bgCtx.beginPath();
+                if (poly && poly.length >= 2) {
+                  bgCtx.moveTo(toX(poly[0].x), toY(poly[0].y));
+                  for (let i = 1; i < poly.length; i += 1) bgCtx.lineTo(toX(poly[i].x), toY(poly[i].y));
+                } else {
+                  bgCtx.moveTo(x, y + h / 2);
+                  bgCtx.lineTo(x + w, y + h / 2);
+                }
+                bgCtx.stroke();
+              } else if (shape.kind === "container") {
+                bgCtx.fillStyle = "rgba(0, 122, 255, 0.06)";
+                bgCtx.fillRect(x, y, w, h);
+                bgCtx.strokeRect(x, y, w, h);
+              } else if (shape.kind === "cylinder") {
+                const ry = Math.max(1, Math.min(h * 0.3, w * 0.16));
+                bgCtx.beginPath();
+                bgCtx.moveTo(x, y + ry);
+                bgCtx.lineTo(x, y + h - ry);
+                bgCtx.ellipse(x + w / 2, y + h - ry, w / 2, ry, 0, Math.PI, 0, true);
+                bgCtx.lineTo(x + w, y + ry);
+                bgCtx.ellipse(x + w / 2, y + ry, w / 2, ry, 0, 0, Math.PI, false);
+                bgCtx.closePath();
+                if (shape.fillColor) bgCtx.fill();
+                bgCtx.stroke();
+                bgCtx.beginPath();
+                bgCtx.ellipse(x + w / 2, y + ry, w / 2, ry, 0, 0, Math.PI * 2);
+                bgCtx.stroke();
+              } else if (shape.kind === "ellipse") {
+                bgCtx.beginPath();
+                bgCtx.ellipse(x + w / 2, y + h / 2, w / 2, h / 2, 0, 0, Math.PI * 2);
+                if (shape.fillColor) bgCtx.fill();
+                bgCtx.stroke();
+              } else if (shape.kind === "diamond") {
+                bgCtx.beginPath();
+                bgCtx.moveTo(x + w / 2, y);
+                bgCtx.lineTo(x + w, y + h / 2);
+                bgCtx.lineTo(x + w / 2, y + h);
+                bgCtx.lineTo(x, y + h / 2);
+                bgCtx.closePath();
+                if (shape.fillColor) bgCtx.fill();
+                bgCtx.stroke();
+              } else if (shape.kind === "pill") {
+                minimapRoundedRect(bgCtx, x, y, w, h, Math.min(w, h) / 2);
+                if (shape.fillColor) bgCtx.fill();
+                bgCtx.stroke();
+              } else {
+                if (shape.fillColor) bgCtx.fillRect(x, y, w, h);
+                bgCtx.strokeRect(x, y, w, h);
+              }
+              bgCtx.setLineDash([]);
+            },
+            stroke: (stroke) => {
+              if (stroke.points.length === 0) return;
+              bgCtx.strokeStyle = adaptInkColorForCanvas(stroke.brush?.color ?? stroke.color, darkCanvas);
+              bgCtx.globalAlpha = Math.min(0.85, stroke.brush?.opacity ?? stroke.opacity ?? 1);
+              bgCtx.lineWidth = Math.max(0.8, Math.min(2.2, (stroke.brush?.size ?? stroke.size) * scale));
+              bgCtx.beginPath();
+              const step = Math.max(1, Math.floor(stroke.points.length / 24));
+              for (let i = 0; i < stroke.points.length; i += step) {
+                const px = toX(stroke.points[i].x);
+                const py = toY(stroke.points[i].y);
+                if (i === 0) bgCtx.moveTo(px, py);
+                else bgCtx.lineTo(px, py);
+              }
+              const last = stroke.points[stroke.points.length - 1];
+              bgCtx.lineTo(toX(last.x), toY(last.y));
+              bgCtx.stroke();
+              bgCtx.globalAlpha = 1;
+            }
+          });
+        }
+        // Bookmark pins
+        for (const bm of bookmarks) {
+          const cx = (Math.max(1, canvasSize.width) / 2 - bm.camera.x) / bm.camera.zoom;
+          const cy = (Math.max(1, canvasSize.height) / 2 - bm.camera.y) / bm.camera.zoom;
+          bgCtx.fillStyle = "#ff3b30";
+          bgCtx.beginPath();
+          bgCtx.arc(toX(cx), toY(cy), 2.5, 0, Math.PI * 2);
+          bgCtx.fill();
+        }
+      }
     }
 
-    // Bookmark pins
-    for (const bm of this.host.getBookmarks()) {
-      const cx = (Math.max(1, canvasSize.width) / 2 - bm.camera.x) / bm.camera.zoom;
-      const cy = (Math.max(1, canvasSize.height) / 2 - bm.camera.y) / bm.camera.zoom;
-      ctx.fillStyle = "#ff3b30";
-      ctx.beginPath();
-      ctx.arc(toX(cx), toY(cy), 2.5, 0, Math.PI * 2);
-      ctx.fill();
-    }
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.drawImage(this.contentCanvas, 0, 0, MAP_WIDTH, MAP_HEIGHT);
 
     // Active viewport box (clamped inside minimap edges so panning far outside stays visible)
     const { x: vx, y: vy, w: vw, h: vh } = clampMinimapViewport(

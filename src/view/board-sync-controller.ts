@@ -13,6 +13,7 @@ import { BoardSaveCoordinator } from "../persistence/save-coordinator";
 import { SaveRetryPolicy } from "../persistence/save-retry";
 import { BoardRecoveryCoordinator } from "../persistence/recovery-coordinator";
 import { RecoveryTextDraftV1 } from "../persistence/recovery-types";
+import { extractSnapshotAssetPaths } from "../persistence/recovery-validation";
 import { serializeBoard } from "../persistence/serialization";
 import { UnsavedBoardRecovery } from "../persistence/unsaved-recovery";
 import { ConflictRecoveryModal, RenameBoardModal, SaveRecoveryModal } from "../ui/board-modals";
@@ -388,6 +389,7 @@ export class BoardSyncController {
               sourceSchemaVersion: this.sourceSchemaVersion,
               reason: "save-failed",
               raw: frozen.raw,
+              assetPaths: extractSnapshotAssetPaths(data),
               draft
             });
           } else {
@@ -424,6 +426,7 @@ export class BoardSyncController {
                 sourceSchemaVersion: this.sourceSchemaVersion,
                 reason: "save-failed",
                 raw: freshRaw,
+                assetPaths: extractSnapshotAssetPaths(data),
                 draft
               });
             }
@@ -579,6 +582,7 @@ export class BoardSyncController {
         sourceSchemaVersion: this.sourceSchemaVersion,
         reason: "conflict-failed",
         board: data,
+        assetPaths: extractSnapshotAssetPaths(data),
         draft: this.host.getPendingDraftForRecovery?.()
       });
     }

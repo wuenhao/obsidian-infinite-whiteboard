@@ -70,6 +70,7 @@ import { pasteMenuPointFromClient, pasteMenuPosition, useSystemPasteTarget } fro
 import { RapidTapSequence } from "../src/ui/rapid-tap-sequence";
 import { inferredColorSource, isColorTool, MORE_COLORS, TOOLBAR_PRESET_COLORS } from "../src/ui/creative-toolbar";
 import { clampMinimapViewport, computeMinimapBounds } from "../src/ui/board-minimap-bounds";
+import { computeContentChecksum, computeContentMetrics, utf8ByteLength } from "../src/persistence/recovery-validation";
 import { nextZoomStep, ZOOM_PRESET_STEPS } from "../src/view/board-viewport-controller";
 import { test } from "./test-harness";
 
@@ -3627,4 +3628,68 @@ test("iPad multi-tier image mipmap reuses nearby tiers and survives hard-budget 
   cache.release();
   cache2.release();
   assert.ok(createdDocs.length >= 2);
+});
+
+test("computeContentMetrics matches TextEncoder UTF-8 byte length and dual FNV-1a checksum bit-for-bit", () => {
+  const encoder = new TextEncoder();
+  const refChecksum = (raw: string, draftText?: string): string => {
+    const input = draftText === undefined ? raw : `${raw}\0${draftText}`;
+    const bytes = encoder.encode(input);
+    let h1 = 0x811c9dc5;
+    let h2 = 0x01000193;
+    for (let i = 0; i < bytes.length; i += 1) {
+      const b = bytes[i];
+      h1 ^= b;
+      h1 = Math.imul(h1, 0x01000193);
+      h2 ^= b ^ (i & 0xff);
+      h2 = Math.imul(h2, 0x85ebca6b);
+    }
+    return `${(h1 >>> 0).toString(16).padStart(8, "0")}${(h2 >>> 0).toString(16).padStart(8, "0")}`;
+  };
+  const cases: Array<[string, string | undefined]> = [
+    ["hello world", undefined],
+    ["无限白板入门 (v7)", "测试草稿中文"],
+    ["emoji 🎨✍️🚀 + 汉字 + café", "🔥\uD83D"],
+    ["unpaired low \uDC00 and high \uD800 tail", "end"]
+  ];
+  for (const [raw, draft] of cases) {
+    const metrics = computeContentMetrics(raw, draft);
+    const expectedBytes = encoder.encode(raw).byteLength + (draft !== undefined ? encoder.encode(draft).byteLength : 0);
+    assert.equal(metrics.byteLength, expectedBytes, `byteLength mismatch for ${JSON.stringify([raw, draft])}`);
+    assert.equal(utf8ByteLength(raw), encoder.encode(raw).byteLength);
+    assert.equal(metrics.checksum, refChecksum(raw, draft), `checksum mismatch for ${JSON.stringify([raw, draft])}`);
+    assert.equal(computeContentChecksum(raw, draft), metrics.checksum);
+  }
+});
+
+test("SceneCache.stamp draws incrementally only when camera and dimensions match a valid cache", () => {
+  const ops: string[] = [];
+  const offscreen = {
+    width: 0,
+    height: 0,
+    getContext: () => ({
+      save: () => ops.push("save"),
+      restore: () => ops.push("restore"),
+      setTransform: (...args: number[]) => ops.push(`transform:${args.join(",")}`),
+      translate: (x: number, y: number) => ops.push(`translate:${x},${y}`),
+      scale: (x: number, y: number) => ops.push(`scale:${x},${y}`)
+    })
+  };
+  const source = {
+    width: 800,
+    height: 600,
+    getBoundingClientRect: () => ({ width: 400, height: 300 }),
+    ownerDocument: { createElement: () => offscreen }
+  } as unknown as HTMLCanvasElement;
+
+  const cache = new SceneCache();
+  assert.equal(cache.stamp(source, { x: 10, y: 20, zoom: 2 }, () => ops.push("draw")), false, "cannot stamp onto invalid cache");
+  const built = cache.resolve(source, { x: 10, y: 20, zoom: 2 }, () => ops.push("build"));
+  assert.equal(built.reused, false);
+  ops.length = 0;
+  assert.equal(cache.stamp(source, { x: 10, y: 20, zoom: 2 }, () => ops.push("draw")), true, "stamps onto matching valid cache");
+  assert.deepEqual(ops, ["save", "transform:2,0,0,2,0,0", "translate:10,20", "scale:2,2", "draw", "restore"]);
+  assert.equal(cache.resolve(source, { x: 10, y: 20, zoom: 2 }, () => ops.push("rebuild")).reused, true, "cache remains valid after stamp");
+  assert.equal(cache.stamp(source, { x: 11, y: 20, zoom: 2 }, () => ops.push("bad")), false, "rejects mismatched camera");
+  cache.release();
 });

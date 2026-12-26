@@ -60,6 +60,14 @@ export class SceneRenderer {
     this.metrics.recordFrame(performance.now() - frameStartedAt);
   }
 
+  stampOnCache(
+    canvas: HTMLCanvasElement,
+    camera: Camera,
+    draw: (context: CanvasRenderingContext2D) => void
+  ): boolean {
+    return this.cache.stamp(canvas, camera, draw);
+  }
+
   invalidate(): void {
     this.cache.invalidate();
   }

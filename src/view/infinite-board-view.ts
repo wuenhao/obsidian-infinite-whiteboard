@@ -57,6 +57,7 @@ import { BoardSession, BoardSessionToken } from "../persistence/board-session";
 import { UnsavedBoardRecovery } from "../persistence/unsaved-recovery";
 import { BoardRecoveryCoordinator } from "../persistence/recovery-coordinator";
 import { RecoveryTextDraftV1 } from "../persistence/recovery-types";
+import { extractSnapshotAssetPaths } from "../persistence/recovery-validation";
 import { SelectionController } from "../selection/controller";
 import { Bounds, computeOrthogonalConnectorPoints, elementBounds, hitTestElement, isLineLikeShape, orthogonalConnectorPolylines, polylineMidpoint, supportsQuickAddHandles, unionBounds } from "../selection/geometry";
 import { planToolTransition, ToolControllerRegistry, ToolInput } from "../tools/registry";
@@ -199,6 +200,8 @@ export class InfiniteBoardView extends FileView {
   private readonly activeStrokeCache = new ActiveStrokeCache();
   private readonly holdShapeScheduler = new HoldToShapeScheduler();
   private readonly sceneRenderer = new SceneRenderer();
+  private lastDynamicStrokeId: string | null = null;
+  private lastStaticSceneCount = -1;
   private readonly laserController: LaserController;
   private readonly toolControllers = new ToolControllerRegistry();
   private laserFrame = 0;
@@ -897,6 +900,7 @@ export class InfiniteBoardView extends FileView {
           sourceSchemaVersion: this.syncController.sourceSchemaVersion,
           reason: "unload",
           raw: detachedRaw,
+          assetPaths: extractSnapshotAssetPaths(detachedSnapshot),
           draft: unloadRecoveryDraft
         }, 0, undefined, unloadSnapshotId);
       }
@@ -2067,17 +2071,17 @@ export class InfiniteBoardView extends FileView {
     this.invalidateSceneCache();
     this.scheduleRender();
   }
-  private commitPendingHoldShapeSnap(): void {
-    if (this.currentStroke) return;
+  private commitPendingHoldShapeSnap(): boolean {
+    if (this.currentStroke) return false;
     const preview = this.holdShapeScheduler.consumeActivePreview();
     if (!preview) {
       this.holdShapeScheduler.clear();
-      return;
+      return false;
     }
     const index = this.data.elements.findIndex((element) => element.id === preview.strokeId);
-    if (index < 0) return;
+    if (index < 0) return false;
     const rawStroke = this.data.elements[index];
-    if (!rawStroke || rawStroke.type !== "stroke") return;
+    if (!rawStroke || rawStroke.type !== "stroke") return false;
     const snappedStroke = buildSnappedStroke(rawStroke, preview);
     const command = new UpdateElementsCommand([rawStroke], [snappedStroke], t("history.holdToShape"));
     this.data.elements[index] = snappedStroke;
@@ -2085,16 +2089,34 @@ export class InfiniteBoardView extends FileView {
     this.spatialIndex.upsert(snappedStroke);
     this.strokePathCache.delete(snappedStroke.id);
     this.activeStrokeCache.invalidate(snappedStroke.id);
+    return true;
   }
   private invalidateSceneCache(): void {
-    this.commitPendingHoldShapeSnap();
+    const snapped = this.commitPendingHoldShapeSnap();
     this.orthoCache = null;
     this.elementLookupCache = null;
+    const candidateId = this.lastDynamicStrokeId;
+    this.lastDynamicStrokeId = null;
+    if (!snapped && candidateId && !this.currentStroke && !this.selectionActions.draggingSelectionActive && !this.textEditorOverlay?.isActive() && this.canvas) {
+      const lastEl = this.data.elements.length > 0 ? this.data.elements[this.data.elements.length - 1] : null;
+      if (lastEl?.type === "stroke" && lastEl.id === candidateId && this.data.elements.length === this.lastStaticSceneCount + 1) {
+        const stamped = this.sceneRenderer.stampOnCache(this.canvas, this.data.camera, (ctx) => {
+          this.drawStroke(ctx, lastEl, this.effectiveDarkCanvas());
+        });
+        if (stamped) {
+          this.lastStaticSceneCount += 1;
+          return;
+        }
+      }
+    }
+    this.lastStaticSceneCount = -1;
     this.sceneRenderer.invalidate();
   }
   private rebuildSpatialIndex(): void {
     this.orthoCache = null;
     this.elementLookupCache = null;
+    this.lastDynamicStrokeId = null;
+    this.lastStaticSceneCount = -1;
     this.spatialIndex.rebuild(this.data.elements);
   }
 
@@ -2131,6 +2153,9 @@ export class InfiniteBoardView extends FileView {
       },
       drawStaticWorld: (context) => {
         const editingId = this.textEditorOverlay?.activeElementId() ?? null;
+        this.lastStaticSceneCount = (!dragSet && !connectedDragIds && !editingId)
+          ? (this.data.elements.length - (this.currentStroke ? 1 : 0))
+          : -1;
         for (const element of this.visibleElements()) {
           if (element.id === this.currentStroke?.id) continue;
           if (dragSet?.has(element.id)) continue;
@@ -2167,6 +2192,7 @@ export class InfiniteBoardView extends FileView {
           }
         }
         if (this.currentStroke) {
+          this.lastDynamicStrokeId = this.currentStroke.id;
           const snapPreview = this.holdShapeScheduler.getPreview(this.currentStroke.id);
           const strokeToDraw = snapPreview
             ? buildSnappedStroke(this.currentStroke, snapPreview, this.currentStroke.updatedAt)
@@ -3192,6 +3218,7 @@ export class InfiniteBoardView extends FileView {
           sourceSchemaVersion: this.syncController.sourceSchemaVersion,
           reason: "draft",
           raw: serializeBoard(this.data),
+          assetPaths: extractSnapshotAssetPaths(this.data),
           draft
         };
       },
@@ -3217,6 +3244,7 @@ export class InfiniteBoardView extends FileView {
       sourceSchemaVersion: this.syncController.sourceSchemaVersion,
       reason,
       raw: serializeBoard(this.data),
+      assetPaths: extractSnapshotAssetPaths(this.data),
       draft: this.buildRecoveryDraft()
     });
   }
@@ -3227,7 +3255,8 @@ export class InfiniteBoardView extends FileView {
     const session = file ? this.boardSession.currentForFile(file) : null;
     if (!recovery || !file || !session || !this.canSave || this.conflictDetected) return;
     if (this.syncController.protectedBackupPath || this.syncController.loadFailed || this.syncController.damagedRawContent) return;
-    const delay = overrideDelayMs ?? (Platform.isPhone ? 1500 : Platform.isTablet ? 3000 : 900);
+    // Stagger ordinary recovery checkpoint past saveNow so both never serialize/hash large boards in the same frame.
+    const delay = overrideDelayMs ?? (Platform.isTablet ? 4500 : Platform.isPhone ? 2200 : 1600);
     const expectedSession = session;
     const expectedFile = file;
     const scopeKey = recovery.scopeKeyFor(this.data.revision.documentId, this.recoveryOwnerId, String(expectedSession.id));
@@ -3246,6 +3275,7 @@ export class InfiniteBoardView extends FileView {
           sourceSchemaVersion: this.syncController.sourceSchemaVersion,
           reason: "checkpoint",
           raw: serializeBoard(this.data),
+          assetPaths: extractSnapshotAssetPaths(this.data),
           draft: this.buildRecoveryDraft()
         };
       },

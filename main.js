@@ -2489,23 +2489,89 @@ var MemoryRecoveryStore = class {
 };
 
 // src/persistence/recovery-validation.ts
-var textEncoder = new TextEncoder();
-function utf8ByteLength(text) {
-  return textEncoder.encode(text).byteLength;
-}
-function computeContentChecksum(raw, draftText) {
-  const input = draftText === void 0 ? raw : `${raw}\0${draftText}`;
-  const bytes = textEncoder.encode(input);
+function computeContentMetrics(raw, draftText) {
   let h1 = 2166136261;
   let h2 = 16777619;
-  for (let i = 0; i < bytes.length; i += 1) {
-    const b = bytes[i];
+  let byteIndex = 0;
+  const feedByte = (b) => {
     h1 ^= b;
     h1 = Math.imul(h1, 16777619);
-    h2 ^= b ^ i & 255;
+    h2 ^= b ^ byteIndex & 255;
     h2 = Math.imul(h2, 2246822507);
+    byteIndex += 1;
+  };
+  const feedString = (str) => {
+    const start = byteIndex;
+    const len = str.length;
+    for (let i = 0; i < len; i += 1) {
+      const code = str.charCodeAt(i);
+      if (code < 128) {
+        feedByte(code);
+      } else if (code < 2048) {
+        feedByte(192 | code >> 6);
+        feedByte(128 | code & 63);
+      } else if (code >= 55296 && code <= 56319) {
+        const next = i + 1 < len ? str.charCodeAt(i + 1) : 0;
+        if (next >= 56320 && next <= 57343) {
+          i += 1;
+          const cp = 65536 + (code - 55296 << 10) + (next - 56320);
+          feedByte(240 | cp >> 18);
+          feedByte(128 | cp >> 12 & 63);
+          feedByte(128 | cp >> 6 & 63);
+          feedByte(128 | cp & 63);
+        } else {
+          feedByte(239);
+          feedByte(191);
+          feedByte(189);
+        }
+      } else if (code >= 56320 && code <= 57343) {
+        feedByte(239);
+        feedByte(191);
+        feedByte(189);
+      } else {
+        feedByte(224 | code >> 12);
+        feedByte(128 | code >> 6 & 63);
+        feedByte(128 | code & 63);
+      }
+    }
+    return byteIndex - start;
+  };
+  const rawBytes = feedString(raw);
+  let draftBytes = 0;
+  if (draftText !== void 0) {
+    feedByte(0);
+    draftBytes = feedString(draftText);
   }
-  return `${(h1 >>> 0).toString(16).padStart(8, "0")}${(h2 >>> 0).toString(16).padStart(8, "0")}`;
+  return {
+    byteLength: rawBytes + draftBytes,
+    checksum: `${(h1 >>> 0).toString(16).padStart(8, "0")}${(h2 >>> 0).toString(16).padStart(8, "0")}`
+  };
+}
+function utf8ByteLength(text) {
+  let bytes = 0;
+  const len = text.length;
+  for (let i = 0; i < len; i += 1) {
+    const code = text.charCodeAt(i);
+    if (code < 128) {
+      bytes += 1;
+    } else if (code < 2048) {
+      bytes += 2;
+    } else if (code >= 55296 && code <= 56319) {
+      const next = i + 1 < len ? text.charCodeAt(i + 1) : 0;
+      if (next >= 56320 && next <= 57343) {
+        i += 1;
+        bytes += 4;
+      } else {
+        bytes += 3;
+      }
+    } else {
+      bytes += 3;
+    }
+  }
+  return bytes;
+}
+function computeContentChecksum(raw, draftText) {
+  return computeContentMetrics(raw, draftText).checksum;
 }
 function extractSnapshotAssetPaths(board) {
   const set = /* @__PURE__ */ new Set();
@@ -4021,11 +4087,16 @@ var BoardRecoveryCoordinator = class {
     var _a, _b, _c, _d, _e;
     if (!this.vaultScope) return { stored: false, reason: "error" };
     try {
-      const board = (_a = params.board) != null ? _a : params.raw ? parseBoard(params.raw) : null;
+      let assetPaths;
+      if (params.assetPaths !== void 0) {
+        assetPaths = params.assetPaths;
+      } else {
+        const board = (_a = params.board) != null ? _a : params.raw ? parseBoard(params.raw) : null;
+        assetPaths = board ? extractSnapshotAssetPaths(board) : [];
+      }
       const raw = (_b = params.raw) != null ? _b : params.board ? serializeBoard(params.board) : "";
       if (!raw) return { stored: false, reason: "error" };
-      const assetPaths = board ? extractSnapshotAssetPaths(board) : [];
-      const byteLength = utf8ByteLength(raw) + (params.draft ? utf8ByteLength(params.draft.text) : 0);
+      const { byteLength, checksum: checksum2 } = computeContentMetrics(raw, (_c = params.draft) == null ? void 0 : _c.text);
       const snapshotId = preferredSnapshotId != null ? preferredSnapshotId : makeId("rec");
       const verifiedOrphan = Boolean(
         params.draft && (boardCopyVerified || preferredSnapshotId && this.isVerifiedOrphanId(preferredSnapshotId))
@@ -4046,7 +4117,7 @@ var BoardRecoveryCoordinator = class {
         sourceSchemaVersion: params.sourceSchemaVersion,
         capturedAt: Date.now(),
         byteLength,
-        checksum: computeContentChecksum(raw, (_c = params.draft) == null ? void 0 : _c.text),
+        checksum: checksum2,
         reason: params.reason,
         raw,
         assetPaths,
@@ -9715,6 +9786,22 @@ var SceneCache = class {
     this.cachedHeight = source.height;
     return { canvas: this.canvas, reused: false, cachedCamera: this.cachedCamera, transformed: false };
   }
+  stamp(source, camera, draw) {
+    if (!this.valid || !this.canvas) return false;
+    if (this.canvas.width !== source.width || this.canvas.height !== source.height) return false;
+    if (this.key !== sceneCacheKey(source.width, source.height, camera)) return false;
+    const context = this.canvas.getContext("2d");
+    if (!context) return false;
+    const rect = source.getBoundingClientRect();
+    const ratio = source.width / Math.max(1, rect.width);
+    context.save();
+    context.setTransform(ratio, 0, 0, ratio, 0, 0);
+    context.translate(camera.x, camera.y);
+    context.scale(camera.zoom, camera.zoom);
+    draw(context);
+    context.restore();
+    return true;
+  }
   invalidate() {
     this.valid = false;
   }
@@ -9779,6 +9866,9 @@ var SceneRenderer = class {
     frame.drawDynamicWorld(context);
     context.restore();
     this.metrics.recordFrame(performance.now() - frameStartedAt);
+  }
+  stampOnCache(canvas, camera, draw) {
+    return this.cache.stamp(canvas, camera, draw);
   }
   invalidate() {
     this.cache.invalidate();
@@ -15456,6 +15546,8 @@ var BoardMinimapView = class {
     this.dragging = false;
     this.dragPointerId = null;
     this.cachedDragOrtho = null;
+    this.contentCanvas = null;
+    this.contentSig = "";
     this.lastTransform = null;
   }
   build(uiEvents, onClose) {
@@ -15565,6 +15657,7 @@ var BoardMinimapView = class {
     this.dragging = false;
     this.dragPointerId = null;
     this.cachedDragOrtho = null;
+    this.releaseContentCache();
   }
   scheduleUpdate() {
     if (this.container.hidden || this.timer) return;
@@ -15586,7 +15679,16 @@ var BoardMinimapView = class {
     this.dragging = false;
     this.dragPointerId = null;
     this.cachedDragOrtho = null;
+    this.releaseContentCache();
     this.lastTransform = null;
+  }
+  releaseContentCache() {
+    if (this.contentCanvas) {
+      this.contentCanvas.width = 1;
+      this.contentCanvas.height = 1;
+    }
+    this.contentCanvas = null;
+    this.contentSig = "";
   }
   clearTimer() {
     if (this.timer) window.clearTimeout(this.timer);
@@ -15672,6 +15774,7 @@ var BoardMinimapView = class {
     }
   }
   drawNow() {
+    var _a, _b, _c, _d, _e;
     const canvas = this.canvas;
     if (!canvas || this.container.hidden) return;
     this.lastDrawAt = performance.now();
@@ -15680,9 +15783,6 @@ var BoardMinimapView = class {
     const paper = this.host.getPaper();
     const darkCanvas = isDarkPaper(paper);
     const dpr = 2;
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.fillStyle = paperBackgroundColor(paper);
-    ctx.fillRect(0, 0, MAP_WIDTH, MAP_HEIGHT);
     const data = this.host.getData();
     const canvasSize = this.host.getCanvasSize();
     const viewWorld = {
@@ -15704,135 +15804,156 @@ var BoardMinimapView = class {
       this.lastTransform = transform;
     }
     const { bounds, scale, offsetX, offsetY } = transform;
+    const firstEl = data.elements.length > 0 ? data.elements[0] : null;
+    const lastEl = data.elements.length > 0 ? data.elements[data.elements.length - 1] : null;
+    const bookmarks = this.host.getBookmarks();
+    const nextSig = `${data.elements.length}|${(_a = firstEl == null ? void 0 : firstEl.id) != null ? _a : ""}:${(_b = firstEl == null ? void 0 : firstEl.updatedAt) != null ? _b : ""}|${(_c = lastEl == null ? void 0 : lastEl.id) != null ? _c : ""}:${(_d = lastEl == null ? void 0 : lastEl.updatedAt) != null ? _d : ""}|${paper.tone}:${(_e = paper.darkTone) != null ? _e : ""}:${paper.pattern}:${paper.followObsidianTheme !== false ? 1 : 0}|${darkCanvas ? 1 : 0}|${bookmarks.length}|${Math.round(bounds.minX)},${Math.round(bounds.minY)},${Math.round(bounds.maxX)},${Math.round(bounds.maxY)}`;
+    if (!this.contentCanvas) {
+      this.contentCanvas = canvas.ownerDocument.createElement("canvas");
+      this.contentCanvas.width = MAP_WIDTH * dpr;
+      this.contentCanvas.height = MAP_HEIGHT * dpr;
+      this.contentSig = "";
+    }
     const toX = (wx) => offsetX + (wx - bounds.minX) * scale;
     const toY = (wy) => offsetY + (wy - bounds.minY) * scale;
-    let orthoPolylines;
-    if (this.dragging && this.cachedDragOrtho) {
-      orthoPolylines = this.cachedDragOrtho;
-    } else if (data.elements.some((el) => el.type === "shape" && el.routing === "orthogonal")) {
-      orthoPolylines = orthogonalConnectorPolylines(data.elements);
-      if (this.dragging) this.cachedDragOrtho = orthoPolylines;
-    } else {
-      orthoPolylines = /* @__PURE__ */ new Map();
-      if (this.dragging) this.cachedDragOrtho = orthoPolylines;
-    }
-    for (const element of data.elements) {
-      visitElement(element, {
-        image: (image) => {
-          ctx.fillStyle = "rgba(0, 122, 255, 0.22)";
-          ctx.strokeStyle = "rgba(0, 122, 255, 0.5)";
-          ctx.lineWidth = 0.8;
-          ctx.fillRect(toX(image.x), toY(image.y), Math.max(2, image.width * scale), Math.max(2, image.height * scale));
-          ctx.strokeRect(toX(image.x), toY(image.y), Math.max(2, image.width * scale), Math.max(2, image.height * scale));
-        },
-        text: (text) => {
-          var _a;
-          ctx.fillStyle = text.variant === "sticky" ? (_a = text.backgroundColor) != null ? _a : "#fff3a3" : darkCanvas ? "rgba(235, 235, 245, 0.22)" : "rgba(60, 60, 67, 0.16)";
-          ctx.strokeStyle = darkCanvas ? "rgba(255, 255, 255, 0.22)" : "rgba(0, 0, 0, 0.18)";
-          ctx.lineWidth = 0.7;
-          ctx.fillRect(toX(text.x), toY(text.y), Math.max(2, text.width * scale), Math.max(2, text.height * scale));
-          ctx.strokeRect(toX(text.x), toY(text.y), Math.max(2, text.width * scale), Math.max(2, text.height * scale));
-        },
-        note: (note) => {
-          ctx.fillStyle = darkCanvas ? "#3a3a40" : "#ffffff";
-          ctx.strokeStyle = darkCanvas ? "rgba(10, 132, 255, 0.75)" : "rgba(0, 122, 255, 0.65)";
-          ctx.lineWidth = 0.9;
-          ctx.fillRect(toX(note.x), toY(note.y), Math.max(3, note.width * scale), Math.max(3, note.height * scale));
-          ctx.strokeRect(toX(note.x), toY(note.y), Math.max(3, note.width * scale), Math.max(3, note.height * scale));
-        },
-        shape: (shape) => {
-          var _a;
-          ctx.strokeStyle = adaptInkColorForCanvas(shape.strokeColor, darkCanvas);
-          ctx.fillStyle = (_a = shape.fillColor) != null ? _a : "transparent";
-          ctx.lineWidth = Math.max(0.8, shape.strokeWidth * scale);
-          const x = toX(shape.x);
-          const y = toY(shape.y);
-          const w = Math.max(2, shape.width * scale);
-          const h = Math.max(2, shape.height * scale);
-          const dashed = shape.lineStyle === "dashed" || shape.kind === "container" && shape.lineStyle !== "solid";
-          ctx.setLineDash(dashed ? [3, 2] : []);
-          if (shape.kind === "line" || shape.kind === "arrow") {
-            const poly = orthoPolylines.get(shape.id);
-            ctx.beginPath();
-            if (poly && poly.length >= 2) {
-              ctx.moveTo(toX(poly[0].x), toY(poly[0].y));
-              for (let i = 1; i < poly.length; i += 1) ctx.lineTo(toX(poly[i].x), toY(poly[i].y));
-            } else {
-              ctx.moveTo(x, y + h / 2);
-              ctx.lineTo(x + w, y + h / 2);
-            }
-            ctx.stroke();
-          } else if (shape.kind === "container") {
-            ctx.fillStyle = "rgba(0, 122, 255, 0.06)";
-            ctx.fillRect(x, y, w, h);
-            ctx.strokeRect(x, y, w, h);
-          } else if (shape.kind === "cylinder") {
-            const ry = Math.max(1, Math.min(h * 0.3, w * 0.16));
-            ctx.beginPath();
-            ctx.moveTo(x, y + ry);
-            ctx.lineTo(x, y + h - ry);
-            ctx.ellipse(x + w / 2, y + h - ry, w / 2, ry, 0, Math.PI, 0, true);
-            ctx.lineTo(x + w, y + ry);
-            ctx.ellipse(x + w / 2, y + ry, w / 2, ry, 0, 0, Math.PI, false);
-            ctx.closePath();
-            if (shape.fillColor) ctx.fill();
-            ctx.stroke();
-            ctx.beginPath();
-            ctx.ellipse(x + w / 2, y + ry, w / 2, ry, 0, 0, Math.PI * 2);
-            ctx.stroke();
-          } else if (shape.kind === "ellipse") {
-            ctx.beginPath();
-            ctx.ellipse(x + w / 2, y + h / 2, w / 2, h / 2, 0, 0, Math.PI * 2);
-            if (shape.fillColor) ctx.fill();
-            ctx.stroke();
-          } else if (shape.kind === "diamond") {
-            ctx.beginPath();
-            ctx.moveTo(x + w / 2, y);
-            ctx.lineTo(x + w, y + h / 2);
-            ctx.lineTo(x + w / 2, y + h);
-            ctx.lineTo(x, y + h / 2);
-            ctx.closePath();
-            if (shape.fillColor) ctx.fill();
-            ctx.stroke();
-          } else if (shape.kind === "pill") {
-            minimapRoundedRect(ctx, x, y, w, h, Math.min(w, h) / 2);
-            if (shape.fillColor) ctx.fill();
-            ctx.stroke();
-          } else {
-            if (shape.fillColor) ctx.fillRect(x, y, w, h);
-            ctx.strokeRect(x, y, w, h);
-          }
-          ctx.setLineDash([]);
-        },
-        stroke: (stroke) => {
-          var _a, _b, _c, _d, _e, _f, _g;
-          if (stroke.points.length === 0) return;
-          ctx.strokeStyle = adaptInkColorForCanvas((_b = (_a = stroke.brush) == null ? void 0 : _a.color) != null ? _b : stroke.color, darkCanvas);
-          ctx.globalAlpha = Math.min(0.85, (_e = (_d = (_c = stroke.brush) == null ? void 0 : _c.opacity) != null ? _d : stroke.opacity) != null ? _e : 1);
-          ctx.lineWidth = Math.max(0.8, Math.min(2.2, ((_g = (_f = stroke.brush) == null ? void 0 : _f.size) != null ? _g : stroke.size) * scale));
-          ctx.beginPath();
-          const step = Math.max(1, Math.floor(stroke.points.length / 24));
-          for (let i = 0; i < stroke.points.length; i += step) {
-            const px = toX(stroke.points[i].x);
-            const py = toY(stroke.points[i].y);
-            if (i === 0) ctx.moveTo(px, py);
-            else ctx.lineTo(px, py);
-          }
-          const last = stroke.points[stroke.points.length - 1];
-          ctx.lineTo(toX(last.x), toY(last.y));
-          ctx.stroke();
-          ctx.globalAlpha = 1;
+    if (this.contentSig !== nextSig) {
+      const bgCtx = this.contentCanvas.getContext("2d");
+      if (bgCtx) {
+        this.contentSig = nextSig;
+        bgCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        bgCtx.fillStyle = paperBackgroundColor(paper);
+        bgCtx.fillRect(0, 0, MAP_WIDTH, MAP_HEIGHT);
+        let orthoPolylines;
+        if (this.dragging && this.cachedDragOrtho) {
+          orthoPolylines = this.cachedDragOrtho;
+        } else if (data.elements.some((el) => el.type === "shape" && el.routing === "orthogonal")) {
+          orthoPolylines = orthogonalConnectorPolylines(data.elements);
+          if (this.dragging) this.cachedDragOrtho = orthoPolylines;
+        } else {
+          orthoPolylines = /* @__PURE__ */ new Map();
+          if (this.dragging) this.cachedDragOrtho = orthoPolylines;
         }
-      });
+        for (const element of data.elements) {
+          visitElement(element, {
+            image: (image) => {
+              bgCtx.fillStyle = "rgba(0, 122, 255, 0.22)";
+              bgCtx.strokeStyle = "rgba(0, 122, 255, 0.5)";
+              bgCtx.lineWidth = 0.8;
+              bgCtx.fillRect(toX(image.x), toY(image.y), Math.max(2, image.width * scale), Math.max(2, image.height * scale));
+              bgCtx.strokeRect(toX(image.x), toY(image.y), Math.max(2, image.width * scale), Math.max(2, image.height * scale));
+            },
+            text: (text) => {
+              var _a2;
+              bgCtx.fillStyle = text.variant === "sticky" ? (_a2 = text.backgroundColor) != null ? _a2 : "#fff3a3" : darkCanvas ? "rgba(235, 235, 245, 0.22)" : "rgba(60, 60, 67, 0.16)";
+              bgCtx.strokeStyle = darkCanvas ? "rgba(255, 255, 255, 0.22)" : "rgba(0, 0, 0, 0.18)";
+              bgCtx.lineWidth = 0.7;
+              bgCtx.fillRect(toX(text.x), toY(text.y), Math.max(2, text.width * scale), Math.max(2, text.height * scale));
+              bgCtx.strokeRect(toX(text.x), toY(text.y), Math.max(2, text.width * scale), Math.max(2, text.height * scale));
+            },
+            note: (note) => {
+              bgCtx.fillStyle = darkCanvas ? "#3a3a40" : "#ffffff";
+              bgCtx.strokeStyle = darkCanvas ? "rgba(10, 132, 255, 0.75)" : "rgba(0, 122, 255, 0.65)";
+              bgCtx.lineWidth = 0.9;
+              bgCtx.fillRect(toX(note.x), toY(note.y), Math.max(3, note.width * scale), Math.max(3, note.height * scale));
+              bgCtx.strokeRect(toX(note.x), toY(note.y), Math.max(3, note.width * scale), Math.max(3, note.height * scale));
+            },
+            shape: (shape) => {
+              var _a2;
+              bgCtx.strokeStyle = adaptInkColorForCanvas(shape.strokeColor, darkCanvas);
+              bgCtx.fillStyle = (_a2 = shape.fillColor) != null ? _a2 : "transparent";
+              bgCtx.lineWidth = Math.max(0.8, shape.strokeWidth * scale);
+              const x = toX(shape.x);
+              const y = toY(shape.y);
+              const w = Math.max(2, shape.width * scale);
+              const h = Math.max(2, shape.height * scale);
+              const dashed = shape.lineStyle === "dashed" || shape.kind === "container" && shape.lineStyle !== "solid";
+              bgCtx.setLineDash(dashed ? [3, 2] : []);
+              if (shape.kind === "line" || shape.kind === "arrow") {
+                const poly = orthoPolylines.get(shape.id);
+                bgCtx.beginPath();
+                if (poly && poly.length >= 2) {
+                  bgCtx.moveTo(toX(poly[0].x), toY(poly[0].y));
+                  for (let i = 1; i < poly.length; i += 1) bgCtx.lineTo(toX(poly[i].x), toY(poly[i].y));
+                } else {
+                  bgCtx.moveTo(x, y + h / 2);
+                  bgCtx.lineTo(x + w, y + h / 2);
+                }
+                bgCtx.stroke();
+              } else if (shape.kind === "container") {
+                bgCtx.fillStyle = "rgba(0, 122, 255, 0.06)";
+                bgCtx.fillRect(x, y, w, h);
+                bgCtx.strokeRect(x, y, w, h);
+              } else if (shape.kind === "cylinder") {
+                const ry = Math.max(1, Math.min(h * 0.3, w * 0.16));
+                bgCtx.beginPath();
+                bgCtx.moveTo(x, y + ry);
+                bgCtx.lineTo(x, y + h - ry);
+                bgCtx.ellipse(x + w / 2, y + h - ry, w / 2, ry, 0, Math.PI, 0, true);
+                bgCtx.lineTo(x + w, y + ry);
+                bgCtx.ellipse(x + w / 2, y + ry, w / 2, ry, 0, 0, Math.PI, false);
+                bgCtx.closePath();
+                if (shape.fillColor) bgCtx.fill();
+                bgCtx.stroke();
+                bgCtx.beginPath();
+                bgCtx.ellipse(x + w / 2, y + ry, w / 2, ry, 0, 0, Math.PI * 2);
+                bgCtx.stroke();
+              } else if (shape.kind === "ellipse") {
+                bgCtx.beginPath();
+                bgCtx.ellipse(x + w / 2, y + h / 2, w / 2, h / 2, 0, 0, Math.PI * 2);
+                if (shape.fillColor) bgCtx.fill();
+                bgCtx.stroke();
+              } else if (shape.kind === "diamond") {
+                bgCtx.beginPath();
+                bgCtx.moveTo(x + w / 2, y);
+                bgCtx.lineTo(x + w, y + h / 2);
+                bgCtx.lineTo(x + w / 2, y + h);
+                bgCtx.lineTo(x, y + h / 2);
+                bgCtx.closePath();
+                if (shape.fillColor) bgCtx.fill();
+                bgCtx.stroke();
+              } else if (shape.kind === "pill") {
+                minimapRoundedRect(bgCtx, x, y, w, h, Math.min(w, h) / 2);
+                if (shape.fillColor) bgCtx.fill();
+                bgCtx.stroke();
+              } else {
+                if (shape.fillColor) bgCtx.fillRect(x, y, w, h);
+                bgCtx.strokeRect(x, y, w, h);
+              }
+              bgCtx.setLineDash([]);
+            },
+            stroke: (stroke) => {
+              var _a2, _b2, _c2, _d2, _e2, _f, _g;
+              if (stroke.points.length === 0) return;
+              bgCtx.strokeStyle = adaptInkColorForCanvas((_b2 = (_a2 = stroke.brush) == null ? void 0 : _a2.color) != null ? _b2 : stroke.color, darkCanvas);
+              bgCtx.globalAlpha = Math.min(0.85, (_e2 = (_d2 = (_c2 = stroke.brush) == null ? void 0 : _c2.opacity) != null ? _d2 : stroke.opacity) != null ? _e2 : 1);
+              bgCtx.lineWidth = Math.max(0.8, Math.min(2.2, ((_g = (_f = stroke.brush) == null ? void 0 : _f.size) != null ? _g : stroke.size) * scale));
+              bgCtx.beginPath();
+              const step = Math.max(1, Math.floor(stroke.points.length / 24));
+              for (let i = 0; i < stroke.points.length; i += step) {
+                const px = toX(stroke.points[i].x);
+                const py = toY(stroke.points[i].y);
+                if (i === 0) bgCtx.moveTo(px, py);
+                else bgCtx.lineTo(px, py);
+              }
+              const last = stroke.points[stroke.points.length - 1];
+              bgCtx.lineTo(toX(last.x), toY(last.y));
+              bgCtx.stroke();
+              bgCtx.globalAlpha = 1;
+            }
+          });
+        }
+        for (const bm of bookmarks) {
+          const cx = (Math.max(1, canvasSize.width) / 2 - bm.camera.x) / bm.camera.zoom;
+          const cy = (Math.max(1, canvasSize.height) / 2 - bm.camera.y) / bm.camera.zoom;
+          bgCtx.fillStyle = "#ff3b30";
+          bgCtx.beginPath();
+          bgCtx.arc(toX(cx), toY(cy), 2.5, 0, Math.PI * 2);
+          bgCtx.fill();
+        }
+      }
     }
-    for (const bm of this.host.getBookmarks()) {
-      const cx = (Math.max(1, canvasSize.width) / 2 - bm.camera.x) / bm.camera.zoom;
-      const cy = (Math.max(1, canvasSize.height) / 2 - bm.camera.y) / bm.camera.zoom;
-      ctx.fillStyle = "#ff3b30";
-      ctx.beginPath();
-      ctx.arc(toX(cx), toY(cy), 2.5, 0, Math.PI * 2);
-      ctx.fill();
-    }
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.drawImage(this.contentCanvas, 0, 0, MAP_WIDTH, MAP_HEIGHT);
     const { x: vx, y: vy, w: vw, h: vh } = clampMinimapViewport(
       {
         x: toX(viewWorld.minX),
@@ -17807,6 +17928,7 @@ var BoardSyncController = class {
               sourceSchemaVersion: this.sourceSchemaVersion,
               reason: "save-failed",
               raw: frozen.raw,
+              assetPaths: extractSnapshotAssetPaths(data),
               draft
             });
           } else {
@@ -17838,6 +17960,7 @@ var BoardSyncController = class {
                 sourceSchemaVersion: this.sourceSchemaVersion,
                 reason: "save-failed",
                 raw: freshRaw,
+                assetPaths: extractSnapshotAssetPaths(data),
                 draft
               });
             }
@@ -17993,6 +18116,7 @@ var BoardSyncController = class {
         sourceSchemaVersion: this.sourceSchemaVersion,
         reason: "conflict-failed",
         board: data,
+        assetPaths: extractSnapshotAssetPaths(data),
         draft: (_k = (_j = this.host).getPendingDraftForRecovery) == null ? void 0 : _k.call(_j)
       });
     }
@@ -22076,6 +22200,8 @@ var InfiniteBoardView = class extends import_obsidian29.FileView {
     this.activeStrokeCache = new ActiveStrokeCache();
     this.holdShapeScheduler = new HoldToShapeScheduler();
     this.sceneRenderer = new SceneRenderer();
+    this.lastDynamicStrokeId = null;
+    this.lastStaticSceneCount = -1;
     this.toolControllers = new ToolControllerRegistry();
     this.laserFrame = 0;
     this.activeInputPersistent = true;
@@ -22880,6 +23006,7 @@ var InfiniteBoardView = class extends import_obsidian29.FileView {
           sourceSchemaVersion: this.syncController.sourceSchemaVersion,
           reason: "unload",
           raw: detachedRaw,
+          assetPaths: extractSnapshotAssetPaths(detachedSnapshot),
           draft: unloadRecoveryDraft
         }, 0, void 0, unloadSnapshotId);
       }
@@ -24105,16 +24232,16 @@ var InfiniteBoardView = class extends import_obsidian29.FileView {
     this.scheduleRender();
   }
   commitPendingHoldShapeSnap() {
-    if (this.currentStroke) return;
+    if (this.currentStroke) return false;
     const preview = this.holdShapeScheduler.consumeActivePreview();
     if (!preview) {
       this.holdShapeScheduler.clear();
-      return;
+      return false;
     }
     const index = this.data.elements.findIndex((element) => element.id === preview.strokeId);
-    if (index < 0) return;
+    if (index < 0) return false;
     const rawStroke = this.data.elements[index];
-    if (!rawStroke || rawStroke.type !== "stroke") return;
+    if (!rawStroke || rawStroke.type !== "stroke") return false;
     const snappedStroke = buildSnappedStroke(rawStroke, preview);
     const command = new UpdateElementsCommand([rawStroke], [snappedStroke], t("history.holdToShape"));
     this.data.elements[index] = snappedStroke;
@@ -24122,16 +24249,35 @@ var InfiniteBoardView = class extends import_obsidian29.FileView {
     this.spatialIndex.upsert(snappedStroke);
     this.strokePathCache.delete(snappedStroke.id);
     this.activeStrokeCache.invalidate(snappedStroke.id);
+    return true;
   }
   invalidateSceneCache() {
-    this.commitPendingHoldShapeSnap();
+    var _a;
+    const snapped = this.commitPendingHoldShapeSnap();
     this.orthoCache = null;
     this.elementLookupCache = null;
+    const candidateId = this.lastDynamicStrokeId;
+    this.lastDynamicStrokeId = null;
+    if (!snapped && candidateId && !this.currentStroke && !this.selectionActions.draggingSelectionActive && !((_a = this.textEditorOverlay) == null ? void 0 : _a.isActive()) && this.canvas) {
+      const lastEl = this.data.elements.length > 0 ? this.data.elements[this.data.elements.length - 1] : null;
+      if ((lastEl == null ? void 0 : lastEl.type) === "stroke" && lastEl.id === candidateId && this.data.elements.length === this.lastStaticSceneCount + 1) {
+        const stamped = this.sceneRenderer.stampOnCache(this.canvas, this.data.camera, (ctx) => {
+          this.drawStroke(ctx, lastEl, this.effectiveDarkCanvas());
+        });
+        if (stamped) {
+          this.lastStaticSceneCount += 1;
+          return;
+        }
+      }
+    }
+    this.lastStaticSceneCount = -1;
     this.sceneRenderer.invalidate();
   }
   rebuildSpatialIndex() {
     this.orthoCache = null;
     this.elementLookupCache = null;
+    this.lastDynamicStrokeId = null;
+    this.lastStaticSceneCount = -1;
     this.spatialIndex.rebuild(this.data.elements);
   }
   scheduleRender() {
@@ -24166,6 +24312,7 @@ var InfiniteBoardView = class extends import_obsidian29.FileView {
       drawStaticWorld: (context) => {
         var _a2, _b2, _c2;
         const editingId = (_b2 = (_a2 = this.textEditorOverlay) == null ? void 0 : _a2.activeElementId()) != null ? _b2 : null;
+        this.lastStaticSceneCount = !dragSet && !connectedDragIds && !editingId ? this.data.elements.length - (this.currentStroke ? 1 : 0) : -1;
         for (const element of this.visibleElements()) {
           if (element.id === ((_c2 = this.currentStroke) == null ? void 0 : _c2.id)) continue;
           if (dragSet == null ? void 0 : dragSet.has(element.id)) continue;
@@ -24203,6 +24350,7 @@ var InfiniteBoardView = class extends import_obsidian29.FileView {
           }
         }
         if (this.currentStroke) {
+          this.lastDynamicStrokeId = this.currentStroke.id;
           const snapPreview = this.holdShapeScheduler.getPreview(this.currentStroke.id);
           const strokeToDraw = snapPreview ? buildSnappedStroke(this.currentStroke, snapPreview, this.currentStroke.updatedAt) : this.currentStroke;
           this.drawStroke(context, strokeToDraw, darkCanvas);
@@ -25188,6 +25336,7 @@ var InfiniteBoardView = class extends import_obsidian29.FileView {
           sourceSchemaVersion: this.syncController.sourceSchemaVersion,
           reason: "draft",
           raw: serializeBoard(this.data),
+          assetPaths: extractSnapshotAssetPaths(this.data),
           draft
         };
       },
@@ -25213,6 +25362,7 @@ var InfiniteBoardView = class extends import_obsidian29.FileView {
       sourceSchemaVersion: this.syncController.sourceSchemaVersion,
       reason,
       raw: serializeBoard(this.data),
+      assetPaths: extractSnapshotAssetPaths(this.data),
       draft: this.buildRecoveryDraft()
     });
   }
@@ -25222,7 +25372,7 @@ var InfiniteBoardView = class extends import_obsidian29.FileView {
     const session = file ? this.boardSession.currentForFile(file) : null;
     if (!recovery || !file || !session || !this.canSave || this.conflictDetected) return;
     if (this.syncController.protectedBackupPath || this.syncController.loadFailed || this.syncController.damagedRawContent) return;
-    const delay = overrideDelayMs != null ? overrideDelayMs : import_obsidian29.Platform.isPhone ? 1500 : import_obsidian29.Platform.isTablet ? 3e3 : 900;
+    const delay = overrideDelayMs != null ? overrideDelayMs : import_obsidian29.Platform.isTablet ? 4500 : import_obsidian29.Platform.isPhone ? 2200 : 1600;
     const expectedSession = session;
     const expectedFile = file;
     const scopeKey = recovery.scopeKeyFor(this.data.revision.documentId, this.recoveryOwnerId, String(expectedSession.id));
@@ -25241,6 +25391,7 @@ var InfiniteBoardView = class extends import_obsidian29.FileView {
           sourceSchemaVersion: this.syncController.sourceSchemaVersion,
           reason: "checkpoint",
           raw: serializeBoard(this.data),
+          assetPaths: extractSnapshotAssetPaths(this.data),
           draft: this.buildRecoveryDraft()
         };
       },
