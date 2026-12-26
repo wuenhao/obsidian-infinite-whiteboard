@@ -22,6 +22,7 @@ import { UnsavedBoardRecovery } from "./unsaved-recovery";
 
 const BACKOFF_MS = [2000, 5000, 15000, 60000] as const;
 const MAX_VERSION_CURSORS = 128;
+const MAX_DISCARDED_SNAPSHOT_IDS = 256;
 const PRE_INIT_MAX_ENTRIES = 16;
 const PRE_INIT_MAX_BYTES = 16 * 1024 * 1024;
 
@@ -101,7 +102,7 @@ export class BoardRecoveryCoordinator {
   private readonly latestVersionByScope = new Map<string, VersionCursor>();
   private readonly preInitByScope = new Map<string, PreInitEntry>();
   private readonly ackedWatermarkByScope = new Map<string, AckWatermark>();
-  private readonly discardedPreInitIds = new Set<string>();
+  private readonly discardedSnapshotIds = new Set<string>();
   private preInitBytes = 0;
   private mutationVersion = 0;
   private disposed = false;
@@ -154,9 +155,18 @@ export class BoardRecoveryCoordinator {
     return this.preInitBytes;
   }
 
+  private recordDiscardedSnapshotId(snapshotId: string): void {
+    this.discardedSnapshotIds.delete(snapshotId);
+    this.discardedSnapshotIds.add(snapshotId);
+    while (this.discardedSnapshotIds.size > MAX_DISCARDED_SNAPSHOT_IDS) {
+      const oldest = this.discardedSnapshotIds.values().next().value;
+      if (oldest === undefined) break;
+      this.discardedSnapshotIds.delete(oldest);
+    }
+  }
+
   private clearPreInitQueue(): void {
     this.preInitByScope.clear();
-    this.discardedPreInitIds.clear();
     this.preInitBytes = 0;
   }
 
@@ -250,7 +260,7 @@ export class BoardRecoveryCoordinator {
           return;
         }
         const item = entry.params;
-        if (entry.tempSnapshotId && this.discardedPreInitIds.has(entry.tempSnapshotId)) {
+        if (entry.tempSnapshotId && this.discardedSnapshotIds.has(entry.tempSnapshotId)) {
           continue;
         }
         const draftRev = item.draft?.draftRevision ?? 0;
@@ -261,18 +271,41 @@ export class BoardRecoveryCoordinator {
         if (this.isResolvedByWatermark(resolvedScopeKey, item.editRevision, draftRev, Boolean(item.draft))) {
           continue;
         }
-        const result = await this.writeSnapshot(resolvedScopeKey, item);
+        const result = await this.writeSnapshot(resolvedScopeKey, item, entry.tempSnapshotId);
         if (this.disposed) {
           this.clearPreInitQueue();
           opened.close();
           return;
         }
+        // M6-01 + M6-02: reconcile discards or ACKs that arrived while migration write was in flight.
+        if (entry.tempSnapshotId && this.discardedSnapshotIds.has(entry.tempSnapshotId)) {
+          if (result.stored) {
+            try { await opened.deleteSnapshot(entry.tempSnapshotId); } catch { /* best-effort */ }
+          }
+          continue;
+        }
+        if (
+          this.isResolvedByWatermark(origScopeKey, item.editRevision, draftRev, Boolean(item.draft)) ||
+          this.isResolvedByWatermark(resolvedScopeKey, item.editRevision, draftRev, Boolean(item.draft))
+        ) {
+          if (result.stored) {
+            const wm = this.ackedWatermarkByScope.get(resolvedScopeKey) ?? this.ackedWatermarkByScope.get(origScopeKey);
+            if (wm) {
+              try { await opened.acknowledge(resolvedScopeKey, wm.sequence, undefined, wm.draftRevision); } catch { /* best-effort */ }
+            }
+          }
+          continue;
+        }
         if (result.stored || result.reason === "stale") {
-          this.sessionMemory.completeIfResolved(
-            `${item.writerId}:${item.sessionId}`,
-            item.editRevision,
-            draftRev
-          );
+          if (entry.tempSnapshotId) {
+            this.sessionMemory.completeExactMirror(entry.tempSnapshotId);
+          } else {
+            this.sessionMemory.completeIfResolved(
+              `${item.writerId}:${item.sessionId}`,
+              item.editRevision,
+              draftRev
+            );
+          }
         }
       }
       this.clearPreInitQueue();
@@ -408,20 +441,28 @@ export class BoardRecoveryCoordinator {
   async captureImmediate(
     params: CaptureRecoveryParams,
     retryAttempt = 0,
-    sourceToken?: number
+    sourceToken?: number,
+    preferredSnapshotId?: string
   ): Promise<RecoveryPutResult> {
     if (this.disposed) return { stored: false, reason: "error" };
     const scopeKey = this.scopeKeyFor(params.documentId, params.writerId, params.sessionId);
+    const attemptSnapshotId = preferredSnapshotId ?? makeId("rec");
     const myToken = sourceToken ?? this.nextToken++;
     const incomingSeq = params.editRevision;
     const incomingDraftRev = params.draft?.draftRevision ?? 0;
+    const hasDraft = Boolean(params.draft);
     const latest = this.latestVersionByScope.get(scopeKey);
 
+    // M6-02: never write or retry snapshots already discarded or resolved by a newer ACK watermark.
+    if (
+      this.discardedSnapshotIds.has(attemptSnapshotId) ||
+      this.isResolvedByWatermark(scopeKey, incomingSeq, incomingDraftRev, hasDraft)
+    ) {
+      return { stored: false, reason: "stale" };
+    }
+
     if (retryAttempt > 0) {
-      // B3-03 + M5-01: stale retry must never resurrect an ACKed snapshot or overwrite newer content.
-      if (this.isResolvedByWatermark(scopeKey, incomingSeq, incomingDraftRev, Boolean(params.draft))) {
-        return { stored: false, reason: "stale" };
-      }
+      // B3-03 + M5-01: stale retry must never overwrite newer content.
       if (latest && compareVersions(incomingSeq, incomingDraftRev, latest.sequence, latest.draftRevision) < 0) {
         return { stored: false, reason: "stale" };
       }
@@ -447,13 +488,13 @@ export class BoardRecoveryCoordinator {
     }
 
     if (!this.initialized) {
-      // M5-01 + M5-02: coalesce pre-init captures by scope under strict entry & byte bounds.
-      const resolvedAlready = this.isResolvedByWatermark(scopeKey, incomingSeq, incomingDraftRev, Boolean(params.draft));
+      // M5-01 + M5-02 + M6-01: coalesce pre-init captures by scope and bind exact mirrorId.
       const raw = params.raw ?? (params.board ? serializeBoard(params.board) : "");
-      if (raw && !resolvedAlready) {
+      if (raw) {
         this.sessionMemory.capture(`${params.writerId}:${params.sessionId}`, params.sourcePath, raw, {
           draft: params.draft,
-          editRevision: params.editRevision
+          editRevision: params.editRevision,
+          mirrorId: attemptSnapshotId
         });
         const byteLength = utf8ByteLength(raw) + (params.draft ? utf8ByteLength(params.draft.text) : 0);
         const maxPreInitBytes = Math.min(this.quota.totalBytes, PRE_INIT_MAX_BYTES);
@@ -473,7 +514,11 @@ export class BoardRecoveryCoordinator {
             this.removePreInitEntry(oldKey);
           }
           if (this.preInitBytes + byteLength <= maxPreInitBytes) {
-            this.preInitByScope.set(scopeKey, { params: { ...params, raw }, byteLength });
+            this.preInitByScope.set(scopeKey, {
+              params: { ...params, raw },
+              byteLength,
+              tempSnapshotId: attemptSnapshotId
+            });
             this.preInitBytes += byteLength;
           }
         }
@@ -490,9 +535,29 @@ export class BoardRecoveryCoordinator {
     this.inFlightScopes.add(scopeKey);
     this.mutationVersion += 1;
     try {
-      const result = await this.writeSnapshot(scopeKey, params);
+      const result = await this.writeSnapshot(scopeKey, params, attemptSnapshotId);
       if (this.disposed) return result;
+      // M6-02: re-check explicit discard and ACK watermark AFTER async store write settles.
+      const discardedNow = this.discardedSnapshotIds.has(attemptSnapshotId);
+      const resolvedNow = this.isResolvedByWatermark(scopeKey, incomingSeq, incomingDraftRev, hasDraft);
+      if (discardedNow || resolvedNow) {
+        if (result.stored) {
+          if (discardedNow) {
+            try { await this.store.deleteSnapshot(attemptSnapshotId); } catch { /* best-effort */ }
+          } else {
+            const wm = this.ackedWatermarkByScope.get(scopeKey);
+            if (wm) {
+              try { await this.store.acknowledge(scopeKey, wm.sequence, undefined, wm.draftRevision); } catch { /* best-effort */ }
+            }
+          }
+        }
+        return { stored: false, reason: "stale" };
+      }
       if (result.stored) {
+        // M6-01: if a prior failed attempt of this chain created a fallback mirror, clear only that exact mirror.
+        if (this.initialized) {
+          this.sessionMemory.completeExactMirror(attemptSnapshotId);
+        }
         // B3-03: only clear pending/retry entries owned by this write (never cancel a newer D2).
         const pendingNow = this.pendingByScope.get(scopeKey);
         if (pendingNow && pendingNow.token === myToken) {
@@ -505,12 +570,13 @@ export class BoardRecoveryCoordinator {
           this.retryTimersByScope.delete(scopeKey);
         }
       } else if (result.reason !== "stale") {
-        // M-R4 + M3-02: runtime fallback into emergency session memory preserves draft + revision.
+        // M-R4 + M3-02 + M6-01: runtime fallback mirror preserves draft + revision with exact mirrorId.
         const raw = params.raw ?? (params.board ? serializeBoard(params.board) : "");
         if (raw) {
           this.sessionMemory.capture(`${params.writerId}:${params.sessionId}`, params.sourcePath, raw, {
             draft: params.draft,
-            editRevision: params.editRevision
+            editRevision: params.editRevision,
+            mirrorId: attemptSnapshotId
           });
         }
         const now = Date.now();
@@ -538,7 +604,7 @@ export class BoardRecoveryCoordinator {
             if (latestAtFire && compareVersions(incomingSeq, incomingDraftRev, latestAtFire.sequence, latestAtFire.draftRevision) < 0) {
               return;
             }
-            void this.captureImmediate(params, retryAttempt + 1, retryToken);
+            void this.captureImmediate(params, retryAttempt + 1, retryToken, attemptSnapshotId);
           }, delay);
           this.retryTimersByScope.set(scopeKey, { timer, token: retryToken, sequence: incomingSeq, draftRevision: incomingDraftRev });
         }
@@ -549,12 +615,25 @@ export class BoardRecoveryCoordinator {
       const next = this.queuedByScope.get(scopeKey);
       if (next && !this.disposed) {
         this.queuedByScope.delete(scopeKey);
-        void this.captureImmediate(next.params, 0, next.token);
+        if (this.isResolvedByWatermark(
+          scopeKey,
+          next.params.editRevision,
+          next.params.draft?.draftRevision ?? 0,
+          Boolean(next.params.draft)
+        )) {
+          this.pruneVersionCursorIfIdle(scopeKey);
+        } else {
+          void this.captureImmediate(next.params, 0, next.token);
+        }
       }
     }
   }
 
-  private async writeSnapshot(scopeKey: string, params: CaptureRecoveryParams): Promise<RecoveryPutResult> {
+  private async writeSnapshot(
+    scopeKey: string,
+    params: CaptureRecoveryParams,
+    preferredSnapshotId?: string
+  ): Promise<RecoveryPutResult> {
     if (!this.vaultScope) return { stored: false, reason: "error" };
     try {
       const board = params.board ?? (params.raw ? parseBoard(params.raw) : null);
@@ -562,7 +641,7 @@ export class BoardRecoveryCoordinator {
       if (!raw) return { stored: false, reason: "error" };
       const assetPaths = board ? extractSnapshotAssetPaths(board) : [];
       const byteLength = utf8ByteLength(raw) + (params.draft ? utf8ByteLength(params.draft.text) : 0);
-      const snapshotId = makeId("rec");
+      const snapshotId = preferredSnapshotId ?? makeId("rec");
       const snapshot: RecoverySnapshotV1 = {
         formatVersion: 1,
         snapshotId,
@@ -614,12 +693,18 @@ export class BoardRecoveryCoordinator {
       this.enforceWatermarkBound();
       const pre = this.preInitByScope.get(scopeKey);
       if (pre && this.isResolvedByWatermark(scopeKey, pre.params.editRevision, pre.params.draft?.draftRevision ?? 0, Boolean(pre.params.draft))) {
+        if (pre.tempSnapshotId) this.sessionMemory.completeExactMirror(pre.tempSnapshotId);
         this.removePreInitEntry(scopeKey);
+      }
+      const queued = this.queuedByScope.get(scopeKey);
+      if (queued && this.isResolvedByWatermark(scopeKey, queued.params.editRevision, queued.params.draft?.draftRevision ?? 0, Boolean(queued.params.draft))) {
+        this.queuedByScope.delete(scopeKey);
       }
     } else {
       const pre = this.preInitByScope.get(scopeKey);
       if (pre && pre.tempSnapshotId === snapshotId) {
-        this.discardedPreInitIds.add(snapshotId);
+        this.recordDiscardedSnapshotId(snapshotId);
+        this.sessionMemory.completeExactMirror(snapshotId);
         this.removePreInitEntry(scopeKey);
       }
     }
@@ -659,17 +744,22 @@ export class BoardRecoveryCoordinator {
 
   async discardSnapshot(snapshotId: string): Promise<boolean> {
     this.mutationVersion += 1;
-    for (const [scopeKey, entry] of [...this.preInitByScope.entries()]) {
-      if (entry.tempSnapshotId === snapshotId) {
-        this.discardedPreInitIds.add(snapshotId);
-        this.removePreInitEntry(scopeKey);
-      }
-    }
+    let deleted = false;
     try {
-      return await this.store.deleteSnapshot(snapshotId);
+      deleted = await this.store.deleteSnapshot(snapshotId);
     } catch {
       return false;
     }
+    if (!deleted) return false;
+    // M6-01: remove exact pre-init entry and exact sessionMemory mirror ONLY after store delete succeeds.
+    this.recordDiscardedSnapshotId(snapshotId);
+    for (const [scopeKey, entry] of [...this.preInitByScope.entries()]) {
+      if (entry.tempSnapshotId === snapshotId) {
+        this.removePreInitEntry(scopeKey);
+      }
+    }
+    this.sessionMemory.completeExactMirror(snapshotId);
+    return true;
   }
 
   /**
@@ -772,6 +862,7 @@ export class BoardRecoveryCoordinator {
     this.inFlightScopes.clear();
     this.latestVersionByScope.clear();
     this.ackedWatermarkByScope.clear();
+    this.discardedSnapshotIds.clear();
     this.clearPreInitQueue();
     this.store.close();
   }

@@ -1522,7 +1522,7 @@ function makeBoardJson(docId, markerId, imagePath) {
     await initPromise;
     assert.equal(coord.preInitPendingCount, 0, "CR63: init failure must clear preInit queue");
     assert.equal(coord.preInitPendingBytes, 0);
-    assert.ok(coord.sessionMemory.size > 0, "CR63: emergency sessionMemory must still retain fallback snapshots");
+    assert.equal(coord.sessionMemory.size, 25, "CR63: emergency sessionMemory must retain all 25 distinct sessions");
     coord.dispose();
   } finally {
     ctx.indexedDB = prevIdb;
@@ -1795,4 +1795,139 @@ function makeBoardJson(docId, markerId, imagePath) {
     ctx.navigator = prevNav;
   }
   console.log("✓ CR69 (MIN6-01) promoted memory orphan draft can be copied & discarded in the same modal");
+}
+
+// CR66 (M6-01): pre-init explicit discard clears store + exact emergency mirror + reopened modal; failed delete keeps both
+{
+  const makeEl66 = (tag = "div", spec = {}) => {
+    const children = [];
+    const el = {
+      tag, cls: spec.cls ?? "", attr: spec.attr ? { ...spec.attr } : {}, text: spec.text ?? "", value: "", disabled: false, children,
+      empty() { children.length = 0; },
+      createDiv(s = {}) { const c = makeEl66("div", s); children.push(c); return c; },
+      createEl(t, s = {}) { const c = makeEl66(t, s); children.push(c); return c; },
+      querySelector() { return null; },
+      setText(t) { el.text = t; },
+      addEventListener() {},
+      remove() {}
+    };
+    return el;
+  };
+  let resolveOpen;
+  const openGate = new Promise((r) => { resolveOpen = r; });
+  const kv = new Map();
+  const fakeApp = { loadLocalStorage: (k) => kv.get(k), saveLocalStorage: (k, v) => { kv.set(k, v); } };
+  const targetStore = new M.MemoryRecoveryStore();
+  const mem = new M.UnsavedBoardRecovery();
+  const coord = new M.BoardRecoveryCoordinator(mem);
+  const prevIdb = ctx.indexedDB;
+  ctx.indexedDB = { open: () => ({}) };
+  try {
+    const initPromise = coord.init(fakeApp, "infinite-board-dev", false, async () => {
+      await openGate;
+      return targetStore;
+    });
+    await coord.captureImmediate({
+      writerId: "w-66", sessionId: "1", sourcePath: "Boards/66.board", documentId: "doc-66",
+      baseRevisionId: "r0", editRevision: 3, sourceSchemaVersion: 6, reason: "draft",
+      raw: makeBoardJson("doc-66", "s3"),
+      draft: { elementId: "t66", elementType: "text", text: "初始化丢弃草稿-CR66", composing: false, draftRevision: 1 }
+    });
+    const meta = (await coord.listPendingMetadata())[0];
+    assert.ok(meta && mem.size === 1);
+    // Failed discard MUST preserve both store & sessionMemory mirror
+    const origDel = coord.store.deleteSnapshot.bind(coord.store);
+    coord.store.deleteSnapshot = async () => false;
+    assert.equal(await coord.discardSnapshot(meta.snapshotId), false);
+    assert.equal(mem.size, 1, "CR66: failed discard must preserve sessionMemory mirror");
+    assert.equal((await coord.listPendingMetadata()).length, 1, "CR66: failed discard must preserve pending entry");
+    // Successful discard clears store AND exact memory mirror
+    coord.store.deleteSnapshot = origDel;
+    assert.equal(await coord.discardSnapshot(meta.snapshotId), true);
+    assert.equal(mem.size, 0, "CR66 (M6-01): successful discard must clear exact sessionMemory mirror");
+    resolveOpen();
+    await initPromise;
+    assert.equal((await coord.listPendingMetadata()).length, 0);
+    assert.equal(mem.size, 0);
+    const modal = new M.UnsavedRecoveryModal({}, mem, async () => {}, coord, async () => ({ unappliedDraft: null }));
+    modal.contentEl = makeEl66("div");
+    const listEl = makeEl66("div");
+    await modal.renderEntries(listEl);
+    assert.equal(listEl.children.filter((c) => c.cls === "infinite-board-recovery-row").length, 0, "CR66: reopened modal must show 0 rows");
+    coord.dispose();
+  } finally {
+    ctx.indexedDB = prevIdb;
+  }
+
+  // Runtime first write fails (creates mirror) -> retry succeeds -> exact mirror cleared while unrelated snapshot stays
+  let failOnce = true;
+  const memR = new M.UnsavedBoardRecovery();
+  const storeR = new M.MemoryRecoveryStore();
+  const origPutR = storeR.putIfNewer.bind(storeR);
+  storeR.putIfNewer = async (snap, q) => {
+    if (failOnce) { failOnce = false; throw new Error("transient outage"); }
+    return origPutR(snap, q);
+  };
+  const coordR = new M.BoardRecoveryCoordinator(memR);
+  coordR.configureForTest(storeR, "v-cr66r", "infinite-board-dev", M.getRecoveryQuota(false), [25]);
+  memR.capture("other:9", "Boards/other.board", makeBoardJson("doc-other", "s1"), { editRevision: 1 });
+  await coordR.captureImmediate({
+    writerId: "w", sessionId: "1", sourcePath: "Boards/66r.board", documentId: "doc-66r",
+    baseRevisionId: "r0", editRevision: 2, sourceSchemaVersion: 6, reason: "save-failed", raw: makeBoardJson("doc-66r", "s2")
+  });
+  assert.equal(memR.size, 2);
+  await new Promise((r) => setTimeout(r, 70));
+  assert.equal(memR.size, 1, "CR66: retry success must clear its exact mirror only");
+  assert.equal(memR.list()[0].sourcePath, "Boards/other.board");
+  coordR.dispose();
+  console.log("✓ CR66 (M6-01) explicit discard & retry success reconcile exact emergency mirrors without leaking or clobbering");
+}
+
+// CR67 (M6-02): in-flight failed write after ACK watermark never creates emergency mirror or retries; queued resolved write skipped; higher draft survives
+{
+  let rejectPut;
+  let putEntered;
+  const putEnteredP = new Promise((r) => { putEntered = r; });
+  const store = new M.MemoryRecoveryStore();
+  const origPut = store.putIfNewer.bind(store);
+  let blockFirst = true;
+  store.putIfNewer = async (snap, q) => {
+    if (blockFirst) {
+      blockFirst = false;
+      putEntered();
+      await new Promise((_, rej) => { rejectPut = rej; });
+    }
+    return origPut(snap, q);
+  };
+  const mem = new M.UnsavedBoardRecovery();
+  const coord = new M.BoardRecoveryCoordinator(mem);
+  coord.configureForTest(store, "v-cr67", "infinite-board-dev", M.getRecoveryQuota(false), [25]);
+  const sk = coord.scopeKeyFor("doc-67", "w", "1");
+  const firstP = coord.captureImmediate({
+    writerId: "w", sessionId: "1", sourcePath: "Boards/67.board", documentId: "doc-67",
+    baseRevisionId: "r0", editRevision: 10, sourceSchemaVersion: 6, reason: "checkpoint", raw: makeBoardJson("doc-67", "v10")
+  });
+  await putEnteredP;
+  // Queue a second write for the SAME resolved V10 while first write is in flight
+  await coord.captureImmediate({
+    writerId: "w", sessionId: "1", sourcePath: "Boards/67.board", documentId: "doc-67",
+    baseRevisionId: "r0", editRevision: 10, sourceSchemaVersion: 6, reason: "checkpoint", raw: makeBoardJson("doc-67", "v10b")
+  });
+  // Normal save succeeds and ACKs V10 BEFORE first putIfNewer fails
+  await coord.acknowledgeSaved(sk, 10, undefined, 0);
+  rejectPut(new Error("late idb failure"));
+  await firstP;
+  await new Promise((r) => setTimeout(r, 80));
+  assert.equal((await coord.listPendingMetadata()).length, 0, "CR67 (M6-02): resolved V10 must not persist after late failure or queue dequeue");
+  assert.equal(mem.size, 0, "CR67 (M6-02): resolved V10 must NOT re-enter emergency sessionMemory");
+  // Same editRevision=10 with HIGHER draftRevision=2 > 0 MUST still be accepted and preserved!
+  const resDraft = await coord.captureImmediate({
+    writerId: "w", sessionId: "1", sourcePath: "Boards/67.board", documentId: "doc-67",
+    baseRevisionId: "r0", editRevision: 10, sourceSchemaVersion: 6, reason: "draft", raw: makeBoardJson("doc-67", "v10"),
+    draft: { elementId: "t67", elementType: "text", text: "高版本草稿-CR67", composing: true, draftRevision: 2 }
+  });
+  assert.equal(resDraft.stored, true, "CR67: higher draftRevision on same ACKed editRevision must still persist");
+  assert.equal((await coord.listPendingMetadata()).length, 1);
+  coord.dispose();
+  console.log("✓ CR67 (M6-02) in-flight failed & queued writes obey ACK watermark while preserving higher draftRevision");
 }

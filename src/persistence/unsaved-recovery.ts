@@ -8,11 +8,13 @@ export interface UnsavedBoardSnapshot {
   readonly draft?: RecoveryTextDraftV1;
   readonly editRevision?: number;
   readonly boardCopyVerified?: boolean;
+  readonly mirrorId?: string;
 }
 
 export interface CaptureMemoryOptions {
   readonly draft?: RecoveryTextDraftV1;
   readonly editRevision?: number;
+  readonly mirrorId?: string;
 }
 
 function compareMemoryVersion(
@@ -75,7 +77,8 @@ export class UnsavedBoardRecovery {
       raw,
       capturedAt: new Date().toISOString(),
       ...(options?.draft ? { draft: Object.freeze({ ...options.draft }) } : {}),
-      ...(options?.editRevision !== undefined ? { editRevision: options.editRevision } : {})
+      ...(options?.editRevision !== undefined ? { editRevision: options.editRevision } : {}),
+      ...(options?.mirrorId !== undefined ? { mirrorId: options.mirrorId } : {})
     });
     this.knownSnapshots.add(frozen);
     this.snapshots.set(key, frozen);
@@ -149,6 +152,26 @@ export class UnsavedBoardRecovery {
     this.snapshots.delete(key);
     this.discardedSnapshots.add(existing);
     return true;
+  }
+
+  /** Clear only entries matching an exact recovery mirrorId; never deletes by session key alone. */
+  completeExactMirror(mirrorId: string): boolean {
+    let deleted = false;
+    for (const [key, entry] of [...this.snapshots.entries()]) {
+      if (entry.mirrorId === mirrorId) {
+        this.snapshots.delete(key);
+        this.discardedSnapshots.add(entry);
+        deleted = true;
+      }
+    }
+    for (const [key, entry] of [...this.orphanDrafts.entries()]) {
+      if (entry.mirrorId === mirrorId) {
+        this.orphanDrafts.delete(key);
+        this.discardedSnapshots.add(entry);
+        deleted = true;
+      }
+    }
+    return deleted;
   }
 
   /** Clear only the exact snapshot or orphan draft that was verified or explicitly discarded. */
