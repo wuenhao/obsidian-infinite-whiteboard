@@ -856,10 +856,6 @@ export class InfiniteBoardView extends FileView {
     return { snapshot, draftApplied: true };
   }
 
-  private applyDraftToBoardSnapshot(board: BoardData, draft: RejectedTextDraft | null): BoardData {
-    return this.applyDraftToBoardSnapshotWithStatus(board, draft).snapshot;
-  }
-
   async onUnloadFile(file: TFile): Promise<void> {
     const session = this.boardSession.currentForFile(file);
     if (session) this.cancelImageImports(session);
@@ -872,6 +868,7 @@ export class InfiniteBoardView extends FileView {
       const hasUncommittedDraft = draftAtUnload !== null;
       const draftRevAtUnload = this.draftRevisionCounter;
       const committedDraftRevAtUnload = this.committedDraftRevision;
+      const unloadRecoveryDraft = this.buildRecoveryDraft();
       const unloadDirty = this.dirty || hasUncommittedDraft;
       const editRevisionAtUnload = this.syncController.revision;
       const { snapshot: detachedSnapshot, draftApplied: detachedDraftApplied } = this.applyDraftToBoardSnapshotWithStatus(this.data, draftAtUnload);
@@ -926,10 +923,19 @@ export class InfiniteBoardView extends FileView {
           }
         }
       } catch (error) {
-        const recoveryRaw = this.boardSession.isCurrent(session)
-          ? serializeBoard(this.applyDraftToBoardSnapshot(this.data, this.preservedUncommittedDraft))
-          : detachedRaw;
-        this.plugin.unsavedRecovery.capture(recoveryKey, file.path, recoveryRaw);
+        if (this.boardSession.isCurrent(session)) {
+          const { snapshot: recoverySnap, draftApplied } = this.applyDraftToBoardSnapshotWithStatus(this.data, this.preservedUncommittedDraft);
+          const recoveryRaw = serializeBoard(recoverySnap);
+          this.plugin.unsavedRecovery.capture(recoveryKey, file.path, recoveryRaw, {
+            draft: draftApplied ? undefined : (this.buildRecoveryDraft() ?? unloadRecoveryDraft),
+            editRevision: this.syncController.revision
+          });
+        } else {
+          this.plugin.unsavedRecovery.capture(recoveryKey, file.path, detachedRaw, {
+            draft: detachedDraftApplied ? undefined : unloadRecoveryDraft,
+            editRevision: editRevisionAtUnload
+          });
+        }
         if (this.unloadingSession === session) this.unloadingSession = null;
         if (this.boardSession.isCurrent(session)) {
           this.setSaveState("error", t("save.closeBackupFailed"));

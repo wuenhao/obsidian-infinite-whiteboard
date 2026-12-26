@@ -3716,6 +3716,11 @@ var UnsavedBoardRecovery = class {
       const incomingRev = options == null ? void 0 : options.editRevision;
       const incomingDraftRev = (_b = (_a = options == null ? void 0 : options.draft) == null ? void 0 : _a.draftRevision) != null ? _b : 0;
       const existingDraftRev = (_d = (_c = existing.draft) == null ? void 0 : _c.draftRevision) != null ? _d : 0;
+      if (existing.boardCopyVerified && existing.draft) {
+        if (!(options == null ? void 0 : options.draft) || incomingDraftRev <= existingDraftRev) {
+          return false;
+        }
+      }
       if ((incomingRev !== void 0 || existing.editRevision !== void 0) && compareMemoryVersion(incomingRev, incomingDraftRev, existing.editRevision, existingDraftRev) < 0) {
         return false;
       }
@@ -3743,6 +3748,15 @@ var UnsavedBoardRecovery = class {
     if (this.snapshots.get(snapshot.key) !== snapshot) return false;
     this.snapshots.set(snapshot.key, Object.freeze({ ...snapshot, boardCopyVerified: true }));
     return true;
+  }
+  /** Clear only if savedRevision & committedDraftRevision fully cover this emergency snapshot. */
+  completeIfResolved(key, savedRevision, committedDraftRevision) {
+    const existing = this.snapshots.get(key);
+    if (!existing) return false;
+    if (existing.boardCopyVerified && existing.draft) return false;
+    if (existing.editRevision !== void 0 && existing.editRevision > savedRevision) return false;
+    if (existing.draft && existing.draft.draftRevision > committedDraftRevision) return false;
+    return this.snapshots.delete(key);
   }
   /** Clear only the exact snapshot that was successfully written and verified. */
   complete(snapshot) {
@@ -16484,8 +16498,11 @@ var BoardSyncController = class {
           void recovery.acknowledgeSaved(scopeKey, revisionAtStart, void 0, committedDraftRevAtStart);
         }
         if (!this.dirty) {
-          const retained = this.host.unsavedRecovery.list().find((snapshot) => snapshot.key === `${this.host.recoveryOwnerId}:${session.id}`);
-          if (retained) this.host.unsavedRecovery.complete(retained);
+          this.host.unsavedRecovery.completeIfResolved(
+            `${this.host.recoveryOwnerId}:${session.id}`,
+            revisionAtStart,
+            committedDraftRevAtStart
+          );
         }
         this.host.onSetSaveState(this.dirty ? "unsaved" : "saved");
         return this.dirty ? "deferred" : "saved";
@@ -16744,7 +16761,17 @@ var BoardSyncController = class {
     const raw = serializeBoard(snapshot);
     const created = await this.host.app.vault.create(path, raw);
     if (await this.host.app.vault.read(created) !== raw) throw new Error("Recovery copy verification failed");
-    if (frozenRetained) this.host.unsavedRecovery.complete(frozenRetained);
+    if (frozenRetained) {
+      if (frozenHasPendingDraft) {
+        this.host.unsavedRecovery.markBoardRecoveredKeepDraft(frozenRetained);
+      } else {
+        this.host.unsavedRecovery.completeIfResolved(
+          frozenRetained.key,
+          frozenEditRevision,
+          frozenCommittedDraftRevision
+        );
+      }
+    }
     if (frozenSession && this.host.recoveryCoordinator && !frozenHasPendingDraft) {
       const scopeKey = this.host.recoveryCoordinator.scopeKeyFor(
         frozenDocumentId,
@@ -21501,11 +21528,8 @@ var InfiniteBoardView = class extends import_obsidian28.FileView {
     }
     return { snapshot, draftApplied: true };
   }
-  applyDraftToBoardSnapshot(board, draft) {
-    return this.applyDraftToBoardSnapshotWithStatus(board, draft).snapshot;
-  }
   async onUnloadFile(file) {
-    var _a, _b, _c, _d, _e, _f, _g, _h, _i, _j, _k, _l, _m, _n;
+    var _a, _b, _c, _d, _e, _f, _g, _h, _i, _j, _k, _l, _m, _n, _o;
     const session = this.boardSession.currentForFile(file);
     if (session) this.cancelImageImports(session);
     if (session && this.boardSession.isCurrent(session)) {
@@ -21517,6 +21541,7 @@ var InfiniteBoardView = class extends import_obsidian28.FileView {
       const hasUncommittedDraft = draftAtUnload !== null;
       const draftRevAtUnload = this.draftRevisionCounter;
       const committedDraftRevAtUnload = this.committedDraftRevision;
+      const unloadRecoveryDraft = this.buildRecoveryDraft();
       const unloadDirty = this.dirty || hasUncommittedDraft;
       const editRevisionAtUnload = this.syncController.revision;
       const { snapshot: detachedSnapshot, draftApplied: detachedDraftApplied } = this.applyDraftToBoardSnapshotWithStatus(this.data, draftAtUnload);
@@ -21571,8 +21596,19 @@ var InfiniteBoardView = class extends import_obsidian28.FileView {
           }
         }
       } catch (error) {
-        const recoveryRaw = this.boardSession.isCurrent(session) ? serializeBoard(this.applyDraftToBoardSnapshot(this.data, this.preservedUncommittedDraft)) : detachedRaw;
-        this.plugin.unsavedRecovery.capture(recoveryKey, file.path, recoveryRaw);
+        if (this.boardSession.isCurrent(session)) {
+          const { snapshot: recoverySnap, draftApplied } = this.applyDraftToBoardSnapshotWithStatus(this.data, this.preservedUncommittedDraft);
+          const recoveryRaw = serializeBoard(recoverySnap);
+          this.plugin.unsavedRecovery.capture(recoveryKey, file.path, recoveryRaw, {
+            draft: draftApplied ? void 0 : (_b = this.buildRecoveryDraft()) != null ? _b : unloadRecoveryDraft,
+            editRevision: this.syncController.revision
+          });
+        } else {
+          this.plugin.unsavedRecovery.capture(recoveryKey, file.path, detachedRaw, {
+            draft: detachedDraftApplied ? void 0 : unloadRecoveryDraft,
+            editRevision: editRevisionAtUnload
+          });
+        }
         if (this.unloadingSession === session) this.unloadingSession = null;
         if (this.boardSession.isCurrent(session)) {
           this.setSaveState("error", t("save.closeBackupFailed"));
@@ -21588,17 +21624,17 @@ var InfiniteBoardView = class extends import_obsidian28.FileView {
       return;
     }
     this.uiEvents.unload();
-    (_b = this.toolbarUi) == null ? void 0 : _b.dispose();
+    (_c = this.toolbarUi) == null ? void 0 : _c.dispose();
     this.toolbarUi = null;
-    (_c = this.brushPanelView) == null ? void 0 : _c.dispose();
+    (_d = this.brushPanelView) == null ? void 0 : _d.dispose();
     this.brushPanelView = null;
-    (_d = this.boardMenuView) == null ? void 0 : _d.dispose();
+    (_e = this.boardMenuView) == null ? void 0 : _e.dispose();
     this.boardMenuView = null;
-    (_e = this.paperMenuView) == null ? void 0 : _e.dispose();
+    (_f = this.paperMenuView) == null ? void 0 : _f.dispose();
     this.paperMenuView = null;
-    (_f = this.insertMenuView) == null ? void 0 : _f.dispose();
+    (_g = this.insertMenuView) == null ? void 0 : _g.dispose();
     this.insertMenuView = null;
-    (_g = this.textEditorOverlay) == null ? void 0 : _g.dispose();
+    (_h = this.textEditorOverlay) == null ? void 0 : _h.dispose();
     this.textEditorOverlay = null;
     this.preservedUncommittedDraft = null;
     this.hasPersistentContentDirty = false;
@@ -21607,7 +21643,7 @@ var InfiniteBoardView = class extends import_obsidian28.FileView {
     this.draftRevisionCounter = 0;
     this.committedDraftRevision = 0;
     this.notePreviews.clear();
-    (_h = this.minimapView) == null ? void 0 : _h.dispose();
+    (_i = this.minimapView) == null ? void 0 : _i.dispose();
     this.minimapView = null;
     this.syncController.clearTimers();
     this.syncController.boardTitleEl = null;
@@ -21619,19 +21655,19 @@ var InfiniteBoardView = class extends import_obsidian28.FileView {
     this.selectionActions.resetSession();
     this.orthoCache = null;
     this.elementLookupCache = null;
-    (_i = this.shapeBarView) == null ? void 0 : _i.setConnectModeActive(false);
-    (_j = this.shapeBarView) == null ? void 0 : _j.dispose();
+    (_j = this.shapeBarView) == null ? void 0 : _j.setConnectModeActive(false);
+    (_k = this.shapeBarView) == null ? void 0 : _k.dispose();
     this.shapeBarView = null;
-    (_k = this.quickAddView) == null ? void 0 : _k.dispose();
+    (_l = this.quickAddView) == null ? void 0 : _l.dispose();
     this.quickAddView = null;
-    (_l = this.phoneAnnotateBarView) == null ? void 0 : _l.dispose();
+    (_m = this.phoneAnnotateBarView) == null ? void 0 : _m.dispose();
     this.phoneAnnotateBarView = null;
     if (this.phoneZoomToastTimer) {
       window.clearTimeout(this.phoneZoomToastTimer);
       this.phoneZoomToastTimer = 0;
     }
-    (_m = this.contentEl) == null ? void 0 : _m.classList.remove("is-connect-mode");
-    (_n = this.resizeObserver) == null ? void 0 : _n.disconnect();
+    (_n = this.contentEl) == null ? void 0 : _n.classList.remove("is-connect-mode");
+    (_o = this.resizeObserver) == null ? void 0 : _o.disconnect();
     if (this.frame) window.cancelAnimationFrame(this.frame);
     if (this.presentationFrame) window.cancelAnimationFrame(this.presentationFrame);
     this.frame = this.presentationFrame = 0;

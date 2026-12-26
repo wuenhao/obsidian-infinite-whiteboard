@@ -360,8 +360,11 @@ export class BoardSyncController {
           void recovery.acknowledgeSaved(scopeKey, revisionAtStart, undefined, committedDraftRevAtStart);
         }
         if (!this.dirty) {
-          const retained = this.host.unsavedRecovery.list().find((snapshot) => snapshot.key === `${this.host.recoveryOwnerId}:${session.id}`);
-          if (retained) this.host.unsavedRecovery.complete(retained);
+          this.host.unsavedRecovery.completeIfResolved(
+            `${this.host.recoveryOwnerId}:${session.id}`,
+            revisionAtStart,
+            committedDraftRevAtStart
+          );
         }
         this.host.onSetSaveState(this.dirty ? "unsaved" : "saved");
         return this.dirty ? "deferred" : "saved";
@@ -639,7 +642,17 @@ export class BoardSyncController {
     const raw = serializeBoard(snapshot);
     const created = await this.host.app.vault.create(path, raw);
     if (await this.host.app.vault.read(created) !== raw) throw new Error("Recovery copy verification failed");
-    if (frozenRetained) this.host.unsavedRecovery.complete(frozenRetained);
+    if (frozenRetained) {
+      if (frozenHasPendingDraft) {
+        this.host.unsavedRecovery.markBoardRecoveredKeepDraft(frozenRetained);
+      } else {
+        this.host.unsavedRecovery.completeIfResolved(
+          frozenRetained.key,
+          frozenEditRevision,
+          frozenCommittedDraftRevision
+        );
+      }
+    }
     if (frozenSession && this.host.recoveryCoordinator && !frozenHasPendingDraft) {
       const scopeKey = this.host.recoveryCoordinator.scopeKeyFor(
         frozenDocumentId,

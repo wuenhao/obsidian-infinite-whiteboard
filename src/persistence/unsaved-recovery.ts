@@ -39,6 +39,12 @@ export class UnsavedBoardRecovery {
       const incomingRev = options?.editRevision;
       const incomingDraftRev = options?.draft?.draftRevision ?? 0;
       const existingDraftRev = existing.draft?.draftRevision ?? 0;
+      // B4-02: never overwrite a verified-board orphan draft with a draft-less write or same/older draft.
+      if (existing.boardCopyVerified && existing.draft) {
+        if (!options?.draft || incomingDraftRev <= existingDraftRev) {
+          return false;
+        }
+      }
       // M3-02: never allow an older failed retry to overwrite a newer emergency snapshot.
       if (
         (incomingRev !== undefined || existing.editRevision !== undefined) &&
@@ -74,6 +80,16 @@ export class UnsavedBoardRecovery {
     if (this.snapshots.get(snapshot.key) !== snapshot) return false;
     this.snapshots.set(snapshot.key, Object.freeze({ ...snapshot, boardCopyVerified: true }));
     return true;
+  }
+
+  /** Clear only if savedRevision & committedDraftRevision fully cover this emergency snapshot. */
+  completeIfResolved(key: string, savedRevision: number, committedDraftRevision: number): boolean {
+    const existing = this.snapshots.get(key);
+    if (!existing) return false;
+    if (existing.boardCopyVerified && existing.draft) return false;
+    if (existing.editRevision !== undefined && existing.editRevision > savedRevision) return false;
+    if (existing.draft && existing.draft.draftRevision > committedDraftRevision) return false;
+    return this.snapshots.delete(key);
   }
 
   /** Clear only the exact snapshot that was successfully written and verified. */
