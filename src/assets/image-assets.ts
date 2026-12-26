@@ -11,6 +11,9 @@ export interface ImageRetryScheduler {
 export interface ImageCacheLimits {
   maxImages: number;
   maxDecodedBytes: number;
+  hardMaxDecodedBytes?: number;
+  maxMipmapBytes?: number;
+  maxConcurrentLoads?: number;
 }
 
 export interface ImageCacheStats {
@@ -103,36 +106,70 @@ export function acceptsFileTransfer(transfer: ImageTransfer | null | undefined):
   return Array.from(transfer.items ?? []).some((item) => item.kind === "file");
 }
 
-export function readImageDimensions(file: File, fallback = { width: 800, height: 600 }): Promise<{ width: number; height: number }> {
+export function readImageDimensions(
+  file: File,
+  fallback = { width: 800, height: 600 },
+  timeoutMs = 10_000
+): Promise<{ width: number; height: number }> {
   return new Promise((resolve) => {
     const image = new Image();
     const url = URL.createObjectURL(file);
+    let settled = false;
     const finish = (dimensions: { width: number; height: number }): void => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      image.onload = null;
+      image.onerror = null;
+      image.src = "";
       URL.revokeObjectURL(url);
       resolve(dimensions);
     };
+    const timer = window.setTimeout(() => finish(fallback), timeoutMs);
     image.onload = () => finish({ width: image.naturalWidth || fallback.width, height: image.naturalHeight || fallback.height });
     image.onerror = () => finish(fallback);
     image.src = url;
   });
 }
 
-export function readImageUrlDimensions(url: string, fallback = { width: 800, height: 600 }): Promise<{ width: number; height: number }> {
+export function readImageUrlDimensions(
+  url: string,
+  fallback = { width: 800, height: 600 },
+  timeoutMs = 10_000
+): Promise<{ width: number; height: number }> {
   return new Promise((resolve) => {
     const image = new Image();
-    image.onload = () => resolve({ width: image.naturalWidth || fallback.width, height: image.naturalHeight || fallback.height });
-    image.onerror = () => resolve(fallback);
+    let settled = false;
+    const finish = (dimensions: { width: number; height: number }): void => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      image.onload = null;
+      image.onerror = null;
+      image.src = "";
+      resolve(dimensions);
+    };
+    const timer = window.setTimeout(() => finish(fallback), timeoutMs);
+    image.onload = () => finish({ width: image.naturalWidth || fallback.width, height: image.naturalHeight || fallback.height });
+    image.onerror = () => finish(fallback);
     image.src = url;
   });
 }
+
+const DEFAULT_MAX_MIPMAP_BYTES = 24 * 1024 * 1024;
+const DEFAULT_MAX_CONCURRENT_LOADS = 6;
 
 /** Owns decoded browser images without retaining duplicate resources. */
 export class ImageAssetCache {
   private readonly images = new Map<string, HTMLImageElement>();
   private readonly mipmaps = new Map<string, { tier: number; canvas: HTMLCanvasElement }>();
+  private readonly mipmapBytes = new Map<string, number>();
+  private totalMipmapBytes = 0;
   private readonly estimatedBytes = new Map<string, number>();
   private readonly retryAttempts = new Map<string, number>();
   private readonly retryTimers = new Map<string, number>();
+  private readonly inFlightLoads = new Set<string>();
+  private readonly loadQueue: string[] = [];
   private visible = new Set<string>();
   private visibilityManaged = false;
   private decodedBytes = 0;
@@ -146,6 +183,18 @@ export class ImageAssetCache {
     },
     private readonly limits: ImageCacheLimits = DEFAULT_IMAGE_CACHE_LIMITS
   ) {}
+
+  private get maxConcurrentLoads(): number {
+    return Math.max(1, this.limits.maxConcurrentLoads ?? DEFAULT_MAX_CONCURRENT_LOADS);
+  }
+
+  private get maxMipmapBytes(): number {
+    return Math.max(0, this.limits.maxMipmapBytes ?? DEFAULT_MAX_MIPMAP_BYTES);
+  }
+
+  private get hardMaxDecodedBytes(): number {
+    return this.limits.hardMaxDecodedBytes ?? Math.max(256 * 1024 * 1024, this.limits.maxDecodedBytes * 3);
+  }
 
   get stats(): Readonly<ImageCacheStats> {
     return {
@@ -165,6 +214,11 @@ export class ImageAssetCache {
     this.visible = new Set(paths);
     for (const path of this.retryTimers.keys()) {
       if (!this.visible.has(path)) this.clearRetry(path);
+    }
+    if (this.loadQueue.length > 0) {
+      const retained = this.loadQueue.filter((path) => this.visible.has(path));
+      this.loadQueue.length = 0;
+      this.loadQueue.push(...retained);
     }
     for (const path of this.visible) this.load(path);
     this.enforceBudget();
@@ -194,7 +248,11 @@ export class ImageAssetCache {
     if (!tier || naturalMax <= tier * 1.35) return image;
 
     const cached = this.mipmaps.get(path);
-    if (cached && cached.tier === tier) return cached.canvas;
+    if (cached && cached.tier === tier) {
+      this.mipmaps.delete(path);
+      this.mipmaps.set(path, cached);
+      return cached.canvas;
+    }
 
     const doc = image.ownerDocument;
     if (!doc) return image;
@@ -207,20 +265,38 @@ export class ImageAssetCache {
     const ctx = canvas.getContext("2d");
     if (!ctx) return image;
     ctx.drawImage(image, 0, 0, width, height);
+    this.dropMipmap(path);
+    const bytes = width * height * 4;
     this.mipmaps.set(path, { tier, canvas });
+    this.mipmapBytes.set(path, bytes);
+    this.totalMipmapBytes += bytes;
+    this.enforceMipmapBudget();
     return canvas;
   }
 
   load(path: string): void {
-    if (this.images.has(path) || this.retryTimers.has(path)) return;
+    if (this.images.has(path) || this.retryTimers.has(path) || this.loadQueue.includes(path)) return;
+    if (this.inFlightLoads.size >= this.maxConcurrentLoads) {
+      this.loadQueue.push(path);
+      return;
+    }
+    this.startLoad(path);
+  }
+
+  private startLoad(path: string): void {
     const resourceUrl = this.adapter.resourceUrl(path);
     if (!resourceUrl) {
       this.scheduleRetry(path);
       return;
     }
     const image = this.createImage();
+    this.inFlightLoads.add(path);
     image.onload = () => {
-      if (this.images.get(path) !== image) return;
+      this.inFlightLoads.delete(path);
+      if (this.images.get(path) !== image) {
+        this.drainLoadQueue();
+        return;
+      }
       const size = image.naturalWidth * image.naturalHeight * 4;
       const bytes = Number.isFinite(size) ? Math.max(0, size) : 0;
       this.decodedBytes += bytes - (this.estimatedBytes.get(path) ?? 0);
@@ -228,19 +304,55 @@ export class ImageAssetCache {
       this.clearRetry(path);
       this.enforceBudget();
       this.adapter.onReady();
+      this.drainLoadQueue();
     };
     image.onerror = () => {
-      if (this.images.get(path) !== image) return;
+      this.inFlightLoads.delete(path);
+      if (this.images.get(path) !== image) {
+        this.drainLoadQueue();
+        return;
+      }
       image.onload = null;
       image.onerror = null;
       this.images.delete(path);
       this.decodedBytes -= this.estimatedBytes.get(path) ?? 0;
       this.estimatedBytes.delete(path);
       this.scheduleRetry(path);
+      this.drainLoadQueue();
     };
     this.images.set(path, image);
     image.src = resourceUrl;
     this.enforceBudget();
+  }
+
+  private drainLoadQueue(): void {
+    while (this.inFlightLoads.size < this.maxConcurrentLoads && this.loadQueue.length > 0) {
+      const next = this.loadQueue.shift()!;
+      if (!this.isVisible(next) || this.images.has(next) || this.retryTimers.has(next)) continue;
+      this.startLoad(next);
+    }
+  }
+
+  private dropMipmap(path: string): void {
+    const mipmap = this.mipmaps.get(path);
+    if (mipmap) {
+      mipmap.canvas.width = 1;
+      mipmap.canvas.height = 1;
+      this.mipmaps.delete(path);
+    }
+    const bytes = this.mipmapBytes.get(path) ?? 0;
+    if (bytes > 0) {
+      this.totalMipmapBytes = Math.max(0, this.totalMipmapBytes - bytes);
+      this.mipmapBytes.delete(path);
+    }
+  }
+
+  private enforceMipmapBudget(): void {
+    while (this.totalMipmapBytes > this.maxMipmapBytes && this.mipmaps.size > 0) {
+      const oldest = this.mipmaps.keys().next().value;
+      if (oldest === undefined) break;
+      this.dropMipmap(oldest);
+    }
   }
 
   delete(path: string): void {
@@ -250,12 +362,10 @@ export class ImageAssetCache {
       image.onerror = null;
       image.src = "";
     }
-    const mipmap = this.mipmaps.get(path);
-    if (mipmap) {
-      mipmap.canvas.width = 1;
-      mipmap.canvas.height = 1;
-      this.mipmaps.delete(path);
-    }
+    this.inFlightLoads.delete(path);
+    const queuedIdx = this.loadQueue.indexOf(path);
+    if (queuedIdx >= 0) this.loadQueue.splice(queuedIdx, 1);
+    this.dropMipmap(path);
     this.images.delete(path);
     this.decodedBytes -= this.estimatedBytes.get(path) ?? 0;
     this.estimatedBytes.delete(path);
@@ -267,6 +377,9 @@ export class ImageAssetCache {
     for (const timer of this.retryTimers.values()) this.scheduler.cancel(timer);
     this.retryTimers.clear();
     this.retryAttempts.clear();
+    this.inFlightLoads.clear();
+    this.loadQueue.length = 0;
+    this.totalMipmapBytes = 0;
     this.visible.clear();
     this.visibilityManaged = false;
     this.decodedBytes = 0;
@@ -295,8 +408,14 @@ export class ImageAssetCache {
   private enforceBudget(): void {
     while (this.images.size > this.limits.maxImages || this.decodedBytes > this.limits.maxDecodedBytes) {
       const offscreen = [...this.images.keys()].find((path) => !this.visible.has(path));
-      if (!offscreen) break; // Visible images retain their original resolution even over budget.
+      if (!offscreen) break; // Visible images retain their original resolution within the hard ceiling.
       this.delete(offscreen);
+    }
+    const hardLimit = this.hardMaxDecodedBytes;
+    while (this.decodedBytes > hardLimit && this.images.size > 1) {
+      const oldest = this.images.keys().next().value;
+      if (oldest === undefined) break;
+      this.delete(oldest);
     }
   }
 }

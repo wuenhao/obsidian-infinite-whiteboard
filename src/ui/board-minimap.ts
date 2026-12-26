@@ -2,7 +2,7 @@ import { Component, Notice, setIcon } from "obsidian";
 import { t } from "../i18n";
 import { makeId } from "../model/board";
 import { visitElement } from "../model/element-visitor";
-import { BoardBookmark, BoardData, Camera, PaperSettings } from "../model/types";
+import { BoardBookmark, BoardData, Camera, PaperSettings, ScreenPoint } from "../model/types";
 import { adaptInkColorForCanvas } from "../rendering/dark-theme-colors";
 import { isDarkPaper, paperBackgroundColor } from "../rendering/paper-background";
 import { Bounds, orthogonalConnectorPolylines, unionBounds } from "../selection/geometry";
@@ -51,8 +51,11 @@ export class BoardMinimapView {
   private bookmarksRow: HTMLElement | null = null;
   private toggleButton: HTMLButtonElement | null = null;
   private timer = 0;
+  private dragFrame = 0;
   private lastDrawAt = 0;
   private dragging = false;
+  private dragPointerId: number | null = null;
+  private cachedDragOrtho: Map<string, ScreenPoint[]> | null = null;
   private lastTransform: { bounds: Bounds; scale: number; offsetX: number; offsetY: number } | null = null;
 
   constructor(
@@ -97,25 +100,44 @@ export class BoardMinimapView {
       const worldX = transform.bounds.minX + (x - transform.offsetX) / transform.scale;
       const worldY = transform.bounds.minY + (y - transform.offsetY) / transform.scale;
       this.host.panCameraCenterTo(worldX, worldY);
+      this.scheduleDragDraw();
+    };
+    const stopDrag = (event?: PointerEvent): void => {
+      if (!this.dragging) return;
+      if (event && this.dragPointerId !== null && event.pointerId !== this.dragPointerId) return;
+      const pid = this.dragPointerId;
+      this.dragging = false;
+      this.dragPointerId = null;
+      this.cachedDragOrtho = null;
+      if (this.dragFrame) {
+        window.cancelAnimationFrame(this.dragFrame);
+        this.dragFrame = 0;
+      }
+      if (pid !== null) {
+        try {
+          if (typeof canvas.hasPointerCapture === "function" && canvas.hasPointerCapture(pid)) {
+            canvas.releasePointerCapture(pid);
+          }
+        } catch {}
+      }
       this.drawNow();
     };
     uiEvents.registerDomEvent(canvas, "pointerdown", (event) => {
+      if (this.dragging) return;
       event.preventDefault();
       this.dragging = true;
+      this.dragPointerId = event.pointerId;
       try { canvas.setPointerCapture(event.pointerId); } catch {}
       panFromEvent(event);
     });
     uiEvents.registerDomEvent(canvas, "pointermove", (event) => {
-      if (!this.dragging) return;
+      if (!this.dragging || event.pointerId !== this.dragPointerId) return;
       panFromEvent(event);
     });
-    const stopDrag = (): void => {
-      if (!this.dragging) return;
-      this.dragging = false;
-      this.drawNow();
-    };
     uiEvents.registerDomEvent(canvas, "pointerup", stopDrag);
     uiEvents.registerDomEvent(canvas, "pointercancel", stopDrag);
+    uiEvents.registerDomEvent(canvas, "lostpointercapture", () => stopDrag());
+    uiEvents.registerDomEvent(window, "blur", () => stopDrag());
 
     this.bookmarksRow = this.container.createDiv({ cls: "infinite-board-bookmark-row" });
     this.renderBookmarks();
@@ -150,6 +172,9 @@ export class BoardMinimapView {
     this.container.hidden = true;
     this.syncToggleState();
     this.clearTimer();
+    this.dragging = false;
+    this.dragPointerId = null;
+    this.cachedDragOrtho = null;
   }
 
   scheduleUpdate(): void {
@@ -161,15 +186,27 @@ export class BoardMinimapView {
     }, delay);
   }
 
+  private scheduleDragDraw(): void {
+    if (this.container.hidden || this.dragFrame) return;
+    this.dragFrame = window.requestAnimationFrame(() => {
+      this.dragFrame = 0;
+      this.drawNow();
+    });
+  }
+
   dispose(): void {
     this.clearTimer();
     this.dragging = false;
+    this.dragPointerId = null;
+    this.cachedDragOrtho = null;
     this.lastTransform = null;
   }
 
   private clearTimer(): void {
     if (this.timer) window.clearTimeout(this.timer);
     this.timer = 0;
+    if (this.dragFrame) window.cancelAnimationFrame(this.dragFrame);
+    this.dragFrame = 0;
   }
 
   private addBookmark(): void {
@@ -281,7 +318,16 @@ export class BoardMinimapView {
     const toX = (wx: number) => offsetX + (wx - bounds.minX) * scale;
     const toY = (wy: number) => offsetY + (wy - bounds.minY) * scale;
 
-    const orthoPolylines = orthogonalConnectorPolylines(data.elements);
+    let orthoPolylines: Map<string, ScreenPoint[]>;
+    if (this.dragging && this.cachedDragOrtho) {
+      orthoPolylines = this.cachedDragOrtho;
+    } else if (data.elements.some((el) => el.type === "shape" && el.routing === "orthogonal")) {
+      orthoPolylines = orthogonalConnectorPolylines(data.elements);
+      if (this.dragging) this.cachedDragOrtho = orthoPolylines;
+    } else {
+      orthoPolylines = new Map();
+      if (this.dragging) this.cachedDragOrtho = orthoPolylines;
+    }
     for (const element of data.elements) {
       visitElement(element, {
         image: (image) => {

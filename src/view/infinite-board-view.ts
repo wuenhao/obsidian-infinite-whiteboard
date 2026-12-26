@@ -2839,8 +2839,10 @@ export class InfiniteBoardView extends FileView {
   private queueSave(): void { this.syncController.queueSave(); }
   private scheduleSave(delay = 1200): void { this.syncController.scheduleSave(delay); }
   private markDirty(invalidateScene = true): void {
-    if (this.isActiveHandPan() && !this.canPersistCameraChange()) {
-      if (invalidateScene) this.invalidateSceneCache();
+    if (this.isActiveHandPan()) {
+      this.viewport.markCameraInteracting();
+      if (!this.canPersistCameraChange()) return;
+      this.syncController.markDirty(false);
       return;
     }
     this.syncController.markDirty(invalidateScene);

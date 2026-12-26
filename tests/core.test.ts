@@ -17,7 +17,7 @@ import { buildCalligraphyGeometry, geometryToPaths, resampleCentripetal } from "
 import { getFoldedCapsuleGeometry, pressureOutline, pressureScale, resampleCenterline, smoothCenterline, stabilizePressure } from "../src/rendering/stroke-geometry";
 import { outlineToPath } from "../src/rendering/active-stroke-cache";
 import { resolveBrushForStroke } from "../src/rendering/canvas-painter";
-import { applyIncrementalIndexAndCacheDiff, buildSnappedStroke, HoldToShapeScheduler } from "../src/tools/board-edit-helpers";
+import { applyIncrementalIndexAndCacheDiff, buildSnappedStroke, eraseStrokeSamplesBatch, HoldToShapeScheduler } from "../src/tools/board-edit-helpers";
 import { strokeCompositeOperation } from "../src/rendering/stroke-paint";
 import { appendLaserPoint, createLaserStroke, isLaserExpired, laserAlpha } from "../src/tools/laser-state";
 import { SnapshotHistory } from "../src/history/snapshot-history";
@@ -53,7 +53,7 @@ import { BoardSaveState } from "../src/persistence/save-state";
 import { ConflictRecoveryState } from "../src/persistence/conflict-recovery";
 import { BoardSaveFlights, BoardSession } from "../src/persistence/board-session";
 import { externalBoardUpdateDecision } from "../src/persistence/external-update";
-import { acceptsFileTransfer, acceptsImageTransfer, extensionForImageMime, imageFilesFromTransfer, ImageAssetCache, looksLikeImage, referencesImagePath, unreferencedImagePaths } from "../src/assets/image-assets";
+import { acceptsFileTransfer, acceptsImageTransfer, extensionForImageMime, imageFilesFromTransfer, ImageAssetCache, looksLikeImage, readImageUrlDimensions, referencesImagePath, unreferencedImagePaths } from "../src/assets/image-assets";
 import { ImageImportService } from "../src/assets/image-import-service";
 import { ImageImportTask } from "../src/assets/image-import-task";
 import { BoardAssetCoordinator } from "../src/assets/board-asset-coordinator";
@@ -3264,4 +3264,68 @@ test("M24 & M25 export plan removes 0.05 floor clipping and enforces platform pi
   assert.ok(desktopPlan.pixelWidth * desktopPlan.pixelHeight <= MAX_EXPORT_PIXELS_DESKTOP * 1.01);
   const mobilePlan = planExportDimensions([bigA, bigB], 2, 40, MAX_EXPORT_DIMENSION, MAX_EXPORT_PIXELS_MOBILE)!;
   assert.ok(mobilePlan.pixelWidth * mobilePlan.pixelHeight <= MAX_EXPORT_PIXELS_MOBILE * 1.01);
+});
+
+test("M12 eraseStrokeSamplesBatch returns null cleanly on bbox hit with geometry miss", () => {
+  const stroke: Stroke = {
+    id: "m12-diag", type: "stroke", tool: "pen", color: "#000", size: 2,
+    createdAt: "2026-12-26T00:00:00.000Z", updatedAt: "2026-12-26T00:00:00.000Z",
+    points: [
+      { x: 0, y: 0, pressure: 0.5, time: 0 },
+      { x: 200, y: 200, pressure: 0.5, time: 10 }
+    ]
+  };
+  const index = new ElementSpatialIndex(512);
+  const cache = new Map<string, { pointCount: number; path: Path2D }>();
+  index.rebuild([stroke]);
+  // (180, 20) is well inside bbox [0..200, 0..200] but far from the diagonal
+  const miss = eraseStrokeSamplesBatch([stroke], [{ x: 180, y: 20 }], 5, false, index, cache, () => "unused");
+  assert.equal(miss, null);
+
+  let seq = 0;
+  const hit = eraseStrokeSamplesBatch([stroke], [{ x: 100, y: 100 }], 5, false, index, cache, () => `frag-${++seq}`);
+  assert.ok(hit !== null && hit.length === 2);
+});
+
+test("M13 ImageAssetCache enforces hard decoded ceiling, bounded concurrency, and dimension timeout", async () => {
+  const images: Array<{ src: string; naturalWidth: number; naturalHeight: number; onload: (() => void) | null; onerror: (() => void) | null }> = [];
+  const cache = new ImageAssetCache(
+    { resourceUrl: (path) => `resource:${path}`, onReady: () => undefined },
+    () => {
+      const image = { src: "", naturalWidth: 5, naturalHeight: 5, onload: null, onerror: null };
+      images.push(image);
+      return image as unknown as HTMLImageElement;
+    },
+    { schedule: () => 1, cancel: () => undefined },
+    { maxImages: 2, maxDecodedBytes: 64, hardMaxDecodedBytes: 160, maxConcurrentLoads: 2 }
+  );
+  cache.retainVisible(["1.png", "2.png", "3.png", "4.png"]);
+  assert.equal(images.length, 2, "must cap initial concurrent image decodes to maxConcurrentLoads");
+  // Finishing image 0 (100 B) drains image 2; finishing image 1 (total 200 B > 160 B hard limit) evicts oldest
+  images[0].onload?.();
+  assert.equal(images.length, 3, "completing an in-flight image must start the next queued image");
+  images[1].onload?.();
+  assert.ok(cache.stats.estimatedBytes <= 160, `expected hard ceiling <= 160, got ${cache.stats.estimatedBytes}`);
+  assert.equal(cache.get("1.png"), undefined, "oldest visible entry must be evicted past hard ceiling");
+  assert.equal(images[0].src, "");
+  cache.release();
+
+  // Verify readImageUrlDimensions times out cleanly with fallback
+  const prevImage = (globalThis as { Image?: unknown }).Image;
+  const prevWindow = (globalThis as { window?: unknown }).window;
+  (globalThis as { Image: unknown }).Image = class StallingImage {
+    naturalWidth = 0;
+    naturalHeight = 0;
+    onload: (() => void) | null = null;
+    onerror: (() => void) | null = null;
+    src = "";
+  };
+  (globalThis as { window?: unknown }).window = { setTimeout, clearTimeout };
+  try {
+    const dims = await readImageUrlDimensions("https://example.invalid/slow.png", { width: 321, height: 123 }, 20);
+    assert.deepEqual(dims, { width: 321, height: 123 });
+  } finally {
+    (globalThis as { Image?: unknown }).Image = prevImage;
+    (globalThis as { window?: unknown }).window = prevWindow;
+  }
 });

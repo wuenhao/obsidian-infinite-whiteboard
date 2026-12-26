@@ -29,17 +29,12 @@ export function eraseStrokeSamplesBatch(
     maxX: maxX + radius,
     maxY: maxY + radius
   });
-  const candidateIds = new Set(candidates.filter((element) => element.type === "stroke" && !element.locked).map((element) => element.id));
-  if (!candidateIds.size) return null;
+  const strokeCandidates = candidates.filter((element): element is Stroke => element.type === "stroke" && !element.locked);
+  if (!strokeCandidates.length) return null;
 
-  let changed = false;
-  const nextElements: BoardElement[] = [];
-  for (const element of elements) {
-    if (element.type !== "stroke" || !candidateIds.has(element.id)) {
-      nextElements.push(element);
-      continue;
-    }
-    let currentFragments: Stroke[] = [element];
+  const replacements = new Map<string, Stroke[]>();
+  for (const stroke of strokeCandidates) {
+    let currentFragments: Stroke[] = [stroke];
     let elementChanged = false;
     for (const sample of samples) {
       if (!currentFragments.length) break;
@@ -53,16 +48,24 @@ export function eraseStrokeSamplesBatch(
       }
       currentFragments = updatedFragments;
     }
-    if (!elementChanged) {
-      nextElements.push(element);
-      continue;
-    }
-    changed = true;
-    spatialIndex.replace(element.id, currentFragments);
-    strokePathCache.delete(element.id);
-    for (const fragment of currentFragments) nextElements.push(fragment);
+    if (elementChanged) replacements.set(stroke.id, currentFragments);
   }
-  return changed ? nextElements : null;
+  if (replacements.size === 0) return null;
+
+  for (const [id, fragments] of replacements) {
+    spatialIndex.replace(id, fragments);
+    strokePathCache.delete(id);
+  }
+  const nextElements: BoardElement[] = [];
+  for (const element of elements) {
+    const updated = replacements.get(element.id);
+    if (!updated) {
+      nextElements.push(element);
+    } else {
+      for (const fragment of updated) nextElements.push(fragment);
+    }
+  }
+  return nextElements;
 }
 
 export function applyIncrementalIndexAndCacheDiff(

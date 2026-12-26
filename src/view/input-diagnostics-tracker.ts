@@ -266,6 +266,8 @@ export class InputDiagnosticsTracker {
   }
 
   pointerDetails(event: PointerEvent): string {
+    if (!this.host.getUseIosTouchEvents() && !this.diagnosticsVisible) return "";
+    if (event.type === "pointermove" && performance.now() - this.lastTracedMoveAt < 200) return "";
     const canvas = this.host.getCanvas();
     const phase = event.eventPhase === Event.CAPTURING_PHASE ? "capture" : event.eventPhase === Event.AT_TARGET ? "target" : event.eventPhase === Event.BUBBLING_PHASE ? "bubble" : "none";
     const captured = canvas?.hasPointerCapture(event.pointerId) ? 1 : 0;

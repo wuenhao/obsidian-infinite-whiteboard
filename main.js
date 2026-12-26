@@ -9289,16 +9289,11 @@ function eraseStrokeSamplesBatch(elements, samples, radius, wholeMode, spatialIn
     maxX: maxX + radius,
     maxY: maxY + radius
   });
-  const candidateIds = new Set(candidates.filter((element) => element.type === "stroke" && !element.locked).map((element) => element.id));
-  if (!candidateIds.size) return null;
-  let changed = false;
-  const nextElements = [];
-  for (const element of elements) {
-    if (element.type !== "stroke" || !candidateIds.has(element.id)) {
-      nextElements.push(element);
-      continue;
-    }
-    let currentFragments = [element];
+  const strokeCandidates = candidates.filter((element) => element.type === "stroke" && !element.locked);
+  if (!strokeCandidates.length) return null;
+  const replacements = /* @__PURE__ */ new Map();
+  for (const stroke of strokeCandidates) {
+    let currentFragments = [stroke];
     let elementChanged = false;
     for (const sample of samples) {
       if (!currentFragments.length) break;
@@ -9310,16 +9305,23 @@ function eraseStrokeSamplesBatch(elements, samples, radius, wholeMode, spatialIn
       }
       currentFragments = updatedFragments;
     }
-    if (!elementChanged) {
-      nextElements.push(element);
-      continue;
-    }
-    changed = true;
-    spatialIndex.replace(element.id, currentFragments);
-    strokePathCache.delete(element.id);
-    for (const fragment of currentFragments) nextElements.push(fragment);
+    if (elementChanged) replacements.set(stroke.id, currentFragments);
   }
-  return changed ? nextElements : null;
+  if (replacements.size === 0) return null;
+  for (const [id, fragments] of replacements) {
+    spatialIndex.replace(id, fragments);
+    strokePathCache.delete(id);
+  }
+  const nextElements = [];
+  for (const element of elements) {
+    const updated = replacements.get(element.id);
+    if (!updated) {
+      nextElements.push(element);
+    } else {
+      for (const fragment of updated) nextElements.push(fragment);
+    }
+  }
+  return nextElements;
 }
 function applyIncrementalIndexAndCacheDiff(previous, updated, spatialIndex, strokePathCache) {
   const prevMap = /* @__PURE__ */ new Map();
@@ -9522,27 +9524,48 @@ function acceptsFileTransfer(transfer) {
   if (((_c = (_b = transfer.files) == null ? void 0 : _b.length) != null ? _c : 0) > 0) return true;
   return Array.from((_d = transfer.items) != null ? _d : []).some((item) => item.kind === "file");
 }
-function readImageDimensions(file, fallback = { width: 800, height: 600 }) {
+function readImageDimensions(file, fallback = { width: 800, height: 600 }, timeoutMs = 1e4) {
   return new Promise((resolve) => {
     const image = new Image();
     const url = URL.createObjectURL(file);
+    let settled = false;
     const finish = (dimensions) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      image.onload = null;
+      image.onerror = null;
+      image.src = "";
       URL.revokeObjectURL(url);
       resolve(dimensions);
     };
+    const timer = window.setTimeout(() => finish(fallback), timeoutMs);
     image.onload = () => finish({ width: image.naturalWidth || fallback.width, height: image.naturalHeight || fallback.height });
     image.onerror = () => finish(fallback);
     image.src = url;
   });
 }
-function readImageUrlDimensions(url, fallback = { width: 800, height: 600 }) {
+function readImageUrlDimensions(url, fallback = { width: 800, height: 600 }, timeoutMs = 1e4) {
   return new Promise((resolve) => {
     const image = new Image();
-    image.onload = () => resolve({ width: image.naturalWidth || fallback.width, height: image.naturalHeight || fallback.height });
-    image.onerror = () => resolve(fallback);
+    let settled = false;
+    const finish = (dimensions) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      image.onload = null;
+      image.onerror = null;
+      image.src = "";
+      resolve(dimensions);
+    };
+    const timer = window.setTimeout(() => finish(fallback), timeoutMs);
+    image.onload = () => finish({ width: image.naturalWidth || fallback.width, height: image.naturalHeight || fallback.height });
+    image.onerror = () => finish(fallback);
     image.src = url;
   });
 }
+var DEFAULT_MAX_MIPMAP_BYTES = 24 * 1024 * 1024;
+var DEFAULT_MAX_CONCURRENT_LOADS = 6;
 var ImageAssetCache = class {
   constructor(adapter, createImage = () => new Image(), scheduler = {
     schedule: (callback, delayMs) => window.setTimeout(callback, delayMs),
@@ -9554,12 +9577,28 @@ var ImageAssetCache = class {
     this.limits = limits;
     this.images = /* @__PURE__ */ new Map();
     this.mipmaps = /* @__PURE__ */ new Map();
+    this.mipmapBytes = /* @__PURE__ */ new Map();
+    this.totalMipmapBytes = 0;
     this.estimatedBytes = /* @__PURE__ */ new Map();
     this.retryAttempts = /* @__PURE__ */ new Map();
     this.retryTimers = /* @__PURE__ */ new Map();
+    this.inFlightLoads = /* @__PURE__ */ new Set();
+    this.loadQueue = [];
     this.visible = /* @__PURE__ */ new Set();
     this.visibilityManaged = false;
     this.decodedBytes = 0;
+  }
+  get maxConcurrentLoads() {
+    var _a;
+    return Math.max(1, (_a = this.limits.maxConcurrentLoads) != null ? _a : DEFAULT_MAX_CONCURRENT_LOADS);
+  }
+  get maxMipmapBytes() {
+    var _a;
+    return Math.max(0, (_a = this.limits.maxMipmapBytes) != null ? _a : DEFAULT_MAX_MIPMAP_BYTES);
+  }
+  get hardMaxDecodedBytes() {
+    var _a;
+    return (_a = this.limits.hardMaxDecodedBytes) != null ? _a : Math.max(256 * 1024 * 1024, this.limits.maxDecodedBytes * 3);
   }
   get stats() {
     return {
@@ -9577,6 +9616,11 @@ var ImageAssetCache = class {
     this.visible = new Set(paths);
     for (const path of this.retryTimers.keys()) {
       if (!this.visible.has(path)) this.clearRetry(path);
+    }
+    if (this.loadQueue.length > 0) {
+      const retained = this.loadQueue.filter((path) => this.visible.has(path));
+      this.loadQueue.length = 0;
+      this.loadQueue.push(...retained);
     }
     for (const path of this.visible) this.load(path);
     this.enforceBudget();
@@ -9603,7 +9647,11 @@ var ImageAssetCache = class {
     const tier = needed <= 512 ? 512 : needed <= 1024 ? 1024 : 0;
     if (!tier || naturalMax <= tier * 1.35) return image;
     const cached = this.mipmaps.get(path);
-    if (cached && cached.tier === tier) return cached.canvas;
+    if (cached && cached.tier === tier) {
+      this.mipmaps.delete(path);
+      this.mipmaps.set(path, cached);
+      return cached.canvas;
+    }
     const doc = image.ownerDocument;
     if (!doc) return image;
     const scale = tier / naturalMax;
@@ -9615,20 +9663,37 @@ var ImageAssetCache = class {
     const ctx = canvas.getContext("2d");
     if (!ctx) return image;
     ctx.drawImage(image, 0, 0, width, height);
+    this.dropMipmap(path);
+    const bytes = width * height * 4;
     this.mipmaps.set(path, { tier, canvas });
+    this.mipmapBytes.set(path, bytes);
+    this.totalMipmapBytes += bytes;
+    this.enforceMipmapBudget();
     return canvas;
   }
   load(path) {
-    if (this.images.has(path) || this.retryTimers.has(path)) return;
+    if (this.images.has(path) || this.retryTimers.has(path) || this.loadQueue.includes(path)) return;
+    if (this.inFlightLoads.size >= this.maxConcurrentLoads) {
+      this.loadQueue.push(path);
+      return;
+    }
+    this.startLoad(path);
+  }
+  startLoad(path) {
     const resourceUrl = this.adapter.resourceUrl(path);
     if (!resourceUrl) {
       this.scheduleRetry(path);
       return;
     }
     const image = this.createImage();
+    this.inFlightLoads.add(path);
     image.onload = () => {
       var _a;
-      if (this.images.get(path) !== image) return;
+      this.inFlightLoads.delete(path);
+      if (this.images.get(path) !== image) {
+        this.drainLoadQueue();
+        return;
+      }
       const size = image.naturalWidth * image.naturalHeight * 4;
       const bytes = Number.isFinite(size) ? Math.max(0, size) : 0;
       this.decodedBytes += bytes - ((_a = this.estimatedBytes.get(path)) != null ? _a : 0);
@@ -9636,20 +9701,54 @@ var ImageAssetCache = class {
       this.clearRetry(path);
       this.enforceBudget();
       this.adapter.onReady();
+      this.drainLoadQueue();
     };
     image.onerror = () => {
       var _a;
-      if (this.images.get(path) !== image) return;
+      this.inFlightLoads.delete(path);
+      if (this.images.get(path) !== image) {
+        this.drainLoadQueue();
+        return;
+      }
       image.onload = null;
       image.onerror = null;
       this.images.delete(path);
       this.decodedBytes -= (_a = this.estimatedBytes.get(path)) != null ? _a : 0;
       this.estimatedBytes.delete(path);
       this.scheduleRetry(path);
+      this.drainLoadQueue();
     };
     this.images.set(path, image);
     image.src = resourceUrl;
     this.enforceBudget();
+  }
+  drainLoadQueue() {
+    while (this.inFlightLoads.size < this.maxConcurrentLoads && this.loadQueue.length > 0) {
+      const next = this.loadQueue.shift();
+      if (!this.isVisible(next) || this.images.has(next) || this.retryTimers.has(next)) continue;
+      this.startLoad(next);
+    }
+  }
+  dropMipmap(path) {
+    var _a;
+    const mipmap = this.mipmaps.get(path);
+    if (mipmap) {
+      mipmap.canvas.width = 1;
+      mipmap.canvas.height = 1;
+      this.mipmaps.delete(path);
+    }
+    const bytes = (_a = this.mipmapBytes.get(path)) != null ? _a : 0;
+    if (bytes > 0) {
+      this.totalMipmapBytes = Math.max(0, this.totalMipmapBytes - bytes);
+      this.mipmapBytes.delete(path);
+    }
+  }
+  enforceMipmapBudget() {
+    while (this.totalMipmapBytes > this.maxMipmapBytes && this.mipmaps.size > 0) {
+      const oldest = this.mipmaps.keys().next().value;
+      if (oldest === void 0) break;
+      this.dropMipmap(oldest);
+    }
   }
   delete(path) {
     var _a;
@@ -9659,12 +9758,10 @@ var ImageAssetCache = class {
       image.onerror = null;
       image.src = "";
     }
-    const mipmap = this.mipmaps.get(path);
-    if (mipmap) {
-      mipmap.canvas.width = 1;
-      mipmap.canvas.height = 1;
-      this.mipmaps.delete(path);
-    }
+    this.inFlightLoads.delete(path);
+    const queuedIdx = this.loadQueue.indexOf(path);
+    if (queuedIdx >= 0) this.loadQueue.splice(queuedIdx, 1);
+    this.dropMipmap(path);
     this.images.delete(path);
     this.decodedBytes -= (_a = this.estimatedBytes.get(path)) != null ? _a : 0;
     this.estimatedBytes.delete(path);
@@ -9675,6 +9772,9 @@ var ImageAssetCache = class {
     for (const timer of this.retryTimers.values()) this.scheduler.cancel(timer);
     this.retryTimers.clear();
     this.retryAttempts.clear();
+    this.inFlightLoads.clear();
+    this.loadQueue.length = 0;
+    this.totalMipmapBytes = 0;
     this.visible.clear();
     this.visibilityManaged = false;
     this.decodedBytes = 0;
@@ -9703,6 +9803,12 @@ var ImageAssetCache = class {
       const offscreen = [...this.images.keys()].find((path) => !this.visible.has(path));
       if (!offscreen) break;
       this.delete(offscreen);
+    }
+    const hardLimit = this.hardMaxDecodedBytes;
+    while (this.decodedBytes > hardLimit && this.images.size > 1) {
+      const oldest = this.images.keys().next().value;
+      if (oldest === void 0) break;
+      this.delete(oldest);
     }
   }
 };
@@ -11824,8 +11930,11 @@ var BoardMinimapView = class {
     this.bookmarksRow = null;
     this.toggleButton = null;
     this.timer = 0;
+    this.dragFrame = 0;
     this.lastDrawAt = 0;
     this.dragging = false;
+    this.dragPointerId = null;
+    this.cachedDragOrtho = null;
     this.lastTransform = null;
   }
   build(uiEvents, onClose) {
@@ -11862,11 +11971,34 @@ var BoardMinimapView = class {
       const worldX = transform.bounds.minX + (x - transform.offsetX) / transform.scale;
       const worldY = transform.bounds.minY + (y - transform.offsetY) / transform.scale;
       this.host.panCameraCenterTo(worldX, worldY);
+      this.scheduleDragDraw();
+    };
+    const stopDrag = (event) => {
+      if (!this.dragging) return;
+      if (event && this.dragPointerId !== null && event.pointerId !== this.dragPointerId) return;
+      const pid = this.dragPointerId;
+      this.dragging = false;
+      this.dragPointerId = null;
+      this.cachedDragOrtho = null;
+      if (this.dragFrame) {
+        window.cancelAnimationFrame(this.dragFrame);
+        this.dragFrame = 0;
+      }
+      if (pid !== null) {
+        try {
+          if (typeof canvas.hasPointerCapture === "function" && canvas.hasPointerCapture(pid)) {
+            canvas.releasePointerCapture(pid);
+          }
+        } catch (e) {
+        }
+      }
       this.drawNow();
     };
     uiEvents.registerDomEvent(canvas, "pointerdown", (event) => {
+      if (this.dragging) return;
       event.preventDefault();
       this.dragging = true;
+      this.dragPointerId = event.pointerId;
       try {
         canvas.setPointerCapture(event.pointerId);
       } catch (e) {
@@ -11874,16 +12006,13 @@ var BoardMinimapView = class {
       panFromEvent(event);
     });
     uiEvents.registerDomEvent(canvas, "pointermove", (event) => {
-      if (!this.dragging) return;
+      if (!this.dragging || event.pointerId !== this.dragPointerId) return;
       panFromEvent(event);
     });
-    const stopDrag = () => {
-      if (!this.dragging) return;
-      this.dragging = false;
-      this.drawNow();
-    };
     uiEvents.registerDomEvent(canvas, "pointerup", stopDrag);
     uiEvents.registerDomEvent(canvas, "pointercancel", stopDrag);
+    uiEvents.registerDomEvent(canvas, "lostpointercapture", () => stopDrag());
+    uiEvents.registerDomEvent(window, "blur", () => stopDrag());
     this.bookmarksRow = this.container.createDiv({ cls: "infinite-board-bookmark-row" });
     this.renderBookmarks();
   }
@@ -11912,6 +12041,9 @@ var BoardMinimapView = class {
     this.container.hidden = true;
     this.syncToggleState();
     this.clearTimer();
+    this.dragging = false;
+    this.dragPointerId = null;
+    this.cachedDragOrtho = null;
   }
   scheduleUpdate() {
     if (this.container.hidden || this.timer) return;
@@ -11921,14 +12053,25 @@ var BoardMinimapView = class {
       this.drawNow();
     }, delay);
   }
+  scheduleDragDraw() {
+    if (this.container.hidden || this.dragFrame) return;
+    this.dragFrame = window.requestAnimationFrame(() => {
+      this.dragFrame = 0;
+      this.drawNow();
+    });
+  }
   dispose() {
     this.clearTimer();
     this.dragging = false;
+    this.dragPointerId = null;
+    this.cachedDragOrtho = null;
     this.lastTransform = null;
   }
   clearTimer() {
     if (this.timer) window.clearTimeout(this.timer);
     this.timer = 0;
+    if (this.dragFrame) window.cancelAnimationFrame(this.dragFrame);
+    this.dragFrame = 0;
   }
   addBookmark() {
     const existing = this.host.getBookmarks();
@@ -12033,7 +12176,16 @@ var BoardMinimapView = class {
     const { bounds, scale, offsetX, offsetY } = transform;
     const toX = (wx) => offsetX + (wx - bounds.minX) * scale;
     const toY = (wy) => offsetY + (wy - bounds.minY) * scale;
-    const orthoPolylines = orthogonalConnectorPolylines(data.elements);
+    let orthoPolylines;
+    if (this.dragging && this.cachedDragOrtho) {
+      orthoPolylines = this.cachedDragOrtho;
+    } else if (data.elements.some((el) => el.type === "shape" && el.routing === "orthogonal")) {
+      orthoPolylines = orthogonalConnectorPolylines(data.elements);
+      if (this.dragging) this.cachedDragOrtho = orthoPolylines;
+    } else {
+      orthoPolylines = /* @__PURE__ */ new Map();
+      if (this.dragging) this.cachedDragOrtho = orthoPolylines;
+    }
     for (const element of data.elements) {
       visitElement(element, {
         image: (image) => {
@@ -16684,6 +16836,8 @@ var InputDiagnosticsTracker = class {
   }
   pointerDetails(event) {
     var _a;
+    if (!this.host.getUseIosTouchEvents() && !this.diagnosticsVisible) return "";
+    if (event.type === "pointermove" && performance.now() - this.lastTracedMoveAt < 200) return "";
     const canvas = this.host.getCanvas();
     const phase = event.eventPhase === Event.CAPTURING_PHASE ? "capture" : event.eventPhase === Event.AT_TARGET ? "target" : event.eventPhase === Event.BUBBLING_PHASE ? "bubble" : "none";
     const captured = (canvas == null ? void 0 : canvas.hasPointerCapture(event.pointerId)) ? 1 : 0;
@@ -20811,8 +20965,10 @@ var InfiniteBoardView = class extends import_obsidian26.FileView {
     this.syncController.scheduleSave(delay);
   }
   markDirty(invalidateScene = true) {
-    if (this.isActiveHandPan() && !this.canPersistCameraChange()) {
-      if (invalidateScene) this.invalidateSceneCache();
+    if (this.isActiveHandPan()) {
+      this.viewport.markCameraInteracting();
+      if (!this.canPersistCameraChange()) return;
+      this.syncController.markDirty(false);
       return;
     }
     this.syncController.markDirty(invalidateScene);
