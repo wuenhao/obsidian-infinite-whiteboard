@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { cloneBoard, emptyBoard, parseBoard, parseBoardWithSourceVersion } from "../src/model/board";
 import { deepClone } from "../src/model/clone";
+import { clampEditorAndDoneToVisualViewport } from "../src/ui/editor-viewport-geometry";
 import { repairDamagedBoard } from "../src/model/board-repair";
 import { recognizeHoldShape } from "../src/tools/hold-to-shape";
 import { arrangeElementsInGrid } from "../src/selection/grid-arrange";
@@ -3533,4 +3534,28 @@ test("MAJOR-01 oversized visible image defers without reload thrash; MAJOR-03 fl
   } finally {
     (globalThis as { structuredClone?: unknown }).structuredClone = orig;
   }
+
+  // CR50 (MIN3-01): rotated text editor + unrotated Done button stay strictly inside visualViewport
+  for (const rotationDeg of [85, 90, 180]) {
+    const parentRect = { left: 20, top: 0, width: 320, height: 640 };
+    const viewport = { offsetLeft: 60, offsetTop: 12, width: 220, height: 320 };
+    const layout = clampEditorAndDoneToVisualViewport(180, 260, 240, 120, rotationDeg, parentRect, viewport, { width: 64, height: 28 });
+    const rad = (rotationDeg * Math.PI) / 180;
+    const aabbW = layout.w * Math.abs(Math.cos(rad)) + layout.h * Math.abs(Math.sin(rad));
+    const aabbH = layout.w * Math.abs(Math.sin(rad)) + layout.h * Math.abs(Math.cos(rad));
+    const cx = layout.x + layout.w / 2;
+    const cy = layout.y + layout.h / 2;
+    const visLeft = viewport.offsetLeft - parentRect.left + 12;
+    const visRight = viewport.offsetLeft + viewport.width - parentRect.left - 12;
+    const visTop = viewport.offsetTop - parentRect.top + 12;
+    const visBottom = viewport.offsetTop + viewport.height - parentRect.top - 12;
+    assert.ok(cx - aabbW / 2 >= visLeft - 0.5 && cx + aabbW / 2 <= visRight + 0.5, `CR50 rot=${rotationDeg}: editor horizontal bounds escaped viewport`);
+    assert.ok(cy - aabbH / 2 >= visTop - 0.5 && cy + aabbH / 2 <= visBottom + 0.5, `CR50 rot=${rotationDeg}: editor vertical bounds escaped viewport`);
+    assert.ok(layout.doneX >= visLeft - 0.5 && layout.doneX + 64 <= visRight + 0.5, `CR50 rot=${rotationDeg}: Done horizontal bounds escaped viewport`);
+    assert.ok(layout.doneY >= visTop - 0.5 && layout.doneY + 28 <= visBottom + 0.5, `CR50 rot=${rotationDeg}: Done vertical bounds escaped viewport`);
+  }
+  // Narrow split-screen width < 110px (at 90°, rotated AABB width equals unrotated h)
+  const narrow = clampEditorAndDoneToVisualViewport(0, 0, 220, 100, 90, { left: 0, top: 0, width: 120, height: 400 }, { offsetLeft: 0, offsetTop: 0, width: 120, height: 300 }, { width: 64, height: 28 });
+  assert.ok(narrow.h <= 96.01 && narrow.w <= 240.01, `CR50 narrow split-screen rotated AABB must fit inside 96x240: ${JSON.stringify(narrow)}`);
+  assert.ok(narrow.doneX >= 12 - 0.5 && narrow.doneX + 64 <= 108 + 0.5, "CR50 narrow split-screen Done button must fit inside viewport");
 });

@@ -827,6 +827,26 @@ try {
     const stickyAfterCommit = view.data.elements.find((e) => e.id === sticky?.id);
     const stickyTextOk = stickyAfterCommit?.text === "Phase 2B 便利贴验证";
 
+    // CR50 (MIN3-01): 90°-rotated sticky keeps unrotated Done button outside wrapper & clickable inside viewport
+    let rotatedDoneOk = false;
+    if (stickyAfterCommit) {
+      stickyAfterCommit.rotation = 90;
+      view.textEditorOverlay?.open(stickyAfterCommit, view.data.camera, null, false);
+      const rotWrapper = document.querySelector(".infinite-board-text-editor");
+      const rotDone = document.querySelector(".infinite-board-text-editor-done");
+      const rotInput = document.querySelector(".infinite-board-text-editor-input");
+      if (rotWrapper && rotDone && rotInput) {
+        const dRect = rotDone.getBoundingClientRect();
+        const isOutsideWrapper = !rotWrapper.contains(rotDone);
+        const isInViewport = dRect.left >= 0 && dRect.top >= 0 && dRect.right <= window.innerWidth && dRect.bottom <= window.innerHeight;
+        rotInput.value = "CR50 旋转完成";
+        rotDone.click();
+        const afterRot = view.data.elements.find((e) => e.id === stickyAfterCommit.id);
+        rotatedDoneOk = isOutsideWrapper && isInViewport && afterRot?.text === "CR50 旋转完成";
+      }
+      if (!rotatedDoneOk) throw new Error("CR50: rotated sticky Done button must sit outside rotated wrapper, inside viewport, and commit on click");
+    }
+
     // Unclipped sibling style popover + fill swatch update check
     view.selection.setSelected([sticky.id]);
     view.render();

@@ -13701,33 +13701,91 @@ var InsertNoteCardModal = class extends import_obsidian14.FuzzySuggestModal {
 
 // src/ui/text-editor-overlay.ts
 var import_obsidian15 = require("obsidian");
-function clampEditorRectToVisualViewport(x, y, w, h, parentRect, viewport) {
-  var _a, _b;
-  if (!viewport || parentRect.width <= 0 || parentRect.height <= 0 || viewport.height <= 0) {
-    return { x, y, w, h };
-  }
-  const margin = 12;
-  const donePillReserve = 44;
-  const parentLeft = (_a = parentRect.left) != null ? _a : 0;
-  const vpLeft = (_b = viewport.offsetLeft) != null ? _b : 0;
-  const vpWidth = viewport.width && viewport.width > 0 ? viewport.width : parentRect.width;
-  const visibleLeft = Math.max(margin, vpLeft - parentLeft + margin);
-  const visibleRight = Math.min(parentRect.width - margin, vpLeft + vpWidth - parentLeft - margin);
-  const maxW = Math.max(110, visibleRight - visibleLeft);
-  const clampedW = Math.min(w, maxW);
-  const visibleTop = Math.max(margin, viewport.offsetTop - parentRect.top + margin);
-  const visibleBottom = Math.min(parentRect.height - margin, viewport.offsetTop + viewport.height - parentRect.top - margin);
-  const maxBottom = Math.max(visibleTop + 48, visibleBottom - donePillReserve);
-  const clampedH = Math.min(h, Math.max(48, maxBottom - visibleTop));
-  const clampedY = Math.min(Math.max(y, visibleTop), Math.max(visibleTop, maxBottom - clampedH));
-  const clampedX = Math.min(Math.max(x, visibleLeft), Math.max(visibleLeft, visibleRight - clampedW));
-  return { x: clampedX, y: clampedY, w: clampedW, h: clampedH };
+
+// src/ui/editor-viewport-geometry.ts
+function rotatedAabbSize(w, h, rotationDeg) {
+  const rad = rotationDeg * Math.PI / 180;
+  const c = Math.abs(Math.cos(rad));
+  const s = Math.abs(Math.sin(rad));
+  return {
+    aabbW: w * c + h * s,
+    aabbH: w * s + h * c
+  };
 }
+function clampEditorAndDoneToVisualViewport(x, y, w, h, rotationDeg, parentRect, viewport, doneSize = { width: 64, height: 28 }) {
+  var _a, _b, _c, _d;
+  const gap = 8;
+  const margin = 12;
+  const doneW = Math.max(24, doneSize.width);
+  const doneH = Math.max(20, doneSize.height);
+  const doneReserve = Math.max(44, doneH + gap);
+  let nextW = w;
+  let nextH = h;
+  let cx = x + w / 2;
+  let cy = y + h / 2;
+  const hasValidParent = parentRect.width > 0 && parentRect.height > 0;
+  const visibleLeft = viewport && hasValidParent ? Math.max(margin, ((_a = viewport.offsetLeft) != null ? _a : 0) - ((_b = parentRect.left) != null ? _b : 0) + margin) : margin;
+  const visibleRight = viewport && hasValidParent ? Math.min(
+    parentRect.width - margin,
+    ((_c = viewport.offsetLeft) != null ? _c : 0) + (viewport.width && viewport.width > 0 ? viewport.width : parentRect.width) - ((_d = parentRect.left) != null ? _d : 0) - margin
+  ) : hasValidParent ? Math.max(margin, parentRect.width - margin) : x + w + doneW;
+  const visibleTop = viewport && hasValidParent && viewport.height > 0 ? Math.max(margin, viewport.offsetTop - parentRect.top + margin) : margin;
+  const visibleBottom = viewport && hasValidParent && viewport.height > 0 ? Math.min(parentRect.height - margin, viewport.offsetTop + viewport.height - parentRect.top - margin) : hasValidParent ? Math.max(margin, parentRect.height - margin) : y + h + doneReserve;
+  if (viewport && hasValidParent && viewport.height > 0) {
+    const availW = Math.max(24, visibleRight - visibleLeft);
+    const availH = Math.max(24, visibleBottom - visibleTop - doneReserve);
+    const initialAabb = rotatedAabbSize(nextW, nextH, rotationDeg);
+    const scale = Math.min(
+      1,
+      initialAabb.aabbW > 0 ? availW / initialAabb.aabbW : 1,
+      initialAabb.aabbH > 0 ? availH / initialAabb.aabbH : 1
+    );
+    if (scale < 1) {
+      nextW *= scale;
+      nextH *= scale;
+    }
+    const clampedAabb = rotatedAabbSize(nextW, nextH, rotationDeg);
+    const minCx = visibleLeft + clampedAabb.aabbW / 2;
+    const maxCx = Math.max(minCx, visibleRight - clampedAabb.aabbW / 2);
+    const minCy = visibleTop + clampedAabb.aabbH / 2;
+    const maxCy = Math.max(minCy, visibleBottom - doneReserve - clampedAabb.aabbH / 2);
+    cx = Math.min(Math.max(cx, minCx), maxCx);
+    cy = Math.min(Math.max(cy, minCy), maxCy);
+  }
+  const finalAabb = rotatedAabbSize(nextW, nextH, rotationDeg);
+  const aabbTop = cy - finalAabb.aabbH / 2;
+  const aabbBottom = cy + finalAabb.aabbH / 2;
+  const aabbRight = cx + finalAabb.aabbW / 2;
+  let doneY = aabbBottom + gap;
+  if (doneY + doneH > visibleBottom) {
+    const aboveY = aabbTop - doneH - gap;
+    doneY = aboveY >= visibleTop ? aboveY : Math.max(visibleTop, visibleBottom - doneH);
+  }
+  const doneX = Math.min(
+    Math.max(aabbRight - doneW, visibleLeft),
+    Math.max(visibleLeft, visibleRight - doneW)
+  );
+  const clampedDoneY = Math.min(
+    Math.max(doneY, visibleTop),
+    Math.max(visibleTop, visibleBottom - doneH)
+  );
+  return {
+    x: cx - nextW / 2,
+    y: cy - nextH / 2,
+    w: nextW,
+    h: nextH,
+    doneX,
+    doneY: clampedDoneY
+  };
+}
+
+// src/ui/text-editor-overlay.ts
 var TextEditorOverlay = class {
   constructor(parent, callbacks) {
     this.parent = parent;
     this.callbacks = callbacks;
     this.wrapper = null;
+    this.doneBtn = null;
     this.textarea = null;
     this.controller = null;
     this.activeElement = null;
@@ -13808,12 +13866,13 @@ var TextEditorOverlay = class {
     });
     this.initialValue = element.type === "text" ? element.text : (_c = element.label) != null ? _c : "";
     textarea.value = this.initialValue;
-    const doneBtn = wrapper.createEl("button", {
+    const doneBtn = this.parent.createEl("button", {
       cls: "infinite-board-text-editor-done",
       text: t("editor.done"),
       attr: { type: "button", "aria-label": t("editor.doneAria"), title: t("editor.doneTitle") }
     });
     this.wrapper = wrapper;
+    this.doneBtn = doneBtn;
     this.textarea = textarea;
     this.reposition(camera);
     wrapper.addEventListener("pointerdown", (event) => {
@@ -13896,7 +13955,7 @@ var TextEditorOverlay = class {
     }, 0);
   }
   reposition(camera, anchorWorld = this.anchorWorld, darkCanvas = this.darkCanvas) {
-    var _a, _b, _c, _d, _e, _f;
+    var _a, _b, _c, _d, _e, _f, _g, _h, _i, _j, _k, _l;
     const el = this.activeElement;
     const wrapper = this.wrapper;
     if (!el || !wrapper) return;
@@ -13909,36 +13968,36 @@ var TextEditorOverlay = class {
     const minFs = isTouch ? 16 : 12;
     if (isContainer) {
       const baseFs2 = (_a = el.labelFontSize) != null ? _a : 13;
-      let w2 = Math.max(150, Math.min(280, el.width * camera.zoom - 24));
-      let h2 = Math.max(32, Math.round(baseFs2 * camera.zoom * 1.75));
-      let sx = camera.x + (el.x + 12) * camera.zoom;
-      let sy = camera.y + (el.y + 12) * camera.zoom;
-      if (import_obsidian15.Platform.isMobile) {
-        const clamped = clampEditorRectToVisualViewport(
-          sx,
-          sy,
-          w2,
-          h2,
-          this.parent.getBoundingClientRect(),
-          (_b = window.visualViewport) != null ? _b : null
-        );
-        sx = clamped.x;
-        sy = clamped.y;
-        w2 = clamped.w;
-        h2 = clamped.h;
-      }
-      wrapper.style.setProperty("--ib-editor-x", `${sx}px`);
-      wrapper.style.setProperty("--ib-editor-y", `${sy}px`);
-      wrapper.style.setProperty("--ib-editor-w", `${w2}px`);
-      wrapper.style.setProperty("--ib-editor-h", `${h2}px`);
+      const w2 = Math.max(150, Math.min(280, el.width * camera.zoom - 24));
+      const h2 = Math.max(32, Math.round(baseFs2 * camera.zoom * 1.75));
+      const sx = camera.x + (el.x + 12) * camera.zoom;
+      const sy = camera.y + (el.y + 12) * camera.zoom;
+      const parentRect2 = this.parent.getBoundingClientRect();
+      const doneRect2 = (_b = this.doneBtn) == null ? void 0 : _b.getBoundingClientRect();
+      const layout2 = clampEditorAndDoneToVisualViewport(
+        sx,
+        sy,
+        w2,
+        h2,
+        el.rotation,
+        parentRect2,
+        import_obsidian15.Platform.isMobile ? (_c = window.visualViewport) != null ? _c : null : null,
+        { width: doneRect2 && doneRect2.width > 0 ? doneRect2.width : 64, height: doneRect2 && doneRect2.height > 0 ? doneRect2.height : 28 }
+      );
+      wrapper.style.setProperty("--ib-editor-x", `${layout2.x}px`);
+      wrapper.style.setProperty("--ib-editor-y", `${layout2.y}px`);
+      wrapper.style.setProperty("--ib-editor-w", `${layout2.w}px`);
+      wrapper.style.setProperty("--ib-editor-h", `${layout2.h}px`);
       wrapper.style.setProperty("--ib-editor-rot", `${el.rotation}deg`);
       wrapper.style.setProperty("--ib-editor-fs", `${Math.max(minFs, baseFs2 * camera.zoom)}px`);
       wrapper.style.setProperty("--ib-editor-color", darkCanvas ? "#f2f2f7" : "#1c1c1e");
       wrapper.style.setProperty("--ib-editor-bg", darkCanvas ? "rgba(44,44,48,0.98)" : "rgba(255,255,255,0.98)");
+      (_d = this.doneBtn) == null ? void 0 : _d.style.setProperty("--ib-done-x", `${layout2.doneX}px`);
+      (_e = this.doneBtn) == null ? void 0 : _e.style.setProperty("--ib-done-y", `${layout2.doneY}px`);
       this.autoSizeTextarea();
       return;
     }
-    const baseFs = el.type === "text" ? el.fontSize : (_c = el.labelFontSize) != null ? _c : 14;
+    const baseFs = el.type === "text" ? el.fontSize : (_f = el.labelFontSize) != null ? _f : 14;
     const worldCx = anchorWorld ? anchorWorld.x : el.x + el.width / 2;
     const cylinderOffset = isCylinder ? Math.max(6, Math.min(el.height * 0.15, el.width * 0.16)) : 0;
     const worldCy = (anchorWorld ? anchorWorld.y : el.y + el.height / 2) + cylinderOffset;
@@ -13948,33 +14007,30 @@ var TextEditorOverlay = class {
     const h = isLineLike ? Math.max(34, Math.round(baseFs * camera.zoom * 1.75)) : Math.max(48, el.height * camera.zoom - (isCylinder ? cylinderOffset * camera.zoom : 0));
     const fontSize = Math.max(minFs, Math.min(96, baseFs * camera.zoom));
     const color2 = el.type === "text" ? el.variant === "sticky" ? el.color : el.backgroundColor ? isLightColor(el.backgroundColor) ? el.color : adaptInkColorForCanvas(el.color, true) : adaptInkColorForCanvas(el.color, darkCanvas) : isLineLike ? darkCanvas ? "#f2f2f7" : "#1c1c1e" : el.fillColor && isLightColor(el.fillColor) ? "#1c1c1e" : darkCanvas ? "#f2f2f7" : "#1c1c1e";
-    const bg = el.type === "text" ? el.variant === "sticky" ? (_d = el.backgroundColor) != null ? _d : "#fff3a3" : (_e = el.backgroundColor) != null ? _e : darkCanvas ? "rgba(34,34,38,0.96)" : "rgba(255,255,255,0.96)" : isLineLike ? darkCanvas ? "rgba(44,44,48,0.98)" : "rgba(255,255,255,0.98)" : "transparent";
-    let editorX = cx - w / 2;
-    let editorY = cy - h / 2;
-    let editorW = w;
-    let editorH = h;
-    if (import_obsidian15.Platform.isMobile) {
-      const clamped = clampEditorRectToVisualViewport(
-        editorX,
-        editorY,
-        editorW,
-        editorH,
-        this.parent.getBoundingClientRect(),
-        (_f = window.visualViewport) != null ? _f : null
-      );
-      editorX = clamped.x;
-      editorY = clamped.y;
-      editorW = clamped.w;
-      editorH = clamped.h;
-    }
-    wrapper.style.setProperty("--ib-editor-x", `${editorX}px`);
-    wrapper.style.setProperty("--ib-editor-y", `${editorY}px`);
-    wrapper.style.setProperty("--ib-editor-w", `${editorW}px`);
-    wrapper.style.setProperty("--ib-editor-h", `${editorH}px`);
-    wrapper.style.setProperty("--ib-editor-rot", `${isLineLike ? 0 : el.rotation}deg`);
+    const bg = el.type === "text" ? el.variant === "sticky" ? (_g = el.backgroundColor) != null ? _g : "#fff3a3" : (_h = el.backgroundColor) != null ? _h : darkCanvas ? "rgba(34,34,38,0.96)" : "rgba(255,255,255,0.96)" : isLineLike ? darkCanvas ? "rgba(44,44,48,0.98)" : "rgba(255,255,255,0.98)" : "transparent";
+    const rotDeg = isLineLike ? 0 : el.rotation;
+    const parentRect = this.parent.getBoundingClientRect();
+    const doneRect = (_i = this.doneBtn) == null ? void 0 : _i.getBoundingClientRect();
+    const layout = clampEditorAndDoneToVisualViewport(
+      cx - w / 2,
+      cy - h / 2,
+      w,
+      h,
+      rotDeg,
+      parentRect,
+      import_obsidian15.Platform.isMobile ? (_j = window.visualViewport) != null ? _j : null : null,
+      { width: doneRect && doneRect.width > 0 ? doneRect.width : 64, height: doneRect && doneRect.height > 0 ? doneRect.height : 28 }
+    );
+    wrapper.style.setProperty("--ib-editor-x", `${layout.x}px`);
+    wrapper.style.setProperty("--ib-editor-y", `${layout.y}px`);
+    wrapper.style.setProperty("--ib-editor-w", `${layout.w}px`);
+    wrapper.style.setProperty("--ib-editor-h", `${layout.h}px`);
+    wrapper.style.setProperty("--ib-editor-rot", `${rotDeg}deg`);
     wrapper.style.setProperty("--ib-editor-fs", `${fontSize}px`);
     wrapper.style.setProperty("--ib-editor-color", color2);
     wrapper.style.setProperty("--ib-editor-bg", bg);
+    (_k = this.doneBtn) == null ? void 0 : _k.style.setProperty("--ib-done-x", `${layout.doneX}px`);
+    (_l = this.doneBtn) == null ? void 0 : _l.style.setProperty("--ib-done-y", `${layout.doneY}px`);
     this.autoSizeTextarea();
   }
   autoSizeTextarea() {
@@ -14063,6 +14119,16 @@ var TextEditorOverlay = class {
         window.requestAnimationFrame(() => wrapper.remove());
       } else {
         wrapper.remove();
+      }
+    }
+    if (this.doneBtn) {
+      const doneBtn = this.doneBtn;
+      this.doneBtn = null;
+      if (deferIosRemoval && import_obsidian15.Platform.isIosApp) {
+        doneBtn.classList.add("is-closing");
+        window.requestAnimationFrame(() => doneBtn.remove());
+      } else {
+        doneBtn.remove();
       }
     }
   }

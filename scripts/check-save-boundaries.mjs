@@ -276,6 +276,7 @@ import { harness, fixture, waitFor, TextEditorOverlay, context as harnessContext
         }
       },
       createEl(childTag) { return makeMockNode(childTag); },
+      getBoundingClientRect() { return { left: 0, top: 0, width: 64, height: 28 }; },
       focus() {}, blur() {}, setSelectionRange() {}, remove() {}
     };
   }
@@ -289,7 +290,11 @@ import { harness, fixture, waitFor, TextEditorOverlay, context as harnessContext
   };
   try {
     const commits = [];
-    const parent = { createDiv: () => makeMockNode("div") };
+    const parent = {
+      createDiv: () => makeMockNode("div"),
+      createEl: (tag) => makeMockNode(tag),
+      getBoundingClientRect: () => ({ left: 0, top: 0, width: 800, height: 600 })
+    };
     const overlay = new TextEditorOverlay(parent, {
       onCommit: (id, text) => commits.push({ id, text }),
       onCancel: () => {}
@@ -343,6 +348,7 @@ import { harness, fixture, waitFor, TextEditorOverlay, context as harnessContext
         }
       },
       createEl(childTag) { return makeStyleMockNode(childTag); },
+      getBoundingClientRect() { return { left: 0, top: 0, width: 64, height: 28 }; },
       focus() {}, blur() {}, setSelectionRange() {}, remove() {}
     };
   }
@@ -371,7 +377,8 @@ import { harness, fixture, waitFor, TextEditorOverlay, context as harnessContext
     const styles = new Map();
     const parent = {
       createDiv: () => makeStyleMockNode("div", styles),
-      getBoundingClientRect: () => ({ top: 0, width: 390, height: 844 })
+      createEl: (tag) => makeStyleMockNode(tag, styles),
+      getBoundingClientRect: () => ({ left: 0, top: 0, width: 390, height: 844 })
     };
     const overlay = new TextEditorOverlay(parent, { onCommit: () => {}, onCancel: () => {} });
     const textEl = {
@@ -419,6 +426,7 @@ import { harness, fixture, waitFor, TextEditorOverlay, context as harnessContext
         }
       },
       createEl(childTag) { return makeDraftNode(childTag); },
+      getBoundingClientRect() { return { left: 0, top: 0, width: 64, height: 28 }; },
       focus() {}, blur() {}, setSelectionRange() {}, remove() {}
     };
   }
@@ -443,7 +451,11 @@ import { harness, fixture, waitFor, TextEditorOverlay, context as harnessContext
     const session = h.view.boardSession.currentForFile(h.files.a);
 
     let rejectedDraft = null;
-    const overlay = new TextEditorOverlay({ createDiv: () => makeDraftNode("div") }, {
+    const overlay = new TextEditorOverlay({
+      createDiv: () => makeDraftNode("div"),
+      createEl: (tag) => makeDraftNode(tag),
+      getBoundingClientRect: () => ({ left: 0, top: 0, width: 800, height: 600 })
+    }, {
       onCommit: (id, nextText) => h.view.selectionActions.commitTextEdit(id, nextText),
       onCancel: () => {},
       onRejectedDraft: (draft) => {
@@ -481,7 +493,11 @@ import { harness, fixture, waitFor, TextEditorOverlay, context as harnessContext
     hCopy.contents.set(hCopy.files.a.path, JSON.stringify(textBoard));
     await hCopy.view.onLoadFile(hCopy.files.a);
     const sCopy = hCopy.view.boardSession.currentForFile(hCopy.files.a);
-    const overlayCopy = new TextEditorOverlay({ createDiv: () => makeDraftNode("div") }, {
+    const overlayCopy = new TextEditorOverlay({
+      createDiv: () => makeDraftNode("div"),
+      createEl: (tag) => makeDraftNode(tag),
+      getBoundingClientRect: () => ({ left: 0, top: 0, width: 800, height: 600 })
+    }, {
       onCommit: (id, nextText) => hCopy.view.selectionActions.commitTextEdit(id, nextText),
       onCancel: () => {},
       onRejectedDraft: (draft) => { hCopy.view.preservedUncommittedDraft = draft; }
