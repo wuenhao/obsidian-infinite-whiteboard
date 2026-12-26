@@ -117,9 +117,11 @@ export default class InfiniteBoardPlugin extends Plugin {
     }
   }
 
-  async saveUnsavedSnapshot(snapshot: UnsavedBoardSnapshot): Promise<{ unappliedDraft: { text: string } | null }> {
+  async saveUnsavedSnapshot(
+    snapshot: UnsavedBoardSnapshot
+  ): Promise<{ unappliedDraft: { text: string } | null; promotedSnapshot: UnsavedBoardSnapshot | null }> {
     const result = await saveEmergencyUnsavedSnapshot(this.app, this.unsavedRecovery, snapshot);
-    return { unappliedDraft: result.unappliedDraft };
+    return { unappliedDraft: result.unappliedDraft, promotedSnapshot: result.promotedSnapshot };
   }
 
   async savePersistedRecoverySnapshot(snapshot: RecoverySnapshotV1): Promise<{ unappliedDraft: { text: string } | null }> {

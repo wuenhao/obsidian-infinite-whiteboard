@@ -36,10 +36,17 @@ function compareMemoryVersion(
 export class UnsavedBoardRecovery {
   private readonly snapshots = new Map<string, UnsavedBoardSnapshot>();
   private readonly orphanDrafts = new Map<string, UnsavedBoardSnapshot>();
+  private readonly knownSnapshots = new WeakSet<UnsavedBoardSnapshot>();
+  private readonly discardedSnapshots = new WeakSet<UnsavedBoardSnapshot>();
+  private readonly promotedOrphans = new WeakMap<UnsavedBoardSnapshot, UnsavedBoardSnapshot>();
   private orphanSeq = 0;
 
   get size(): number {
     return this.snapshots.size + this.orphanDrafts.size;
+  }
+
+  wasDiscarded(snapshot: UnsavedBoardSnapshot): boolean {
+    return this.discardedSnapshots.has(snapshot);
   }
 
   capture(key: string, sourcePath: string, raw: string, options?: CaptureMemoryOptions): boolean {
@@ -62,17 +69,16 @@ export class UnsavedBoardRecovery {
         return false;
       }
     }
-    this.snapshots.set(
+    const frozen: UnsavedBoardSnapshot = Object.freeze({
       key,
-      Object.freeze({
-        key,
-        sourcePath,
-        raw,
-        capturedAt: new Date().toISOString(),
-        ...(options?.draft ? { draft: Object.freeze({ ...options.draft }) } : {}),
-        ...(options?.editRevision !== undefined ? { editRevision: options.editRevision } : {})
-      })
-    );
+      sourcePath,
+      raw,
+      capturedAt: new Date().toISOString(),
+      ...(options?.draft ? { draft: Object.freeze({ ...options.draft }) } : {}),
+      ...(options?.editRevision !== undefined ? { editRevision: options.editRevision } : {})
+    });
+    this.knownSnapshots.add(frozen);
+    this.snapshots.set(key, frozen);
     return true;
   }
 
@@ -82,38 +88,56 @@ export class UnsavedBoardRecovery {
 
   /**
    * Promotes a snapshot containing a verified unresolved draft into an independent
-   * orphan draft slot, freeing the session key for newer board snapshots (B5-01).
-   * MIN5-01: rejects draft-less snapshots or mismatched draft identities.
+   * orphan draft slot, freeing the session key for newer board snapshots (B5-01, B6-01).
+   * Succeeds even if the active slot was replaced by a newer snapshot during async I/O,
+   * while refusing foreign/draft-less/mismatched or explicitly discarded snapshots.
    */
-  markBoardRecoveredKeepDraft(
+  promoteOrphanDraft(
     snapshot: UnsavedBoardSnapshot,
     expectedDraft?: Pick<RecoveryTextDraftV1, "elementId" | "draftRevision">
-  ): boolean {
-    if (!snapshot.draft) return false;
+  ): UnsavedBoardSnapshot | null {
+    if (!snapshot.draft) return null;
+    if (!this.knownSnapshots.has(snapshot)) return null;
+    if (this.discardedSnapshots.has(snapshot)) return null;
     if (
       expectedDraft &&
       (snapshot.draft.elementId !== expectedDraft.elementId ||
         snapshot.draft.draftRevision !== expectedDraft.draftRevision)
     ) {
-      return false;
+      return null;
     }
     if (this.orphanDrafts.get(snapshot.key) === snapshot) {
-      return true;
+      return snapshot;
     }
-    if (this.snapshots.get(snapshot.key) !== snapshot) return false;
-    this.snapshots.delete(snapshot.key);
+    const alreadyPromoted = this.promotedOrphans.get(snapshot);
+    if (alreadyPromoted) {
+      return this.orphanDrafts.get(alreadyPromoted.key) === alreadyPromoted ? alreadyPromoted : null;
+    }
+    if (this.snapshots.get(snapshot.key) === snapshot) {
+      this.snapshots.delete(snapshot.key);
+    }
     this.orphanSeq += 1;
     const orphanKey = `${snapshot.key}::orphan::${this.orphanSeq}`;
-    this.orphanDrafts.set(
-      orphanKey,
-      Object.freeze({
-        ...snapshot,
-        key: orphanKey,
-        draft: Object.freeze({ ...snapshot.draft }),
-        boardCopyVerified: true
-      })
-    );
-    return true;
+    const orphan: UnsavedBoardSnapshot = Object.freeze({
+      ...snapshot,
+      key: orphanKey,
+      draft: Object.freeze({ ...snapshot.draft }),
+      boardCopyVerified: true
+    });
+    this.knownSnapshots.add(orphan);
+    this.orphanDrafts.set(orphanKey, orphan);
+    this.promotedOrphans.set(snapshot, orphan);
+    return orphan;
+  }
+
+  /**
+   * Boolean wrapper around promoteOrphanDraft for callers that only check success.
+   */
+  markBoardRecoveredKeepDraft(
+    snapshot: UnsavedBoardSnapshot,
+    expectedDraft?: Pick<RecoveryTextDraftV1, "elementId" | "draftRevision">
+  ): boolean {
+    return this.promoteOrphanDraft(snapshot, expectedDraft) !== null;
   }
 
   /** Clear only the latest active board snapshot when resolved; NEVER touches orphanDrafts. */
@@ -122,16 +146,22 @@ export class UnsavedBoardRecovery {
     if (!existing) return false;
     if (existing.editRevision !== undefined && existing.editRevision > savedRevision) return false;
     if (existing.draft && existing.draft.draftRevision > committedDraftRevision) return false;
-    return this.snapshots.delete(key);
+    this.snapshots.delete(key);
+    this.discardedSnapshots.add(existing);
+    return true;
   }
 
   /** Clear only the exact snapshot or orphan draft that was verified or explicitly discarded. */
   complete(snapshot: UnsavedBoardSnapshot): boolean {
     if (this.snapshots.get(snapshot.key) === snapshot) {
-      return this.snapshots.delete(snapshot.key);
+      this.snapshots.delete(snapshot.key);
+      this.discardedSnapshots.add(snapshot);
+      return true;
     }
     if (this.orphanDrafts.get(snapshot.key) === snapshot) {
-      return this.orphanDrafts.delete(snapshot.key);
+      this.orphanDrafts.delete(snapshot.key);
+      this.discardedSnapshots.add(snapshot);
+      return true;
     }
     return false;
   }

@@ -976,14 +976,26 @@ function makeBoardJson(docId, markerId, imagePath) {
   });
   assert.equal(mem.size, 1, "CR52: createRecoveryCopy with pending draft must keep emergency draft");
   assert.equal(mem.list()[0].boardCopyVerified, true);
-  // 3) B5-01: newer draft-less board snapshot V99 MUST succeed in active slot while orphan D3 stays intact
-  const capturedNew = mem.capture(key, h.files.a.path, M.serializeBoard(h.view.data), { editRevision: 99 });
-  assert.equal(capturedNew, true, "CR52 (B5-01): newer board snapshot V99 must not be blocked by orphan draft D3");
-  assert.equal(mem.size, 2, "CR52 (B5-01): both orphan draft D3 and newer board V99 must coexist");
+  // 3) B5-01: newer draft-less board snapshot MUST succeed in active slot while orphan D3 stays intact
+  const vNew = h.view.syncController.revision + 1;
+  const capturedNew = mem.capture(key, h.files.a.path, M.serializeBoard(h.view.data), { editRevision: vNew });
+  assert.equal(capturedNew, true, "CR52 (B5-01): newer board snapshot must not be blocked by orphan draft D3");
+  assert.equal(mem.size, 2, "CR52 (B5-01): both orphan draft D3 and newer board must coexist");
   assert.ok(mem.list().some((s) => s.boardCopyVerified && s.draft?.text === "孤儿内存草稿-CR52"));
-  assert.ok(mem.list().some((s) => !s.boardCopyVerified && s.editRevision === 99));
+  assert.ok(mem.list().some((s) => !s.boardCopyVerified && s.editRevision === vNew));
+  // 4) Actual failed onUnloadFile (vault.create throws) must keep orphan draft intact and capture unload draft
+  const origCreate52 = h.view.app.vault.create;
+  h.view.app.vault.create = async () => { throw new Error("unload disk full"); };
+  h.view.markDirty();
+  h.view.markDirty();
+  h.view.preservedUncommittedDraft = { elementId: "missing-el-2", elementType: "text", text: "卸载失败草稿-CR52" };
+  h.view.draftRevisionCounter = 5;
+  await assert.rejects(() => h.view.onUnloadFile(h.files.a), /unload disk full/);
+  h.view.app.vault.create = origCreate52;
+  assert.ok(mem.list().some((s) => s.boardCopyVerified && s.draft?.text === "孤儿内存草稿-CR52"), "CR52: failed onUnloadFile must preserve orphan draft");
+  assert.ok(mem.list().some((s) => !s.boardCopyVerified && s.draft?.text === "卸载失败草稿-CR52"), "CR52: failed onUnloadFile must capture new emergency draft");
   coord.dispose();
-  console.log("✓ CR52 (B4-02) orphan emergency draft survives normal save, recovery copy & draft-less retry");
+  console.log("✓ CR52 (B4-02) orphan emergency draft survives normal save, recovery copy, draft-less retry & failed unload");
 }
 
 // CR53 (B4-03): replaced TFile (same path, same mtime, same size, new object) after confirm/scan/batch item 1 is skipped
@@ -1581,4 +1593,206 @@ function makeBoardJson(docId, markerId, imagePath) {
   assert.equal(draftCalls, 1, `CR64 (M5-03): draft checkpoint must fire near original 300ms deadline (elapsed=${Date.now() - start}ms)`);
   coord.dispose();
   console.log("✓ CR64 (M5-03) ordinary checkpoints preserve idle pause while IME drafts fire on deadline");
+}
+
+// CR65 (B6-01): async orphan promotion preserves D3 across V11/D4 replacement, respects explicit discard & isolates detached draft
+{
+  // Part A: V11/D4 replaces V10/D3 while vault.create() is paused
+  const mem = new M.UnsavedBoardRecovery();
+  const raw10 = makeBoardJson("doc-65", "v10");
+  const raw11 = makeBoardJson("doc-65", "v11");
+  const d3 = { elementId: "gone-3", elementType: "text", text: "异步孤儿D3", composing: false, draftRevision: 3 };
+  const d4 = { elementId: "el-4", elementType: "text", text: "更新草稿D4", composing: true, draftRevision: 4 };
+  mem.capture("w:65", "Boards/65.board", raw10, { draft: d3, editRevision: 10 });
+  const snap10 = mem.list()[0];
+  let releaseCreate;
+  let createEntered;
+  const createEnteredP = new Promise((r) => { createEntered = r; });
+  const createdFiles = new Map();
+  const app = {
+    vault: {
+      getAbstractFileByPath: (p) => createdFiles.get(p) ?? null,
+      createFolder: async (p) => { createdFiles.set(p, new TestFolder(p)); },
+      create: async (p, content) => {
+        createEntered();
+        await new Promise((r) => { releaseCreate = r; });
+        const f = Object.assign(new TestFile(), { path: p, content });
+        createdFiles.set(p, f);
+        return f;
+      },
+      read: async (f) => f.content
+    }
+  };
+  const savePromise = M.saveEmergencyUnsavedSnapshot(app, mem, snap10);
+  await createEnteredP;
+  // Replace active slot with V11/D4 while V10/D3 copy is in flight
+  assert.equal(mem.capture("w:65", "Boards/65.board", raw11, { draft: d4, editRevision: 11 }), true);
+  releaseCreate();
+  const res = await savePromise;
+  assert.ok(res.unappliedDraft?.text === "异步孤儿D3");
+  assert.ok(res.promotedSnapshot?.boardCopyVerified === true);
+  const listAfter = mem.list();
+  assert.equal(listAfter.length, 2, "CR65: both V11/D4 and independent orphan D3 must survive async replacement");
+  assert.ok(listAfter.some((s) => s.boardCopyVerified && s.draft?.text === "异步孤儿D3"));
+  assert.ok(listAfter.some((s) => !s.boardCopyVerified && s.editRevision === 11 && s.draft?.text === "更新草稿D4"));
+
+  // Part B: explicit discard while vault.create() is paused MUST NOT resurrect D3
+  const memB = new M.UnsavedBoardRecovery();
+  memB.capture("w:65b", "Boards/65b.board", raw10, { draft: d3, editRevision: 10 });
+  const snapB = memB.list()[0];
+  let releaseB;
+  let enteredB;
+  const enteredBP = new Promise((r) => { enteredB = r; });
+  const filesB = new Map();
+  const appB = {
+    vault: {
+      getAbstractFileByPath: (p) => filesB.get(p) ?? null,
+      createFolder: async (p) => { filesB.set(p, new TestFolder(p)); },
+      create: async (p, content) => {
+        enteredB();
+        await new Promise((r) => { releaseB = r; });
+        const f = Object.assign(new TestFile(), { path: p, content });
+        filesB.set(p, f);
+        return f;
+      },
+      read: async (f) => f.content
+    }
+  };
+  const saveB = M.saveEmergencyUnsavedSnapshot(appB, memB, snapB);
+  await enteredBP;
+  assert.equal(memB.complete(snapB), true);
+  releaseB();
+  const resB = await saveB;
+  assert.equal(resB.promotedSnapshot, null, "CR65: explicitly discarded snapshot must NOT resurrect");
+  assert.equal(memB.size, 0, "CR65: explicitly discarded snapshot must stay deleted");
+
+  // Part C: detached createRecoveryCopy for board A while board B is loaded uses frozen pendingDraft only
+  const memC = new M.UnsavedBoardRecovery();
+  const h = harness({ unsavedRecovery: memC });
+  await h.view.onLoadFile(h.files.a);
+  const sessA = h.view.boardSession.currentForFile(h.files.a);
+  const boardASnap = structuredClone(h.view.data);
+  const draftA = { elementId: "gone-a", elementType: "text", text: "画板A草稿", composing: false, draftRevision: 2 };
+  memC.capture(`${h.view.recoveryOwnerId}:${sessA.id}`, h.files.a.path, M.serializeBoard(boardASnap), { draft: draftA, editRevision: 1 });
+  // Switch view to board B with a DIFFERENT active draft
+  await h.view.onLoadFile(h.files.b);
+  h.view.preservedUncommittedDraft = { elementId: "el-b", elementType: "text", text: "画板B草稿" };
+  h.view.draftRevisionCounter = 99;
+  await h.view.syncController.createRecoveryCopy("分离备份", {
+    file: h.files.a,
+    session: sessA,
+    snapshot: boardASnap,
+    editRevision: 1,
+    committedDraftRevision: 0,
+    hasPendingDraft: true,
+    pendingDraft: draftA
+  });
+  const orphanA = memC.list().find((s) => s.boardCopyVerified && s.sourcePath === h.files.a.path);
+  assert.ok(orphanA && orphanA.draft?.text === "画板A草稿", "CR65: detached copy must use frozen board A draft, never board B draft");
+  console.log("✓ CR65 (B6-01) async orphan promotion survives replacement, respects discard & isolates detached draft");
+}
+
+// CR69 (MIN6-01): after memory orphan promotion, Copy & Discard work in the SAME modal without reopening
+{
+  const makeEl = (tag = "div", spec = {}, parent = null) => {
+    const listeners = new Map();
+    const children = [];
+    let removed = false;
+    const el = {
+      tag,
+      cls: spec.cls ?? "",
+      attr: spec.attr ? { ...spec.attr } : {},
+      text: spec.text ?? "",
+      value: "",
+      disabled: false,
+      children,
+      get removed() { return removed; },
+      empty() { children.length = 0; },
+      createDiv(s = {}) { const c = makeEl("div", s, el); children.push(c); return c; },
+      createEl(t, s = {}) { const c = makeEl(t, s, el); children.push(c); return c; },
+      querySelector(sel) {
+        for (const c of children) {
+          if (sel.startsWith(".") && c.cls.split(" ").includes(sel.slice(1))) return c;
+          const nested = c.querySelector(sel);
+          if (nested) return nested;
+        }
+        return null;
+      },
+      setText(t) { el.text = t; },
+      addEventListener(type, fn) {
+        if (!listeners.has(type)) listeners.set(type, []);
+        listeners.get(type).push(fn);
+      },
+      dispatch(type) { for (const fn of [...(listeners.get(type) ?? [])]) fn(); },
+      remove() {
+        removed = true;
+        if (parent) {
+          const idx = parent.children.indexOf(el);
+          if (idx >= 0) parent.children.splice(idx, 1);
+        }
+      }
+    };
+    return el;
+  };
+  const mem = new M.UnsavedBoardRecovery();
+  const raw = makeBoardJson("doc-69", "v1");
+  mem.capture("w:69", "Boards/69.board", raw, {
+    draft: { elementId: "gone-69", elementType: "text", text: "弹窗原地晋升草稿-CR69", composing: false, draftRevision: 1 },
+    editRevision: 1
+  });
+  const files69 = new Map();
+  const app69 = {
+    vault: {
+      getAbstractFileByPath: (p) => files69.get(p) ?? null,
+      createFolder: async (p) => { files69.set(p, new TestFolder(p)); },
+      create: async (p, content) => {
+        const f = Object.assign(new TestFile(), { path: p, content });
+        files69.set(p, f);
+        return f;
+      },
+      read: async (f) => f.content
+    }
+  };
+  let closed = false;
+  let copiedText = null;
+  const prevNav = ctx.navigator;
+  ctx.navigator = { clipboard: { writeText: async (txt) => { copiedText = txt; } } };
+  try {
+    const modal = new M.UnsavedRecoveryModal(
+      app69,
+      mem,
+      async (snap) => {
+        const res = await M.saveEmergencyUnsavedSnapshot(app69, mem, snap);
+        return { unappliedDraft: res.unappliedDraft, promotedSnapshot: res.promotedSnapshot };
+      }
+    );
+    modal.contentEl = makeEl("div");
+    modal.close = () => { closed = true; };
+    const listEl = makeEl("div");
+    await modal.renderEntries(listEl);
+    const row = listEl.children[0];
+    assert.ok(row);
+    const actionsDiv = row.children[1];
+    const saveBtn = actionsDiv.children[0];
+    const copyBtn = actionsDiv.children[1];
+    saveBtn.dispatch("click");
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(mem.size, 1, "CR69: orphan draft must remain in memory after copy");
+    assert.equal(mem.list()[0].boardCopyVerified, true);
+    const draftBox = row.querySelector(".infinite-board-recovery-draft-box");
+    assert.ok(draftBox && draftBox.value === "弹窗原地晋升草稿-CR69", "CR69: draft textarea must appear in same modal");
+    copyBtn.dispatch("click");
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(copiedText, "弹窗原地晋升草稿-CR69", "CR69: Copy in same modal after promotion must copy orphan draft");
+    const discardBtn = row.querySelector(".infinite-board-recovery-discard");
+    assert.ok(discardBtn);
+    discardBtn.dispatch("click"); // arm
+    discardBtn.dispatch("click"); // confirm discard on rebound promotedSnapshot!
+    assert.equal(mem.size, 0, "CR69 (MIN6-01): Discard in same modal after promotion MUST succeed without reopening");
+    assert.equal(row.removed, true);
+    assert.equal(closed, true, "CR69: modal must close after last row is discarded");
+  } finally {
+    ctx.navigator = prevNav;
+  }
+  console.log("✓ CR69 (MIN6-01) promoted memory orphan draft can be copied & discarded in the same modal");
 }

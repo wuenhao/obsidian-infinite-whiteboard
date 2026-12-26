@@ -898,13 +898,23 @@ export class InfiniteBoardView extends FileView {
           if (this.boardSession.isCurrent(session) && (this.dirty || this.preservedUncommittedDraft !== null)) {
             const finalDraft = this.preservedUncommittedDraft;
             const { snapshot: finalSnapshot, draftApplied: finalDraftApplied } = this.applyDraftToBoardSnapshotWithStatus(this.data, finalDraft);
+            const activePendingDraft = finalDraft && !finalDraftApplied
+              ? (this.buildRecoveryDraft() ?? {
+                  elementId: finalDraft.elementId,
+                  elementType: finalDraft.elementType,
+                  text: finalDraft.text,
+                  composing: false,
+                  draftRevision: this.draftRevisionCounter
+                })
+              : undefined;
             await this.syncController.createRecoveryCopy(t("save.closeBackupLabel"), {
               file,
               session,
               snapshot: finalSnapshot,
               editRevision: this.syncController.revision,
               committedDraftRevision: finalDraftApplied ? this.draftRevisionCounter : this.committedDraftRevision,
-              hasPendingDraft: Boolean(finalDraft && !finalDraftApplied)
+              hasPendingDraft: Boolean(finalDraft && !finalDraftApplied),
+              pendingDraft: activePendingDraft
             });
             if (!finalDraft || finalDraftApplied) {
               if (finalDraftApplied) this.committedDraftRevision = this.draftRevisionCounter;
@@ -921,7 +931,8 @@ export class InfiniteBoardView extends FileView {
               snapshot: detachedSnapshot,
               editRevision: editRevisionAtUnload,
               committedDraftRevision: detachedDraftApplied ? draftRevAtUnload : committedDraftRevAtUnload,
-              hasPendingDraft: hasUncommittedDraft && !detachedDraftApplied
+              hasPendingDraft: hasUncommittedDraft && !detachedDraftApplied,
+              pendingDraft: hasUncommittedDraft && !detachedDraftApplied ? unloadRecoveryDraft : undefined
             });
           }
         }

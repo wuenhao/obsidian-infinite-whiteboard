@@ -613,6 +613,7 @@ export class BoardSyncController {
       editRevision?: number;
       committedDraftRevision?: number;
       hasPendingDraft?: boolean;
+      pendingDraft?: RecoveryTextDraftV1;
     }
   ): Promise<string> {
     const file = captured?.file ?? this.host.getFile();
@@ -633,8 +634,14 @@ export class BoardSyncController {
     const frozenSession = captured ? captured.session : this.host.boardSession.currentForFile(file);
     const frozenEditRevision = captured?.editRevision ?? this.revision;
     const frozenCommittedDraftRevision = captured?.committedDraftRevision ?? (this.host.getCommittedDraftRevision?.() ?? 0);
+    // B6-01: when a detached/captured session is provided, NEVER read the current view's draft.
     const frozenHasPendingDraft = captured?.hasPendingDraft ?? Boolean(this.host.getPendingDraftForRecovery?.());
-    const frozenPendingDraft = captured?.hasPendingDraft === false ? undefined : this.host.getPendingDraftForRecovery?.();
+    const frozenPendingDraft = captured
+      ? (captured.hasPendingDraft ? captured.pendingDraft : undefined)
+      : this.host.getPendingDraftForRecovery?.();
+    const frozenExpectedDraft = frozenPendingDraft
+      ? Object.freeze({ elementId: frozenPendingDraft.elementId, draftRevision: frozenPendingDraft.draftRevision })
+      : undefined;
     const frozenRetained = frozenSession
       ? this.host.unsavedRecovery.list().find((entry) => entry.key === `${this.host.recoveryOwnerId}:${frozenSession.id}`)
       : undefined;
@@ -645,19 +652,16 @@ export class BoardSyncController {
     if (await this.host.app.vault.read(created) !== raw) throw new Error("Recovery copy verification failed");
     if (frozenRetained) {
       if (frozenHasPendingDraft) {
-        // MIN5-01: only promote to orphan draft if frozenRetained genuinely holds the matching draft.
-        const promoted = this.host.unsavedRecovery.markBoardRecoveredKeepDraft(
-          frozenRetained,
-          frozenPendingDraft
-            ? { elementId: frozenPendingDraft.elementId, draftRevision: frozenPendingDraft.draftRevision }
-            : undefined
-        );
+        // MIN5-01 + B6-01: promote matching orphan draft even if active slot was replaced mid-copy.
+        const promoted = this.host.unsavedRecovery.promoteOrphanDraft(frozenRetained, frozenExpectedDraft);
         if (!promoted && !frozenRetained.draft) {
           this.host.unsavedRecovery.completeIfResolved(
             frozenRetained.key,
             frozenEditRevision,
             frozenCommittedDraftRevision
           );
+        } else if (!promoted && !this.host.unsavedRecovery.wasDiscarded(frozenRetained)) {
+          throw new Error("Failed to preserve orphan recovery draft");
         }
       } else {
         this.host.unsavedRecovery.completeIfResolved(

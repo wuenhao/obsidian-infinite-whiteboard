@@ -25,7 +25,9 @@ export class UnsavedRecoveryModal extends Modal {
   constructor(
     app: App,
     private readonly recovery: UnsavedBoardRecovery,
-    private readonly saveCopy: (snapshot: UnsavedBoardSnapshot) => Promise<{ unappliedDraft: { text: string } | null } | void>,
+    private readonly saveCopy: (
+      snapshot: UnsavedBoardSnapshot
+    ) => Promise<{ unappliedDraft: { text: string } | null; promotedSnapshot?: UnsavedBoardSnapshot | null } | void>,
     private readonly coordinator?: BoardRecoveryCoordinator,
     private readonly savePersistedCopy?: (snapshot: RecoverySnapshotV1) => Promise<{ unappliedDraft: { text: string } | null }>
   ) {
@@ -207,6 +209,7 @@ export class UnsavedRecoveryModal extends Modal {
     }
 
     for (const snapshot of uniqueMemoryItems) {
+      let currentSnapshot = snapshot;
       const row = listEl.createDiv({
         cls: "infinite-board-recovery-row",
         attr: {
@@ -216,8 +219,11 @@ export class UnsavedRecoveryModal extends Modal {
       });
       const info = row.createDiv({ cls: "infinite-board-recovery-info" });
       info.createDiv({ cls: "infinite-board-recovery-path", text: snapshot.sourcePath });
-      const statusTag = snapshot.boardCopyVerified ? " · board saved, draft pending" : "";
-      info.createDiv({ cls: "infinite-board-recovery-meta", text: `${t("modal.recoveryModeMemory")}${statusTag}` });
+      const statusTag = currentSnapshot.boardCopyVerified ? " · board saved, draft pending" : "";
+      const metaEl = info.createDiv({
+        cls: "infinite-board-recovery-meta",
+        text: `${t("modal.recoveryModeMemory")}${statusTag}`
+      });
       const actions = row.createDiv({ cls: "infinite-board-recovery-actions" });
       const renderMemoryOrphanDraft = (draftText: string): void => {
         if (row.querySelector(".infinite-board-recovery-draft-box")) return;
@@ -228,14 +234,19 @@ export class UnsavedRecoveryModal extends Modal {
         box.value = draftText;
       };
       const save = actions.createEl("button", { text: t("modal.unsavedSave"), attr: { type: "button" } });
-      if (snapshot.boardCopyVerified) {
+      if (currentSnapshot.boardCopyVerified) {
         save.disabled = true;
-        if (snapshot.draft) renderMemoryOrphanDraft(snapshot.draft.text);
+        if (currentSnapshot.draft) renderMemoryOrphanDraft(currentSnapshot.draft.text);
       }
       save.addEventListener("click", () => {
         save.disabled = true;
-        void this.saveCopy(snapshot).then((res) => {
+        void this.saveCopy(currentSnapshot).then((res) => {
           if (res && res.unappliedDraft) {
+            // MIN6-01: rebind row actions immediately to the newly promoted orphan snapshot object.
+            if (res.promotedSnapshot) {
+              currentSnapshot = res.promotedSnapshot;
+              metaEl.setText(`${t("modal.recoveryModeMemory")} · board saved, draft pending`);
+            }
             renderMemoryOrphanDraft(res.unappliedDraft.text);
             new Notice(t("modal.recoveryMissingDraft"), 9000);
             return;
@@ -248,11 +259,12 @@ export class UnsavedRecoveryModal extends Modal {
           new Notice(t("modal.unsavedFailed"), 10000);
         });
       });
-      if (snapshot.draft || snapshot.boardCopyVerified) {
-        if (snapshot.draft) {
-          const draftText = snapshot.draft.text;
+      if (currentSnapshot.draft || currentSnapshot.boardCopyVerified) {
+        if (currentSnapshot.draft) {
           const copyBtn = actions.createEl("button", { text: t("modal.recoveryCopyDraftBtn"), attr: { type: "button" } });
           copyBtn.addEventListener("click", () => {
+            const draftText = currentSnapshot.draft?.text;
+            if (draftText === undefined) return;
             if (typeof navigator?.clipboard?.writeText !== "function") {
               renderMemoryOrphanDraft(draftText);
               return;
@@ -275,7 +287,7 @@ export class UnsavedRecoveryModal extends Modal {
             discardBtn.setText(t("modal.recoveryDiscardConfirm"));
             return;
           }
-          if (!this.recovery.complete(snapshot)) {
+          if (!this.recovery.complete(currentSnapshot)) {
             new Notice(t("modal.unsavedFailed"), 7000);
             return;
           }

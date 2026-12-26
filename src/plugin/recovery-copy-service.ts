@@ -19,6 +19,7 @@ export interface RecoveryCompletion {
 export interface SaveEmergencySnapshotResult {
   readonly path: string;
   readonly unappliedDraft: RecoveryTextDraftV1 | null;
+  readonly promotedSnapshot: UnsavedBoardSnapshot | null;
 }
 
 export interface SaveRecoveredSnapshotResult {
@@ -73,6 +74,10 @@ export async function saveEmergencyUnsavedSnapshot(
   recovery: UnsavedBoardRecovery,
   snapshot: UnsavedBoardSnapshot
 ): Promise<SaveEmergencySnapshotResult> {
+  // B6-01: freeze expected draft identity BEFORE any async file I/O.
+  const frozenDraftId = snapshot.draft
+    ? Object.freeze({ elementId: snapshot.draft.elementId, draftRevision: snapshot.draft.draftRevision })
+    : undefined;
   const board = parseBoard(snapshot.raw);
   const unappliedDraft = applyRecoveryDraftToBoard(board, snapshot.draft);
   board.revision = createBoardRevision();
@@ -83,12 +88,20 @@ export async function saveEmergencyUnsavedSnapshot(
   if (await app.vault.read(file) !== raw) throw new Error("Emergency recovery verification failed");
   if (unappliedDraft === null) {
     recovery.complete(snapshot);
-  } else {
-    // M3-02: retain orphan draft in emergency session memory until explicitly handled/dismissed.
-    recovery.markBoardRecoveredKeepDraft(snapshot);
+    new Notice(t("modal.unsavedSaved", { path }), 8000);
+    return { path, unappliedDraft: null, promotedSnapshot: null };
+  }
+  // M3-02 + B6-01 + MIN6-01: promote orphan draft independently even if active slot was replaced.
+  const promotedSnapshot = recovery.promoteOrphanDraft(snapshot, frozenDraftId);
+  if (!promotedSnapshot) {
+    if (recovery.wasDiscarded(snapshot)) {
+      new Notice(t("modal.unsavedSaved", { path }), 8000);
+      return { path, unappliedDraft: null, promotedSnapshot: null };
+    }
+    throw new Error("Failed to preserve unapplied emergency recovery draft");
   }
   new Notice(t("modal.unsavedSaved", { path }), 8000);
-  return { path, unappliedDraft };
+  return { path, unappliedDraft, promotedSnapshot };
 }
 
 export async function saveRecoveredSnapshotCopy(
