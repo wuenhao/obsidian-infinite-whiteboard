@@ -2,6 +2,7 @@ import { App, Notice, TFile, TFolder, normalizePath } from "obsidian";
 import { t } from "../i18n";
 import { makeId, parseBoard } from "../model/board";
 import { createBoardRevision } from "../model/revision";
+import { BoardData } from "../model/types";
 import { BoardRecoveryCoordinator } from "../persistence/recovery-coordinator";
 import { RecoverySnapshotV1, RecoveryTextDraftV1 } from "../persistence/recovery-types";
 import { validateRecoverySnapshot } from "../persistence/recovery-validation";
@@ -15,11 +16,37 @@ export interface RecoveryCompletion {
   readonly draftResolved: boolean;
 }
 
+export interface SaveEmergencySnapshotResult {
+  readonly path: string;
+  readonly unappliedDraft: RecoveryTextDraftV1 | null;
+}
+
 export interface SaveRecoveredSnapshotResult {
   readonly path: string;
   readonly missingAssets: string[];
   readonly unappliedDraft: RecoveryTextDraftV1 | null;
   readonly completion: RecoveryCompletion;
+}
+
+/** Shared helper: applies an uncommitted text/shape draft when its target exists & is unlocked. */
+export function applyRecoveryDraftToBoard(
+  board: BoardData,
+  draft?: RecoveryTextDraftV1
+): RecoveryTextDraftV1 | null {
+  if (!draft) return null;
+  const target = board.elements.find((el) => el.id === draft.elementId);
+  if (target && !target.locked && target.type === draft.elementType) {
+    const now = new Date().toISOString();
+    if (target.type === "text") {
+      target.text = draft.text;
+      target.updatedAt = now;
+    } else if (target.type === "shape") {
+      target.label = draft.text.trim() || undefined;
+      target.updatedAt = now;
+    }
+    return null;
+  }
+  return draft;
 }
 
 async function ensureRecoveryFolder(app: App): Promise<void> {
@@ -45,17 +72,23 @@ export async function saveEmergencyUnsavedSnapshot(
   app: App,
   recovery: UnsavedBoardRecovery,
   snapshot: UnsavedBoardSnapshot
-): Promise<string> {
+): Promise<SaveEmergencySnapshotResult> {
   const board = parseBoard(snapshot.raw);
+  const unappliedDraft = applyRecoveryDraftToBoard(board, snapshot.draft);
   board.revision = createBoardRevision();
   const raw = serializeBoard(board);
   await ensureRecoveryFolder(app);
   const path = uniqueRecoveryPath(app, snapshot.sourcePath, `${t("welcome.sessionRecoverySuffix")} ${makeId("copy")}`);
   const file = await app.vault.create(path, raw);
   if (await app.vault.read(file) !== raw) throw new Error("Emergency recovery verification failed");
-  recovery.complete(snapshot);
+  if (unappliedDraft === null) {
+    recovery.complete(snapshot);
+  } else {
+    // M3-02: retain orphan draft in emergency session memory until explicitly handled/dismissed.
+    recovery.markBoardRecoveredKeepDraft(snapshot);
+  }
   new Notice(t("modal.unsavedSaved", { path }), 8000);
-  return path;
+  return { path, unappliedDraft };
 }
 
 export async function saveRecoveredSnapshotCopy(
@@ -75,22 +108,7 @@ export async function saveRecoveredSnapshotCopy(
     throw new Error(`Invalid recovery snapshot: ${validated.reason}`);
   }
   const board = validated.board;
-  let unappliedDraft: RecoveryTextDraftV1 | null = null;
-  if (snapshot.draft) {
-    const target = board.elements.find((el) => el.id === snapshot.draft!.elementId);
-    if (target && !target.locked && target.type === snapshot.draft.elementType) {
-      const now = new Date().toISOString();
-      if (target.type === "text") {
-        target.text = snapshot.draft.text;
-        target.updatedAt = now;
-      } else if (target.type === "shape") {
-        target.label = snapshot.draft.text.trim() || undefined;
-        target.updatedAt = now;
-      }
-    } else {
-      unappliedDraft = snapshot.draft;
-    }
-  }
+  const unappliedDraft = applyRecoveryDraftToBoard(board, snapshot.draft);
   board.revision = createBoardRevision();
   const raw = serializeBoard(board);
   const missingAssets = snapshot.assetPaths.filter(

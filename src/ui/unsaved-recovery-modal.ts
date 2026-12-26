@@ -11,12 +11,21 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MiB`;
 }
 
+function draftsEqual(
+  a?: { elementId: string; text: string; draftRevision: number },
+  b?: { elementId: string; text: string; draftRevision: number }
+): boolean {
+  if (!a && !b) return true;
+  if (!a || !b) return false;
+  return a.elementId === b.elementId && a.text === b.text && a.draftRevision === b.draftRevision;
+}
+
 /** Recovery dialog supporting both persistent (IndexedDB) and in-memory snapshots. */
 export class UnsavedRecoveryModal extends Modal {
   constructor(
     app: App,
     private readonly recovery: UnsavedBoardRecovery,
-    private readonly saveCopy: (snapshot: UnsavedBoardSnapshot) => Promise<void>,
+    private readonly saveCopy: (snapshot: UnsavedBoardSnapshot) => Promise<{ unappliedDraft: { text: string } | null } | void>,
     private readonly coordinator?: BoardRecoveryCoordinator,
     private readonly savePersistedCopy?: (snapshot: RecoverySnapshotV1) => Promise<{ unappliedDraft: { text: string } | null }>
   ) {
@@ -69,12 +78,12 @@ export class UnsavedRecoveryModal extends Modal {
         uniqueMemoryItems.push(mem);
         continue;
       }
-      const memChecksum = computeContentChecksum(mem.raw);
+      const memChecksum = computeContentChecksum(mem.raw, mem.draft?.text);
       let exactMatch = false;
       for (const meta of candidates) {
         if (meta.checksum !== memChecksum) continue;
         const fullSnap = await this.coordinator.readSnapshot(meta.snapshotId);
-        if (fullSnap && fullSnap.raw === mem.raw && !fullSnap.hasDraft) {
+        if (fullSnap && fullSnap.raw === mem.raw && draftsEqual(fullSnap.draft, mem.draft)) {
           exactMatch = true;
           break;
         }
@@ -88,7 +97,9 @@ export class UnsavedRecoveryModal extends Modal {
         attr: {
           "data-recovery-kind": "persisted",
           "data-recovery-path": meta.sourcePath,
-          "data-recovery-seq": String(meta.sequence)
+          "data-recovery-seq": String(meta.sequence),
+          "data-recovery-snapshot-id": meta.snapshotId,
+          "data-recovery-session-id": meta.sessionId
         }
       });
       const info = row.createDiv({ cls: "infinite-board-recovery-info" });
@@ -128,7 +139,7 @@ export class UnsavedRecoveryModal extends Modal {
           }
           // Clear any identical in-memory duplicate only after verified disk readback succeeded.
           for (const mem of this.recovery.list()) {
-            if (mem.sourcePath === snapshot.sourcePath && mem.raw === snapshot.raw) {
+            if (mem.sourcePath === snapshot.sourcePath && mem.raw === snapshot.raw && draftsEqual(mem.draft, snapshot.draft)) {
               this.recovery.complete(mem);
             }
           }
@@ -183,15 +194,39 @@ export class UnsavedRecoveryModal extends Modal {
     }
 
     for (const snapshot of uniqueMemoryItems) {
-      const row = listEl.createDiv({ cls: "infinite-board-recovery-row", attr: { "data-recovery-kind": "memory" } });
+      const row = listEl.createDiv({
+        cls: "infinite-board-recovery-row",
+        attr: {
+          "data-recovery-kind": "memory",
+          "data-recovery-path": snapshot.sourcePath
+        }
+      });
       const info = row.createDiv({ cls: "infinite-board-recovery-info" });
       info.createDiv({ cls: "infinite-board-recovery-path", text: snapshot.sourcePath });
-      info.createDiv({ cls: "infinite-board-recovery-meta", text: t("modal.recoveryModeMemory") });
+      const statusTag = snapshot.boardCopyVerified ? " · board saved, draft pending" : "";
+      info.createDiv({ cls: "infinite-board-recovery-meta", text: `${t("modal.recoveryModeMemory")}${statusTag}` });
       const actions = row.createDiv({ cls: "infinite-board-recovery-actions" });
+      const renderMemoryOrphanDraft = (draftText: string): void => {
+        if (row.querySelector(".infinite-board-recovery-draft-box")) return;
+        const box = row.createEl("textarea", {
+          cls: "infinite-board-recovery-draft-box",
+          attr: { readonly: "true", rows: "3" }
+        });
+        box.value = draftText;
+      };
       const save = actions.createEl("button", { text: t("modal.unsavedSave"), attr: { type: "button" } });
+      if (snapshot.boardCopyVerified) {
+        save.disabled = true;
+        if (snapshot.draft) renderMemoryOrphanDraft(snapshot.draft.text);
+      }
       save.addEventListener("click", () => {
         save.disabled = true;
-        void this.saveCopy(snapshot).then(() => {
+        void this.saveCopy(snapshot).then((res) => {
+          if (res && res.unappliedDraft) {
+            renderMemoryOrphanDraft(res.unappliedDraft.text);
+            new Notice(t("modal.recoveryMissingDraft"), 9000);
+            return;
+          }
           row.remove();
           if (!listEl.children.length) this.close();
         }).catch((error) => {
@@ -200,6 +235,36 @@ export class UnsavedRecoveryModal extends Modal {
           new Notice(t("modal.unsavedFailed"), 10000);
         });
       });
+      if (snapshot.draft) {
+        const draftText = snapshot.draft.text;
+        const copyBtn = actions.createEl("button", { text: t("modal.recoveryCopyDraftBtn"), attr: { type: "button" } });
+        copyBtn.addEventListener("click", () => {
+          if (typeof navigator?.clipboard?.writeText !== "function") {
+            renderMemoryOrphanDraft(draftText);
+            return;
+          }
+          void navigator.clipboard.writeText(draftText).then(
+            () => { new Notice(t("modal.recoveryDraftCopied"), 3000); },
+            () => { renderMemoryOrphanDraft(draftText); }
+          );
+        });
+        let armed = false;
+        const discardBtn = actions.createEl("button", {
+          cls: "infinite-board-recovery-discard",
+          text: t("modal.recoveryDiscardBtn"),
+          attr: { type: "button" }
+        });
+        discardBtn.addEventListener("click", () => {
+          if (!armed) {
+            armed = true;
+            discardBtn.setText(t("modal.recoveryDiscardConfirm"));
+            return;
+          }
+          this.recovery.complete(snapshot);
+          row.remove();
+          if (!listEl.children.length) this.close();
+        });
+      }
     }
 
     const footer = this.contentEl.createDiv({ cls: "infinite-board-recovery-footer" });

@@ -127,8 +127,13 @@ export class BoardRecoveryCoordinator {
     this.disposed = false;
   }
 
-  async init(app: App, channel: string, isMobile: boolean): Promise<void> {
-    if (this.initialized) return;
+  async init(
+    app: App,
+    channel: string,
+    isMobile: boolean,
+    openStore: () => Promise<RecoveryStore> = () => IndexedDbRecoveryStore.open()
+  ): Promise<void> {
+    if (this.initialized || this.disposed) return;
     this.channel = channel || "infinite-board";
     this.quota = getRecoveryQuota(isMobile);
     const scopeInfo = resolveVaultRecoveryScope(app);
@@ -147,9 +152,16 @@ export class BoardRecoveryCoordinator {
       return;
     }
     try {
-      this.store = await IndexedDbRecoveryStore.open();
+      const opened = await openStore();
+      if (this.disposed) {
+        // M3-04: plugin unloaded while DB open was in flight; close late connection immediately.
+        opened.close();
+        return;
+      }
+      this.store = opened;
       this.degradedReason = null;
     } catch {
+      if (this.disposed) return;
       this.degradedReason = "indexeddb-open-failed";
       this.store = new MemoryRecoveryStore();
     }
@@ -274,10 +286,13 @@ export class BoardRecoveryCoordinator {
           this.retryTimersByScope.delete(scopeKey);
         }
       } else if (result.reason !== "stale") {
-        // M-R4: runtime fallback into emergency session memory + rate-limited notice
+        // M-R4 + M3-02: runtime fallback into emergency session memory preserves draft + revision.
         const raw = params.raw ?? (params.board ? serializeBoard(params.board) : "");
         if (raw) {
-          this.sessionMemory.capture(`${params.writerId}:${params.sessionId}`, params.sourcePath, raw);
+          this.sessionMemory.capture(`${params.writerId}:${params.sessionId}`, params.sourcePath, raw, {
+            draft: params.draft,
+            editRevision: params.editRevision
+          });
         }
         const now = Date.now();
         if (now - this.lastWarningAt > 60_000) {

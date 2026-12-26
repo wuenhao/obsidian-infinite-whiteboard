@@ -26,10 +26,25 @@ export function buildReferenceFingerprint(
   return `${metaParts.join("|")}#${headParts.join("|")}`;
 }
 
+export const MAX_IDLE_HEADS_PER_CHANNEL = 64;
+export const IDLE_HEAD_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+
+export interface RecoveryHeadPruneOptions {
+  readonly maxIdleHeads?: number;
+  readonly idleHeadTtlMs?: number;
+  readonly now?: number;
+}
+
 export interface RecoveryStore {
   readonly mode: RecoveryStorageMode;
   putIfNewer(snapshot: RecoverySnapshotV1, quota: RecoveryQuotaConfig): Promise<RecoveryPutResult>;
-  acknowledge(scopeKey: string, sequence: number, snapshotId?: string, ackedDraftRevision?: number): Promise<boolean>;
+  acknowledge(
+    scopeKey: string,
+    sequence: number,
+    snapshotId?: string,
+    ackedDraftRevision?: number,
+    pruneOptions?: RecoveryHeadPruneOptions
+  ): Promise<boolean>;
   listPendingMetadata(vaultScope: string, channel: string): Promise<RecoveryMetadata[]>;
   readSnapshot(snapshotId: string): Promise<RecoverySnapshotV1 | null>;
   markBoardRecoveredKeepDraft(snapshotId: string): Promise<boolean>;
@@ -108,7 +123,13 @@ export class MemoryRecoveryStore implements RecoveryStore {
     return { stored: true, evictedCount: evictIds.length };
   }
 
-  async acknowledge(scopeKey: string, sequence: number, snapshotId?: string, ackedDraftRevision?: number): Promise<boolean> {
+  async acknowledge(
+    scopeKey: string,
+    sequence: number,
+    snapshotId?: string,
+    ackedDraftRevision?: number,
+    pruneOptions?: RecoveryHeadPruneOptions
+  ): Promise<boolean> {
     if (snapshotId) {
       const target = this.metadata.get(snapshotId);
       if (!target || target.scopeKey !== scopeKey || target.sequence > sequence) return false;
@@ -121,8 +142,9 @@ export class MemoryRecoveryStore implements RecoveryStore {
           ...existingHead,
           ackedSequence: Math.max(existingHead.ackedSequence, sequence),
           ackedDraftRevision: Math.max(existingHead.ackedDraftRevision ?? 0, ackedDraftRevision ?? target.draftRevision ?? 0),
-          updatedAt: Date.now()
+          updatedAt: pruneOptions?.now ?? Date.now()
         });
+        this.pruneIdleHeads(existingHead.vaultScope, existingHead.channel, scopeKey, pruneOptions);
       }
       return true;
     }
@@ -135,13 +157,14 @@ export class MemoryRecoveryStore implements RecoveryStore {
     const nextAckedDraftRev = ackedDraftRevision !== undefined
       ? Math.max(existingHead?.ackedDraftRevision ?? 0, ackedDraftRevision)
       : (existingHead?.ackedDraftRevision ?? 0);
+    const now = pruneOptions?.now ?? Date.now();
     const nextHead: RecoveryHeadRecord | undefined = existingHead
       ? {
           ...existingHead,
           latestSequence: Math.max(existingHead.latestSequence, nextAckedSeq),
           ackedSequence: nextAckedSeq,
           ackedDraftRevision: nextAckedDraftRev,
-          updatedAt: Date.now()
+          updatedAt: now
         }
       : undefined;
     if (nextHead) {
@@ -160,7 +183,46 @@ export class MemoryRecoveryStore implements RecoveryStore {
         removed = true;
       }
     }
+    if (nextHead) {
+      this.pruneIdleHeads(nextHead.vaultScope, nextHead.channel, scopeKey, pruneOptions);
+    }
     return removed;
+  }
+
+  private pruneIdleHeads(
+    vaultScope: string,
+    channel: string,
+    protectedScopeKey: string,
+    options?: RecoveryHeadPruneOptions
+  ): void {
+    const now = options?.now ?? Date.now();
+    const ttl = options?.idleHeadTtlMs ?? IDLE_HEAD_TTL_MS;
+    const maxIdle = Math.max(1, options?.maxIdleHeads ?? MAX_IDLE_HEADS_PER_CHANNEL);
+    const activeScopes = new Set<string>();
+    for (const meta of this.metadata.values()) {
+      if (meta.vaultScope === vaultScope && meta.channel === channel) {
+        activeScopes.add(meta.scopeKey);
+      }
+    }
+    const idle: RecoveryHeadRecord[] = [];
+    for (const head of this.heads.values()) {
+      if (head.vaultScope !== vaultScope || head.channel !== channel) continue;
+      if (activeScopes.has(head.scopeKey)) continue;
+      if (head.scopeKey !== protectedScopeKey && now - head.updatedAt > ttl) {
+        this.heads.delete(head.scopeKey);
+        continue;
+      }
+      idle.push(head);
+    }
+    if (idle.length <= maxIdle) return;
+    idle.sort((a, b) => a.updatedAt - b.updatedAt);
+    let toRemove = idle.length - maxIdle;
+    for (const candidate of idle) {
+      if (toRemove <= 0) break;
+      if (candidate.scopeKey === protectedScopeKey) continue;
+      this.heads.delete(candidate.scopeKey);
+      toRemove -= 1;
+    }
   }
 
   async listPendingMetadata(vaultScope: string, channel: string): Promise<RecoveryMetadata[]> {

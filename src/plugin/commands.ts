@@ -28,7 +28,7 @@ export interface CommandPluginHost extends Plugin {
   refreshOpenViews(): void;
   createBoard(): Promise<void>;
   openWelcomeGuide(): void;
-  saveUnsavedSnapshot(snapshot: UnsavedBoardSnapshot): Promise<void>;
+  saveUnsavedSnapshot(snapshot: UnsavedBoardSnapshot): Promise<{ unappliedDraft: { text: string } | null } | void>;
   savePersistedRecoverySnapshot?(snapshot: RecoverySnapshotV1): Promise<{ unappliedDraft: { text: string } | null }>;
 }
 

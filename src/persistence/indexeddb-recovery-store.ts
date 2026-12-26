@@ -1,5 +1,12 @@
 import { compareRecoveryOrder, isSnapshotUnresolved, RecoveryQuotaConfig, selectEvictableSnapshotIds } from "./recovery-retention";
-import { buildReferenceFingerprint, RecoveryStore, VaultReferenceState } from "./recovery-store";
+import {
+  buildReferenceFingerprint,
+  IDLE_HEAD_TTL_MS,
+  MAX_IDLE_HEADS_PER_CHANNEL,
+  RecoveryHeadPruneOptions,
+  RecoveryStore,
+  VaultReferenceState
+} from "./recovery-store";
 import {
   RecoveryHeadRecord,
   RecoveryMetadata,
@@ -114,13 +121,34 @@ export class IndexedDbRecoveryStore implements RecoveryStore {
     return new IndexedDbRecoveryStore(db);
   }
 
+  /**
+   * M3-04: unified transaction lifecycle wrapper ensuring transactionDone() rejections
+   * never escape as unhandled rejections and errors always abort cleanly before rethrowing.
+   */
+  private async runTx<T>(
+    stores: string[],
+    mode: IDBTransactionMode,
+    work: (tx: IDBTransaction) => Promise<T>
+  ): Promise<T> {
+    const tx = this.db.transaction(stores, mode);
+    const done = transactionDone(tx);
+    done.catch(() => {});
+    try {
+      const result = await work(tx);
+      await done;
+      return result;
+    } catch (error) {
+      try { tx.abort(); } catch {}
+      await done.catch(() => {});
+      throw error;
+    }
+  }
+
   async putIfNewer(snapshot: RecoverySnapshotV1, quota: RecoveryQuotaConfig): Promise<RecoveryPutResult> {
     if (snapshot.byteLength > quota.hardBytes) {
       return { stored: false, reason: "oversized" };
     }
-    const tx = this.db.transaction([STORE_SNAPSHOTS, STORE_METADATA, STORE_HEADS], "readwrite");
-    const done = transactionDone(tx);
-    try {
+    return this.runTx([STORE_SNAPSHOTS, STORE_METADATA, STORE_HEADS], "readwrite", async (tx) => {
       const snapStore = tx.objectStore(STORE_SNAPSHOTS);
       const metaStore = tx.objectStore(STORE_METADATA);
       const headStore = tx.objectStore(STORE_HEADS);
@@ -135,7 +163,6 @@ export class IndexedDbRecoveryStore implements RecoveryStore {
           snapshot.sequence <= existingHead.ackedSequence &&
           !(snapshot.draft && incomingDraftRev > (existingHead.ackedDraftRevision ?? 0));
         if (olderThanLatest || olderThanAcked) {
-          await done;
           return { stored: false, reason: "stale" };
         }
       }
@@ -162,7 +189,6 @@ export class IndexedDbRecoveryStore implements RecoveryStore {
       );
       // M3-03: reject before evicting anything so a failed write never deletes old records.
       if (!canFit) {
-        await done;
         return { stored: false, reason: "quota", evictedCount: 0 };
       }
       for (const id of evictIds) {
@@ -196,170 +222,209 @@ export class IndexedDbRecoveryStore implements RecoveryStore {
         metaStore.delete(candidate.snapshotId);
       }
 
-      await done;
       return { stored: true, evictedCount: evictIds.length };
-    } catch (error) {
-      try { tx.abort(); } catch {}
-      await done.catch(() => {});
-      throw error;
-    }
+    });
   }
 
-  async acknowledge(scopeKey: string, sequence: number, snapshotId?: string, ackedDraftRevision?: number): Promise<boolean> {
-    const tx = this.db.transaction([STORE_SNAPSHOTS, STORE_METADATA, STORE_HEADS], "readwrite");
-    const done = transactionDone(tx);
-    const snapStore = tx.objectStore(STORE_SNAPSHOTS);
-    const metaStore = tx.objectStore(STORE_METADATA);
-    const headStore = tx.objectStore(STORE_HEADS);
-
-    if (snapshotId) {
-      const targetRaw = (await requestToPromise(metaStore.get(snapshotId))) as unknown;
-      if (!isValidRecoveryMetadata(targetRaw) || targetRaw.scopeKey !== scopeKey || targetRaw.sequence > sequence) {
-        await done;
-        return false;
-      }
-      metaStore.delete(snapshotId);
-      snapStore.delete(snapshotId);
-      const scopeMetasRaw = (await requestToPromise(metaStore.index("byScopeKey").getAll(scopeKey))) as unknown[];
-      const remaining = scopeMetasRaw.filter(isValidRecoveryMetadata).some((m) => m.snapshotId !== snapshotId);
-      const existingHead = (await requestToPromise(headStore.get(scopeKey))) as RecoveryHeadRecord | undefined;
-      if (existingHead && !remaining) {
-        headStore.put({
-          ...existingHead,
-          ackedSequence: Math.max(existingHead.ackedSequence, sequence),
-          ackedDraftRevision: Math.max(existingHead.ackedDraftRevision ?? 0, ackedDraftRevision ?? targetRaw.draftRevision ?? 0),
-          updatedAt: Date.now()
-        });
-      }
-      await done;
-      return true;
-    }
-
-    const existingHead = (await requestToPromise(headStore.get(scopeKey))) as RecoveryHeadRecord | undefined;
-    const scopeMetasRaw = (await requestToPromise(metaStore.index("byScopeKey").getAll(scopeKey))) as unknown[];
-    const scopeMetas = scopeMetasRaw.filter(isValidRecoveryMetadata);
-    if (!existingHead && !scopeMetas.length) {
-      // M-R5: do NOT create head records for normal sessions that never wrote a recovery snapshot.
-      await done;
-      return false;
-    }
-    const nextAckedSeq = Math.max(existingHead?.ackedSequence ?? -1, sequence);
-    const nextAckedDraftRev = ackedDraftRevision !== undefined
-      ? Math.max(existingHead?.ackedDraftRevision ?? 0, ackedDraftRevision)
-      : (existingHead?.ackedDraftRevision ?? 0);
-    const nextHead: RecoveryHeadRecord | undefined = existingHead
-      ? {
-          ...existingHead,
-          latestSequence: Math.max(existingHead.latestSequence, nextAckedSeq),
-          ackedSequence: nextAckedSeq,
-          ackedDraftRevision: nextAckedDraftRev,
-          updatedAt: Date.now()
-        }
-      : undefined;
-    if (nextHead) {
-      headStore.put(nextHead);
-    }
-
-    let removed = false;
-    for (const meta of scopeMetas) {
-      const unresolved = nextHead
-        ? isSnapshotUnresolved(meta, nextHead)
-        : !(meta.sequence <= nextAckedSeq && !(meta.boardCopyVerified && meta.hasDraft) && !(meta.hasDraft && (meta.draftRevision ?? 0) > nextAckedDraftRev));
-      if (!unresolved) {
-        metaStore.delete(meta.snapshotId);
-        snapStore.delete(meta.snapshotId);
-        removed = true;
-      }
-    }
-    await done;
-    return removed;
-  }
-
-  async listPendingMetadata(vaultScope: string, channel: string): Promise<RecoveryMetadata[]> {
-    const tx = this.db.transaction([STORE_METADATA, STORE_HEADS], "readonly");
-    const done = transactionDone(tx);
-    const metaStore = tx.objectStore(STORE_METADATA);
-    const headStore = tx.objectStore(STORE_HEADS);
-    const rawMetas = (await requestToPromise(
+  private async pruneIdleHeadsInTx(
+    metaStore: IDBObjectStore,
+    headStore: IDBObjectStore,
+    vaultScope: string,
+    channel: string,
+    protectedScopeKey: string,
+    options?: RecoveryHeadPruneOptions
+  ): Promise<void> {
+    const now = options?.now ?? Date.now();
+    const ttl = options?.idleHeadTtlMs ?? IDLE_HEAD_TTL_MS;
+    const maxIdle = Math.max(1, options?.maxIdleHeads ?? MAX_IDLE_HEADS_PER_CHANNEL);
+    const channelMetasRaw = (await requestToPromise(
       metaStore.index("byVaultChannel").getAll([vaultScope, channel])
     )) as unknown[];
-    const rawHeads = (await requestToPromise(
+    const activeScopes = new Set<string>();
+    for (const raw of channelMetasRaw) {
+      if (isValidRecoveryMetadata(raw)) activeScopes.add(raw.scopeKey);
+    }
+    const channelHeadsRaw = (await requestToPromise(
       headStore.indexNames.contains("byVaultChannel")
         ? headStore.index("byVaultChannel").getAll([vaultScope, channel])
         : headStore.getAll()
     )) as RecoveryHeadRecord[];
-    await done;
-
-    const headMap = new Map<string, RecoveryHeadRecord>();
-    for (const h of rawHeads) {
-      if (h && typeof h.scopeKey === "string") headMap.set(h.scopeKey, h);
+    const idle: RecoveryHeadRecord[] = [];
+    for (const h of channelHeadsRaw) {
+      if (!h || h.vaultScope !== vaultScope || h.channel !== channel) continue;
+      if (activeScopes.has(h.scopeKey)) continue;
+      if (h.scopeKey !== protectedScopeKey && now - h.updatedAt > ttl) {
+        headStore.delete(h.scopeKey);
+        continue;
+      }
+      idle.push(h);
     }
-
-    const out: RecoveryMetadata[] = [];
-    for (const raw of rawMetas) {
-      if (!isValidRecoveryMetadata(raw)) continue; // CR19: skip corrupt metadata without hiding valid entries.
-      if (!isSnapshotUnresolved(raw, headMap.get(raw.scopeKey))) continue;
-      out.push(raw);
+    if (idle.length <= maxIdle) return;
+    idle.sort((a, b) => a.updatedAt - b.updatedAt);
+    let toRemove = idle.length - maxIdle;
+    for (const candidate of idle) {
+      if (toRemove <= 0) break;
+      if (candidate.scopeKey === protectedScopeKey) continue;
+      headStore.delete(candidate.scopeKey);
+      toRemove -= 1;
     }
-    return out.sort((a, b) => {
-      if (a.scopeKey === b.scopeKey) return compareRecoveryOrder(a, b);
-      return b.capturedAt - a.capturedAt;
+  }
+
+  async acknowledge(
+    scopeKey: string,
+    sequence: number,
+    snapshotId?: string,
+    ackedDraftRevision?: number,
+    pruneOptions?: RecoveryHeadPruneOptions
+  ): Promise<boolean> {
+    return this.runTx([STORE_SNAPSHOTS, STORE_METADATA, STORE_HEADS], "readwrite", async (tx) => {
+      const snapStore = tx.objectStore(STORE_SNAPSHOTS);
+      const metaStore = tx.objectStore(STORE_METADATA);
+      const headStore = tx.objectStore(STORE_HEADS);
+
+      if (snapshotId) {
+        const targetRaw = (await requestToPromise(metaStore.get(snapshotId))) as unknown;
+        if (!isValidRecoveryMetadata(targetRaw) || targetRaw.scopeKey !== scopeKey || targetRaw.sequence > sequence) {
+          return false;
+        }
+        metaStore.delete(snapshotId);
+        snapStore.delete(snapshotId);
+        const scopeMetasRaw = (await requestToPromise(metaStore.index("byScopeKey").getAll(scopeKey))) as unknown[];
+        const remaining = scopeMetasRaw.filter(isValidRecoveryMetadata).some((m) => m.snapshotId !== snapshotId);
+        const existingHead = (await requestToPromise(headStore.get(scopeKey))) as RecoveryHeadRecord | undefined;
+        if (existingHead && !remaining) {
+          headStore.put({
+            ...existingHead,
+            ackedSequence: Math.max(existingHead.ackedSequence, sequence),
+            ackedDraftRevision: Math.max(existingHead.ackedDraftRevision ?? 0, ackedDraftRevision ?? targetRaw.draftRevision ?? 0),
+            updatedAt: pruneOptions?.now ?? Date.now()
+          });
+          await this.pruneIdleHeadsInTx(metaStore, headStore, existingHead.vaultScope, existingHead.channel, scopeKey, pruneOptions);
+        }
+        return true;
+      }
+
+      const existingHead = (await requestToPromise(headStore.get(scopeKey))) as RecoveryHeadRecord | undefined;
+      const scopeMetasRaw = (await requestToPromise(metaStore.index("byScopeKey").getAll(scopeKey))) as unknown[];
+      const scopeMetas = scopeMetasRaw.filter(isValidRecoveryMetadata);
+      if (!existingHead && !scopeMetas.length) {
+        // M-R5: do NOT create head records for normal sessions that never wrote a recovery snapshot.
+        return false;
+      }
+      const nextAckedSeq = Math.max(existingHead?.ackedSequence ?? -1, sequence);
+      const nextAckedDraftRev = ackedDraftRevision !== undefined
+        ? Math.max(existingHead?.ackedDraftRevision ?? 0, ackedDraftRevision)
+        : (existingHead?.ackedDraftRevision ?? 0);
+      const nextHead: RecoveryHeadRecord | undefined = existingHead
+        ? {
+            ...existingHead,
+            latestSequence: Math.max(existingHead.latestSequence, nextAckedSeq),
+            ackedSequence: nextAckedSeq,
+            ackedDraftRevision: nextAckedDraftRev,
+            updatedAt: pruneOptions?.now ?? Date.now()
+          }
+        : undefined;
+      if (nextHead) {
+        headStore.put(nextHead);
+      }
+
+      let removed = false;
+      for (const meta of scopeMetas) {
+        const unresolved = nextHead
+          ? isSnapshotUnresolved(meta, nextHead)
+          : !(meta.sequence <= nextAckedSeq && !(meta.boardCopyVerified && meta.hasDraft) && !(meta.hasDraft && (meta.draftRevision ?? 0) > nextAckedDraftRev));
+        if (!unresolved) {
+          metaStore.delete(meta.snapshotId);
+          snapStore.delete(meta.snapshotId);
+          removed = true;
+        }
+      }
+      if (nextHead) {
+        await this.pruneIdleHeadsInTx(metaStore, headStore, nextHead.vaultScope, nextHead.channel, scopeKey, pruneOptions);
+      }
+      return removed;
+    });
+  }
+
+  async listPendingMetadata(vaultScope: string, channel: string): Promise<RecoveryMetadata[]> {
+    return this.runTx([STORE_METADATA, STORE_HEADS], "readonly", async (tx) => {
+      const metaStore = tx.objectStore(STORE_METADATA);
+      const headStore = tx.objectStore(STORE_HEADS);
+      const rawMetas = (await requestToPromise(
+        metaStore.index("byVaultChannel").getAll([vaultScope, channel])
+      )) as unknown[];
+      const rawHeads = (await requestToPromise(
+        headStore.indexNames.contains("byVaultChannel")
+          ? headStore.index("byVaultChannel").getAll([vaultScope, channel])
+          : headStore.getAll()
+      )) as RecoveryHeadRecord[];
+
+      const headMap = new Map<string, RecoveryHeadRecord>();
+      for (const h of rawHeads) {
+        if (h && typeof h.scopeKey === "string") headMap.set(h.scopeKey, h);
+      }
+
+      const out: RecoveryMetadata[] = [];
+      for (const raw of rawMetas) {
+        if (!isValidRecoveryMetadata(raw)) continue; // CR19: skip corrupt metadata without hiding valid entries.
+        if (!isSnapshotUnresolved(raw, headMap.get(raw.scopeKey))) continue;
+        out.push(raw);
+      }
+      return out.sort((a, b) => {
+        if (a.scopeKey === b.scopeKey) return compareRecoveryOrder(a, b);
+        return b.capturedAt - a.capturedAt;
+      });
     });
   }
 
   async readSnapshot(snapshotId: string): Promise<RecoverySnapshotV1 | null> {
-    const tx = this.db.transaction([STORE_SNAPSHOTS], "readonly");
-    const done = transactionDone(tx);
-    const record = (await requestToPromise(tx.objectStore(STORE_SNAPSHOTS).get(snapshotId))) as RecoverySnapshotV1 | undefined;
-    await done;
-    return record ?? null;
+    return this.runTx([STORE_SNAPSHOTS], "readonly", async (tx) => {
+      const record = (await requestToPromise(tx.objectStore(STORE_SNAPSHOTS).get(snapshotId))) as RecoverySnapshotV1 | undefined;
+      return record ?? null;
+    });
   }
 
   async markBoardRecoveredKeepDraft(snapshotId: string): Promise<boolean> {
-    const tx = this.db.transaction([STORE_SNAPSHOTS, STORE_METADATA], "readwrite");
-    const done = transactionDone(tx);
-    const snapStore = tx.objectStore(STORE_SNAPSHOTS);
-    const metaStore = tx.objectStore(STORE_METADATA);
-    const snap = (await requestToPromise(snapStore.get(snapshotId))) as RecoverySnapshotV1 | undefined;
-    const meta = (await requestToPromise(metaStore.get(snapshotId))) as unknown;
-    if (!snap || !isValidRecoveryMetadata(meta)) {
-      await done;
-      return false;
-    }
-    snapStore.put({ ...snap, boardCopyVerified: true });
-    metaStore.put({ ...meta, boardCopyVerified: true });
-    await done;
-    return true;
+    return this.runTx([STORE_SNAPSHOTS, STORE_METADATA], "readwrite", async (tx) => {
+      const snapStore = tx.objectStore(STORE_SNAPSHOTS);
+      const metaStore = tx.objectStore(STORE_METADATA);
+      const snap = (await requestToPromise(snapStore.get(snapshotId))) as RecoverySnapshotV1 | undefined;
+      const meta = (await requestToPromise(metaStore.get(snapshotId))) as unknown;
+      if (!snap || !isValidRecoveryMetadata(meta)) {
+        return false;
+      }
+      snapStore.put({ ...snap, boardCopyVerified: true });
+      metaStore.put({ ...meta, boardCopyVerified: true });
+      return true;
+    });
   }
 
   async deleteSnapshot(snapshotId: string): Promise<boolean> {
-    const tx = this.db.transaction([STORE_SNAPSHOTS, STORE_METADATA, STORE_HEADS], "readwrite");
-    const done = transactionDone(tx);
-    const snapStore = tx.objectStore(STORE_SNAPSHOTS);
-    const metaStore = tx.objectStore(STORE_METADATA);
-    const headStore = tx.objectStore(STORE_HEADS);
+    return this.runTx([STORE_SNAPSHOTS, STORE_METADATA, STORE_HEADS], "readwrite", async (tx) => {
+      const snapStore = tx.objectStore(STORE_SNAPSHOTS);
+      const metaStore = tx.objectStore(STORE_METADATA);
+      const headStore = tx.objectStore(STORE_HEADS);
 
-    const meta = (await requestToPromise(metaStore.get(snapshotId))) as unknown;
-    snapStore.delete(snapshotId);
-    metaStore.delete(snapshotId);
-    if (isValidRecoveryMetadata(meta)) {
-      // B3-01: only advance scope ack watermark when NO sibling snapshots remain.
-      const scopeMetasRaw = (await requestToPromise(metaStore.index("byScopeKey").getAll(meta.scopeKey))) as unknown[];
-      const hasRemaining = scopeMetasRaw.filter(isValidRecoveryMetadata).some((m) => m.snapshotId !== snapshotId);
-      const head = (await requestToPromise(headStore.get(meta.scopeKey))) as RecoveryHeadRecord | undefined;
-      if (head && !hasRemaining) {
-        headStore.put({
-          ...head,
-          ackedSequence: Math.max(head.ackedSequence, meta.sequence),
-          ackedDraftRevision: Math.max(head.ackedDraftRevision ?? 0, meta.draftRevision ?? 0),
-          updatedAt: Date.now()
-        });
+      const meta = (await requestToPromise(metaStore.get(snapshotId))) as unknown;
+      snapStore.delete(snapshotId);
+      metaStore.delete(snapshotId);
+      if (isValidRecoveryMetadata(meta)) {
+        // B3-01: only advance scope ack watermark when NO sibling snapshots remain.
+        const scopeMetasRaw = (await requestToPromise(metaStore.index("byScopeKey").getAll(meta.scopeKey))) as unknown[];
+        const hasRemaining = scopeMetasRaw.filter(isValidRecoveryMetadata).some((m) => m.snapshotId !== snapshotId);
+        const head = (await requestToPromise(headStore.get(meta.scopeKey))) as RecoveryHeadRecord | undefined;
+        if (head && !hasRemaining) {
+          headStore.put({
+            ...head,
+            ackedSequence: Math.max(head.ackedSequence, meta.sequence),
+            ackedDraftRevision: Math.max(head.ackedDraftRevision ?? 0, meta.draftRevision ?? 0),
+            updatedAt: Date.now()
+          });
+        }
+        return true;
       }
-      await done;
-      return true;
-    }
-    await done;
-    return false;
+      return false;
+    });
   }
 
   async listProtectedAssetPaths(vaultScope: string, channel: string): Promise<Set<string>> {
@@ -381,10 +446,7 @@ export class IndexedDbRecoveryStore implements RecoveryStore {
   }
 
   async readVaultReferenceState(vaultScope: string): Promise<VaultReferenceState> {
-    const tx = this.db.transaction([STORE_METADATA, STORE_HEADS], "readonly");
-    const done = transactionDone(tx);
-    done.catch(() => {});
-    try {
+    return this.runTx([STORE_METADATA, STORE_HEADS], "readonly", async (tx) => {
       const metaStore = tx.objectStore(STORE_METADATA);
       const headStore = tx.objectStore(STORE_HEADS);
       const rawMetas = (await requestToPromise(
@@ -397,7 +459,6 @@ export class IndexedDbRecoveryStore implements RecoveryStore {
           ? headStore.index("byVaultScope").getAll(vaultScope)
           : headStore.getAll()
       )) as RecoveryHeadRecord[];
-      await done;
 
       const metas: RecoveryMetadata[] = [];
       for (const raw of rawMetas) {
@@ -421,11 +482,7 @@ export class IndexedDbRecoveryStore implements RecoveryStore {
         for (const path of meta.assetPaths) refs.add(path);
       }
       return { refs, fingerprint: buildReferenceFingerprint(metas, heads) };
-    } catch (error) {
-      try { tx.abort(); } catch {}
-      await done.catch(() => {});
-      throw error;
-    }
+    });
   }
 
   close(): void {
