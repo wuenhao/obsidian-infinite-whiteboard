@@ -127,21 +127,24 @@ export function drawPaperBackground(
   ctx.fillRect(0, 0, width, height);
 
   if (paper.pattern === "plain") return;
+  if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return;
   const base = paperSpacing(paper) * camera.zoom;
-  if (base < 9) return;
-  const offsetX = ((camera.x % base) + base) % base;
-  const offsetY = ((camera.y % base) + base) % base;
+  if (!Number.isFinite(base) || base < 9) return;
 
   ctx.save();
   ctx.globalAlpha = tone.alpha;
 
   if (paper.pattern === "grid") {
+    let lineStep = base;
+    for (let i = 0; i < 32 && (width / lineStep > 4096 || height / lineStep > 4096); i++) lineStep *= 2;
+    const offsetX = ((camera.x % lineStep) + lineStep) % lineStep;
+    const offsetY = ((camera.y % lineStep) + lineStep) % lineStep;
     ctx.beginPath();
-    for (let x = offsetX; x < width; x += base) {
+    for (let x = offsetX; x < width; x += lineStep) {
       ctx.moveTo(x, 0);
       ctx.lineTo(x, height);
     }
-    for (let y = offsetY; y < height; y += base) {
+    for (let y = offsetY; y < height; y += lineStep) {
       ctx.moveTo(0, y);
       ctx.lineTo(width, y);
     }
@@ -149,8 +152,11 @@ export function drawPaperBackground(
     ctx.lineWidth = 1;
     ctx.stroke();
   } else if (paper.pattern === "ruled") {
+    let lineStep = base;
+    for (let i = 0; i < 32 && height / lineStep > 4096; i++) lineStep *= 2;
+    const offsetY = ((camera.y % lineStep) + lineStep) % lineStep;
     ctx.beginPath();
-    for (let y = offsetY; y < height; y += base) {
+    for (let y = offsetY; y < height; y += lineStep) {
       ctx.moveTo(0, y);
       ctx.lineTo(width, y);
     }
@@ -158,12 +164,16 @@ export function drawPaperBackground(
     ctx.lineWidth = 1;
     ctx.stroke();
   } else if (paper.pattern === "dots") {
+    let dotStep = base;
+    for (let i = 0; i < 32 && (width / dotStep) * (height / dotStep) > 25_000; i++) dotStep *= 2;
+    const offsetX = ((camera.x % dotStep) + dotStep) % dotStep;
+    const offsetY = ((camera.y % dotStep) + dotStep) % dotStep;
     const dotRadius = Math.max(1.1, Math.min(2.6, camera.zoom * 1.45));
     ctx.fillStyle = tone.dot;
     ctx.globalAlpha = tone.dotAlpha;
     ctx.beginPath();
-    for (let y = offsetY; y < height; y += base) {
-      for (let x = offsetX; x < width; x += base) {
+    for (let y = offsetY; y < height; y += dotStep) {
+      for (let x = offsetX; x < width; x += dotStep) {
         ctx.moveTo(x + dotRadius, y);
         ctx.arc(x, y, dotRadius, 0, Math.PI * 2);
       }

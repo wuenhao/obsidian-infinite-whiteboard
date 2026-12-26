@@ -539,6 +539,7 @@ export const EN: Record<MessageKey, string> = {
   "io.copyDone": "Copied selection as HD image ({width}×{height}).",
   "io.copyFallback": "Clipboard image write unavailable; saved to: {path}",
   "io.exportEmpty": "Nothing to export in current scope.",
+  "io.exportIncompleteResources": "Export cancelled: {images} image(s) and {notes} note card(s) are missing or not ready yet. Wait for Sync and try again.",
   "io.exportDirOccupied": "Export path is occupied by a file: {path}",
   "io.exportCancelled": "Export cancelled.",
   "io.exportSavedSystem": "Saved to local folder: {file} ({width}×{height})",

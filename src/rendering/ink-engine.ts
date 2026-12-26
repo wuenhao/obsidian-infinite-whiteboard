@@ -178,22 +178,54 @@ export function resampleCentripetal(points: readonly Point[], spacing: number, m
   if (points.length < 2) return points.map((p) => ({ ...p }));
   const safeSpacing = Math.max(0.45, spacing);
   const hardLimit = Math.max(64, maxSamples);
+  const budget = hardLimit - 1;
+  let source: readonly Point[] = points;
+  if (points.length - 1 > budget) {
+    const strided: Point[] = [];
+    const stride = (points.length - 1) / budget;
+    for (let i = 0; i < budget; i++) {
+      strided.push(points[Math.min(points.length - 1, Math.round(i * stride))]);
+    }
+    strided.push(points[points.length - 1]);
+    source = strided;
+  }
+
+  let totalLength = 0;
+  let estimatedSteps = 0;
+  for (let i = 0; i < source.length - 1; i++) {
+    const segLen = Math.hypot(source[i + 1].x - source[i].x, source[i + 1].y - source[i].y);
+    if (Number.isFinite(segLen)) totalLength += segLen;
+    estimatedSteps += Math.max(1, Math.min(48, Math.ceil((Number.isFinite(segLen) ? segLen : 0) / safeSpacing)));
+  }
+
+  const effectiveSpacing = estimatedSteps > budget
+    ? Math.max(safeSpacing, totalLength / Math.max(1, budget - (source.length - 1)))
+    : safeSpacing;
+  const scaleSteps = estimatedSteps > budget;
+
   const distPow = (a: Point, b: Point): number => Math.max(0.001, Math.sqrt(Math.hypot(b.x - a.x, b.y - a.y)));
   const result: Point[] = [];
-  for (let i = 0; i < points.length - 1; i++) {
-    if (result.length >= hardLimit - 1) break;
-    const p1 = points[i];
-    const p2 = points[i + 1];
-    const p0 = i > 0 ? points[i - 1] : { x: p1.x * 2 - p2.x, y: p1.y * 2 - p2.y, pressure: p1.pressure, time: p1.time };
-    const p3 = i + 2 < points.length ? points[i + 2] : { x: p2.x * 2 - p1.x, y: p2.y * 2 - p1.y, pressure: p2.pressure, time: p2.time };
+  for (let i = 0; i < source.length - 1; i++) {
+    if (result.length >= budget) break;
+    const p1 = source[i];
+    const p2 = source[i + 1];
+    const p0 = i > 0 ? source[i - 1] : { x: p1.x * 2 - p2.x, y: p1.y * 2 - p2.y, pressure: p1.pressure, time: p1.time };
+    const p3 = i + 2 < source.length ? source[i + 2] : { x: p2.x * 2 - p1.x, y: p2.y * 2 - p1.y, pressure: p2.pressure, time: p2.time };
     const t0 = 0;
     const t1 = t0 + distPow(p0, p1);
     const t2 = t1 + distPow(p1, p2);
     const t3 = t2 + distPow(p2, p3);
     const segLen = Math.hypot(p2.x - p1.x, p2.y - p1.y);
-    const steps = Math.max(1, Math.min(48, Math.ceil(segLen / safeSpacing)));
+    const remainingSegs = source.length - 1 - i;
+    const remainingBudget = budget - result.length;
+    const rawSteps = Number.isFinite(segLen)
+      ? Math.max(1, Math.min(48, Math.ceil(segLen / effectiveSpacing)))
+      : 1;
+    const steps = scaleSteps
+      ? Math.max(1, Math.min(rawSteps, Math.max(1, remainingBudget - (remainingSegs - 1))))
+      : rawSteps;
     for (let s = 0; s < steps; s++) {
-      if (result.length >= hardLimit - 1) break;
+      if (result.length >= budget) break;
       const t = s / steps;
       const u = t1 + (t2 - t1) * t;
       const pos = centripetalCatmullRomAt(p0, p1, p2, p3, t0, t1, t2, t3, u);
@@ -205,7 +237,7 @@ export function resampleCentripetal(points: readonly Point[], spacing: number, m
       });
     }
   }
-  result.push({ ...points[points.length - 1] });
+  result.push({ ...source[source.length - 1] });
   return result;
 }
 

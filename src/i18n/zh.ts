@@ -537,6 +537,7 @@ export const ZH = {
   "io.copyDone": "已将选中区域复制为高清图片（{width}×{height}）。",
   "io.copyFallback": "当前环境不支持直接写入图片剪贴板，已另存为：{path}",
   "io.exportEmpty": "当前范围没有可导出的内容。",
+  "io.exportIncompleteResources": "导出已中止：有 {images} 张图片与 {notes} 张笔记卡片未就绪或文件缺失，请等待同步完成后重试。",
   "io.exportDirOccupied": "导出目录被同名文件占用：{path}",
   "io.exportCancelled": "已取消导出。",
   "io.exportSavedSystem": "已保存到你选择的本机位置：{file}（{width}×{height}）",

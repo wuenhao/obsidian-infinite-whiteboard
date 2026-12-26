@@ -48,6 +48,8 @@ export function stabilizePressure(values: number[], mode: PressureMode): number[
   return result;
 }
 
+const MAX_CLASSIC_RESAMPLE_SAMPLES = 200_000;
+
 export function resampleCenterline(points: Point[], spacing: number): Point[] {
   const filtered: Point[] = [];
   for (const point of points) {
@@ -58,14 +60,31 @@ export function resampleCenterline(points: Point[], spacing: number): Point[] {
   if (finalPoint && filtered[filtered.length - 1] !== finalPoint) filtered.push(finalPoint);
   const base = smoothCenterline(filtered);
   if (base.length < 2) return base;
+  let totalLen = 0;
+  for (let index = 0; index < base.length - 1; index++) {
+    const segLen = Math.hypot(base[index + 1].x - base[index].x, base[index + 1].y - base[index].y);
+    totalLen += segLen;
+    if (!Number.isFinite(totalLen)) break;
+  }
+  const effectiveSpacing = !Number.isFinite(totalLen)
+    ? Infinity
+    : totalLen / Math.max(0.01, spacing) > MAX_CLASSIC_RESAMPLE_SAMPLES
+      ? Math.max(spacing, totalLen / MAX_CLASSIC_RESAMPLE_SAMPLES)
+      : spacing;
   const result: Point[] = [];
   for (let index = 0; index < base.length - 1; index++) {
+    if (result.length >= MAX_CLASSIC_RESAMPLE_SAMPLES) break;
     const p0 = base[Math.max(0, index - 1)];
     const p1 = base[index];
     const p2 = base[index + 1];
     const p3 = base[Math.min(base.length - 1, index + 2)];
-    const steps = Math.max(1, Math.ceil(Math.hypot(p2.x - p1.x, p2.y - p1.y) / spacing));
+    const segLen = Math.hypot(p2.x - p1.x, p2.y - p1.y);
+    const rawSteps = Number.isFinite(segLen) && Number.isFinite(effectiveSpacing)
+      ? Math.ceil(segLen / effectiveSpacing)
+      : 1;
+    const steps = Math.max(1, Math.min(MAX_CLASSIC_RESAMPLE_SAMPLES, rawSteps));
     for (let step = 0; step < steps; step++) {
+      if (result.length >= MAX_CLASSIC_RESAMPLE_SAMPLES) break;
       const t = step / steps;
       const t2 = t * t;
       const t3 = t2 * t;

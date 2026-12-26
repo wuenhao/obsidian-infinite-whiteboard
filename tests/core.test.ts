@@ -6,15 +6,15 @@ import { recognizeHoldShape } from "../src/tools/hold-to-shape";
 import { arrangeElementsInGrid } from "../src/selection/grid-arrange";
 import { recolorSelectedStrokes, scaleSelectedStrokesSize, setSelectedFontSize, stepSelectedFontSize } from "../src/selection/stroke-style";
 import { expandIdsWithGroups, groupElementIds, hasGroupInSelection, pruneBoardGroups, ungroupElementIds } from "../src/selection/group-store";
-import { buildExportTargetPath, buildSinglePagePdfFromJpeg, DEFAULT_EXPORT_FOLDER, normalizeExportFolderPath, planExportDimensions } from "../src/export/board-exporter";
+import { buildExportTargetPath, buildSinglePagePdfFromJpeg, DEFAULT_EXPORT_FOLDER, MAX_EXPORT_DIMENSION, MAX_EXPORT_PIXELS_DESKTOP, MAX_EXPORT_PIXELS_MOBILE, normalizeExportFolderPath, planExportDimensions } from "../src/export/board-exporter";
 import { nextPaperPattern, PAPER_TONES } from "../src/rendering/paper-background";
 import { normalizeLocaleTag, resolveLocale, setActiveLanguage, t } from "../src/i18n";
 import { ZH } from "../src/i18n/zh";
 import { EN } from "../src/i18n/en";
 import { SCHEMA_VERSION } from "../src/model/types";
 import { mergeSettings } from "../src/plugin/settings";
-import { buildCalligraphyGeometry, geometryToPaths } from "../src/rendering/ink-engine";
-import { getFoldedCapsuleGeometry, pressureOutline, pressureScale, smoothCenterline, stabilizePressure } from "../src/rendering/stroke-geometry";
+import { buildCalligraphyGeometry, geometryToPaths, resampleCentripetal } from "../src/rendering/ink-engine";
+import { getFoldedCapsuleGeometry, pressureOutline, pressureScale, resampleCenterline, smoothCenterline, stabilizePressure } from "../src/rendering/stroke-geometry";
 import { outlineToPath } from "../src/rendering/active-stroke-cache";
 import { resolveBrushForStroke } from "../src/rendering/canvas-painter";
 import { applyIncrementalIndexAndCacheDiff, buildSnappedStroke, HoldToShapeScheduler } from "../src/tools/board-edit-helpers";
@@ -3211,4 +3211,57 @@ test("M21 measureTextElementRequiredHeight grows long CJK and multiline text wit
   const longText = Array.from({ length: 10 }, (_, i) => `第${i + 1}行：这是一段比较长的中文说明文字用于验证自动扩高逻辑`).join("\n");
   const required = measureTextElementRequiredHeight(shortBox, longText, null);
   assert.ok(required > 200, `expected long text height > 200, got ${required}`);
+});
+
+test("M11 huge calligraphy stroke resampling covers full trajectory without mid-stroke truncation", () => {
+  const pts = Array.from({ length: 1200 }, (_, i) => {
+    const t = i / 1199;
+    return {
+      x: t * 25000,
+      y: Math.sin(t * Math.PI) * 4000,
+      pressure: 0.5,
+      time: i * 4
+    };
+  });
+  const resampled = resampleCentripetal(pts, 0.9, 16000);
+  assert.ok(resampled.length <= 16000, `expected <= 16000 samples, got ${resampled.length}`);
+  assert.equal(resampled[0].x, 0);
+  assert.equal(resampled[resampled.length - 1].x, 25000);
+  const nearMid = resampled.some((p) => p.x > 11500 && p.x < 13500 && p.y > 3500);
+  assert.equal(nearMid, true, "global resampling must preserve midpoint curve instead of jumping to end");
+});
+
+test("M14 extreme finite coordinates stay bounded in spatial index and classic resampling", () => {
+  const index = new ElementSpatialIndex(512);
+  const extreme: BoardShape = {
+    id: "m14-extreme", type: "shape", kind: "rectangle",
+    createdAt: "2026-12-26T00:00:00.000Z", updatedAt: "2026-12-26T00:00:00.000Z",
+    x: 1e20, y: -1e20, width: 100, height: 100, rotation: 0, strokeColor: "#000", strokeWidth: 2
+  };
+  index.upsert(extreme);
+  const found = index.query([extreme], { minX: -1e20, minY: -1e20, maxX: 1e20, maxY: 1e20 });
+  assert.equal(found.length, 1);
+
+  const far = resampleCenterline([
+    { x: 0, y: 0, pressure: 0.5, time: 0 },
+    { x: 1e9, y: 0, pressure: 0.5, time: 100 }
+  ], 0.9);
+  assert.ok(far.length <= 200_001, `expected bounded resample length, got ${far.length}`);
+  assert.equal(far[far.length - 1].x, 1e9);
+});
+
+test("M24 & M25 export plan removes 0.05 floor clipping and enforces platform pixel budgets", () => {
+  const wideLeft = createShapeElement("rectangle", { x: 0, y: 0 }, "2026-12-26T00:00:00.000Z", "w-l");
+  const wideRight = createShapeElement("rectangle", { x: 200_000, y: 10_000 }, "2026-12-26T00:00:00.000Z", "w-r");
+  const widePlan = planExportDimensions([wideLeft, wideRight], 2);
+  assert.ok(widePlan !== null);
+  assert.ok(widePlan.effectiveScale < 0.05, `expected scale < 0.05 to prevent clipping, got ${widePlan.effectiveScale}`);
+  assert.ok(widePlan.cssWidth * widePlan.effectiveScale <= MAX_EXPORT_DIMENSION + 1e-6);
+
+  const bigA = createShapeElement("rectangle", { x: 0, y: 0 }, "2026-12-26T00:00:00.000Z", "b-a");
+  const bigB = createShapeElement("rectangle", { x: 10_000, y: 10_000 }, "2026-12-26T00:00:00.000Z", "b-b");
+  const desktopPlan = planExportDimensions([bigA, bigB], 2, 40, MAX_EXPORT_DIMENSION, MAX_EXPORT_PIXELS_DESKTOP)!;
+  assert.ok(desktopPlan.pixelWidth * desktopPlan.pixelHeight <= MAX_EXPORT_PIXELS_DESKTOP * 1.01);
+  const mobilePlan = planExportDimensions([bigA, bigB], 2, 40, MAX_EXPORT_DIMENSION, MAX_EXPORT_PIXELS_MOBILE)!;
+  assert.ok(mobilePlan.pixelWidth * mobilePlan.pixelHeight <= MAX_EXPORT_PIXELS_MOBILE * 1.01);
 });

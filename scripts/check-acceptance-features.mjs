@@ -645,6 +645,18 @@ try {
       badFolderRejected = true;
     }
     const badFolderClean = badFolderRejected && binaries.size === binariesBeforeBad;
+    // 3c. M26: Missing image resource must abort export without writing any file
+    const missingImgEl = { id: "m26-missing-img", type: "image", createdAt: "2026-12-26T00:00:00.000Z", updatedAt: "2026-12-26T00:00:00.000Z", path: "Boards/missing-asset.png", x: 0, y: 0, width: 100, height: 100, rotation: 0, crop: { x: 0, y: 0, width: 1, height: 1 } };
+    view.data.elements.push(missingImgEl);
+    const binariesBeforeMissing = binaries.size;
+    let missingImgRejected = false;
+    try {
+      await view.ioController.exportBoard({ format: "png", scope: "all", scale: 1, includeBackground: true, backgroundColor: "#f7f7f5", destination: "vault", folderPath: "Infinite Board Exports" });
+    } catch {
+      missingImgRejected = true;
+    }
+    view.data.elements.pop();
+    const missingResourceBlocked = missingImgRejected && binaries.size === binariesBeforeMissing;
     plugin.settings.exportFolder = "Infinite Board Exports";
 
     // 4a. Grid Arrange + Undo
@@ -1172,6 +1184,7 @@ try {
       nestedExportOk,
       rootExportOk,
       badFolderClean,
+      missingResourceBlocked,
       gridChanged: JSON.stringify(beforeGrid) !== JSON.stringify(afterGrid),
       gridUndoRestored: JSON.stringify(beforeGrid) === JSON.stringify(afterGridUndo),
       trashed,
@@ -1325,6 +1338,7 @@ try {
   assert.equal(featureResult.nestedExportOk, true, "PNG export must create nested target folders and persist exportFolder");
   assert.equal(featureResult.rootExportOk, true, "PDF export to vault root must save valid PDF at root path");
   assert.equal(featureResult.badFolderClean, true, "Unsafe export folder path must be rejected without writing files");
+  assert.equal(featureResult.missingResourceBlocked, true, "M26: Export with missing image must abort without writing a broken file");
   assert.equal(featureResult.gridChanged, true, "Grid arrange must move selected elements");
   assert.equal(featureResult.gridUndoRestored, true, "Undo must restore positions before grid arrange");
   assert.equal(featureResult.trashed.length, 1);

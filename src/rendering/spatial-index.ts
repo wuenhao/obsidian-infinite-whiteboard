@@ -1,14 +1,51 @@
 import { BoardElement } from "../model/types";
 import { Bounds, boundsIntersect, elementBounds } from "../selection/geometry";
 
-function cellsFor(bounds: Bounds, cellSize: number): string[] {
-  const keys: string[] = [];
+interface CellRange {
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+}
+
+const MAX_INDEX_CELLS = 4096;
+
+function safeCellRange(bounds: Bounds, cellSize: number): CellRange | null {
+  if (
+    !(cellSize > 0)
+    || !Number.isFinite(bounds.minX)
+    || !Number.isFinite(bounds.minY)
+    || !Number.isFinite(bounds.maxX)
+    || !Number.isFinite(bounds.maxY)
+  ) {
+    return null;
+  }
   const minX = Math.floor(bounds.minX / cellSize);
   const minY = Math.floor(bounds.minY / cellSize);
   const maxX = Math.floor(bounds.maxX / cellSize);
   const maxY = Math.floor(bounds.maxY / cellSize);
-  for (let y = minY; y <= maxY; y++) {
-    for (let x = minX; x <= maxX; x++) keys.push(`${x}:${y}`);
+  if (
+    !Number.isSafeInteger(minX)
+    || !Number.isSafeInteger(minY)
+    || !Number.isSafeInteger(maxX)
+    || !Number.isSafeInteger(maxY)
+    || minX > maxX
+    || minY > maxY
+  ) {
+    return null;
+  }
+  const horizontal = maxX - minX + 1;
+  const vertical = maxY - minY + 1;
+  if (horizontal <= 0 || vertical <= 0 || horizontal > MAX_INDEX_CELLS || vertical > MAX_INDEX_CELLS || horizontal * vertical > MAX_INDEX_CELLS) {
+    return null;
+  }
+  return { minX, minY, maxX, maxY };
+}
+
+function cellsFor(range: CellRange): string[] {
+  const keys: string[] = [];
+  for (let y = range.minY; y <= range.maxY; y++) {
+    for (let x = range.minX; x <= range.maxX; x++) keys.push(`${x}:${y}`);
   }
   return keys;
 }
@@ -36,14 +73,13 @@ export class ElementSpatialIndex {
     this.removeCells(element.id);
     const bounds = elementBounds(element);
     this.records.set(element.id, { element, bounds });
-    const horizontalCells = Math.floor(bounds.maxX / this.cellSize) - Math.floor(bounds.minX / this.cellSize) + 1;
-    const verticalCells = Math.floor(bounds.maxY / this.cellSize) - Math.floor(bounds.minY / this.cellSize) + 1;
-    if (horizontalCells * verticalCells > 4096) {
+    const range = safeCellRange(bounds, this.cellSize);
+    if (!range) {
       this.globalIds.add(element.id);
       this.elementCells.set(element.id, []);
       return;
     }
-    const keys = cellsFor(bounds, this.cellSize);
+    const keys = cellsFor(range);
     this.elementCells.set(element.id, keys);
     for (const key of keys) {
       let ids = this.cells.get(key);
@@ -93,14 +129,13 @@ export class ElementSpatialIndex {
   }
 
   query(_elements: readonly BoardElement[], bounds: Bounds, includeIds: ReadonlySet<string> = new Set()): BoardElement[] {
-    const horizontalCells = Math.floor(bounds.maxX / this.cellSize) - Math.floor(bounds.minX / this.cellSize) + 1;
-    const verticalCells = Math.floor(bounds.maxY / this.cellSize) - Math.floor(bounds.minY / this.cellSize) + 1;
+    const range = safeCellRange(bounds, this.cellSize);
     const ids = new Set<string>(this.globalIds);
-    // A zoomed-out or malformed query must not allocate millions of cell keys.
-    if (horizontalCells * verticalCells > 4096) {
+    // A zoomed-out or extreme-coordinate query must not allocate millions of cell keys or loop forever.
+    if (!range) {
       for (const id of this.records.keys()) ids.add(id);
     } else {
-      for (const key of cellsFor(bounds, this.cellSize)) {
+      for (const key of cellsFor(range)) {
         for (const id of this.cells.get(key) ?? []) ids.add(id);
       }
     }

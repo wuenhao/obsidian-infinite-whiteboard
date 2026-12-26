@@ -12,12 +12,13 @@ import { InsertElementsCommand } from "../history/element-commands";
 import { Command } from "../history/command-history";
 import { looksLikeImage, readImageUrlDimensions } from "./image-assets";
 import { BoardAssetCoordinator } from "./board-asset-coordinator";
+import { buildNoteExcerpt } from "./note-excerpt";
 import { NotePreview } from "./note-preview-cache";
 import { boardHealthSnapshot, BoardHealthSnapshot } from "./board-health";
 import { ImageImportService } from "./image-import-service";
 import { ImageImportTask } from "./image-import-task";
 import { prepareImageRecovery } from "./image-recovery-service";
-import { buildExportTargetPath, buildSinglePagePdfFromJpeg, DEFAULT_EXPORT_FOLDER, ExportDestination, ExportOptions, ExportScope, normalizeExportFolderPath, planExportDimensions } from "../export/board-exporter";
+import { buildExportTargetPath, buildSinglePagePdfFromJpeg, DEFAULT_EXPORT_FOLDER, ExportDestination, ExportOptions, ExportScope, MAX_EXPORT_PIXELS_DESKTOP, MAX_EXPORT_PIXELS_MOBILE, normalizeExportFolderPath, planExportDimensions } from "../export/board-exporter";
 import { drawImageElement, drawStrokeElement, resolveBrushForStroke } from "../rendering/canvas-painter";
 import { drawCalligraphyStroke, isCalligraphyBrush } from "../rendering/ink-engine";
 import { drawNoteCardElement, drawShapeElement, drawTextElement } from "../rendering/element-painter";
@@ -478,7 +479,13 @@ export class BoardIoController {
     allBoardElements?: readonly BoardElement[]
   ): Promise<{ blob: Blob; pixelWidth: number; pixelHeight: number; cssWidth: number; cssHeight: number } | null> {
     const elementsSnapshot = sourceElements.map((el) => structuredClone(el));
-    const plan = planExportDimensions(elementsSnapshot, scale);
+    const plan = planExportDimensions(
+      elementsSnapshot,
+      scale,
+      undefined,
+      undefined,
+      Platform.isMobileApp ? MAX_EXPORT_PIXELS_MOBILE : MAX_EXPORT_PIXELS_DESKTOP
+    );
     if (!plan) return null;
     const orthoSource = (allBoardElements ?? this.host.getData().elements).map((el) => structuredClone(el));
     const orthoPolylines = orthogonalConnectorPolylines(orthoSource);
@@ -487,18 +494,14 @@ export class BoardIoController {
     const cachedImages = new Map<string, HTMLImageElement>();
     const exportStrokePathCache = new Map<string, { pointCount: number; path: Path2D }>();
 
-    const exportCanvas = document.createElement("canvas");
-    exportCanvas.width = plan.pixelWidth;
-    exportCanvas.height = plan.pixelHeight;
-    const ctx = exportCanvas.getContext("2d");
-    if (!ctx) throw new Error(t("io.canvasError"));
-
     const tempImages = new Map<string, HTMLImageElement>();
     const missingPaths = new Set<string>();
+    const uncachedNotePaths = new Set<string>();
     for (const element of elementsSnapshot) {
       if (element.type === "note") {
         const preview = this.host.getNotePreview?.(element.path);
-        if (preview) notePreviews.set(element.path, preview);
+        if (preview && !preview.missing) notePreviews.set(element.path, preview);
+        else uncachedNotePaths.add(element.path);
         continue;
       }
       if (element.type !== "image") continue;
@@ -509,30 +512,89 @@ export class BoardIoController {
         missingPaths.add(element.path);
       }
     }
+
+    const missingImages: string[] = [];
+    const missingNotes: string[] = [];
     if (missingPaths.size > 0) {
-      await Promise.all([...missingPaths].map(async (path) => {
-        const entry = this.host.app.vault.getAbstractFileByPath(path);
-        if (!(entry instanceof TFile)) return;
-        const img = await loadTemporaryImage(this.host.app.vault.getResourcePath(entry), 5000);
-        if (img) tempImages.set(path, img);
-      }));
+      const queue = [...missingPaths];
+      let nextIdx = 0;
+      const workers = Array.from({ length: Math.min(4, queue.length) }, async () => {
+        while (nextIdx < queue.length) {
+          const path = queue[nextIdx++];
+          const entry = this.host.app.vault.getAbstractFileByPath(path);
+          if (!(entry instanceof TFile)) {
+            missingImages.push(path);
+            continue;
+          }
+          const img = await loadTemporaryImage(this.host.app.vault.getResourcePath(entry), 5000);
+          if (img) tempImages.set(path, img);
+          else missingImages.push(path);
+        }
+      });
+      await Promise.all(workers);
+    }
+    if (uncachedNotePaths.size > 0) {
+      const queue = [...uncachedNotePaths];
+      let nextIdx = 0;
+      const workers = Array.from({ length: Math.min(4, queue.length) }, async () => {
+        while (nextIdx < queue.length) {
+          const path = queue[nextIdx++];
+          const entry = this.host.app.vault.getAbstractFileByPath(path);
+          if (!(entry instanceof TFile)) {
+            missingNotes.push(path);
+            continue;
+          }
+          try {
+            const content = typeof this.host.app.vault.cachedRead === "function"
+              ? await this.host.app.vault.cachedRead(entry)
+              : await this.host.app.vault.read(entry);
+            notePreviews.set(path, { title: entry.basename, excerpt: buildNoteExcerpt(content), missing: false });
+          } catch {
+            missingNotes.push(path);
+          }
+        }
+      });
+      await Promise.all(workers);
+    }
+    if (missingImages.length > 0 || missingNotes.length > 0) {
+      for (const img of tempImages.values()) {
+        img.onload = null;
+        img.onerror = null;
+        img.src = "";
+      }
+      tempImages.clear();
+      throw new Error(t("io.exportIncompleteResources", { images: missingImages.length, notes: missingNotes.length }));
+    }
+
+    const exportCanvas = document.createElement("canvas");
+    exportCanvas.width = plan.pixelWidth;
+    exportCanvas.height = plan.pixelHeight;
+    const ctx = exportCanvas.getContext("2d");
+    if (!ctx) {
+      for (const img of tempImages.values()) {
+        img.onload = null;
+        img.onerror = null;
+        img.src = "";
+      }
+      tempImages.clear();
+      throw new Error(t("io.canvasError"));
     }
 
     try {
       const obsidianDark = isObsidianDarkTheme();
       const darkCanvas = drawBackground && isDarkPaper(settingsSnapshot.paper, obsidianDark);
       ctx.save();
-      ctx.scale(plan.effectiveScale, plan.effectiveScale);
       if (drawBackground) {
         drawPaperBackground(
           ctx,
-          plan.cssWidth,
-          plan.cssHeight,
-          { x: -plan.bounds.minX, y: -plan.bounds.minY, zoom: 1 },
+          plan.pixelWidth,
+          plan.pixelHeight,
+          { x: -plan.bounds.minX * plan.effectiveScale, y: -plan.bounds.minY * plan.effectiveScale, zoom: plan.effectiveScale },
           settingsSnapshot.paper,
           obsidianDark
         );
       }
+      ctx.scale(plan.effectiveScale, plan.effectiveScale);
       ctx.translate(-plan.bounds.minX, -plan.bounds.minY);
       for (const element of elementsSnapshot) {
         visitElement(element, {
@@ -581,7 +643,13 @@ export class BoardIoController {
     }
     const allElements = this.host.getData().elements;
     const sourceElements = scope === "selection" ? selected : allElements;
-    const rendered = await this.renderElementsToBlob(sourceElements, 2, "image/png", true, allElements);
+    let rendered;
+    try {
+      rendered = await this.renderElementsToBlob(sourceElements, 2, "image/png", true, allElements);
+    } catch (error) {
+      new Notice(error instanceof Error ? error.message : t("modal.exportFailed"), 6000);
+      return;
+    }
     if (!rendered) {
       new Notice(t("io.copyEmpty"), 3000);
       return;

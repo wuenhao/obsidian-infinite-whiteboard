@@ -547,6 +547,7 @@ var EN = {
   "io.copyDone": "Copied selection as HD image ({width}\xD7{height}).",
   "io.copyFallback": "Clipboard image write unavailable; saved to: {path}",
   "io.exportEmpty": "Nothing to export in current scope.",
+  "io.exportIncompleteResources": "Export cancelled: {images} image(s) and {notes} note card(s) are missing or not ready yet. Wait for Sync and try again.",
   "io.exportDirOccupied": "Export path is occupied by a file: {path}",
   "io.exportCancelled": "Export cancelled.",
   "io.exportSavedSystem": "Saved to local folder: {file} ({width}\xD7{height})",
@@ -1190,6 +1191,7 @@ var ZH = {
   "io.copyDone": "\u5DF2\u5C06\u9009\u4E2D\u533A\u57DF\u590D\u5236\u4E3A\u9AD8\u6E05\u56FE\u7247\uFF08{width}\xD7{height}\uFF09\u3002",
   "io.copyFallback": "\u5F53\u524D\u73AF\u5883\u4E0D\u652F\u6301\u76F4\u63A5\u5199\u5165\u56FE\u7247\u526A\u8D34\u677F\uFF0C\u5DF2\u53E6\u5B58\u4E3A\uFF1A{path}",
   "io.exportEmpty": "\u5F53\u524D\u8303\u56F4\u6CA1\u6709\u53EF\u5BFC\u51FA\u7684\u5185\u5BB9\u3002",
+  "io.exportIncompleteResources": "\u5BFC\u51FA\u5DF2\u4E2D\u6B62\uFF1A\u6709 {images} \u5F20\u56FE\u7247\u4E0E {notes} \u5F20\u7B14\u8BB0\u5361\u7247\u672A\u5C31\u7EEA\u6216\u6587\u4EF6\u7F3A\u5931\uFF0C\u8BF7\u7B49\u5F85\u540C\u6B65\u5B8C\u6210\u540E\u91CD\u8BD5\u3002",
   "io.exportDirOccupied": "\u5BFC\u51FA\u76EE\u5F55\u88AB\u540C\u540D\u6587\u4EF6\u5360\u7528\uFF1A{path}",
   "io.exportCancelled": "\u5DF2\u53D6\u6D88\u5BFC\u51FA\u3002",
   "io.exportSavedSystem": "\u5DF2\u4FDD\u5B58\u5230\u4F60\u9009\u62E9\u7684\u672C\u673A\u4F4D\u7F6E\uFF1A{file}\uFF08{width}\xD7{height}\uFF09",
@@ -2902,6 +2904,7 @@ function stabilizePressure(values, mode) {
   }
   return result;
 }
+var MAX_CLASSIC_RESAMPLE_SAMPLES = 2e5;
 function resampleCenterline(points, spacing) {
   const filtered = [];
   for (const point of points) {
@@ -2912,14 +2915,25 @@ function resampleCenterline(points, spacing) {
   if (finalPoint && filtered[filtered.length - 1] !== finalPoint) filtered.push(finalPoint);
   const base = smoothCenterline(filtered);
   if (base.length < 2) return base;
+  let totalLen = 0;
+  for (let index = 0; index < base.length - 1; index++) {
+    const segLen = Math.hypot(base[index + 1].x - base[index].x, base[index + 1].y - base[index].y);
+    totalLen += segLen;
+    if (!Number.isFinite(totalLen)) break;
+  }
+  const effectiveSpacing = !Number.isFinite(totalLen) ? Infinity : totalLen / Math.max(0.01, spacing) > MAX_CLASSIC_RESAMPLE_SAMPLES ? Math.max(spacing, totalLen / MAX_CLASSIC_RESAMPLE_SAMPLES) : spacing;
   const result = [];
   for (let index = 0; index < base.length - 1; index++) {
+    if (result.length >= MAX_CLASSIC_RESAMPLE_SAMPLES) break;
     const p0 = base[Math.max(0, index - 1)];
     const p1 = base[index];
     const p2 = base[index + 1];
     const p3 = base[Math.min(base.length - 1, index + 2)];
-    const steps = Math.max(1, Math.ceil(Math.hypot(p2.x - p1.x, p2.y - p1.y) / spacing));
+    const segLen = Math.hypot(p2.x - p1.x, p2.y - p1.y);
+    const rawSteps = Number.isFinite(segLen) && Number.isFinite(effectiveSpacing) ? Math.ceil(segLen / effectiveSpacing) : 1;
+    const steps = Math.max(1, Math.min(MAX_CLASSIC_RESAMPLE_SAMPLES, rawSteps));
     for (let step = 0; step < steps; step++) {
+      if (result.length >= MAX_CLASSIC_RESAMPLE_SAMPLES) break;
       const t2 = step / steps;
       const t22 = t2 * t2;
       const t3 = t22 * t2;
@@ -3129,22 +3143,45 @@ function resampleCentripetal(points, spacing, maxSamples = MAX_CALLIGRAPHY_SAMPL
   if (points.length < 2) return points.map((p) => ({ ...p }));
   const safeSpacing = Math.max(0.45, spacing);
   const hardLimit = Math.max(64, maxSamples);
+  const budget = hardLimit - 1;
+  let source = points;
+  if (points.length - 1 > budget) {
+    const strided = [];
+    const stride = (points.length - 1) / budget;
+    for (let i = 0; i < budget; i++) {
+      strided.push(points[Math.min(points.length - 1, Math.round(i * stride))]);
+    }
+    strided.push(points[points.length - 1]);
+    source = strided;
+  }
+  let totalLength = 0;
+  let estimatedSteps = 0;
+  for (let i = 0; i < source.length - 1; i++) {
+    const segLen = Math.hypot(source[i + 1].x - source[i].x, source[i + 1].y - source[i].y);
+    if (Number.isFinite(segLen)) totalLength += segLen;
+    estimatedSteps += Math.max(1, Math.min(48, Math.ceil((Number.isFinite(segLen) ? segLen : 0) / safeSpacing)));
+  }
+  const effectiveSpacing = estimatedSteps > budget ? Math.max(safeSpacing, totalLength / Math.max(1, budget - (source.length - 1))) : safeSpacing;
+  const scaleSteps = estimatedSteps > budget;
   const distPow = (a, b) => Math.max(1e-3, Math.sqrt(Math.hypot(b.x - a.x, b.y - a.y)));
   const result = [];
-  for (let i = 0; i < points.length - 1; i++) {
-    if (result.length >= hardLimit - 1) break;
-    const p1 = points[i];
-    const p2 = points[i + 1];
-    const p0 = i > 0 ? points[i - 1] : { x: p1.x * 2 - p2.x, y: p1.y * 2 - p2.y, pressure: p1.pressure, time: p1.time };
-    const p3 = i + 2 < points.length ? points[i + 2] : { x: p2.x * 2 - p1.x, y: p2.y * 2 - p1.y, pressure: p2.pressure, time: p2.time };
+  for (let i = 0; i < source.length - 1; i++) {
+    if (result.length >= budget) break;
+    const p1 = source[i];
+    const p2 = source[i + 1];
+    const p0 = i > 0 ? source[i - 1] : { x: p1.x * 2 - p2.x, y: p1.y * 2 - p2.y, pressure: p1.pressure, time: p1.time };
+    const p3 = i + 2 < source.length ? source[i + 2] : { x: p2.x * 2 - p1.x, y: p2.y * 2 - p1.y, pressure: p2.pressure, time: p2.time };
     const t0 = 0;
     const t1 = t0 + distPow(p0, p1);
     const t2 = t1 + distPow(p1, p2);
     const t3 = t2 + distPow(p2, p3);
     const segLen = Math.hypot(p2.x - p1.x, p2.y - p1.y);
-    const steps = Math.max(1, Math.min(48, Math.ceil(segLen / safeSpacing)));
+    const remainingSegs = source.length - 1 - i;
+    const remainingBudget = budget - result.length;
+    const rawSteps = Number.isFinite(segLen) ? Math.max(1, Math.min(48, Math.ceil(segLen / effectiveSpacing))) : 1;
+    const steps = scaleSteps ? Math.max(1, Math.min(rawSteps, Math.max(1, remainingBudget - (remainingSegs - 1)))) : rawSteps;
     for (let s = 0; s < steps; s++) {
-      if (result.length >= hardLimit - 1) break;
+      if (result.length >= budget) break;
       const t4 = s / steps;
       const u = t1 + (t2 - t1) * t4;
       const pos = centripetalCatmullRomAt(p0, p1, p2, p3, t0, t1, t2, t3, u);
@@ -3156,7 +3193,7 @@ function resampleCentripetal(points, spacing, maxSamples = MAX_CALLIGRAPHY_SAMPL
       });
     }
   }
-  result.push({ ...points[points.length - 1] });
+  result.push({ ...source[source.length - 1] });
   return result;
 }
 function pressureRange(brush2) {
@@ -4912,19 +4949,22 @@ function drawPaperBackground(ctx, width, height, camera, paper, obsidianDark = i
   ctx.fillStyle = tone.bg;
   ctx.fillRect(0, 0, width, height);
   if (paper.pattern === "plain") return;
+  if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return;
   const base = paperSpacing(paper) * camera.zoom;
-  if (base < 9) return;
-  const offsetX = (camera.x % base + base) % base;
-  const offsetY = (camera.y % base + base) % base;
+  if (!Number.isFinite(base) || base < 9) return;
   ctx.save();
   ctx.globalAlpha = tone.alpha;
   if (paper.pattern === "grid") {
+    let lineStep = base;
+    for (let i = 0; i < 32 && (width / lineStep > 4096 || height / lineStep > 4096); i++) lineStep *= 2;
+    const offsetX = (camera.x % lineStep + lineStep) % lineStep;
+    const offsetY = (camera.y % lineStep + lineStep) % lineStep;
     ctx.beginPath();
-    for (let x = offsetX; x < width; x += base) {
+    for (let x = offsetX; x < width; x += lineStep) {
       ctx.moveTo(x, 0);
       ctx.lineTo(x, height);
     }
-    for (let y = offsetY; y < height; y += base) {
+    for (let y = offsetY; y < height; y += lineStep) {
       ctx.moveTo(0, y);
       ctx.lineTo(width, y);
     }
@@ -4932,8 +4972,11 @@ function drawPaperBackground(ctx, width, height, camera, paper, obsidianDark = i
     ctx.lineWidth = 1;
     ctx.stroke();
   } else if (paper.pattern === "ruled") {
+    let lineStep = base;
+    for (let i = 0; i < 32 && height / lineStep > 4096; i++) lineStep *= 2;
+    const offsetY = (camera.y % lineStep + lineStep) % lineStep;
     ctx.beginPath();
-    for (let y = offsetY; y < height; y += base) {
+    for (let y = offsetY; y < height; y += lineStep) {
       ctx.moveTo(0, y);
       ctx.lineTo(width, y);
     }
@@ -4941,12 +4984,16 @@ function drawPaperBackground(ctx, width, height, camera, paper, obsidianDark = i
     ctx.lineWidth = 1;
     ctx.stroke();
   } else if (paper.pattern === "dots") {
+    let dotStep = base;
+    for (let i = 0; i < 32 && width / dotStep * (height / dotStep) > 25e3; i++) dotStep *= 2;
+    const offsetX = (camera.x % dotStep + dotStep) % dotStep;
+    const offsetY = (camera.y % dotStep + dotStep) % dotStep;
     const dotRadius = Math.max(1.1, Math.min(2.6, camera.zoom * 1.45));
     ctx.fillStyle = tone.dot;
     ctx.globalAlpha = tone.dotAlpha;
     ctx.beginPath();
-    for (let y = offsetY; y < height; y += base) {
-      for (let x = offsetX; x < width; x += base) {
+    for (let y = offsetY; y < height; y += dotStep) {
+      for (let x = offsetX; x < width; x += dotStep) {
         ctx.moveTo(x + dotRadius, y);
         ctx.arc(x, y, dotRadius, 0, Math.PI * 2);
       }
@@ -5363,8 +5410,10 @@ function buildExportTargetPath(folderPath, fileName) {
   return folderPath ? `${folderPath}/${fileName}` : fileName;
 }
 var MAX_EXPORT_DIMENSION = 8192;
+var MAX_EXPORT_PIXELS_DESKTOP = 33554432;
+var MAX_EXPORT_PIXELS_MOBILE = 16777216;
 var EXPORT_PADDING = 40;
-function planExportDimensions(elements, requestedScale, padding = EXPORT_PADDING, maxDimension = MAX_EXPORT_DIMENSION) {
+function planExportDimensions(elements, requestedScale, padding = EXPORT_PADDING, maxDimension = MAX_EXPORT_DIMENSION, maxTotalPixels = MAX_EXPORT_PIXELS_DESKTOP) {
   const raw = unionBounds(elements);
   if (!raw) return null;
   const bounds = {
@@ -5375,8 +5424,9 @@ function planExportDimensions(elements, requestedScale, padding = EXPORT_PADDING
   };
   const cssWidth = Math.max(1, bounds.maxX - bounds.minX);
   const cssHeight = Math.max(1, bounds.maxY - bounds.minY);
-  const maxAllowedScale = Math.min(requestedScale, maxDimension / cssWidth, maxDimension / cssHeight);
-  const effectiveScale = Math.max(0.05, maxAllowedScale);
+  const maxDimScale = Math.min(requestedScale, maxDimension / cssWidth, maxDimension / cssHeight);
+  const maxPixelScale = Math.sqrt(Math.max(1, maxTotalPixels) / Math.max(1, cssWidth * cssHeight));
+  const effectiveScale = Math.max(Number.MIN_VALUE, Math.min(maxDimScale, maxPixelScale));
   return {
     bounds,
     cssWidth,
@@ -6752,14 +6802,29 @@ var SceneRenderer = class {
 };
 
 // src/rendering/spatial-index.ts
-function cellsFor(bounds, cellSize) {
-  const keys2 = [];
+var MAX_INDEX_CELLS = 4096;
+function safeCellRange(bounds, cellSize) {
+  if (!(cellSize > 0) || !Number.isFinite(bounds.minX) || !Number.isFinite(bounds.minY) || !Number.isFinite(bounds.maxX) || !Number.isFinite(bounds.maxY)) {
+    return null;
+  }
   const minX = Math.floor(bounds.minX / cellSize);
   const minY = Math.floor(bounds.minY / cellSize);
   const maxX = Math.floor(bounds.maxX / cellSize);
   const maxY = Math.floor(bounds.maxY / cellSize);
-  for (let y = minY; y <= maxY; y++) {
-    for (let x = minX; x <= maxX; x++) keys2.push(`${x}:${y}`);
+  if (!Number.isSafeInteger(minX) || !Number.isSafeInteger(minY) || !Number.isSafeInteger(maxX) || !Number.isSafeInteger(maxY) || minX > maxX || minY > maxY) {
+    return null;
+  }
+  const horizontal = maxX - minX + 1;
+  const vertical = maxY - minY + 1;
+  if (horizontal <= 0 || vertical <= 0 || horizontal > MAX_INDEX_CELLS || vertical > MAX_INDEX_CELLS || horizontal * vertical > MAX_INDEX_CELLS) {
+    return null;
+  }
+  return { minX, minY, maxX, maxY };
+}
+function cellsFor(range) {
+  const keys2 = [];
+  for (let y = range.minY; y <= range.maxY; y++) {
+    for (let x = range.minX; x <= range.maxX; x++) keys2.push(`${x}:${y}`);
   }
   return keys2;
 }
@@ -6785,14 +6850,13 @@ var ElementSpatialIndex = class {
     this.removeCells(element.id);
     const bounds = elementBounds(element);
     this.records.set(element.id, { element, bounds });
-    const horizontalCells = Math.floor(bounds.maxX / this.cellSize) - Math.floor(bounds.minX / this.cellSize) + 1;
-    const verticalCells = Math.floor(bounds.maxY / this.cellSize) - Math.floor(bounds.minY / this.cellSize) + 1;
-    if (horizontalCells * verticalCells > 4096) {
+    const range = safeCellRange(bounds, this.cellSize);
+    if (!range) {
       this.globalIds.add(element.id);
       this.elementCells.set(element.id, []);
       return;
     }
-    const keys2 = cellsFor(bounds, this.cellSize);
+    const keys2 = cellsFor(range);
     this.elementCells.set(element.id, keys2);
     for (const key of keys2) {
       let ids = this.cells.get(key);
@@ -6839,13 +6903,12 @@ var ElementSpatialIndex = class {
   }
   query(_elements, bounds, includeIds = /* @__PURE__ */ new Set()) {
     var _a;
-    const horizontalCells = Math.floor(bounds.maxX / this.cellSize) - Math.floor(bounds.minX / this.cellSize) + 1;
-    const verticalCells = Math.floor(bounds.maxY / this.cellSize) - Math.floor(bounds.minY / this.cellSize) + 1;
+    const range = safeCellRange(bounds, this.cellSize);
     const ids = new Set(this.globalIds);
-    if (horizontalCells * verticalCells > 4096) {
+    if (!range) {
       for (const id of this.records.keys()) ids.add(id);
     } else {
-      for (const key of cellsFor(bounds, this.cellSize)) {
+      for (const key of cellsFor(range)) {
         for (const id of (_a = this.cells.get(key)) != null ? _a : []) ids.add(id);
       }
     }
@@ -7496,7 +7559,7 @@ function registerScribbleGuard(target, scope, host) {
   if (!host.useIosTouchEvents) return;
   const guard = (event) => {
     if (!isStylusOnlyTouchList(event.changedTouches)) return;
-    event.preventDefault();
+    if (event.cancelable) event.preventDefault();
     host.recordScribbleTouchCancel();
     if (scope === "input" && host.isEditingAllowed() && host.usesCanvasPointerInput()) {
       if (event.type === "touchstart" && shouldStartStylusTouchFallback(true, host.hasDrawingPointer(), true)) {
@@ -7508,13 +7571,15 @@ function registerScribbleGuard(target, scope, host) {
         host.onTouchMove(event, true);
       } else if (host.getActiveInputSource() === "touch" && event.type === "touchend") {
         host.onTouchEnd(event, "end", true);
+      } else if (host.getActiveInputSource() === "touch" && event.type === "touchcancel") {
+        host.onTouchEnd(event, "cancel", true);
       }
     }
     if (event.type !== "touchmove") {
       host.traceInput("scribble-touch-cancelled", `${scope} ${event.type} ${formatTouchDetails(event)}`);
     }
   };
-  for (const type of ["touchstart", "touchmove", "touchend"]) {
+  for (const type of ["touchstart", "touchmove", "touchend", "touchcancel"]) {
     if (target.nodeType === Node.DOCUMENT_NODE) {
       host.uiEvents.registerDomEvent(target, type, guard, { capture: true, passive: false });
     } else {
@@ -10555,7 +10620,13 @@ var BoardIoController = class {
   async renderElementsToBlob(sourceElements, scale, mime, drawBackground, allBoardElements) {
     var _a, _b;
     const elementsSnapshot = sourceElements.map((el) => structuredClone(el));
-    const plan = planExportDimensions(elementsSnapshot, scale);
+    const plan = planExportDimensions(
+      elementsSnapshot,
+      scale,
+      void 0,
+      void 0,
+      import_obsidian9.Platform.isMobileApp ? MAX_EXPORT_PIXELS_MOBILE : MAX_EXPORT_PIXELS_DESKTOP
+    );
     if (!plan) return null;
     const orthoSource = (allBoardElements != null ? allBoardElements : this.host.getData().elements).map((el) => structuredClone(el));
     const orthoPolylines = orthogonalConnectorPolylines(orthoSource);
@@ -10563,17 +10634,14 @@ var BoardIoController = class {
     const notePreviews = /* @__PURE__ */ new Map();
     const cachedImages = /* @__PURE__ */ new Map();
     const exportStrokePathCache = /* @__PURE__ */ new Map();
-    const exportCanvas = document.createElement("canvas");
-    exportCanvas.width = plan.pixelWidth;
-    exportCanvas.height = plan.pixelHeight;
-    const ctx = exportCanvas.getContext("2d");
-    if (!ctx) throw new Error(t("io.canvasError"));
     const tempImages = /* @__PURE__ */ new Map();
     const missingPaths = /* @__PURE__ */ new Set();
+    const uncachedNotePaths = /* @__PURE__ */ new Set();
     for (const element of elementsSnapshot) {
       if (element.type === "note") {
         const preview = (_b = (_a = this.host).getNotePreview) == null ? void 0 : _b.call(_a, element.path);
-        if (preview) notePreviews.set(element.path, preview);
+        if (preview && !preview.missing) notePreviews.set(element.path, preview);
+        else uncachedNotePaths.add(element.path);
         continue;
       }
       if (element.type !== "image") continue;
@@ -10584,29 +10652,84 @@ var BoardIoController = class {
         missingPaths.add(element.path);
       }
     }
+    const missingImages = [];
+    const missingNotes = [];
     if (missingPaths.size > 0) {
-      await Promise.all([...missingPaths].map(async (path) => {
-        const entry = this.host.app.vault.getAbstractFileByPath(path);
-        if (!(entry instanceof import_obsidian9.TFile)) return;
-        const img = await loadTemporaryImage(this.host.app.vault.getResourcePath(entry), 5e3);
-        if (img) tempImages.set(path, img);
-      }));
+      const queue = [...missingPaths];
+      let nextIdx = 0;
+      const workers = Array.from({ length: Math.min(4, queue.length) }, async () => {
+        while (nextIdx < queue.length) {
+          const path = queue[nextIdx++];
+          const entry = this.host.app.vault.getAbstractFileByPath(path);
+          if (!(entry instanceof import_obsidian9.TFile)) {
+            missingImages.push(path);
+            continue;
+          }
+          const img = await loadTemporaryImage(this.host.app.vault.getResourcePath(entry), 5e3);
+          if (img) tempImages.set(path, img);
+          else missingImages.push(path);
+        }
+      });
+      await Promise.all(workers);
+    }
+    if (uncachedNotePaths.size > 0) {
+      const queue = [...uncachedNotePaths];
+      let nextIdx = 0;
+      const workers = Array.from({ length: Math.min(4, queue.length) }, async () => {
+        while (nextIdx < queue.length) {
+          const path = queue[nextIdx++];
+          const entry = this.host.app.vault.getAbstractFileByPath(path);
+          if (!(entry instanceof import_obsidian9.TFile)) {
+            missingNotes.push(path);
+            continue;
+          }
+          try {
+            const content = typeof this.host.app.vault.cachedRead === "function" ? await this.host.app.vault.cachedRead(entry) : await this.host.app.vault.read(entry);
+            notePreviews.set(path, { title: entry.basename, excerpt: buildNoteExcerpt(content), missing: false });
+          } catch (e) {
+            missingNotes.push(path);
+          }
+        }
+      });
+      await Promise.all(workers);
+    }
+    if (missingImages.length > 0 || missingNotes.length > 0) {
+      for (const img of tempImages.values()) {
+        img.onload = null;
+        img.onerror = null;
+        img.src = "";
+      }
+      tempImages.clear();
+      throw new Error(t("io.exportIncompleteResources", { images: missingImages.length, notes: missingNotes.length }));
+    }
+    const exportCanvas = document.createElement("canvas");
+    exportCanvas.width = plan.pixelWidth;
+    exportCanvas.height = plan.pixelHeight;
+    const ctx = exportCanvas.getContext("2d");
+    if (!ctx) {
+      for (const img of tempImages.values()) {
+        img.onload = null;
+        img.onerror = null;
+        img.src = "";
+      }
+      tempImages.clear();
+      throw new Error(t("io.canvasError"));
     }
     try {
       const obsidianDark = isObsidianDarkTheme();
       const darkCanvas = drawBackground && isDarkPaper(settingsSnapshot.paper, obsidianDark);
       ctx.save();
-      ctx.scale(plan.effectiveScale, plan.effectiveScale);
       if (drawBackground) {
         drawPaperBackground(
           ctx,
-          plan.cssWidth,
-          plan.cssHeight,
-          { x: -plan.bounds.minX, y: -plan.bounds.minY, zoom: 1 },
+          plan.pixelWidth,
+          plan.pixelHeight,
+          { x: -plan.bounds.minX * plan.effectiveScale, y: -plan.bounds.minY * plan.effectiveScale, zoom: plan.effectiveScale },
           settingsSnapshot.paper,
           obsidianDark
         );
       }
+      ctx.scale(plan.effectiveScale, plan.effectiveScale);
       ctx.translate(-plan.bounds.minX, -plan.bounds.minY);
       for (const element of elementsSnapshot) {
         visitElement(element, {
@@ -10658,7 +10781,13 @@ var BoardIoController = class {
     }
     const allElements = this.host.getData().elements;
     const sourceElements = scope === "selection" ? selected : allElements;
-    const rendered = await this.renderElementsToBlob(sourceElements, 2, "image/png", true, allElements);
+    let rendered;
+    try {
+      rendered = await this.renderElementsToBlob(sourceElements, 2, "image/png", true, allElements);
+    } catch (error) {
+      new import_obsidian9.Notice(error instanceof Error ? error.message : t("modal.exportFailed"), 6e3);
+      return;
+    }
     if (!rendered) {
       new import_obsidian9.Notice(t("io.copyEmpty"), 3e3);
       return;

@@ -39,13 +39,16 @@ export interface ExportPlan {
 }
 
 export const MAX_EXPORT_DIMENSION = 8192;
+export const MAX_EXPORT_PIXELS_DESKTOP = 33_554_432;
+export const MAX_EXPORT_PIXELS_MOBILE = 16_777_216;
 export const EXPORT_PADDING = 40;
 
 export function planExportDimensions(
   elements: readonly BoardElement[],
   requestedScale: number,
   padding = EXPORT_PADDING,
-  maxDimension = MAX_EXPORT_DIMENSION
+  maxDimension = MAX_EXPORT_DIMENSION,
+  maxTotalPixels = MAX_EXPORT_PIXELS_DESKTOP
 ): ExportPlan | null {
   const raw = unionBounds(elements);
   if (!raw) return null;
@@ -57,8 +60,9 @@ export function planExportDimensions(
   };
   const cssWidth = Math.max(1, bounds.maxX - bounds.minX);
   const cssHeight = Math.max(1, bounds.maxY - bounds.minY);
-  const maxAllowedScale = Math.min(requestedScale, maxDimension / cssWidth, maxDimension / cssHeight);
-  const effectiveScale = Math.max(0.05, maxAllowedScale);
+  const maxDimScale = Math.min(requestedScale, maxDimension / cssWidth, maxDimension / cssHeight);
+  const maxPixelScale = Math.sqrt(Math.max(1, maxTotalPixels) / Math.max(1, cssWidth * cssHeight));
+  const effectiveScale = Math.max(Number.MIN_VALUE, Math.min(maxDimScale, maxPixelScale));
   return {
     bounds,
     cssWidth,

@@ -98,7 +98,7 @@ export function registerScribbleGuard(
   if (!host.useIosTouchEvents) return;
   const guard = (event: TouchEvent): void => {
     if (!isStylusOnlyTouchList(event.changedTouches)) return;
-    event.preventDefault();
+    if (event.cancelable) event.preventDefault();
     host.recordScribbleTouchCancel();
     if (scope === "input" && host.isEditingAllowed() && host.usesCanvasPointerInput()) {
       if (event.type === "touchstart" && shouldStartStylusTouchFallback(true, host.hasDrawingPointer(), true)) {
@@ -110,13 +110,15 @@ export function registerScribbleGuard(
         host.onTouchMove(event, true);
       } else if (host.getActiveInputSource() === "touch" && event.type === "touchend") {
         host.onTouchEnd(event, "end", true);
+      } else if (host.getActiveInputSource() === "touch" && event.type === "touchcancel") {
+        host.onTouchEnd(event, "cancel", true);
       }
     }
     if (event.type !== "touchmove") {
       host.traceInput("scribble-touch-cancelled", `${scope} ${event.type} ${formatTouchDetails(event)}`);
     }
   };
-  for (const type of ["touchstart", "touchmove", "touchend"] as const) {
+  for (const type of ["touchstart", "touchmove", "touchend", "touchcancel"] as const) {
     if (target.nodeType === Node.DOCUMENT_NODE) {
       host.uiEvents.registerDomEvent(target as Document, type, guard, { capture: true, passive: false });
     } else {
