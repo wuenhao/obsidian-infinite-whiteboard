@@ -14630,7 +14630,7 @@ function buildBoardUi(host) {
     attr: { type: "button", "aria-label": t("zoom.out"), title: t("zoom.out") }
   });
   (0, import_obsidian24.setIcon)(zoomOutBtn, "minus");
-  host.uiEvents.registerDomEvent(zoomOutBtn, "click", () => host.zoomByStep(1 / 1.25));
+  host.uiEvents.registerDomEvent(zoomOutBtn, "click", () => host.zoomByStep(-1));
   const zoomLabelEl = zoomPillEl.createEl("button", {
     cls: "infinite-board-zoom-btn infinite-board-zoom-value",
     attr: { type: "button", "aria-label": t("zoom.valueAria"), title: t("zoom.valueTooltip") },
@@ -14642,7 +14642,7 @@ function buildBoardUi(host) {
     attr: { type: "button", "aria-label": t("zoom.in"), title: t("zoom.in") }
   });
   (0, import_obsidian24.setIcon)(zoomInBtn, "plus");
-  host.uiEvents.registerDomEvent(zoomInBtn, "click", () => host.zoomByStep(1.25));
+  host.uiEvents.registerDomEvent(zoomInBtn, "click", () => host.zoomByStep(1));
   zoomPillEl.createSpan({ cls: "infinite-board-zoom-divider", attr: { role: "separator", "aria-hidden": "true" } });
   const fitBtn = zoomPillEl.createEl("button", {
     cls: "infinite-board-zoom-btn infinite-board-zoom-fit",
@@ -15114,6 +15114,38 @@ function persistedCameraResizeDelta(previous, next, persistenceReady) {
 }
 
 // src/view/board-viewport-controller.ts
+var ZOOM_PRESET_STEPS = [
+  0.1,
+  0.15,
+  0.25,
+  0.33,
+  0.5,
+  0.67,
+  0.75,
+  1,
+  1.25,
+  1.5,
+  2,
+  2.5,
+  3,
+  4,
+  6,
+  8
+];
+function nextZoomStep(currentZoom, direction) {
+  const eps = 5e-3;
+  if (direction === 1) {
+    for (const step of ZOOM_PRESET_STEPS) {
+      if (step > currentZoom + eps) return step;
+    }
+    return ZOOM_PRESET_STEPS[ZOOM_PRESET_STEPS.length - 1];
+  }
+  for (let i = ZOOM_PRESET_STEPS.length - 1; i >= 0; i -= 1) {
+    const step = ZOOM_PRESET_STEPS[i];
+    if (step < currentZoom - eps) return step;
+  }
+  return ZOOM_PRESET_STEPS[0];
+}
 var BoardViewportController = class {
   constructor(host) {
     this.host = host;
@@ -15140,21 +15172,28 @@ var BoardViewportController = class {
     if (this.zoomLabelEl) this.zoomLabelEl.textContent = `${percent}%`;
     if (notify) (_b = (_a = this.host).onZoomChanged) == null ? void 0 : _b.call(_a, percent);
   }
-  zoomAt(screen2, factor) {
+  zoomToAt(screen2, targetZoom) {
     const camera = this.host.getData().camera;
     const oldZoom = camera.zoom;
-    const newZoom = Math.min(8, Math.max(0.1, oldZoom * factor));
+    const newZoom = Math.min(8, Math.max(0.1, targetZoom));
     const worldX = (screen2.x - camera.x) / oldZoom;
     const worldY = (screen2.y - camera.y) / oldZoom;
     camera.zoom = newZoom;
     camera.x = screen2.x - worldX * newZoom;
     camera.y = screen2.y - worldY * newZoom;
   }
+  zoomAt(screen2, factor) {
+    this.zoomToAt(screen2, this.host.getData().camera.zoom * factor);
+  }
   zoomByStep(factor) {
     var _a, _b;
     const canvas = this.host.getCanvas();
     if (!this.host.isEditingAllowed() || !canvas) return;
-    this.zoomAt({ x: canvas.clientWidth / 2, y: canvas.clientHeight / 2 }, factor);
+    const currentZoom = this.host.getData().camera.zoom;
+    const direction = factor >= 1 ? 1 : -1;
+    const targetZoom = nextZoomStep(currentZoom, direction);
+    if (Math.abs(targetZoom - currentZoom) < 1e-6) return;
+    this.zoomToAt({ x: canvas.clientWidth / 2, y: canvas.clientHeight / 2 }, targetZoom);
     this.markCameraInteracting();
     if (!((_b = (_a = this.host).isReadOnlyNavigation) == null ? void 0 : _b.call(_a))) {
       this.host.markDirty(false);

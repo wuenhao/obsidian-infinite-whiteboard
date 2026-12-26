@@ -223,7 +223,7 @@ export function buildBoardUi(host: BoardUiHost): BoardUiRefs {
     attr: { type: "button", "aria-label": t("zoom.out"), title: t("zoom.out") }
   });
   setIcon(zoomOutBtn, "minus");
-  host.uiEvents.registerDomEvent(zoomOutBtn, "click", () => host.zoomByStep(1 / 1.25));
+  host.uiEvents.registerDomEvent(zoomOutBtn, "click", () => host.zoomByStep(-1));
   const zoomLabelEl = zoomPillEl.createEl("button", {
     cls: "infinite-board-zoom-btn infinite-board-zoom-value",
     attr: { type: "button", "aria-label": t("zoom.valueAria"), title: t("zoom.valueTooltip") },
@@ -235,7 +235,7 @@ export function buildBoardUi(host: BoardUiHost): BoardUiRefs {
     attr: { type: "button", "aria-label": t("zoom.in"), title: t("zoom.in") }
   });
   setIcon(zoomInBtn, "plus");
-  host.uiEvents.registerDomEvent(zoomInBtn, "click", () => host.zoomByStep(1.25));
+  host.uiEvents.registerDomEvent(zoomInBtn, "click", () => host.zoomByStep(1));
   zoomPillEl.createSpan({ cls: "infinite-board-zoom-divider", attr: { role: "separator", "aria-hidden": "true" } });
   const fitBtn = zoomPillEl.createEl("button", {
     cls: "infinite-board-zoom-btn infinite-board-zoom-fit",

@@ -63,6 +63,7 @@ import { pasteMenuPointFromClient, pasteMenuPosition, useSystemPasteTarget } fro
 import { RapidTapSequence } from "../src/ui/rapid-tap-sequence";
 import { inferredColorSource, isColorTool, MORE_COLORS, TOOLBAR_PRESET_COLORS } from "../src/ui/creative-toolbar";
 import { clampMinimapViewport, computeMinimapBounds } from "../src/ui/board-minimap-bounds";
+import { nextZoomStep, ZOOM_PRESET_STEPS } from "../src/view/board-viewport-controller";
 import { test } from "./test-harness";
 
 test("iPad clipboard fallback uses a system-editable target; other platforms keep the clipboard action", () => {
@@ -2949,4 +2950,29 @@ test("minimap viewport indicator clamps cleanly inside edges with minimum size",
   assert.deepEqual(clampMinimapViewport({ x: -100, y: -80, w: 500, h: 300 }, 176, 104), {
     x: 1, y: 1, w: 174, h: 102
   });
+});
+
+test("zoom step ladder walks preset stops cleanly and snaps arbitrary zoom levels", () => {
+  const up: number[] = [ZOOM_PRESET_STEPS[0]];
+  for (let i = 1; i < ZOOM_PRESET_STEPS.length; i += 1) {
+    up.push(nextZoomStep(up[up.length - 1], 1));
+  }
+  assert.deepEqual(up, [...ZOOM_PRESET_STEPS]);
+  assert.equal(nextZoomStep(8, 1), 8);
+
+  const down: number[] = [ZOOM_PRESET_STEPS[ZOOM_PRESET_STEPS.length - 1]];
+  for (let i = 1; i < ZOOM_PRESET_STEPS.length; i += 1) {
+    down.push(nextZoomStep(down[down.length - 1], -1));
+  }
+  assert.deepEqual(down, [...ZOOM_PRESET_STEPS].reverse());
+  assert.equal(nextZoomStep(0.1, -1), 0.1);
+
+  assert.equal(nextZoomStep(0.37, 1), 0.5);
+  assert.equal(nextZoomStep(0.37, -1), 0.33);
+  assert.equal(nextZoomStep(0.88, 1), 1);
+  assert.equal(nextZoomStep(0.88, -1), 0.75);
+
+  // Values rounding to 100% must advance past 100% instead of appearing stuck
+  assert.equal(nextZoomStep(0.996, 1), 1.25);
+  assert.equal(nextZoomStep(1.004, -1), 0.75);
 });

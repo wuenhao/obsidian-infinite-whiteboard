@@ -2,6 +2,25 @@ import { BoardData, ScreenPoint } from "../model/types";
 import { persistedCameraResizeDelta } from "../platform/canvas-resize";
 import { Bounds, unionBounds } from "../selection/geometry";
 
+export const ZOOM_PRESET_STEPS = [
+  0.1, 0.15, 0.25, 0.33, 0.5, 0.67, 0.75, 1, 1.25, 1.5, 2, 2.5, 3, 4, 6, 8
+] as const;
+
+export function nextZoomStep(currentZoom: number, direction: 1 | -1): number {
+  const eps = 0.005;
+  if (direction === 1) {
+    for (const step of ZOOM_PRESET_STEPS) {
+      if (step > currentZoom + eps) return step;
+    }
+    return ZOOM_PRESET_STEPS[ZOOM_PRESET_STEPS.length - 1];
+  }
+  for (let i = ZOOM_PRESET_STEPS.length - 1; i >= 0; i -= 1) {
+    const step = ZOOM_PRESET_STEPS[i];
+    if (step < currentZoom - eps) return step;
+  }
+  return ZOOM_PRESET_STEPS[0];
+}
+
 export interface BoardViewportHost {
   getCanvas(): HTMLCanvasElement | undefined;
   getData(): BoardData;
@@ -45,10 +64,10 @@ export class BoardViewportController {
     if (notify) this.host.onZoomChanged?.(percent);
   }
 
-  zoomAt(screen: ScreenPoint, factor: number): void {
+  zoomToAt(screen: ScreenPoint, targetZoom: number): void {
     const camera = this.host.getData().camera;
     const oldZoom = camera.zoom;
-    const newZoom = Math.min(8, Math.max(0.1, oldZoom * factor));
+    const newZoom = Math.min(8, Math.max(0.1, targetZoom));
     const worldX = (screen.x - camera.x) / oldZoom;
     const worldY = (screen.y - camera.y) / oldZoom;
     camera.zoom = newZoom;
@@ -56,10 +75,18 @@ export class BoardViewportController {
     camera.y = screen.y - worldY * newZoom;
   }
 
+  zoomAt(screen: ScreenPoint, factor: number): void {
+    this.zoomToAt(screen, this.host.getData().camera.zoom * factor);
+  }
+
   zoomByStep(factor: number): void {
     const canvas = this.host.getCanvas();
     if (!this.host.isEditingAllowed() || !canvas) return;
-    this.zoomAt({ x: canvas.clientWidth / 2, y: canvas.clientHeight / 2 }, factor);
+    const currentZoom = this.host.getData().camera.zoom;
+    const direction: 1 | -1 = factor >= 1 ? 1 : -1;
+    const targetZoom = nextZoomStep(currentZoom, direction);
+    if (Math.abs(targetZoom - currentZoom) < 1e-6) return;
+    this.zoomToAt({ x: canvas.clientWidth / 2, y: canvas.clientHeight / 2 }, targetZoom);
     this.markCameraInteracting();
     if (!this.host.isReadOnlyNavigation?.()) {
       this.host.markDirty(false);
