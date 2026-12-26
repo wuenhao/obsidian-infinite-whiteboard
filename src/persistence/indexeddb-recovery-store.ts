@@ -154,25 +154,50 @@ export class IndexedDbRecoveryStore implements RecoveryStore {
     const metaStore = tx.objectStore(STORE_METADATA);
     const headStore = tx.objectStore(STORE_HEADS);
 
+    if (snapshotId) {
+      const targetRaw = (await requestToPromise(metaStore.get(snapshotId))) as unknown;
+      if (!isValidRecoveryMetadata(targetRaw) || targetRaw.scopeKey !== scopeKey || targetRaw.sequence > sequence) {
+        await done;
+        return false;
+      }
+      metaStore.delete(snapshotId);
+      snapStore.delete(snapshotId);
+      const scopeMetasRaw = (await requestToPromise(metaStore.index("byScopeKey").getAll(scopeKey))) as unknown[];
+      const remaining = scopeMetasRaw.filter(isValidRecoveryMetadata).some((m) => m.snapshotId !== snapshotId);
+      const existingHead = (await requestToPromise(headStore.get(scopeKey))) as RecoveryHeadRecord | undefined;
+      if (existingHead && !remaining) {
+        headStore.put({
+          ...existingHead,
+          ackedSequence: Math.max(existingHead.ackedSequence, sequence),
+          ackedDraftRevision: Math.max(existingHead.ackedDraftRevision ?? 0, targetRaw.draftRevision ?? 0),
+          updatedAt: Date.now()
+        });
+      }
+      await done;
+      return true;
+    }
+
     const existingHead = (await requestToPromise(headStore.get(scopeKey))) as RecoveryHeadRecord | undefined;
-    const nextAcked = Math.max(existingHead?.ackedSequence ?? -1, sequence);
     const scopeMetasRaw = (await requestToPromise(metaStore.index("byScopeKey").getAll(scopeKey))) as unknown[];
     const scopeMetas = scopeMetasRaw.filter(isValidRecoveryMetadata);
-
-    const sample = scopeMetas[0];
-    headStore.put({
-      scopeKey,
-      vaultScope: existingHead?.vaultScope ?? sample?.vaultScope ?? "",
-      channel: existingHead?.channel ?? sample?.channel ?? "",
-      latestSnapshotId: existingHead?.latestSnapshotId ?? snapshotId ?? "",
-      latestSequence: Math.max(existingHead?.latestSequence ?? -1, nextAcked),
-      ackedSequence: nextAcked,
-      updatedAt: Date.now()
-    });
+    if (!existingHead && !scopeMetas.length) {
+      // M-R5: do NOT create head records for normal sessions that never wrote a recovery snapshot.
+      await done;
+      return false;
+    }
+    const nextAcked = Math.max(existingHead?.ackedSequence ?? -1, sequence);
+    if (existingHead) {
+      headStore.put({
+        ...existingHead,
+        latestSequence: Math.max(existingHead.latestSequence, nextAcked),
+        ackedSequence: nextAcked,
+        updatedAt: Date.now()
+      });
+    }
 
     let removed = false;
     for (const meta of scopeMetas) {
-      if (meta.sequence <= nextAcked || (snapshotId && meta.snapshotId === snapshotId && meta.sequence <= sequence)) {
+      if (meta.sequence <= nextAcked && !meta.boardCopyVerified) {
         metaStore.delete(meta.snapshotId);
         snapStore.delete(meta.snapshotId);
         removed = true;
@@ -218,6 +243,23 @@ export class IndexedDbRecoveryStore implements RecoveryStore {
     const record = (await requestToPromise(tx.objectStore(STORE_SNAPSHOTS).get(snapshotId))) as RecoverySnapshotV1 | undefined;
     await done;
     return record ?? null;
+  }
+
+  async markBoardRecoveredKeepDraft(snapshotId: string): Promise<boolean> {
+    const tx = this.db.transaction([STORE_SNAPSHOTS, STORE_METADATA], "readwrite");
+    const done = transactionDone(tx);
+    const snapStore = tx.objectStore(STORE_SNAPSHOTS);
+    const metaStore = tx.objectStore(STORE_METADATA);
+    const snap = (await requestToPromise(snapStore.get(snapshotId))) as RecoverySnapshotV1 | undefined;
+    const meta = (await requestToPromise(metaStore.get(snapshotId))) as unknown;
+    if (!snap || !isValidRecoveryMetadata(meta)) {
+      await done;
+      return false;
+    }
+    snapStore.put({ ...snap, boardCopyVerified: true });
+    metaStore.put({ ...meta, boardCopyVerified: true });
+    await done;
+    return true;
   }
 
   async deleteSnapshot(snapshotId: string): Promise<boolean> {

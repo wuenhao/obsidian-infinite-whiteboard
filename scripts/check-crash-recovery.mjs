@@ -189,8 +189,26 @@ function makeBoardJson(docId, markerId, imagePath) {
   assert.equal(pending.length, 1);
   const snap = await coord.readSnapshot(pending[0].snapshotId);
   const saved = await M.saveRecoveredSnapshotCopy(app, coord, snap);
+  assert.equal(saved.completion.boardCopyVerified, true);
+  assert.equal(saved.completion.draftResolved, false, "B-R2: unapplied orphan draft must NOT report draftResolved=true");
   assert.equal(saved.unappliedDraft?.text, "孤立草稿", "CR13/14: deleted target element must return unappliedDraft instead of silently dropping");
-  assert.equal((await coord.listPendingMetadata()).length, 0, "CR22: verified recovery copy must acknowledge snapshot");
+  const stillPending = await coord.listPendingMetadata();
+  assert.equal(stillPending.length, 1, "CR27 (B-R2): orphan draft snapshot MUST remain in pending store until user explicitly disposes it");
+  assert.equal(stillPending[0].boardCopyVerified, true);
+  assert.equal((await coord.readSnapshot(stillPending[0].snapshotId)).draft?.text, "孤立草稿");
+  await coord.discardSnapshot(stillPending[0].snapshotId);
+  assert.equal((await coord.listPendingMetadata()).length, 0, "CR27: explicit discard removes resolved orphan draft");
+
+  // CR34: verified recovery copy with NO unapplied draft acknowledges persisted record cleanly
+  await coord.captureImmediate({
+    writerId: "w-clean", sessionId: "9", sourcePath: "Boards/r.board", documentId: "doc-r",
+    baseRevisionId: "r0", editRevision: 9, sourceSchemaVersion: 6, reason: "save-failed", raw: baseRaw
+  });
+  const snapClean = await coord.readSnapshot((await coord.listPendingMetadata())[0].snapshotId);
+  const resClean = await M.saveRecoveredSnapshotCopy(app, coord, snapClean);
+  assert.equal(resClean.completion.boardCopyVerified, true);
+  assert.equal(resClean.completion.draftResolved, true);
+  assert.equal((await coord.listPendingMetadata()).length, 0, "CR34: verified copy with no orphan draft clears record");
 
   // CR23: snapshot identical to disk without draft auto-acknowledges cleanly on startup
   await coord.captureImmediate({

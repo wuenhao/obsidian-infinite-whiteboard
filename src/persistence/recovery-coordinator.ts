@@ -264,6 +264,14 @@ export class BoardRecoveryCoordinator {
     }
   }
 
+  async markBoardRecoveredKeepDraft(snapshotId: string): Promise<boolean> {
+    try {
+      return await this.store.markBoardRecoveredKeepDraft(snapshotId);
+    } catch {
+      return false;
+    }
+  }
+
   async discardSnapshot(snapshotId: string): Promise<boolean> {
     try {
       return await this.store.deleteSnapshot(snapshotId);

@@ -10,10 +10,16 @@ import { UnsavedBoardRecovery, UnsavedBoardSnapshot } from "../persistence/unsav
 
 const RECOVERY_ROOT = "Infinite Board Recoveries";
 
+export interface RecoveryCompletion {
+  readonly boardCopyVerified: boolean;
+  readonly draftResolved: boolean;
+}
+
 export interface SaveRecoveredSnapshotResult {
   readonly path: string;
   readonly missingAssets: string[];
   readonly unappliedDraft: RecoveryTextDraftV1 | null;
+  readonly completion: RecoveryCompletion;
 }
 
 async function ensureRecoveryFolder(app: App): Promise<void> {
@@ -96,11 +102,24 @@ export async function saveRecoveredSnapshotCopy(
   if (await app.vault.read(file) !== raw) {
     throw new Error("Recovery copy readback verification failed");
   }
-  await coordinator.acknowledgeSaved(snapshot.scopeKey, snapshot.sequence, snapshot.snapshotId);
+  if (unappliedDraft === null) {
+    await coordinator.acknowledgeSaved(snapshot.scopeKey, snapshot.sequence, snapshot.snapshotId);
+  } else {
+    // B-R2: NEVER delete an unresolved orphan draft until the user explicitly handles or discards it.
+    await coordinator.markBoardRecoveredKeepDraft(snapshot.snapshotId);
+  }
   if (missingAssets.length > 0) {
     new Notice(t("modal.recoverySavedMissingAssets", { path, count: missingAssets.length }), 10000);
   } else {
     new Notice(t("modal.unsavedSaved", { path }), 8000);
   }
-  return { path, missingAssets, unappliedDraft };
+  return {
+    path,
+    missingAssets,
+    unappliedDraft,
+    completion: {
+      boardCopyVerified: true,
+      draftResolved: unappliedDraft === null
+    }
+  };
 }

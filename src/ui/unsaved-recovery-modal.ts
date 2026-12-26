@@ -55,43 +55,82 @@ export class UnsavedRecoveryModal extends Modal {
       ? t("modal.recoveryModePersistent")
       : t("modal.recoveryModeMemory");
 
-    // Hide in-memory rows that are already represented by an identical persisted snapshot for the same path.
+    // M-R6: exact raw+draft deduplication (checksum is only a pre-filter).
     const persistedByPath = new Map<string, RecoveryMetadata[]>();
     for (const item of persistedItems) {
       const list = persistedByPath.get(item.sourcePath);
       if (list) list.push(item);
       else persistedByPath.set(item.sourcePath, [item]);
     }
-    const uniqueMemoryItems = memoryItems.filter((mem) => {
+    const uniqueMemoryItems: UnsavedBoardSnapshot[] = [];
+    for (const mem of memoryItems) {
       const candidates = persistedByPath.get(mem.sourcePath);
-      if (!candidates?.length) return true;
+      if (!candidates?.length || !this.coordinator) {
+        uniqueMemoryItems.push(mem);
+        continue;
+      }
       const memChecksum = computeContentChecksum(mem.raw);
-      return !candidates.some((meta) => meta.checksum === memChecksum);
-    });
+      let exactMatch = false;
+      for (const meta of candidates) {
+        if (meta.checksum !== memChecksum) continue;
+        const fullSnap = await this.coordinator.readSnapshot(meta.snapshotId);
+        if (fullSnap && fullSnap.raw === mem.raw && !fullSnap.hasDraft) {
+          exactMatch = true;
+          break;
+        }
+      }
+      if (!exactMatch) uniqueMemoryItems.push(mem);
+    }
 
     for (const meta of persistedItems) {
-      const row = listEl.createDiv({ cls: "infinite-board-recovery-row", attr: { "data-recovery-kind": "persisted" } });
+      const row = listEl.createDiv({
+        cls: "infinite-board-recovery-row",
+        attr: {
+          "data-recovery-kind": "persisted",
+          "data-recovery-path": meta.sourcePath,
+          "data-recovery-seq": String(meta.sequence)
+        }
+      });
       const info = row.createDiv({ cls: "infinite-board-recovery-info" });
       info.createDiv({ cls: "infinite-board-recovery-path", text: meta.sourcePath });
-      const detail = `${modeLabel} · ${formatBytes(meta.byteLength)} · ${new Date(meta.capturedAt).toLocaleString()} · ${meta.reason}`;
+      const statusTag = meta.boardCopyVerified ? " · board saved, draft pending" : "";
+      const detail = `${modeLabel} · #${meta.sequence} · ${formatBytes(meta.byteLength)} · ${new Date(meta.capturedAt).toLocaleString()} · ${meta.reason}${statusTag}`;
       info.createDiv({ cls: "infinite-board-recovery-meta", text: detail });
 
       const actions = row.createDiv({ cls: "infinite-board-recovery-actions" });
+      const renderOrphanDraftFallback = (draftText: string): void => {
+        if (row.querySelector(".infinite-board-recovery-draft-box")) return;
+        const box = row.createEl("textarea", {
+          cls: "infinite-board-recovery-draft-box",
+          attr: { readonly: "true", rows: "3" }
+        });
+        box.value = draftText;
+      };
+
       const saveBtn = actions.createEl("button", { text: t("modal.unsavedSave"), attr: { type: "button" } });
+      if (meta.boardCopyVerified) {
+        saveBtn.disabled = true;
+        void this.coordinator?.readSnapshot(meta.snapshotId).then((snap) => {
+          if (snap?.draft) renderOrphanDraftFallback(snap.draft.text);
+        });
+      }
       saveBtn.addEventListener("click", () => {
         if (!this.coordinator || !this.savePersistedCopy) return;
         saveBtn.disabled = true;
         void this.coordinator.readSnapshot(meta.snapshotId).then(async (snapshot) => {
           if (!snapshot) throw new Error("Snapshot missing");
           const result = await this.savePersistedCopy!(snapshot);
+          if (result.unappliedDraft) {
+            // B-R2: keep row open with selectable draft text and discard button until explicitly handled!
+            renderOrphanDraftFallback(result.unappliedDraft.text);
+            new Notice(t("modal.recoveryMissingDraft"), 9000);
+            return;
+          }
           // Clear any identical in-memory duplicate only after verified disk readback succeeded.
           for (const mem of this.recovery.list()) {
             if (mem.sourcePath === snapshot.sourcePath && mem.raw === snapshot.raw) {
               this.recovery.complete(mem);
             }
-          }
-          if (result.unappliedDraft) {
-            new Notice(t("modal.recoveryMissingDraft"), 9000);
           }
           row.remove();
           if (!listEl.children.length) this.close();
@@ -107,8 +146,16 @@ export class UnsavedRecoveryModal extends Modal {
         draftBtn.addEventListener("click", () => {
           void this.coordinator!.readSnapshot(meta.snapshotId).then(async (snap) => {
             if (!snap?.draft) return;
-            await navigator.clipboard?.writeText(snap.draft.text);
-            new Notice(t("modal.recoveryDraftCopied"), 3000);
+            if (typeof navigator?.clipboard?.writeText !== "function") {
+              renderOrphanDraftFallback(snap.draft.text);
+              return;
+            }
+            try {
+              await navigator.clipboard.writeText(snap.draft.text);
+              new Notice(t("modal.recoveryDraftCopied"), 3000);
+            } catch {
+              renderOrphanDraftFallback(snap.draft.text);
+            }
           }).catch(() => {});
         });
       }

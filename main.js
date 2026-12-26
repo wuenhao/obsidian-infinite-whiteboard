@@ -2372,29 +2372,53 @@ var IndexedDbRecoveryStore = class _IndexedDbRecoveryStore {
     return { stored: true, evictedCount: evictIds.length };
   }
   async acknowledge(scopeKey, sequence, snapshotId) {
-    var _a, _b, _c, _d, _e, _f, _g, _h;
+    var _a, _b, _c;
     const tx = this.db.transaction([STORE_SNAPSHOTS, STORE_METADATA, STORE_HEADS], "readwrite");
     const done = transactionDone(tx);
     const snapStore = tx.objectStore(STORE_SNAPSHOTS);
     const metaStore = tx.objectStore(STORE_METADATA);
     const headStore = tx.objectStore(STORE_HEADS);
+    if (snapshotId) {
+      const targetRaw = await requestToPromise(metaStore.get(snapshotId));
+      if (!isValidRecoveryMetadata(targetRaw) || targetRaw.scopeKey !== scopeKey || targetRaw.sequence > sequence) {
+        await done;
+        return false;
+      }
+      metaStore.delete(snapshotId);
+      snapStore.delete(snapshotId);
+      const scopeMetasRaw2 = await requestToPromise(metaStore.index("byScopeKey").getAll(scopeKey));
+      const remaining = scopeMetasRaw2.filter(isValidRecoveryMetadata).some((m) => m.snapshotId !== snapshotId);
+      const existingHead2 = await requestToPromise(headStore.get(scopeKey));
+      if (existingHead2 && !remaining) {
+        headStore.put({
+          ...existingHead2,
+          ackedSequence: Math.max(existingHead2.ackedSequence, sequence),
+          ackedDraftRevision: Math.max((_a = existingHead2.ackedDraftRevision) != null ? _a : 0, (_b = targetRaw.draftRevision) != null ? _b : 0),
+          updatedAt: Date.now()
+        });
+      }
+      await done;
+      return true;
+    }
     const existingHead = await requestToPromise(headStore.get(scopeKey));
-    const nextAcked = Math.max((_a = existingHead == null ? void 0 : existingHead.ackedSequence) != null ? _a : -1, sequence);
     const scopeMetasRaw = await requestToPromise(metaStore.index("byScopeKey").getAll(scopeKey));
     const scopeMetas = scopeMetasRaw.filter(isValidRecoveryMetadata);
-    const sample = scopeMetas[0];
-    headStore.put({
-      scopeKey,
-      vaultScope: (_c = (_b = existingHead == null ? void 0 : existingHead.vaultScope) != null ? _b : sample == null ? void 0 : sample.vaultScope) != null ? _c : "",
-      channel: (_e = (_d = existingHead == null ? void 0 : existingHead.channel) != null ? _d : sample == null ? void 0 : sample.channel) != null ? _e : "",
-      latestSnapshotId: (_g = (_f = existingHead == null ? void 0 : existingHead.latestSnapshotId) != null ? _f : snapshotId) != null ? _g : "",
-      latestSequence: Math.max((_h = existingHead == null ? void 0 : existingHead.latestSequence) != null ? _h : -1, nextAcked),
-      ackedSequence: nextAcked,
-      updatedAt: Date.now()
-    });
+    if (!existingHead && !scopeMetas.length) {
+      await done;
+      return false;
+    }
+    const nextAcked = Math.max((_c = existingHead == null ? void 0 : existingHead.ackedSequence) != null ? _c : -1, sequence);
+    if (existingHead) {
+      headStore.put({
+        ...existingHead,
+        latestSequence: Math.max(existingHead.latestSequence, nextAcked),
+        ackedSequence: nextAcked,
+        updatedAt: Date.now()
+      });
+    }
     let removed = false;
     for (const meta of scopeMetas) {
-      if (meta.sequence <= nextAcked || snapshotId && meta.snapshotId === snapshotId && meta.sequence <= sequence) {
+      if (meta.sequence <= nextAcked && !meta.boardCopyVerified) {
         metaStore.delete(meta.snapshotId);
         snapStore.delete(meta.snapshotId);
         removed = true;
@@ -2437,6 +2461,22 @@ var IndexedDbRecoveryStore = class _IndexedDbRecoveryStore {
     const record2 = await requestToPromise(tx.objectStore(STORE_SNAPSHOTS).get(snapshotId));
     await done;
     return record2 != null ? record2 : null;
+  }
+  async markBoardRecoveredKeepDraft(snapshotId) {
+    const tx = this.db.transaction([STORE_SNAPSHOTS, STORE_METADATA], "readwrite");
+    const done = transactionDone(tx);
+    const snapStore = tx.objectStore(STORE_SNAPSHOTS);
+    const metaStore = tx.objectStore(STORE_METADATA);
+    const snap = await requestToPromise(snapStore.get(snapshotId));
+    const meta = await requestToPromise(metaStore.get(snapshotId));
+    if (!snap || !isValidRecoveryMetadata(meta)) {
+      await done;
+      return false;
+    }
+    snapStore.put({ ...snap, boardCopyVerified: true });
+    metaStore.put({ ...meta, boardCopyVerified: true });
+    await done;
+    return true;
   }
   async deleteSnapshot(snapshotId) {
     const tx = this.db.transaction([STORE_SNAPSHOTS, STORE_METADATA, STORE_HEADS], "readwrite");
@@ -2539,26 +2579,35 @@ var MemoryRecoveryStore = class {
   }
   async acknowledge(scopeKey, sequence, snapshotId) {
     var _a, _b, _c;
+    if (snapshotId) {
+      const target = this.metadata.get(snapshotId);
+      if (!target || target.scopeKey !== scopeKey || target.sequence > sequence) return false;
+      this.metadata.delete(snapshotId);
+      this.snapshots.delete(snapshotId);
+      const hasRemainingForScope = [...this.metadata.values()].some((m) => m.scopeKey === scopeKey);
+      const existingHead2 = this.heads.get(scopeKey);
+      if (existingHead2 && !hasRemainingForScope) {
+        this.heads.set(scopeKey, {
+          ...existingHead2,
+          ackedSequence: Math.max(existingHead2.ackedSequence, sequence),
+          ackedDraftRevision: Math.max((_a = existingHead2.ackedDraftRevision) != null ? _a : 0, (_b = target.draftRevision) != null ? _b : 0),
+          updatedAt: Date.now()
+        });
+      }
+      return true;
+    }
     const existingHead = this.heads.get(scopeKey);
-    const nextAcked = Math.max((_a = existingHead == null ? void 0 : existingHead.ackedSequence) != null ? _a : -1, sequence);
+    if (!existingHead && ![...this.metadata.values()].some((m) => m.scopeKey === scopeKey)) {
+      return false;
+    }
+    const nextAcked = Math.max((_c = existingHead == null ? void 0 : existingHead.ackedSequence) != null ? _c : -1, sequence);
     if (existingHead) {
       this.heads.set(scopeKey, { ...existingHead, ackedSequence: nextAcked, updatedAt: Date.now() });
-    } else {
-      const firstMeta = [...this.metadata.values()].find((m) => m.scopeKey === scopeKey);
-      this.heads.set(scopeKey, {
-        scopeKey,
-        vaultScope: (_b = firstMeta == null ? void 0 : firstMeta.vaultScope) != null ? _b : "",
-        channel: (_c = firstMeta == null ? void 0 : firstMeta.channel) != null ? _c : "",
-        latestSnapshotId: snapshotId != null ? snapshotId : "",
-        latestSequence: nextAcked,
-        ackedSequence: nextAcked,
-        updatedAt: Date.now()
-      });
     }
     let removed = false;
     for (const [id, meta] of [...this.metadata.entries()]) {
       if (meta.scopeKey !== scopeKey) continue;
-      if (meta.sequence <= nextAcked || snapshotId && id === snapshotId && meta.sequence <= sequence) {
+      if (meta.sequence <= nextAcked && !meta.boardCopyVerified) {
         this.metadata.delete(id);
         this.snapshots.delete(id);
         removed = true;
@@ -2586,6 +2635,14 @@ var MemoryRecoveryStore = class {
   async readSnapshot(snapshotId) {
     var _a;
     return (_a = this.snapshots.get(snapshotId)) != null ? _a : null;
+  }
+  async markBoardRecoveredKeepDraft(snapshotId) {
+    const snap = this.snapshots.get(snapshotId);
+    const meta = this.metadata.get(snapshotId);
+    if (!snap || !meta) return false;
+    this.snapshots.set(snapshotId, { ...snap, boardCopyVerified: true });
+    this.metadata.set(snapshotId, { ...meta, boardCopyVerified: true });
+    return true;
   }
   async deleteSnapshot(snapshotId) {
     const meta = this.metadata.get(snapshotId);
@@ -3095,6 +3152,13 @@ var BoardRecoveryCoordinator = class {
       return await this.store.readSnapshot(snapshotId);
     } catch (e) {
       return null;
+    }
+  }
+  async markBoardRecoveredKeepDraft(snapshotId) {
+    try {
+      return await this.store.markBoardRecoveredKeepDraft(snapshotId);
+    } catch (e) {
+      return false;
     }
   }
   async discardSnapshot(snapshotId) {
@@ -7088,7 +7152,7 @@ var UnsavedRecoveryModal = class extends import_obsidian4.Modal {
     void this.renderEntries(listEl);
   }
   async renderEntries(listEl) {
-    var _a;
+    var _a, _b;
     listEl.empty();
     const memoryItems = this.recovery.list();
     const allPersisted = this.coordinator ? await this.coordinator.listPendingMetadata() : [];
@@ -7110,33 +7174,70 @@ var UnsavedRecoveryModal = class extends import_obsidian4.Modal {
       if (list) list.push(item);
       else persistedByPath.set(item.sourcePath, [item]);
     }
-    const uniqueMemoryItems = memoryItems.filter((mem) => {
+    const uniqueMemoryItems = [];
+    for (const mem of memoryItems) {
       const candidates = persistedByPath.get(mem.sourcePath);
-      if (!(candidates == null ? void 0 : candidates.length)) return true;
+      if (!(candidates == null ? void 0 : candidates.length) || !this.coordinator) {
+        uniqueMemoryItems.push(mem);
+        continue;
+      }
       const memChecksum = computeContentChecksum(mem.raw);
-      return !candidates.some((meta) => meta.checksum === memChecksum);
-    });
+      let exactMatch = false;
+      for (const meta of candidates) {
+        if (meta.checksum !== memChecksum) continue;
+        const fullSnap = await this.coordinator.readSnapshot(meta.snapshotId);
+        if (fullSnap && fullSnap.raw === mem.raw && !fullSnap.hasDraft) {
+          exactMatch = true;
+          break;
+        }
+      }
+      if (!exactMatch) uniqueMemoryItems.push(mem);
+    }
     for (const meta of persistedItems) {
-      const row = listEl.createDiv({ cls: "infinite-board-recovery-row", attr: { "data-recovery-kind": "persisted" } });
+      const row = listEl.createDiv({
+        cls: "infinite-board-recovery-row",
+        attr: {
+          "data-recovery-kind": "persisted",
+          "data-recovery-path": meta.sourcePath,
+          "data-recovery-seq": String(meta.sequence)
+        }
+      });
       const info = row.createDiv({ cls: "infinite-board-recovery-info" });
       info.createDiv({ cls: "infinite-board-recovery-path", text: meta.sourcePath });
-      const detail = `${modeLabel} \xB7 ${formatBytes(meta.byteLength)} \xB7 ${new Date(meta.capturedAt).toLocaleString()} \xB7 ${meta.reason}`;
+      const statusTag = meta.boardCopyVerified ? " \xB7 board saved, draft pending" : "";
+      const detail = `${modeLabel} \xB7 #${meta.sequence} \xB7 ${formatBytes(meta.byteLength)} \xB7 ${new Date(meta.capturedAt).toLocaleString()} \xB7 ${meta.reason}${statusTag}`;
       info.createDiv({ cls: "infinite-board-recovery-meta", text: detail });
       const actions = row.createDiv({ cls: "infinite-board-recovery-actions" });
+      const renderOrphanDraftFallback = (draftText) => {
+        if (row.querySelector(".infinite-board-recovery-draft-box")) return;
+        const box = row.createEl("textarea", {
+          cls: "infinite-board-recovery-draft-box",
+          attr: { readonly: "true", rows: "3" }
+        });
+        box.value = draftText;
+      };
       const saveBtn = actions.createEl("button", { text: t("modal.unsavedSave"), attr: { type: "button" } });
+      if (meta.boardCopyVerified) {
+        saveBtn.disabled = true;
+        void ((_b = this.coordinator) == null ? void 0 : _b.readSnapshot(meta.snapshotId).then((snap) => {
+          if (snap == null ? void 0 : snap.draft) renderOrphanDraftFallback(snap.draft.text);
+        }));
+      }
       saveBtn.addEventListener("click", () => {
         if (!this.coordinator || !this.savePersistedCopy) return;
         saveBtn.disabled = true;
         void this.coordinator.readSnapshot(meta.snapshotId).then(async (snapshot) => {
           if (!snapshot) throw new Error("Snapshot missing");
           const result = await this.savePersistedCopy(snapshot);
+          if (result.unappliedDraft) {
+            renderOrphanDraftFallback(result.unappliedDraft.text);
+            new import_obsidian4.Notice(t("modal.recoveryMissingDraft"), 9e3);
+            return;
+          }
           for (const mem of this.recovery.list()) {
             if (mem.sourcePath === snapshot.sourcePath && mem.raw === snapshot.raw) {
               this.recovery.complete(mem);
             }
-          }
-          if (result.unappliedDraft) {
-            new import_obsidian4.Notice(t("modal.recoveryMissingDraft"), 9e3);
           }
           row.remove();
           if (!listEl.children.length) this.close();
@@ -7152,8 +7253,16 @@ var UnsavedRecoveryModal = class extends import_obsidian4.Modal {
           void this.coordinator.readSnapshot(meta.snapshotId).then(async (snap) => {
             var _a2;
             if (!(snap == null ? void 0 : snap.draft)) return;
-            await ((_a2 = navigator.clipboard) == null ? void 0 : _a2.writeText(snap.draft.text));
-            new import_obsidian4.Notice(t("modal.recoveryDraftCopied"), 3e3);
+            if (typeof ((_a2 = navigator == null ? void 0 : navigator.clipboard) == null ? void 0 : _a2.writeText) !== "function") {
+              renderOrphanDraftFallback(snap.draft.text);
+              return;
+            }
+            try {
+              await navigator.clipboard.writeText(snap.draft.text);
+              new import_obsidian4.Notice(t("modal.recoveryDraftCopied"), 3e3);
+            } catch (e) {
+              renderOrphanDraftFallback(snap.draft.text);
+            }
           }).catch(() => {
           });
         });
@@ -7397,13 +7506,25 @@ async function saveRecoveredSnapshotCopy(app, coordinator, snapshot) {
   if (await app.vault.read(file) !== raw) {
     throw new Error("Recovery copy readback verification failed");
   }
-  await coordinator.acknowledgeSaved(snapshot.scopeKey, snapshot.sequence, snapshot.snapshotId);
+  if (unappliedDraft === null) {
+    await coordinator.acknowledgeSaved(snapshot.scopeKey, snapshot.sequence, snapshot.snapshotId);
+  } else {
+    await coordinator.markBoardRecoveredKeepDraft(snapshot.snapshotId);
+  }
   if (missingAssets.length > 0) {
     new import_obsidian6.Notice(t("modal.recoverySavedMissingAssets", { path, count: missingAssets.length }), 1e4);
   } else {
     new import_obsidian6.Notice(t("modal.unsavedSaved", { path }), 8e3);
   }
-  return { path, missingAssets, unappliedDraft };
+  return {
+    path,
+    missingAssets,
+    unappliedDraft,
+    completion: {
+      boardCopyVerified: true,
+      draftResolved: unappliedDraft === null
+    }
+  };
 }
 
 // src/plugin/settings.ts
@@ -15795,7 +15916,7 @@ var BoardSyncController = class {
     }
   }
   async protectConflict(reason, session, externalContent) {
-    var _a, _b, _c, _d, _e, _f;
+    var _a, _b, _c, _d, _e, _f, _g, _h;
     const file = this.host.getFile();
     if (!this.host.boardSession.isCurrent(session) || !file || this.conflictDetected) return;
     (_b = (_a = this.host).flushPendingTextDraft) == null ? void 0 : _b.call(_a);
@@ -15839,8 +15960,15 @@ var BoardSyncController = class {
         draft: (_f = (_e = this.host).getPendingDraftForRecovery) == null ? void 0 : _f.call(_e)
       });
     }
-    if (copies.localPath) this.conflictRecovery.record(copies.localPath);
-    else this.conflictRecovery.clear();
+    const hasDraft = Boolean((_h = (_g = this.host).getPendingDraftForRecovery) == null ? void 0 : _h.call(_g));
+    if (copies.localPath) {
+      this.conflictRecovery.record(copies.localPath);
+      if (this.host.recoveryCoordinator && !hasDraft) {
+        const data = this.host.getData();
+        const scopeKey = this.host.recoveryCoordinator.scopeKeyFor(data.revision.documentId, this.host.recoveryOwnerId, String(session.id));
+        void this.host.recoveryCoordinator.acknowledgeSaved(scopeKey, this.revision);
+      }
+    } else this.conflictRecovery.clear();
     if (copies.failures.length === 0) {
       this.host.onSetSaveState("conflict", t("save.conflictLocalSaved"));
       new import_obsidian19.Notice(t("save.conflictSavedNotice", { reason, path: conflictPath }), 9e3);
@@ -15854,7 +15982,7 @@ var BoardSyncController = class {
     }
   }
   async createRecoveryCopy(label, captured) {
-    var _a, _b, _c, _d;
+    var _a, _b, _c, _d, _e, _f, _g;
     const file = (_a = captured == null ? void 0 : captured.file) != null ? _a : this.host.getFile();
     if (!file) throw new Error(t("save.recoveryClosedError"));
     const isBackup = isProtectedBackupBoardPath(
@@ -15876,6 +16004,14 @@ var BoardSyncController = class {
     const created = await this.host.app.vault.create(path, raw);
     if (await this.host.app.vault.read(created) !== raw) throw new Error("Recovery copy verification failed");
     if (retained) this.host.unsavedRecovery.complete(retained);
+    if (session && this.host.recoveryCoordinator && !((_f = (_e = this.host).getPendingDraftForRecovery) == null ? void 0 : _f.call(_e))) {
+      const scopeKey = this.host.recoveryCoordinator.scopeKeyFor(
+        ((_g = captured == null ? void 0 : captured.snapshot) != null ? _g : this.host.getData()).revision.documentId,
+        this.host.recoveryOwnerId,
+        String(session.id)
+      );
+      void this.host.recoveryCoordinator.acknowledgeSaved(scopeKey, this.revision);
+    }
     new import_obsidian19.Notice(t("save.recoverySaved", { path }), 7e3);
     return path;
   }

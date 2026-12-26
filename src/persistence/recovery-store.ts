@@ -14,6 +14,7 @@ export interface RecoveryStore {
   acknowledge(scopeKey: string, sequence: number, snapshotId?: string): Promise<boolean>;
   listPendingMetadata(vaultScope: string, channel: string): Promise<RecoveryMetadata[]>;
   readSnapshot(snapshotId: string): Promise<RecoverySnapshotV1 | null>;
+  markBoardRecoveredKeepDraft(snapshotId: string): Promise<boolean>;
   deleteSnapshot(snapshotId: string): Promise<boolean>;
   listProtectedAssetPaths(vaultScope: string, channel: string): Promise<Set<string>>;
   close(): void;
@@ -79,26 +80,35 @@ export class MemoryRecoveryStore implements RecoveryStore {
   }
 
   async acknowledge(scopeKey: string, sequence: number, snapshotId?: string): Promise<boolean> {
+    if (snapshotId) {
+      const target = this.metadata.get(snapshotId);
+      if (!target || target.scopeKey !== scopeKey || target.sequence > sequence) return false;
+      this.metadata.delete(snapshotId);
+      this.snapshots.delete(snapshotId);
+      const hasRemainingForScope = [...this.metadata.values()].some((m) => m.scopeKey === scopeKey);
+      const existingHead = this.heads.get(scopeKey);
+      if (existingHead && !hasRemainingForScope) {
+        this.heads.set(scopeKey, {
+          ...existingHead,
+          ackedSequence: Math.max(existingHead.ackedSequence, sequence),
+          ackedDraftRevision: Math.max(existingHead.ackedDraftRevision ?? 0, target.draftRevision ?? 0),
+          updatedAt: Date.now()
+        });
+      }
+      return true;
+    }
     const existingHead = this.heads.get(scopeKey);
+    if (!existingHead && ![...this.metadata.values()].some((m) => m.scopeKey === scopeKey)) {
+      return false;
+    }
     const nextAcked = Math.max(existingHead?.ackedSequence ?? -1, sequence);
     if (existingHead) {
       this.heads.set(scopeKey, { ...existingHead, ackedSequence: nextAcked, updatedAt: Date.now() });
-    } else {
-      const firstMeta = [...this.metadata.values()].find((m) => m.scopeKey === scopeKey);
-      this.heads.set(scopeKey, {
-        scopeKey,
-        vaultScope: firstMeta?.vaultScope ?? "",
-        channel: firstMeta?.channel ?? "",
-        latestSnapshotId: snapshotId ?? "",
-        latestSequence: nextAcked,
-        ackedSequence: nextAcked,
-        updatedAt: Date.now()
-      });
     }
     let removed = false;
     for (const [id, meta] of [...this.metadata.entries()]) {
       if (meta.scopeKey !== scopeKey) continue;
-      if (meta.sequence <= nextAcked || (snapshotId && id === snapshotId && meta.sequence <= sequence)) {
+      if (meta.sequence <= nextAcked && !meta.boardCopyVerified) {
         this.metadata.delete(id);
         this.snapshots.delete(id);
         removed = true;
@@ -126,6 +136,15 @@ export class MemoryRecoveryStore implements RecoveryStore {
 
   async readSnapshot(snapshotId: string): Promise<RecoverySnapshotV1 | null> {
     return this.snapshots.get(snapshotId) ?? null;
+  }
+
+  async markBoardRecoveredKeepDraft(snapshotId: string): Promise<boolean> {
+    const snap = this.snapshots.get(snapshotId);
+    const meta = this.metadata.get(snapshotId);
+    if (!snap || !meta) return false;
+    this.snapshots.set(snapshotId, { ...snap, boardCopyVerified: true });
+    this.metadata.set(snapshotId, { ...meta, boardCopyVerified: true });
+    return true;
   }
 
   async deleteSnapshot(snapshotId: string): Promise<boolean> {

@@ -560,8 +560,15 @@ export class BoardSyncController {
         draft: this.host.getPendingDraftForRecovery?.()
       });
     }
-    if (copies.localPath) this.conflictRecovery.record(copies.localPath);
-    else this.conflictRecovery.clear();
+    const hasDraft = Boolean(this.host.getPendingDraftForRecovery?.());
+    if (copies.localPath) {
+      this.conflictRecovery.record(copies.localPath);
+      if (this.host.recoveryCoordinator && !hasDraft) {
+        const data = this.host.getData();
+        const scopeKey = this.host.recoveryCoordinator.scopeKeyFor(data.revision.documentId, this.host.recoveryOwnerId, String(session.id));
+        void this.host.recoveryCoordinator.acknowledgeSaved(scopeKey, this.revision);
+      }
+    } else this.conflictRecovery.clear();
     if (copies.failures.length === 0) {
       this.host.onSetSaveState("conflict", t("save.conflictLocalSaved"));
       new Notice(t("save.conflictSavedNotice", { reason, path: conflictPath }), 9000);
@@ -602,6 +609,14 @@ export class BoardSyncController {
     const created = await this.host.app.vault.create(path, raw);
     if (await this.host.app.vault.read(created) !== raw) throw new Error("Recovery copy verification failed");
     if (retained) this.host.unsavedRecovery.complete(retained);
+    if (session && this.host.recoveryCoordinator && !this.host.getPendingDraftForRecovery?.()) {
+      const scopeKey = this.host.recoveryCoordinator.scopeKeyFor(
+        (captured?.snapshot ?? this.host.getData()).revision.documentId,
+        this.host.recoveryOwnerId,
+        String(session.id)
+      );
+      void this.host.recoveryCoordinator.acknowledgeSaved(scopeKey, this.revision);
+    }
     new Notice(t("save.recoverySaved", { path }), 7000);
     return path;
   }
