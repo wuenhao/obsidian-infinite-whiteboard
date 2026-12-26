@@ -157,7 +157,299 @@ function releaseEmbedImages(map: Map<string, HTMLImageElement>): void {
   map.clear();
 }
 
+export interface ObsidianEmbedContext {
+  app: App;
+  containerEl: HTMLElement;
+  sourcePath?: string;
+  displayMode?: boolean;
+  showInline?: boolean;
+}
+
+export interface ObsidianEmbedComponent extends MarkdownRenderChild {
+  loadFile(): void | Promise<void>;
+}
+
+export type ObsidianEmbedCreator = (
+  ctx: ObsidianEmbedContext,
+  file: TFile,
+  subpath: string
+) => ObsidianEmbedComponent;
+
+export interface ObsidianEmbedRegistry {
+  embedByExtension?: Record<string, ObsidianEmbedCreator>;
+  registerExtension?: (ext: string, creator: ObsidianEmbedCreator) => void;
+  unregisterExtension?: (ext: string) => void;
+}
+
+/**
+ * Native Obsidian embed component for `.board` files.
+ * Works across Live Preview, Reading View, and Hover Preview via `embedRegistry`,
+ * and also serves as the lifecycle child for the `registerMarkdownPostProcessor` fallback.
+ */
+export class BoardEmbedComponent extends MarkdownRenderChild implements ObsidianEmbedComponent {
+  private readonly app: App;
+  private readonly file: TFile;
+  private readonly getSettings: () => PluginSettings;
+  private canvasEl: HTMLCanvasElement | null = null;
+  private titleEl: HTMLSpanElement | null = null;
+  private metaEl: HTMLSpanElement | null = null;
+  private decodedImages = new Map<string, HTMLImageElement>();
+  private notePreviews = new Map<string, NotePreview>();
+  private referencedImagePaths = new Set<string>();
+  private referencedNotePaths = new Set<string>();
+  private loadedBoard: BoardData | null = null;
+  private loadSeq = 0;
+  private reloadTimer = 0;
+  private disposed = false;
+  private mounted = false;
+
+  constructor(
+    ctx: ObsidianEmbedContext,
+    file: TFile,
+    _subpath: string,
+    getSettings: () => PluginSettings
+  ) {
+    super(ctx.containerEl);
+    this.app = ctx.app;
+    this.file = file;
+    this.getSettings = getSettings;
+  }
+
+  private ensureDom(): void {
+    if (this.mounted || this.disposed) return;
+    this.mounted = true;
+    const host = this.containerEl;
+    host.empty();
+    host.addClass("infinite-board-embed-host");
+    host.dataset.infiniteBoardRendered = "true";
+
+    const card = host.createDiv({ cls: "infinite-board-embed-card" });
+    const canvas = card.createEl("canvas", {
+      cls: "infinite-board-embed-canvas",
+      attr: { "aria-label": t("embed.previewAria", { name: this.file.basename }) }
+    });
+    const footer = card.createDiv({ cls: "infinite-board-embed-footer" });
+    const titleEl = footer.createSpan({ cls: "infinite-board-embed-title", text: this.file.basename });
+    const metaEl = footer.createSpan({ cls: "infinite-board-embed-meta", text: t("embed.loading") });
+    const openBtn = footer.createEl("button", {
+      cls: "infinite-board-embed-open",
+      text: t("embed.open"),
+      attr: { type: "button", "aria-label": t("embed.openAria", { name: this.file.basename }) }
+    });
+    const openTarget = (event: MouseEvent): void => {
+      event.preventDefault();
+      event.stopPropagation();
+      const target = this.app.vault.getAbstractFileByPath(this.file.path);
+      const fileToOpen = target instanceof TFile ? target : this.file;
+      void this.app.workspace.getLeaf("tab").openFile(fileToOpen);
+    };
+    openBtn.addEventListener("click", openTarget);
+    card.addEventListener("click", openTarget);
+
+    this.canvasEl = canvas;
+    this.titleEl = titleEl;
+    this.metaEl = metaEl;
+  }
+
+  onload(): void {
+    if (this.disposed) return;
+    this.ensureDom();
+    this.registerEvent(this.app.workspace.on("css-change", () => {
+      if (!this.disposed && this.loadedBoard && this.canvasEl) {
+        renderBoardPreviewToCanvas(this.canvasEl, this.loadedBoard, this.getSettings(), this.decodedImages, this.notePreviews);
+      }
+    }));
+    this.registerEvent(this.app.vault.on("modify", (file) => {
+      if (file.path === this.file.path || this.referencedNotePaths.has(file.path)) {
+        this.scheduleReload();
+      } else if (this.referencedImagePaths.has(file.path)) {
+        this.scheduleReload(file.path);
+      }
+    }));
+    this.registerEvent(this.app.vault.on("rename", (file, oldPath) => {
+      if (file === this.file || file.path === this.file.path) {
+        this.titleEl?.setText(this.file.basename);
+        this.scheduleReload();
+      } else if (this.referencedImagePaths.has(oldPath) || this.referencedImagePaths.has(file.path)) {
+        this.scheduleReload(oldPath);
+      } else if (this.referencedNotePaths.has(oldPath) || this.referencedNotePaths.has(file.path)) {
+        this.scheduleReload();
+      }
+    }));
+    this.registerEvent(this.app.vault.on("delete", (file) => {
+      if (file.path === this.file.path) {
+        // MIN-R2: invalidate any in-flight reload before clearing preview resources.
+        this.loadSeq += 1;
+        if (this.reloadTimer) {
+          window.clearTimeout(this.reloadTimer);
+          this.reloadTimer = 0;
+        }
+        this.loadedBoard = null;
+        releaseEmbedImages(this.decodedImages);
+        this.notePreviews.clear();
+        if (this.canvasEl) {
+          this.canvasEl.width = 1;
+          this.canvasEl.height = 1;
+        }
+        this.titleEl?.setText(this.file.basename);
+        this.metaEl?.setText(t("embed.error"));
+        return;
+      }
+      if (this.referencedImagePaths.has(file.path)) this.scheduleReload(file.path);
+      else if (this.referencedNotePaths.has(file.path)) this.scheduleReload();
+    }));
+    this.registerEvent(this.app.vault.on("create", (file) => {
+      if (this.referencedImagePaths.has(file.path) || this.referencedNotePaths.has(file.path)) {
+        this.scheduleReload();
+      }
+    }));
+    if (this.loadSeq === 0) {
+      void this.reload();
+    }
+  }
+
+  loadFile(): Promise<void> {
+    if (this.disposed) return Promise.resolve();
+    this.ensureDom();
+    return this.reload();
+  }
+
+  private scheduleReload(evictImagePath?: string): void {
+    if (this.disposed) return;
+    if (evictImagePath) {
+      const oldImg = this.decodedImages.get(evictImagePath);
+      if (oldImg) {
+        releaseEmbedImage(oldImg);
+        this.decodedImages.delete(evictImagePath);
+      }
+    }
+    if (this.reloadTimer) window.clearTimeout(this.reloadTimer);
+    this.reloadTimer = window.setTimeout(() => {
+      this.reloadTimer = 0;
+      void this.reload();
+    }, 180);
+  }
+
+  private async reload(): Promise<void> {
+    if (this.disposed || !this.canvasEl || !this.titleEl || !this.metaEl) return;
+    const seq = ++this.loadSeq;
+    const stillCurrent = (): boolean => !this.disposed && seq === this.loadSeq;
+    const canvas = this.canvasEl;
+    const titleEl = this.titleEl;
+    const metaEl = this.metaEl;
+    try {
+      const raw = await this.app.vault.read(this.file);
+      if (!stillCurrent()) return;
+      const board = parseBoard(raw);
+      this.loadedBoard = board;
+      titleEl.setText(this.file.basename);
+      const strokeCount = board.elements.filter((e) => e.type === "stroke").length;
+      const imageElements = board.elements.filter((e) => e.type === "image");
+      const noteElements = board.elements.filter((e) => e.type === "note");
+      const cardCount = board.elements.filter((e) => e.type === "text" || e.type === "note" || e.type === "shape").length;
+      this.referencedImagePaths = new Set(imageElements.map((e) => e.path));
+      this.referencedNotePaths = new Set(noteElements.map((e) => e.path));
+      metaEl.setText(
+        cardCount > 0
+          ? t("embed.metaFull", { strokes: strokeCount, images: imageElements.length, cards: cardCount })
+          : t("embed.metaBasic", { strokes: strokeCount, images: imageElements.length })
+      );
+      renderBoardPreviewToCanvas(canvas, board, this.getSettings(), this.decodedImages, this.notePreviews);
+
+      const uniqueImagePaths = [...this.referencedImagePaths].slice(0, EMBED_MAX_IMAGES);
+      const uniqueNotePaths = [...this.referencedNotePaths].slice(0, EMBED_MAX_NOTES);
+      const nextImages = new Map<string, HTMLImageElement>();
+      const newlyLoaded: HTMLImageElement[] = [];
+
+      const imageTask = runBounded(uniqueImagePaths, EMBED_CONCURRENCY, async (path) => {
+        const existing = this.decodedImages.get(path);
+        if (existing && existing.complete && existing.naturalWidth > 0) {
+          nextImages.set(path, existing);
+          return;
+        }
+        const img = await loadEmbedImage(this.app, path);
+        if (!img) return;
+        if (!stillCurrent()) {
+          releaseEmbedImage(img);
+          return;
+        }
+        newlyLoaded.push(img);
+        nextImages.set(path, img);
+      }, stillCurrent);
+
+      const noteTask = uniqueNotePaths.length > 0
+        ? loadEmbedNotePreviews(this.app, uniqueNotePaths, stillCurrent)
+        : Promise.resolve(new Map<string, NotePreview>());
+
+      const [, nextNotes] = await Promise.all([imageTask, noteTask]);
+      if (!stillCurrent()) {
+        for (const img of newlyLoaded) releaseEmbedImage(img);
+        return;
+      }
+      for (const [oldPath, oldImg] of this.decodedImages) {
+        if (nextImages.get(oldPath) !== oldImg) releaseEmbedImage(oldImg);
+      }
+      this.decodedImages = nextImages;
+      this.notePreviews = nextNotes;
+      renderBoardPreviewToCanvas(canvas, board, this.getSettings(), this.decodedImages, this.notePreviews);
+    } catch {
+      if (!stillCurrent()) return;
+      this.loadedBoard = null;
+      releaseEmbedImages(this.decodedImages);
+      this.notePreviews.clear();
+      canvas.width = 1;
+      canvas.height = 1;
+      titleEl.setText(this.file.basename);
+      metaEl.setText(t("embed.error"));
+    }
+  }
+
+  onunload(): void {
+    this.disposed = true;
+    this.loadSeq += 1;
+    if (this.reloadTimer) window.clearTimeout(this.reloadTimer);
+    this.reloadTimer = 0;
+    this.loadedBoard = null;
+    releaseEmbedImages(this.decodedImages);
+    this.notePreviews.clear();
+    this.referencedImagePaths.clear();
+    this.referencedNotePaths.clear();
+    if (this.canvasEl) {
+      this.canvasEl.width = 1;
+      this.canvasEl.height = 1;
+    }
+    this.canvasEl = null;
+    this.titleEl = null;
+    this.metaEl = null;
+    this.mounted = false;
+    delete this.containerEl.dataset.infiniteBoardRendered;
+    this.containerEl.removeClass("infinite-board-embed-host");
+    this.containerEl.empty();
+  }
+}
+
 export function registerBoardEmbedProcessor(plugin: Plugin, getSettings: () => PluginSettings): void {
+  const registry = (plugin.app as unknown as { embedRegistry?: ObsidianEmbedRegistry }).embedRegistry;
+  if (registry && typeof registry.registerExtension === "function") {
+    const creator: ObsidianEmbedCreator = (ctx, file, subpath) =>
+      new BoardEmbedComponent(ctx, file, subpath, getSettings);
+    let registered = false;
+    try {
+      registry.registerExtension("board", creator);
+      registered = true;
+    } catch (error) {
+      console.warn("Infinite Board: native embedRegistry registration failed; falling back to post-processor", error);
+    }
+    if (registered) {
+      plugin.register(() => {
+        if (!registry.embedByExtension || registry.embedByExtension["board"] === creator) {
+          registry.unregisterExtension?.("board");
+        }
+      });
+      return;
+    }
+  }
+
   plugin.registerMarkdownPostProcessor((el, ctx) => {
     const embeds = el.querySelectorAll<HTMLElement>(".internal-embed");
     for (const embed of Array.from(embeds)) {
@@ -165,188 +457,15 @@ export function registerBoardEmbedProcessor(plugin: Plugin, getSettings: () => P
       if (!src) continue;
       const target = plugin.app.metadataCache.getFirstLinkpathDest(src, ctx.sourcePath);
       if (!(target instanceof TFile) || target.extension !== "board") continue;
-      if (embed.dataset.infiniteBoardRendered === "true") continue;
-      embed.dataset.infiniteBoardRendered = "true";
-
-      const card = document.createElement("div");
-      card.className = "infinite-board-embed-card";
-      const canvas = card.createEl("canvas", {
-        cls: "infinite-board-embed-canvas",
-        attr: { "aria-label": t("embed.previewAria", { name: target.basename }) }
-      });
-      const footer = card.createDiv({ cls: "infinite-board-embed-footer" });
-      const titleEl = footer.createSpan({ cls: "infinite-board-embed-title", text: target.basename });
-      const metaEl = footer.createSpan({ cls: "infinite-board-embed-meta", text: t("embed.loading") });
-      const openBtn = footer.createEl("button", {
-        cls: "infinite-board-embed-open",
-        text: t("embed.open"),
-        attr: { type: "button", "aria-label": t("embed.openAria", { name: target.basename }) }
-      });
-      openBtn.addEventListener("click", (event) => {
-        event.stopPropagation();
-        void plugin.app.workspace.getLeaf("tab").openFile(target);
-      });
-      card.addEventListener("click", () => {
-        void plugin.app.workspace.getLeaf("tab").openFile(target);
-      });
-      embed.empty();
-      embed.appendChild(card);
-
-      const child = new MarkdownRenderChild(card);
-      const targetFile = target;
-      let decodedImages = new Map<string, HTMLImageElement>();
-      let notePreviews = new Map<string, NotePreview>();
-      let referencedImagePaths = new Set<string>();
-      let referencedNotePaths = new Set<string>();
-      let loadedBoard: BoardData | null = null;
-      let loadSeq = 0;
-      let reloadTimer = 0;
-      let disposed = false;
-
-      const reload = async (): Promise<void> => {
-        const seq = ++loadSeq;
-        const stillCurrent = (): boolean => !disposed && seq === loadSeq;
-        try {
-          const raw = await plugin.app.vault.read(targetFile);
-          if (!stillCurrent()) return;
-          const board = parseBoard(raw);
-          loadedBoard = board;
-          titleEl.setText(targetFile.basename);
-          const strokeCount = board.elements.filter((e) => e.type === "stroke").length;
-          const imageElements = board.elements.filter((e) => e.type === "image");
-          const noteElements = board.elements.filter((e) => e.type === "note");
-          const cardCount = board.elements.filter((e) => e.type === "text" || e.type === "note" || e.type === "shape").length;
-          referencedImagePaths = new Set(imageElements.map((e) => e.path));
-          referencedNotePaths = new Set(noteElements.map((e) => e.path));
-          metaEl.setText(cardCount > 0 ? t("embed.metaFull", { strokes: strokeCount, images: imageElements.length, cards: cardCount }) : t("embed.metaBasic", { strokes: strokeCount, images: imageElements.length }));
-          renderBoardPreviewToCanvas(canvas, board, getSettings(), decodedImages, notePreviews);
-
-          const uniqueImagePaths = [...referencedImagePaths].slice(0, EMBED_MAX_IMAGES);
-          const uniqueNotePaths = [...referencedNotePaths].slice(0, EMBED_MAX_NOTES);
-          const nextImages = new Map<string, HTMLImageElement>();
-          const newlyLoaded: HTMLImageElement[] = [];
-
-          const imageTask = runBounded(uniqueImagePaths, EMBED_CONCURRENCY, async (path) => {
-            const existing = decodedImages.get(path);
-            if (existing && existing.complete && existing.naturalWidth > 0) {
-              nextImages.set(path, existing);
-              return;
-            }
-            const img = await loadEmbedImage(plugin.app, path);
-            if (!img) return;
-            if (!stillCurrent()) {
-              releaseEmbedImage(img);
-              return;
-            }
-            newlyLoaded.push(img);
-            nextImages.set(path, img);
-          }, stillCurrent);
-
-          const noteTask = uniqueNotePaths.length > 0
-            ? loadEmbedNotePreviews(plugin.app, uniqueNotePaths, stillCurrent)
-            : Promise.resolve(new Map<string, NotePreview>());
-
-          const [, nextNotes] = await Promise.all([imageTask, noteTask]);
-          if (!stillCurrent()) {
-            for (const img of newlyLoaded) releaseEmbedImage(img);
-            return;
-          }
-          for (const [oldPath, oldImg] of decodedImages) {
-            if (nextImages.get(oldPath) !== oldImg) releaseEmbedImage(oldImg);
-          }
-          decodedImages = nextImages;
-          notePreviews = nextNotes;
-          renderBoardPreviewToCanvas(canvas, board, getSettings(), decodedImages, notePreviews);
-        } catch {
-          if (!stillCurrent()) return;
-          loadedBoard = null;
-          releaseEmbedImages(decodedImages);
-          notePreviews.clear();
-          canvas.width = 1;
-          canvas.height = 1;
-          titleEl.setText(targetFile.basename);
-          metaEl.setText(t("embed.error"));
-        }
-      };
-
-      const scheduleReload = (evictImagePath?: string): void => {
-        if (disposed) return;
-        if (evictImagePath) {
-          const oldImg = decodedImages.get(evictImagePath);
-          if (oldImg) {
-            releaseEmbedImage(oldImg);
-            decodedImages.delete(evictImagePath);
-          }
-        }
-        if (reloadTimer) window.clearTimeout(reloadTimer);
-        reloadTimer = window.setTimeout(() => {
-          reloadTimer = 0;
-          void reload();
-        }, 180);
-      };
-
-      child.registerEvent(plugin.app.workspace.on("css-change", () => {
-        if (!disposed && loadedBoard) {
-          renderBoardPreviewToCanvas(canvas, loadedBoard, getSettings(), decodedImages, notePreviews);
-        }
-      }));
-      child.registerEvent(plugin.app.vault.on("modify", (file) => {
-        if (file.path === targetFile.path || referencedNotePaths.has(file.path)) {
-          scheduleReload();
-        } else if (referencedImagePaths.has(file.path)) {
-          scheduleReload(file.path);
-        }
-      }));
-      child.registerEvent(plugin.app.vault.on("rename", (file, oldPath) => {
-        if (file === targetFile) {
-          titleEl.setText(targetFile.basename);
-          scheduleReload();
-        } else if (referencedImagePaths.has(oldPath) || referencedImagePaths.has(file.path)) {
-          scheduleReload(oldPath);
-        } else if (referencedNotePaths.has(oldPath) || referencedNotePaths.has(file.path)) {
-          scheduleReload();
-        }
-      }));
-      child.registerEvent(plugin.app.vault.on("delete", (file) => {
-        if (file.path === targetFile.path) {
-          // MIN-R2: invalidate any in-flight reload before clearing preview resources.
-          loadSeq += 1;
-          if (reloadTimer) {
-            window.clearTimeout(reloadTimer);
-            reloadTimer = 0;
-          }
-          loadedBoard = null;
-          releaseEmbedImages(decodedImages);
-          notePreviews.clear();
-          canvas.width = 1;
-          canvas.height = 1;
-          titleEl.setText(targetFile.basename);
-          metaEl.setText(t("embed.error"));
-          return;
-        }
-        if (referencedImagePaths.has(file.path)) scheduleReload(file.path);
-        else if (referencedNotePaths.has(file.path)) scheduleReload();
-      }));
-      child.registerEvent(plugin.app.vault.on("create", (file) => {
-        if (referencedImagePaths.has(file.path) || referencedNotePaths.has(file.path)) {
-          scheduleReload();
-        }
-      }));
-      child.register(() => {
-        disposed = true;
-        if (reloadTimer) window.clearTimeout(reloadTimer);
-        reloadTimer = 0;
-        loadedBoard = null;
-        releaseEmbedImages(decodedImages);
-        notePreviews.clear();
-        referencedImagePaths.clear();
-        referencedNotePaths.clear();
-        canvas.width = 1;
-        canvas.height = 1;
-      });
+      if (embed.dataset.infiniteBoardRendered === "true" || embed.querySelector(".infinite-board-embed-card")) continue;
+      const child = new BoardEmbedComponent(
+        { app: plugin.app, containerEl: embed, sourcePath: ctx.sourcePath },
+        target,
+        "",
+        getSettings
+      );
       ctx.addChild(child);
-
-      void reload();
+      void child.loadFile();
     }
   });
 }

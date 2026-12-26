@@ -44,7 +44,7 @@ export const context = {
   require(id) {
     assert.equal(id, "obsidian");
     return {
-      Component: ComponentStub, FileView: FileViewStub, Modal: class {}, FuzzySuggestModal: class {}, Plugin: class {}, PluginSettingTab: class {}, Setting: class {
+      Component: ComponentStub, FileView: FileViewStub, MarkdownRenderChild: ComponentStub, Modal: class {}, FuzzySuggestModal: class {}, Plugin: class {}, PluginSettingTab: class {}, Setting: class {
         setName() { return this; }
         setDesc() { return this; }
         addDropdown() { return this; }

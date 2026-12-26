@@ -255,6 +255,94 @@ try {
   assert.ok(domAfter.jsEventListeners < domBefore.jsEventListeners + 150, "repeated file switches must not accumulate session listeners");
   await diagnostics.detach();
   console.log("✓ actual repeated board switching releases old UI trees and event listeners after GC");
+  {
+    const embedMdPath = "EmbedPreviewCheck.md";
+    await page.evaluate(async (mdPath) => {
+      const existing = app.vault.getAbstractFileByPath(mdPath);
+      if (existing) await app.vault.delete(existing);
+      const mdFile = await app.vault.create(mdPath, "![[Synthetic.board]]\n");
+      const leaf = app.workspace.getLeaf("tab");
+      await leaf.openFile(mdFile, { state: { mode: "source", source: false } });
+      window.embedCheckLeaf = leaf;
+    }, embedMdPath);
+
+    await page.waitForSelector(".infinite-board-embed-host .infinite-board-embed-card canvas.infinite-board-embed-canvas", { timeout: 10000 });
+    await page.waitForFunction(() => {
+      const cards = document.querySelectorAll(".infinite-board-embed-host .infinite-board-embed-card");
+      if (cards.length !== 1) return false;
+      const meta = cards[0].querySelector(".infinite-board-embed-meta")?.textContent ?? "";
+      return meta && !meta.includes("加载") && !meta.toLowerCase().includes("loading");
+    }, null, { timeout: 10000 });
+    const livePreview = await page.evaluate(() => {
+      const cards = document.querySelectorAll(".infinite-board-embed-host .infinite-board-embed-card");
+      const card = cards[0];
+      const canvas = card.querySelector("canvas.infinite-board-embed-canvas");
+      const ctx = canvas.getContext("2d");
+      const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+      let nonZeroAlpha = 0;
+      let minLuma = 255;
+      let maxLuma = 0;
+      for (let i = 0; i < pixels.length; i += 64) {
+        const a = pixels[i + 3];
+        if (a > 0) nonZeroAlpha += 1;
+        const luma = Math.round(0.299 * pixels[i] + 0.587 * pixels[i + 1] + 0.114 * pixels[i + 2]);
+        if (luma < minLuma) minLuma = luma;
+        if (luma > maxLuma) maxLuma = luma;
+      }
+      return {
+        cardCount: cards.length,
+        width: canvas.width,
+        height: canvas.height,
+        nonZeroAlpha,
+        lumaSpread: maxLuma - minLuma,
+        title: card.querySelector(".infinite-board-embed-title")?.textContent ?? ""
+      };
+    });
+    assert.equal(livePreview.cardCount, 1, "Live Preview must render exactly 1 .board embed card");
+    assert.ok(livePreview.width > 0 && livePreview.height > 0, "Live Preview canvas must have dimensions");
+    assert.ok(livePreview.nonZeroAlpha > 0 && livePreview.lumaSpread > 0, `Live Preview canvas must contain non-blank pixels: ${JSON.stringify(livePreview)}`);
+    assert.ok(livePreview.title.includes("Synthetic"), `Live Preview title must include Synthetic (got ${livePreview.title})`);
+    console.log(`✓ actual Obsidian Live Preview renders ![[Synthetic.board]] (${livePreview.width}x${livePreview.height}, lumaSpread=${livePreview.lumaSpread})`);
+
+    await page.evaluate(async () => {
+      const leaf = window.embedCheckLeaf;
+      await leaf.setViewState({ ...leaf.getViewState(), state: { ...leaf.getViewState().state, mode: "preview" } });
+    });
+    await page.waitForSelector(".markdown-preview-view .infinite-board-embed-host .infinite-board-embed-card canvas.infinite-board-embed-canvas", { timeout: 10000 });
+    await page.waitForFunction(() => {
+      const cards = document.querySelectorAll(".markdown-preview-view .infinite-board-embed-host .infinite-board-embed-card");
+      if (cards.length !== 1) return false;
+      const meta = cards[0].querySelector(".infinite-board-embed-meta")?.textContent ?? "";
+      return meta && !meta.includes("加载") && !meta.toLowerCase().includes("loading");
+    }, null, { timeout: 10000 });
+    const readingView = await page.evaluate(() => {
+      const cards = document.querySelectorAll(".markdown-preview-view .infinite-board-embed-host .infinite-board-embed-card");
+      const canvas = cards[0].querySelector("canvas.infinite-board-embed-canvas");
+      return { cardCount: cards.length, width: canvas.width, height: canvas.height };
+    });
+    assert.equal(readingView.cardCount, 1, "Reading View must render exactly 1 .board embed card");
+    assert.ok(readingView.width > 0 && readingView.height > 0, "Reading View canvas must have dimensions");
+    console.log(`✓ actual Obsidian Reading View renders ![[Synthetic.board]] (${readingView.width}x${readingView.height})`);
+
+    await page.locator(".markdown-preview-view .infinite-board-embed-open").click();
+    await page.waitForFunction(() =>
+      app.workspace.getLeavesOfType("infinite-board-view").some((leaf) => leaf.view.file?.path === "Synthetic.board"),
+      null,
+      { timeout: 10000 }
+    );
+    console.log("✓ clicking Open on the embedded board card opens Synthetic.board in InfiniteBoardView");
+
+    await page.evaluate(async (mdPath) => {
+      const embedLeaf = window.embedCheckLeaf;
+      if (embedLeaf) embedLeaf.detach();
+      for (const leaf of app.workspace.getLeavesOfType("infinite-board-view")) {
+        if (leaf !== window.foundationView?.leaf) leaf.detach();
+      }
+      const mdFile = app.vault.getAbstractFileByPath(mdPath);
+      if (mdFile) await app.vault.delete(mdFile);
+      delete window.embedCheckLeaf;
+    }, embedMdPath);
+  }
   if (prepared) {
     await page.evaluate(async () => {
       const leaf = window.foundationView.leaf;

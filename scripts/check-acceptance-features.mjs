@@ -156,6 +156,7 @@ try {
     window.require = () => ({
       Component: Host,
       FileView: Host,
+      MarkdownRenderChild: Host,
       Modal: class {
         constructor(app) {
           this.app = app;
@@ -1514,7 +1515,7 @@ try {
         }
         window.module = { exports: {} };
         window.require = () => ({
-          Component: Host, FileView: Host, Modal: Host, FuzzySuggestModal: Host, Plugin: Host, PluginSettingTab: Host, Setting: class {}, Notice: Host, TFile: Host, TFolder: Host,
+          Component: Host, FileView: Host, MarkdownRenderChild: Host, Modal: Host, FuzzySuggestModal: Host, Plugin: Host, PluginSettingTab: Host, Setting: class {}, Notice: Host, TFile: Host, TFolder: Host,
           Platform: { isDesktop: mode === "desktop", isTablet: mode === "tablet", isPhone: mode === "phone", isIosApp: mode !== "desktop" },
           getLanguage: () => "zh",
           normalizePath: (p) => p,

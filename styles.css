@@ -3300,7 +3300,16 @@ body .infinite-board-view button.infinite-board-bookmark-chip {
 }
 
 /* ===== Phase 2A: Markdown Embed Preview Card ===== */
+.internal-embed.infinite-board-embed-host {
+  display: block;
+  padding: 0;
+  border: none;
+  background: transparent;
+  cursor: default;
+}
+
 .infinite-board-embed-card {
+  width: 100%;
   border-radius: 16px;
   overflow: hidden;
   border: 1px solid var(--background-modifier-border);
