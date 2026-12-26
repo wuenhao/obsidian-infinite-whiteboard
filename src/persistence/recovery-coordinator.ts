@@ -157,6 +157,10 @@ export class BoardRecoveryCoordinator {
     return this.preInitBytes;
   }
 
+  private isDiscardedSnapshotId(snapshotId: string): boolean {
+    return this.discardedSnapshotIds.has(snapshotId) || this.sessionMemory.wasMirrorDiscarded(snapshotId);
+  }
+
   private recordDiscardedSnapshotId(snapshotId: string): void {
     this.discardedSnapshotIds.delete(snapshotId);
     this.discardedSnapshotIds.add(snapshotId);
@@ -262,7 +266,7 @@ export class BoardRecoveryCoordinator {
           return;
         }
         const item = entry.params;
-        if (entry.tempSnapshotId && this.discardedSnapshotIds.has(entry.tempSnapshotId)) {
+        if (entry.tempSnapshotId && this.isDiscardedSnapshotId(entry.tempSnapshotId)) {
           continue;
         }
         const draftRev = item.draft?.draftRevision ?? 0;
@@ -280,7 +284,7 @@ export class BoardRecoveryCoordinator {
           return;
         }
         // M6-01 + M6-02: reconcile discards or ACKs that arrived while migration write was in flight.
-        if (entry.tempSnapshotId && this.discardedSnapshotIds.has(entry.tempSnapshotId)) {
+        if (entry.tempSnapshotId && this.isDiscardedSnapshotId(entry.tempSnapshotId)) {
           if (result.stored) {
             try { await opened.deleteSnapshot(entry.tempSnapshotId); } catch { /* best-effort */ }
           }
@@ -300,7 +304,10 @@ export class BoardRecoveryCoordinator {
         }
         if (result.stored || result.reason === "stale") {
           if (entry.tempSnapshotId) {
-            this.sessionMemory.completeExactMirror(entry.tempSnapshotId);
+            if (result.stored && this.sessionMemory.wasMirrorPromotedToOrphan(entry.tempSnapshotId)) {
+              try { await opened.markBoardRecoveredKeepDraft(entry.tempSnapshotId); } catch { /* best-effort */ }
+            }
+            this.sessionMemory.completeExactMirror(entry.tempSnapshotId, false);
           } else {
             this.sessionMemory.completeIfResolved(
               `${item.writerId}:${item.sessionId}`,
@@ -504,7 +511,7 @@ export class BoardRecoveryCoordinator {
 
     // M6-02: never write or retry snapshots already discarded or resolved by a newer ACK watermark.
     if (
-      this.discardedSnapshotIds.has(attemptSnapshotId) ||
+      this.isDiscardedSnapshotId(attemptSnapshotId) ||
       this.isResolvedByWatermark(scopeKey, incomingSeq, incomingDraftRev, hasDraft)
     ) {
       return { stored: false, reason: "stale" };
@@ -587,7 +594,7 @@ export class BoardRecoveryCoordinator {
       const result = await this.writeSnapshot(scopeKey, params, attemptSnapshotId);
       if (this.disposed) return result;
       // M6-02: re-check explicit discard and ACK watermark AFTER async store write settles.
-      const discardedNow = this.discardedSnapshotIds.has(attemptSnapshotId);
+      const discardedNow = this.isDiscardedSnapshotId(attemptSnapshotId);
       const resolvedNow = this.isResolvedByWatermark(scopeKey, incomingSeq, incomingDraftRev, hasDraft);
       if (discardedNow || resolvedNow) {
         if (result.stored) {
@@ -603,9 +610,13 @@ export class BoardRecoveryCoordinator {
         return { stored: false, reason: "stale" };
       }
       if (result.stored) {
-        // M6-01: if a prior failed attempt of this chain created a fallback mirror, clear only that exact mirror.
+        // M6-01: if a prior failed attempt of this chain created a fallback mirror, clear only that active mirror.
+        // Never wipe a promoted orphan draft that an open modal may still be bound to; mirror its verified flag to store.
         if (this.initialized) {
-          this.sessionMemory.completeExactMirror(attemptSnapshotId);
+          if (this.sessionMemory.wasMirrorPromotedToOrphan(attemptSnapshotId)) {
+            try { await this.store.markBoardRecoveredKeepDraft(attemptSnapshotId); } catch { /* best-effort */ }
+          }
+          this.sessionMemory.completeExactMirror(attemptSnapshotId, false);
         }
         // B3-03: only clear pending/retry entries owned by this write (never cancel a newer D2).
         const pendingNow = this.pendingByScope.get(scopeKey);
@@ -649,6 +660,7 @@ export class BoardRecoveryCoordinator {
             if (!currentRetry || currentRetry.token !== retryToken) return;
             this.retryTimersByScope.delete(scopeKey);
             if (this.disposed) return;
+            if (this.isDiscardedSnapshotId(attemptSnapshotId)) return;
             const latestAtFire = this.latestVersionByScope.get(scopeKey);
             if (latestAtFire && compareVersions(incomingSeq, incomingDraftRev, latestAtFire.sequence, latestAtFire.draftRevision) < 0) {
               return;
@@ -807,7 +819,7 @@ export class BoardRecoveryCoordinator {
         this.removePreInitEntry(scopeKey);
       }
     }
-    this.sessionMemory.completeExactMirror(snapshotId);
+    this.sessionMemory.completeExactMirror(snapshotId, true);
     return true;
   }
 

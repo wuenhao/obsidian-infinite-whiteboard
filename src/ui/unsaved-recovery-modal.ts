@@ -287,6 +287,31 @@ export class UnsavedRecoveryModal extends Modal {
             discardBtn.setText(t("modal.recoveryDiscardConfirm"));
             return;
           }
+          const mirrorId = currentSnapshot.mirrorId;
+          if (mirrorId && this.coordinator) {
+            discardBtn.disabled = true;
+            void this.coordinator.readSnapshot(mirrorId).then(async (persisted) => {
+              if (persisted) {
+                const deleted = await this.coordinator!.discardSnapshot(mirrorId);
+                if (!deleted) {
+                  discardBtn.disabled = false;
+                  new Notice(t("modal.unsavedFailed"), 7000);
+                  return;
+                }
+                this.recovery.complete(currentSnapshot);
+              } else if (!this.recovery.complete(currentSnapshot)) {
+                discardBtn.disabled = false;
+                new Notice(t("modal.unsavedFailed"), 7000);
+                return;
+              }
+              row.remove();
+              if (!listEl.children.length) this.close();
+            }).catch(() => {
+              discardBtn.disabled = false;
+              new Notice(t("modal.unsavedFailed"), 7000);
+            });
+            return;
+          }
           if (!this.recovery.complete(currentSnapshot)) {
             new Notice(t("modal.unsavedFailed"), 7000);
             return;

@@ -35,12 +35,26 @@ function compareMemoryVersion(
  * independently keyed verified-board orphan drafts so neither can overwrite
  * or block the other.
  */
+const MAX_MIRROR_TRACKING = 256;
+
+function recordBounded(set: Set<string>, id: string): void {
+  set.delete(id);
+  set.add(id);
+  while (set.size > MAX_MIRROR_TRACKING) {
+    const oldest = set.values().next().value;
+    if (oldest === undefined) break;
+    set.delete(oldest);
+  }
+}
+
 export class UnsavedBoardRecovery {
   private readonly snapshots = new Map<string, UnsavedBoardSnapshot>();
   private readonly orphanDrafts = new Map<string, UnsavedBoardSnapshot>();
   private readonly knownSnapshots = new WeakSet<UnsavedBoardSnapshot>();
   private readonly discardedSnapshots = new WeakSet<UnsavedBoardSnapshot>();
   private readonly promotedOrphans = new WeakMap<UnsavedBoardSnapshot, UnsavedBoardSnapshot>();
+  private readonly discardedMirrorIds = new Set<string>();
+  private readonly promotedMirrorIds = new Set<string>();
   private orphanSeq = 0;
 
   get size(): number {
@@ -51,7 +65,18 @@ export class UnsavedBoardRecovery {
     return this.discardedSnapshots.has(snapshot);
   }
 
+  wasMirrorDiscarded(mirrorId: string): boolean {
+    return this.discardedMirrorIds.has(mirrorId);
+  }
+
+  wasMirrorPromotedToOrphan(mirrorId: string): boolean {
+    return this.promotedMirrorIds.has(mirrorId);
+  }
+
   capture(key: string, sourcePath: string, raw: string, options?: CaptureMemoryOptions): boolean {
+    if (options?.mirrorId && this.discardedMirrorIds.has(options.mirrorId)) {
+      return false;
+    }
     const existing = this.snapshots.get(key);
     if (existing) {
       const incomingRev = options?.editRevision;
@@ -130,6 +155,9 @@ export class UnsavedBoardRecovery {
     this.knownSnapshots.add(orphan);
     this.orphanDrafts.set(orphanKey, orphan);
     this.promotedOrphans.set(snapshot, orphan);
+    if (snapshot.mirrorId) {
+      recordBounded(this.promotedMirrorIds, snapshot.mirrorId);
+    }
     return orphan;
   }
 
@@ -155,7 +183,7 @@ export class UnsavedBoardRecovery {
   }
 
   /** Clear only entries matching an exact recovery mirrorId; never deletes by session key alone. */
-  completeExactMirror(mirrorId: string): boolean {
+  completeExactMirror(mirrorId: string, includeOrphans = true): boolean {
     let deleted = false;
     for (const [key, entry] of [...this.snapshots.entries()]) {
       if (entry.mirrorId === mirrorId) {
@@ -164,11 +192,13 @@ export class UnsavedBoardRecovery {
         deleted = true;
       }
     }
-    for (const [key, entry] of [...this.orphanDrafts.entries()]) {
-      if (entry.mirrorId === mirrorId) {
-        this.orphanDrafts.delete(key);
-        this.discardedSnapshots.add(entry);
-        deleted = true;
+    if (includeOrphans) {
+      for (const [key, entry] of [...this.orphanDrafts.entries()]) {
+        if (entry.mirrorId === mirrorId) {
+          this.orphanDrafts.delete(key);
+          this.discardedSnapshots.add(entry);
+          deleted = true;
+        }
       }
     }
     return deleted;
@@ -179,11 +209,13 @@ export class UnsavedBoardRecovery {
     if (this.snapshots.get(snapshot.key) === snapshot) {
       this.snapshots.delete(snapshot.key);
       this.discardedSnapshots.add(snapshot);
+      if (snapshot.mirrorId) recordBounded(this.discardedMirrorIds, snapshot.mirrorId);
       return true;
     }
     if (this.orphanDrafts.get(snapshot.key) === snapshot) {
       this.orphanDrafts.delete(snapshot.key);
       this.discardedSnapshots.add(snapshot);
+      if (snapshot.mirrorId) recordBounded(this.discardedMirrorIds, snapshot.mirrorId);
       return true;
     }
     return false;

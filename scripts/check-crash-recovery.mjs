@@ -2068,3 +2068,155 @@ function makeBoardJson(docId, markerId, imagePath) {
   coord.dispose();
   console.log("✓ CR68 (M6-03) expired & cleared draft deadlines never prematurely trigger ordinary Pencil checkpoints");
 }
+
+// CR70: memory mirror discard blocks background retry; promoted orphan from mirror survives retry success & reconciles
+{
+  const makeEl70 = (tag = "div", spec = {}, parent = null) => {
+    const listeners = new Map();
+    const children = [];
+    let removed = false;
+    const el = {
+      tag,
+      cls: spec.cls ?? "",
+      attr: spec.attr ? { ...spec.attr } : {},
+      text: spec.text ?? "",
+      value: "",
+      disabled: false,
+      children,
+      get removed() { return removed; },
+      empty() { children.length = 0; },
+      createDiv(s = {}) { const c = makeEl70("div", s, el); children.push(c); return c; },
+      createEl(t, s = {}) { const c = makeEl70(t, s, el); children.push(c); return c; },
+      querySelector(sel) {
+        for (const c of children) {
+          if (sel.startsWith(".") && c.cls.split(" ").includes(sel.slice(1))) return c;
+          const nested = c.querySelector(sel);
+          if (nested) return nested;
+        }
+        return null;
+      },
+      setText(t) { el.text = t; },
+      addEventListener(type, fn) {
+        if (!listeners.has(type)) listeners.set(type, []);
+        listeners.get(type).push(fn);
+      },
+      dispatch(type) { for (const fn of [...(listeners.get(type) ?? [])]) fn(); },
+      remove() {
+        removed = true;
+        if (parent) {
+          const idx = parent.children.indexOf(el);
+          if (idx >= 0) parent.children.splice(idx, 1);
+        }
+      }
+    };
+    return el;
+  };
+
+  // Part A: discard memory mirror -> background retry MUST NOT resurrect it
+  let putCallsA = 0;
+  const storeA = new M.MemoryRecoveryStore();
+  storeA.putIfNewer = async () => {
+    putCallsA += 1;
+    throw new Error("idb outage");
+  };
+  const memA = new M.UnsavedBoardRecovery();
+  const coordA = new M.BoardRecoveryCoordinator(memA);
+  coordA.configureForTest(storeA, "v-cr70a", "infinite-board-dev", M.getRecoveryQuota(false), [30]);
+  await coordA.captureImmediate({
+    writerId: "w", sessionId: "1", sourcePath: "Boards/70a.board", documentId: "doc-70a",
+    baseRevisionId: "r0", editRevision: 4, sourceSchemaVersion: 6, reason: "draft",
+    raw: makeBoardJson("doc-70a", "v4"),
+    draft: { elementId: "gone-70a", elementType: "text", text: "丢弃后禁止复活", composing: false, draftRevision: 1 }
+  });
+  assert.equal(putCallsA, 1);
+  assert.equal(memA.size, 1);
+  const modalA = new M.UnsavedRecoveryModal({}, memA, async () => {}, coordA, async () => ({ unappliedDraft: null }));
+  modalA.contentEl = makeEl70("div");
+  modalA.close = () => {};
+  const listA = makeEl70("div");
+  await modalA.renderEntries(listA);
+  const discardA = listA.children[0].querySelector(".infinite-board-recovery-discard");
+  discardA.dispatch("click"); // arm
+  discardA.dispatch("click"); // confirm
+  await new Promise((r) => setTimeout(r, 90));
+  assert.equal(memA.size, 0, "CR70-A: discarded memory mirror must stay deleted after retry window");
+  assert.equal((await coordA.listPendingMetadata()).length, 0, "CR70-A: background retry must not write discarded mirror to store");
+  assert.equal(putCallsA, 1, "CR70-A: discarded mirror must cancel retry before hitting store again");
+  coordA.dispose();
+
+  // Part B: orphan draft promoted from runtime mirror -> background retry succeeds -> stays intact & reconciles
+  let failOnceB = true;
+  const storeB = new M.MemoryRecoveryStore();
+  const origPutB = storeB.putIfNewer.bind(storeB);
+  storeB.putIfNewer = async (snap, q) => {
+    if (failOnceB) { failOnceB = false; throw new Error("transient outage"); }
+    return origPutB(snap, q);
+  };
+  const memB = new M.UnsavedBoardRecovery();
+  const coordB = new M.BoardRecoveryCoordinator(memB);
+  coordB.configureForTest(storeB, "v-cr70b", "infinite-board-dev", M.getRecoveryQuota(false), [40]);
+  const files70 = new Map();
+  const app70 = {
+    vault: {
+      getAbstractFileByPath: (p) => files70.get(p) ?? null,
+      createFolder: async (p) => { files70.set(p, new TestFolder(p)); },
+      create: async (p, content) => {
+        const f = Object.assign(new TestFile(), { path: p, content });
+        files70.set(p, f);
+        return f;
+      },
+      read: async (f) => f.content
+    }
+  };
+  await coordB.captureImmediate({
+    writerId: "w", sessionId: "2", sourcePath: "Boards/70b.board", documentId: "doc-70b",
+    baseRevisionId: "r0", editRevision: 7, sourceSchemaVersion: 6, reason: "draft",
+    raw: makeBoardJson("doc-70b", "v7"),
+    draft: { elementId: "gone-70b", elementType: "text", text: "孤儿晋升重试草稿-CR70", composing: false, draftRevision: 3 }
+  });
+  assert.equal(memB.size, 1);
+  let closedB = false;
+  const modalB = new M.UnsavedRecoveryModal(
+    app70,
+    memB,
+    async (snap) => {
+      const res = await M.saveEmergencyUnsavedSnapshot(app70, memB, snap);
+      return { unappliedDraft: res.unappliedDraft, promotedSnapshot: res.promotedSnapshot };
+    },
+    coordB,
+    async () => ({ unappliedDraft: null })
+  );
+  modalB.contentEl = makeEl70("div");
+  modalB.close = () => { closedB = true; };
+  const listB = makeEl70("div");
+  await modalB.renderEntries(listB);
+  const rowB = listB.children[0];
+  rowB.children[1].children[0].dispatch("click"); // save copy -> promotes mirror to orphan O
+  await new Promise((r) => setTimeout(r, 15));
+  assert.equal(memB.size, 1);
+  assert.equal(memB.list()[0].boardCopyVerified, true);
+  // Wait for 40ms retry to succeed against storeB
+  await new Promise((r) => setTimeout(r, 90));
+  assert.equal(memB.size, 1, "CR70-B: retry success MUST NOT wipe already-promoted orphan draft");
+  assert.equal(memB.list()[0].boardCopyVerified, true);
+  const persistedB = await coordB.listPendingMetadata();
+  assert.equal(persistedB.length, 1, "CR70-B: retried snapshot must exist in store");
+  assert.equal(persistedB[0].boardCopyVerified, true, "CR70-B: retried snapshot must inherit boardCopyVerified=true");
+  assert.equal((await coordB.readSnapshot(persistedB[0].snapshotId))?.draft?.text, "孤儿晋升重试草稿-CR70");
+  // Reopening a second modal must show exactly 1 deduplicated row
+  const modalB2 = new M.UnsavedRecoveryModal(app70, memB, async () => {}, coordB, async () => ({ unappliedDraft: null }));
+  modalB2.contentEl = makeEl70("div");
+  const listB2 = makeEl70("div");
+  await modalB2.renderEntries(listB2);
+  assert.equal(listB2.children.filter((c) => c.cls === "infinite-board-recovery-row").length, 1, "CR70-B: reopened modal must deduplicate orphan & persisted record");
+  // Clicking Discard twice in the ORIGINAL open modal deletes BOTH persisted record AND orphan O
+  const discardB = rowB.querySelector(".infinite-board-recovery-discard");
+  discardB.dispatch("click"); // arm
+  discardB.dispatch("click"); // confirm
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal((await coordB.listPendingMetadata()).length, 0, "CR70-B: discarding from original modal must delete persisted snapshot");
+  assert.equal(memB.size, 0, "CR70-B: discarding from original modal must delete promoted orphan");
+  assert.equal(closedB, true, "CR70-B: original modal must close cleanly");
+  coordB.dispose();
+  console.log("✓ CR70 memory mirror discard blocks retry & promoted orphan survives retry success with full reconciliation");
+}

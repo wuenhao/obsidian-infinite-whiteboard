@@ -3337,6 +3337,9 @@ var BoardRecoveryCoordinator = class {
   get preInitPendingBytes() {
     return this.preInitBytes;
   }
+  isDiscardedSnapshotId(snapshotId) {
+    return this.discardedSnapshotIds.has(snapshotId) || this.sessionMemory.wasMirrorDiscarded(snapshotId);
+  }
   recordDiscardedSnapshotId(snapshotId) {
     this.discardedSnapshotIds.delete(snapshotId);
     this.discardedSnapshotIds.add(snapshotId);
@@ -3427,7 +3430,7 @@ var BoardRecoveryCoordinator = class {
           return;
         }
         const item = entry.params;
-        if (entry.tempSnapshotId && this.discardedSnapshotIds.has(entry.tempSnapshotId)) {
+        if (entry.tempSnapshotId && this.isDiscardedSnapshotId(entry.tempSnapshotId)) {
           continue;
         }
         const draftRev = (_c = (_b = item.draft) == null ? void 0 : _b.draftRevision) != null ? _c : 0;
@@ -3444,7 +3447,7 @@ var BoardRecoveryCoordinator = class {
           opened.close();
           return;
         }
-        if (entry.tempSnapshotId && this.discardedSnapshotIds.has(entry.tempSnapshotId)) {
+        if (entry.tempSnapshotId && this.isDiscardedSnapshotId(entry.tempSnapshotId)) {
           if (result.stored) {
             try {
               await opened.deleteSnapshot(entry.tempSnapshotId);
@@ -3467,7 +3470,13 @@ var BoardRecoveryCoordinator = class {
         }
         if (result.stored || result.reason === "stale") {
           if (entry.tempSnapshotId) {
-            this.sessionMemory.completeExactMirror(entry.tempSnapshotId);
+            if (result.stored && this.sessionMemory.wasMirrorPromotedToOrphan(entry.tempSnapshotId)) {
+              try {
+                await opened.markBoardRecoveredKeepDraft(entry.tempSnapshotId);
+              } catch (e) {
+              }
+            }
+            this.sessionMemory.completeExactMirror(entry.tempSnapshotId, false);
           } else {
             this.sessionMemory.completeIfResolved(
               `${item.writerId}:${item.sessionId}`,
@@ -3636,7 +3645,7 @@ var BoardRecoveryCoordinator = class {
     const incomingDraftRev = (_b = (_a = params.draft) == null ? void 0 : _a.draftRevision) != null ? _b : 0;
     const hasDraft = Boolean(params.draft);
     const latest = this.latestVersionByScope.get(scopeKey);
-    if (this.discardedSnapshotIds.has(attemptSnapshotId) || this.isResolvedByWatermark(scopeKey, incomingSeq, incomingDraftRev, hasDraft)) {
+    if (this.isDiscardedSnapshotId(attemptSnapshotId) || this.isResolvedByWatermark(scopeKey, incomingSeq, incomingDraftRev, hasDraft)) {
       return { stored: false, reason: "stale" };
     }
     if (retryAttempt > 0) {
@@ -3711,7 +3720,7 @@ var BoardRecoveryCoordinator = class {
     try {
       const result = await this.writeSnapshot(scopeKey, params, attemptSnapshotId);
       if (this.disposed) return result;
-      const discardedNow = this.discardedSnapshotIds.has(attemptSnapshotId);
+      const discardedNow = this.isDiscardedSnapshotId(attemptSnapshotId);
       const resolvedNow = this.isResolvedByWatermark(scopeKey, incomingSeq, incomingDraftRev, hasDraft);
       if (discardedNow || resolvedNow) {
         if (result.stored) {
@@ -3734,7 +3743,13 @@ var BoardRecoveryCoordinator = class {
       }
       if (result.stored) {
         if (this.initialized) {
-          this.sessionMemory.completeExactMirror(attemptSnapshotId);
+          if (this.sessionMemory.wasMirrorPromotedToOrphan(attemptSnapshotId)) {
+            try {
+              await this.store.markBoardRecoveredKeepDraft(attemptSnapshotId);
+            } catch (e) {
+            }
+          }
+          this.sessionMemory.completeExactMirror(attemptSnapshotId, false);
         }
         const pendingNow = this.pendingByScope.get(scopeKey);
         if (pendingNow && pendingNow.token === myToken) {
@@ -3773,6 +3788,7 @@ var BoardRecoveryCoordinator = class {
             if (!currentRetry || currentRetry.token !== retryToken) return;
             this.retryTimersByScope.delete(scopeKey);
             if (this.disposed) return;
+            if (this.isDiscardedSnapshotId(attemptSnapshotId)) return;
             const latestAtFire = this.latestVersionByScope.get(scopeKey);
             if (latestAtFire && compareVersions(incomingSeq, incomingDraftRev, latestAtFire.sequence, latestAtFire.draftRevision) < 0) {
               return;
@@ -3920,7 +3936,7 @@ var BoardRecoveryCoordinator = class {
         this.removePreInitEntry(scopeKey);
       }
     }
-    this.sessionMemory.completeExactMirror(snapshotId);
+    this.sessionMemory.completeExactMirror(snapshotId, true);
     return true;
   }
   /**
@@ -4032,6 +4048,16 @@ function compareMemoryVersion(aRev, aDraftRev, bRev, bDraftRev) {
   if (revA !== revB) return revA - revB;
   return aDraftRev - bDraftRev;
 }
+var MAX_MIRROR_TRACKING = 256;
+function recordBounded(set, id) {
+  set.delete(id);
+  set.add(id);
+  while (set.size > MAX_MIRROR_TRACKING) {
+    const oldest = set.values().next().value;
+    if (oldest === void 0) break;
+    set.delete(oldest);
+  }
+}
 var UnsavedBoardRecovery = class {
   constructor() {
     this.snapshots = /* @__PURE__ */ new Map();
@@ -4039,6 +4065,8 @@ var UnsavedBoardRecovery = class {
     this.knownSnapshots = /* @__PURE__ */ new WeakSet();
     this.discardedSnapshots = /* @__PURE__ */ new WeakSet();
     this.promotedOrphans = /* @__PURE__ */ new WeakMap();
+    this.discardedMirrorIds = /* @__PURE__ */ new Set();
+    this.promotedMirrorIds = /* @__PURE__ */ new Set();
     this.orphanSeq = 0;
   }
   get size() {
@@ -4047,8 +4075,17 @@ var UnsavedBoardRecovery = class {
   wasDiscarded(snapshot) {
     return this.discardedSnapshots.has(snapshot);
   }
+  wasMirrorDiscarded(mirrorId) {
+    return this.discardedMirrorIds.has(mirrorId);
+  }
+  wasMirrorPromotedToOrphan(mirrorId) {
+    return this.promotedMirrorIds.has(mirrorId);
+  }
   capture(key, sourcePath, raw, options) {
     var _a, _b, _c, _d;
+    if ((options == null ? void 0 : options.mirrorId) && this.discardedMirrorIds.has(options.mirrorId)) {
+      return false;
+    }
     const existing = this.snapshots.get(key);
     if (existing) {
       const incomingRev = options == null ? void 0 : options.editRevision;
@@ -4111,6 +4148,9 @@ var UnsavedBoardRecovery = class {
     this.knownSnapshots.add(orphan);
     this.orphanDrafts.set(orphanKey, orphan);
     this.promotedOrphans.set(snapshot, orphan);
+    if (snapshot.mirrorId) {
+      recordBounded(this.promotedMirrorIds, snapshot.mirrorId);
+    }
     return orphan;
   }
   /**
@@ -4130,7 +4170,7 @@ var UnsavedBoardRecovery = class {
     return true;
   }
   /** Clear only entries matching an exact recovery mirrorId; never deletes by session key alone. */
-  completeExactMirror(mirrorId) {
+  completeExactMirror(mirrorId, includeOrphans = true) {
     let deleted = false;
     for (const [key, entry] of [...this.snapshots.entries()]) {
       if (entry.mirrorId === mirrorId) {
@@ -4139,11 +4179,13 @@ var UnsavedBoardRecovery = class {
         deleted = true;
       }
     }
-    for (const [key, entry] of [...this.orphanDrafts.entries()]) {
-      if (entry.mirrorId === mirrorId) {
-        this.orphanDrafts.delete(key);
-        this.discardedSnapshots.add(entry);
-        deleted = true;
+    if (includeOrphans) {
+      for (const [key, entry] of [...this.orphanDrafts.entries()]) {
+        if (entry.mirrorId === mirrorId) {
+          this.orphanDrafts.delete(key);
+          this.discardedSnapshots.add(entry);
+          deleted = true;
+        }
       }
     }
     return deleted;
@@ -4153,11 +4195,13 @@ var UnsavedBoardRecovery = class {
     if (this.snapshots.get(snapshot.key) === snapshot) {
       this.snapshots.delete(snapshot.key);
       this.discardedSnapshots.add(snapshot);
+      if (snapshot.mirrorId) recordBounded(this.discardedMirrorIds, snapshot.mirrorId);
       return true;
     }
     if (this.orphanDrafts.get(snapshot.key) === snapshot) {
       this.orphanDrafts.delete(snapshot.key);
       this.discardedSnapshots.add(snapshot);
+      if (snapshot.mirrorId) recordBounded(this.discardedMirrorIds, snapshot.mirrorId);
       return true;
     }
     return false;
@@ -8304,6 +8348,31 @@ var UnsavedRecoveryModal = class extends import_obsidian4.Modal {
           if (!armed) {
             armed = true;
             discardBtn.setText(t("modal.recoveryDiscardConfirm"));
+            return;
+          }
+          const mirrorId = currentSnapshot.mirrorId;
+          if (mirrorId && this.coordinator) {
+            discardBtn.disabled = true;
+            void this.coordinator.readSnapshot(mirrorId).then(async (persisted) => {
+              if (persisted) {
+                const deleted = await this.coordinator.discardSnapshot(mirrorId);
+                if (!deleted) {
+                  discardBtn.disabled = false;
+                  new import_obsidian4.Notice(t("modal.unsavedFailed"), 7e3);
+                  return;
+                }
+                this.recovery.complete(currentSnapshot);
+              } else if (!this.recovery.complete(currentSnapshot)) {
+                discardBtn.disabled = false;
+                new import_obsidian4.Notice(t("modal.unsavedFailed"), 7e3);
+                return;
+              }
+              row.remove();
+              if (!listEl.children.length) this.close();
+            }).catch(() => {
+              discardBtn.disabled = false;
+              new import_obsidian4.Notice(t("modal.unsavedFailed"), 7e3);
+            });
             return;
           }
           if (!this.recovery.complete(currentSnapshot)) {
