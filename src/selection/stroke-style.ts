@@ -33,6 +33,12 @@ function clampStrokeSize(stroke: Stroke, size: number): number {
   return Number(Math.min(max, Math.max(1, size)).toFixed(1));
 }
 
+function monotonicScale(base: number, factor: number, clamped: number): number {
+  if (factor > 1) return Math.max(base, clamped);
+  if (factor < 1) return Math.min(base, clamped);
+  return clamped;
+}
+
 export function recolorSelectedStrokes(
   elements: readonly BoardElement[],
   selectedIds: ReadonlySet<string>,
@@ -69,7 +75,7 @@ export function scaleSelectedStrokesSize(
   for (const element of elements) {
     if (element.type !== "stroke" || element.locked || !selectedIds.has(element.id)) continue;
     const baseSize = element.brush?.size ?? element.size;
-    const nextSize = clampStrokeSize(element, baseSize * factor);
+    const nextSize = monotonicScale(baseSize, factor, clampStrokeSize(element, baseSize * factor));
     if (Math.abs(nextSize - baseSize) < 0.05) continue;
     before.push(element);
     after.push({
@@ -175,7 +181,7 @@ export function adjustSelectedFontOrWidth(
     if (element.locked || !selectedIds.has(element.id)) continue;
     if (element.type === "stroke") {
       const baseSize = element.brush?.size ?? element.size;
-      const nextSize = clampStrokeSize(element, baseSize * factor);
+      const nextSize = monotonicScale(baseSize, factor, clampStrokeSize(element, baseSize * factor));
       if (Math.abs(nextSize - baseSize) < 0.05) continue;
       before.push(element);
       after.push({
@@ -185,12 +191,12 @@ export function adjustSelectedFontOrWidth(
         updatedAt: now
       });
     } else if (element.type === "text") {
-      const nextFontSize = Number(Math.min(96, Math.max(10, element.fontSize * factor)).toFixed(1));
+      const nextFontSize = monotonicScale(element.fontSize, factor, Number(Math.min(96, Math.max(10, element.fontSize * factor)).toFixed(1)));
       if (Math.abs(nextFontSize - element.fontSize) < 0.2) continue;
       before.push(element);
       after.push({ ...element, fontSize: nextFontSize, updatedAt: now });
     } else if (element.type === "shape") {
-      const nextWidth = Number(Math.min(24, Math.max(1, element.strokeWidth * factor)).toFixed(1));
+      const nextWidth = monotonicScale(element.strokeWidth, factor, Number(Math.min(24, Math.max(1, element.strokeWidth * factor)).toFixed(1)));
       if (Math.abs(nextWidth - element.strokeWidth) < 0.1) continue;
       before.push(element);
       after.push({ ...element, strokeWidth: nextWidth, updatedAt: now });

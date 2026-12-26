@@ -602,10 +602,17 @@ export class SelectionToolbarView {
       if (this.sizeReadout) this.sizeReadout.setText(currentWidthLabel(selected));
 
       const activeFill = currentFillColor(selected);
+      const fillableItems = selected.filter((el) => el.type === "text" || (el.type === "shape" && !isLineLikeShape(el)));
+      const allFillableAreSticky = fillableItems.length > 0 && fillableItems.every((el) => el.type === "text" && el.variant === "sticky");
+      const clearLabel = allFillableAreSticky ? t("selection.fillResetSticky") : t("selection.fillClear");
       for (const [fill, swatch] of this.fillSwatches) {
         const active = activeFill === fill;
         swatch.classList.toggle("is-active", active);
         swatch.setAttribute("aria-pressed", active ? "true" : "false");
+        if (fill === "transparent") {
+          swatch.setAttribute("aria-label", clearLabel);
+          swatch.setAttribute("title", clearLabel);
+        }
       }
       if (this.fillRow) this.fillRow.hidden = !hasFillable;
 
@@ -626,10 +633,12 @@ export class SelectionToolbarView {
       if (shapes.length > 0) {
         const routings = lineShapes.map((shape) => shape.routing ?? "straight");
         const activeRouting = routings.length > 0 && routings.every((value) => value === routings[0]) ? routings[0] : null;
+        const hasBoundConnector = lineShapes.some((shape) => Boolean(shape.startElementId && shape.endElementId));
         for (const [routing, button] of this.routingButtons) {
           const active = routing === activeRouting;
           button.classList.toggle("is-active", active);
           button.setAttribute("aria-pressed", active ? "true" : "false");
+          button.disabled = routing === "orthogonal" && !hasBoundConnector;
         }
         const styles = shapes.map((shape) => shape.lineStyle ?? (shape.kind === "container" ? "dashed" : "solid"));
         const activeStyle = styles.every((value) => value === styles[0]) ? styles[0] : null;

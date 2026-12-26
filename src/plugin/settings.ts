@@ -53,8 +53,12 @@ function laser(loaded: Partial<LaserConfig> | undefined): LaserConfig {
 
 const BRUSH_KINDS: BrushKind[] = ["ballpoint", "pen", "highlighter"];
 
+function cloneValue<T>(value: T): T {
+  return typeof structuredClone === "function" ? structuredClone(value) : JSON.parse(JSON.stringify(value)) as T;
+}
+
 function mergeFavoriteBrushes(loaded: unknown): BrushPreset[] {
-  if (!Array.isArray(loaded)) return structuredClone(DEFAULT_SETTINGS.favoriteBrushes);
+  if (!Array.isArray(loaded)) return cloneValue(DEFAULT_SETTINGS.favoriteBrushes);
   const out: BrushPreset[] = [];
   for (const item of loaded) {
     if (out.length >= 6) break;
@@ -106,7 +110,7 @@ function mergeBoardBookmarks(loaded: unknown): Record<string, BoardBookmark[]> {
 export function mergeSettings(loaded: Partial<PluginSettings> | null): PluginSettings {
   const activeTool = loaded?.activeTool && TOOLS.includes(loaded.activeTool) ? loaded.activeTool : DEFAULT_SETTINGS.activeTool;
   return {
-    ...structuredClone(DEFAULT_SETTINGS),
+    ...cloneValue(DEFAULT_SETTINGS),
     ...loaded,
     activeTool,
     brushes: {

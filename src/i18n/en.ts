@@ -279,6 +279,7 @@ export const EN: Record<MessageKey, string> = {
   "selection.thicker": "Thicker",
   "selection.fill": "Fill",
   "selection.fillClear": "No Fill",
+  "selection.fillResetSticky": "Reset sticky note to default yellow",
   "selection.fillSet": "Set fill {color}",
   "selection.fontSize": "Font",
   "selection.fontGroupAria": "Font size presets",

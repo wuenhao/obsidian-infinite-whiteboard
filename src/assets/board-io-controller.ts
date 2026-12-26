@@ -582,17 +582,25 @@ export class BoardIoController {
 
     try {
       const obsidianDark = isObsidianDarkTheme();
-      const darkCanvas = drawBackground && isDarkPaper(settingsSnapshot.paper, obsidianDark);
+      const darkCanvas = drawBackground && (Platform.isPhone ? obsidianDark : isDarkPaper(settingsSnapshot.paper, obsidianDark));
       ctx.save();
       if (drawBackground) {
-        drawPaperBackground(
-          ctx,
-          plan.pixelWidth,
-          plan.pixelHeight,
-          { x: -plan.bounds.minX * plan.effectiveScale, y: -plan.bounds.minY * plan.effectiveScale, zoom: plan.effectiveScale },
-          settingsSnapshot.paper,
-          obsidianDark
-        );
+        if (Platform.isPhone) {
+          const cssBg = typeof document !== "undefined"
+            ? getComputedStyle(document.body).getPropertyValue("--background-primary").trim()
+            : "";
+          ctx.fillStyle = cssBg || (obsidianDark ? "#1e1e1e" : "#ffffff");
+          ctx.fillRect(0, 0, plan.pixelWidth, plan.pixelHeight);
+        } else {
+          drawPaperBackground(
+            ctx,
+            plan.pixelWidth,
+            plan.pixelHeight,
+            { x: -plan.bounds.minX * plan.effectiveScale, y: -plan.bounds.minY * plan.effectiveScale, zoom: plan.effectiveScale },
+            settingsSnapshot.paper,
+            obsidianDark
+          );
+        }
       }
       ctx.scale(plan.effectiveScale, plan.effectiveScale);
       ctx.translate(-plan.bounds.minX, -plan.bounds.minY);

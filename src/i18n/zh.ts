@@ -277,6 +277,7 @@ export const ZH = {
   "selection.thicker": "变粗",
   "selection.fill": "底色",
   "selection.fillClear": "清除底色",
+  "selection.fillResetSticky": "恢复便利贴默认黄色",
   "selection.fillSet": "设置底色 {color}",
   "selection.fontSize": "字号",
   "selection.fontGroupAria": "统一选择字号",

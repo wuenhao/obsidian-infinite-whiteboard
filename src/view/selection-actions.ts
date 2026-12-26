@@ -713,7 +713,12 @@ export class SelectionActionsController {
   setSelectedRouting(routing: ConnectorRouting): void {
     if (!this.host.isEditingAllowed()) return;
     this.host.settleInputForCommand();
-    const before = this.selectedElements().filter((element): element is BoardShape => element.type === "shape" && !element.locked && isLineLikeShape(element));
+    const before = this.selectedElements().filter((element): element is BoardShape =>
+      element.type === "shape"
+      && !element.locked
+      && isLineLikeShape(element)
+      && (routing !== "orthogonal" || Boolean(element.startElementId && element.endElementId))
+    );
     if (!before.length) return;
     const now = new Date().toISOString();
     const after = before.map((element) => ({ ...element, routing, updatedAt: now }));
@@ -745,8 +750,14 @@ export class SelectionActionsController {
     if (!this.host.selection.selectedIds.size) return;
     this.host.settleInputForCommand();
     const data = this.host.getData();
+    const unlockedIds = new Set(
+      data.elements
+        .filter((element) => this.host.selection.selectedIds.has(element.id) && !element.locked)
+        .map((element) => element.id)
+    );
+    if (!unlockedIds.size) return;
     const beforeIds = data.elements.map((element) => element.id);
-    const afterIds = reorderElements(data.elements, this.host.selection.selectedIds, direction).map((element) => element.id);
+    const afterIds = reorderElements(data.elements, unlockedIds, direction).map((element) => element.id);
     if (beforeIds.length === afterIds.length && beforeIds.every((id, index) => id === afterIds[index])) return;
     if (!this.host.submitEdit(new ReorderElementsCommand(beforeIds, afterIds))) return;
     this.host.scheduleSave();

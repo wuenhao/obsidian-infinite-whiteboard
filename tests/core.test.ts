@@ -4,7 +4,7 @@ import { cloneBoard, emptyBoard, parseBoard, parseBoardWithSourceVersion } from 
 import { repairDamagedBoard } from "../src/model/board-repair";
 import { recognizeHoldShape } from "../src/tools/hold-to-shape";
 import { arrangeElementsInGrid } from "../src/selection/grid-arrange";
-import { recolorSelectedStrokes, scaleSelectedStrokesSize, setSelectedFontSize, stepSelectedFontSize } from "../src/selection/stroke-style";
+import { adjustSelectedFontOrWidth, recolorSelectedStrokes, scaleSelectedStrokesSize, setSelectedFontSize, stepSelectedFontSize } from "../src/selection/stroke-style";
 import { expandIdsWithGroups, groupElementIds, hasGroupInSelection, pruneBoardGroups, ungroupElementIds } from "../src/selection/group-store";
 import { buildExportTargetPath, buildSinglePagePdfFromJpeg, DEFAULT_EXPORT_FOLDER, MAX_EXPORT_DIMENSION, MAX_EXPORT_PIXELS_DESKTOP, MAX_EXPORT_PIXELS_MOBILE, normalizeExportFolderPath, planExportDimensions } from "../src/export/board-exporter";
 import { nextPaperPattern, PAPER_TONES } from "../src/rendering/paper-background";
@@ -3328,4 +3328,35 @@ test("M13 ImageAssetCache enforces hard decoded ceiling, bounded concurrency, an
     (globalThis as { Image?: unknown }).Image = prevImage;
     (globalThis as { window?: unknown }).window = prevWindow;
   }
+});
+
+test("N06 monotonic scaling never reverses out-of-range valid sizes and N09 reorder skips locked items", () => {
+  const now = "2026-12-26T00:00:00.000Z";
+  const thickStroke: Stroke = {
+    id: "n06-s", type: "stroke", tool: "pen", color: "#000", size: 22,
+    createdAt: now, updatedAt: now, points: [{ x: 0, y: 0, pressure: 0.5, time: 0 }]
+  };
+  assert.equal(scaleSelectedStrokesSize([thickStroke], new Set(["n06-s"]), 1.25, now), null);
+  assert.equal(scaleSelectedStrokesSize([thickStroke], new Set(["n06-s"]), 0.8, now)?.after[0].size, 16);
+
+  const bigText: BoardText = {
+    id: "n06-t", type: "text", variant: "text", createdAt: now, updatedAt: now,
+    x: 0, y: 0, width: 200, height: 80, rotation: 0, text: "A", fontSize: 110, color: "#000"
+  };
+  const bigShape: BoardShape = {
+    id: "n06-sh", type: "shape", kind: "rectangle", createdAt: now, updatedAt: now,
+    x: 0, y: 0, width: 100, height: 60, rotation: 0, strokeColor: "#000", strokeWidth: 30
+  };
+  assert.equal(adjustSelectedFontOrWidth([bigText, bigShape], new Set(["n06-t", "n06-sh"]), 1.25, now), null);
+  const shrunk = adjustSelectedFontOrWidth([bigText, bigShape], new Set(["n06-t", "n06-sh"]), 0.8, now);
+  assert.equal((shrunk?.after[0] as BoardText).fontSize, 88);
+  assert.equal((shrunk?.after[1] as BoardShape).strokeWidth, 24);
+
+  // N09: passing unlocked-only IDs keeps locked elements stationary
+  const a = createShapeElement("rectangle", { x: 0, y: 0 }, now, "n09-a");
+  const locked = { ...createShapeElement("rectangle", { x: 20, y: 0 }, now, "n09-l"), locked: true as const };
+  const c = createShapeElement("rectangle", { x: 40, y: 0 }, now, "n09-c");
+  const unlockedIds = new Set(["n09-a"]);
+  const reordered = reorderElements([a, locked, c], unlockedIds, "front").map((e) => e.id);
+  assert.deepEqual(reordered, ["n09-l", "n09-c", "n09-a"]);
 });

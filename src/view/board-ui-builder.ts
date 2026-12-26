@@ -41,7 +41,7 @@ export interface BoardUiRefs {
   imageInput: HTMLInputElement;
   canvas: HTMLCanvasElement;
   context: CanvasRenderingContext2D;
-  resizeObserver: ResizeObserver;
+  resizeObserver: ResizeObserver | null;
 }
 
 export interface BoardUiHost {
@@ -667,9 +667,9 @@ export function buildBoardUi(host: BoardUiHost): BoardUiRefs {
   host.uiEvents.registerDomEvent(canvas, "keydown", (event) => host.onKeyDown(event));
   host.uiEvents.registerDomEvent(canvas, "paste", (event) => void host.onPaste(event));
 
-  const resizeObserver = new ResizeObserver(() => host.resizeCanvas());
-  resizeObserver.observe(host.contentEl);
-  resizeObserver.observe(canvas);
+  const resizeObserver = typeof ResizeObserver === "function" ? new ResizeObserver(() => host.resizeCanvas()) : null;
+  resizeObserver?.observe(host.contentEl);
+  resizeObserver?.observe(canvas);
 
   return {
     toolbarUi,

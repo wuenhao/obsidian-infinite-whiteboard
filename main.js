@@ -302,6 +302,7 @@ var EN = {
   "selection.thicker": "Thicker",
   "selection.fill": "Fill",
   "selection.fillClear": "No Fill",
+  "selection.fillResetSticky": "Reset sticky note to default yellow",
   "selection.fillSet": "Set fill {color}",
   "selection.fontSize": "Font",
   "selection.fontGroupAria": "Font size presets",
@@ -946,6 +947,7 @@ var ZH = {
   "selection.thicker": "\u53D8\u7C97",
   "selection.fill": "\u5E95\u8272",
   "selection.fillClear": "\u6E05\u9664\u5E95\u8272",
+  "selection.fillResetSticky": "\u6062\u590D\u4FBF\u5229\u8D34\u9ED8\u8BA4\u9EC4\u8272",
   "selection.fillSet": "\u8BBE\u7F6E\u5E95\u8272 {color}",
   "selection.fontSize": "\u5B57\u53F7",
   "selection.fontGroupAria": "\u7EDF\u4E00\u9009\u62E9\u5B57\u53F7",
@@ -6291,8 +6293,11 @@ function laser(loaded) {
   };
 }
 var BRUSH_KINDS = ["ballpoint", "pen", "highlighter"];
+function cloneValue(value) {
+  return typeof structuredClone === "function" ? structuredClone(value) : JSON.parse(JSON.stringify(value));
+}
 function mergeFavoriteBrushes(loaded) {
-  if (!Array.isArray(loaded)) return structuredClone(DEFAULT_SETTINGS.favoriteBrushes);
+  if (!Array.isArray(loaded)) return cloneValue(DEFAULT_SETTINGS.favoriteBrushes);
   const out = [];
   for (const item of loaded) {
     if (out.length >= 6) break;
@@ -6342,7 +6347,7 @@ function mergeSettings(loaded) {
   var _a, _b, _c, _d, _e, _f, _g, _h, _i, _j, _k, _l;
   const activeTool = (loaded == null ? void 0 : loaded.activeTool) && TOOLS.includes(loaded.activeTool) ? loaded.activeTool : DEFAULT_SETTINGS.activeTool;
   return {
-    ...structuredClone(DEFAULT_SETTINGS),
+    ...cloneValue(DEFAULT_SETTINGS),
     ...loaded,
     activeTool,
     brushes: {
@@ -10823,17 +10828,23 @@ var BoardIoController = class {
     }
     try {
       const obsidianDark = isObsidianDarkTheme();
-      const darkCanvas = drawBackground && isDarkPaper(settingsSnapshot.paper, obsidianDark);
+      const darkCanvas = drawBackground && (import_obsidian9.Platform.isPhone ? obsidianDark : isDarkPaper(settingsSnapshot.paper, obsidianDark));
       ctx.save();
       if (drawBackground) {
-        drawPaperBackground(
-          ctx,
-          plan.pixelWidth,
-          plan.pixelHeight,
-          { x: -plan.bounds.minX * plan.effectiveScale, y: -plan.bounds.minY * plan.effectiveScale, zoom: plan.effectiveScale },
-          settingsSnapshot.paper,
-          obsidianDark
-        );
+        if (import_obsidian9.Platform.isPhone) {
+          const cssBg = typeof document !== "undefined" ? getComputedStyle(document.body).getPropertyValue("--background-primary").trim() : "";
+          ctx.fillStyle = cssBg || (obsidianDark ? "#1e1e1e" : "#ffffff");
+          ctx.fillRect(0, 0, plan.pixelWidth, plan.pixelHeight);
+        } else {
+          drawPaperBackground(
+            ctx,
+            plan.pixelWidth,
+            plan.pixelHeight,
+            { x: -plan.bounds.minX * plan.effectiveScale, y: -plan.bounds.minY * plan.effectiveScale, zoom: plan.effectiveScale },
+            settingsSnapshot.paper,
+            obsidianDark
+          );
+        }
       }
       ctx.scale(plan.effectiveScale, plan.effectiveScale);
       ctx.translate(-plan.bounds.minX, -plan.bounds.minY);
@@ -12677,6 +12688,11 @@ function clampStrokeSize(stroke, size) {
   const max = stroke.tool === "highlighter" ? 64 : 16;
   return Number(Math.min(max, Math.max(1, size)).toFixed(1));
 }
+function monotonicScale(base, factor, clamped) {
+  if (factor > 1) return Math.max(base, clamped);
+  if (factor < 1) return Math.min(base, clamped);
+  return clamped;
+}
 function recolorSelectedElements(elements, selectedIds, color2, target, now = (/* @__PURE__ */ new Date()).toISOString()) {
   var _a, _b, _c, _d;
   const isTransparent = target === "fill" && color2 === "transparent";
@@ -12730,7 +12746,7 @@ function adjustSelectedFontOrWidth(elements, selectedIds, factor, now = (/* @__P
     if (element.locked || !selectedIds.has(element.id)) continue;
     if (element.type === "stroke") {
       const baseSize = (_b = (_a = element.brush) == null ? void 0 : _a.size) != null ? _b : element.size;
-      const nextSize = clampStrokeSize(element, baseSize * factor);
+      const nextSize = monotonicScale(baseSize, factor, clampStrokeSize(element, baseSize * factor));
       if (Math.abs(nextSize - baseSize) < 0.05) continue;
       before.push(element);
       after.push({
@@ -12740,12 +12756,12 @@ function adjustSelectedFontOrWidth(elements, selectedIds, factor, now = (/* @__P
         updatedAt: now
       });
     } else if (element.type === "text") {
-      const nextFontSize = Number(Math.min(96, Math.max(10, element.fontSize * factor)).toFixed(1));
+      const nextFontSize = monotonicScale(element.fontSize, factor, Number(Math.min(96, Math.max(10, element.fontSize * factor)).toFixed(1)));
       if (Math.abs(nextFontSize - element.fontSize) < 0.2) continue;
       before.push(element);
       after.push({ ...element, fontSize: nextFontSize, updatedAt: now });
     } else if (element.type === "shape") {
-      const nextWidth = Number(Math.min(24, Math.max(1, element.strokeWidth * factor)).toFixed(1));
+      const nextWidth = monotonicScale(element.strokeWidth, factor, Number(Math.min(24, Math.max(1, element.strokeWidth * factor)).toFixed(1)));
       if (Math.abs(nextWidth - element.strokeWidth) < 0.1) continue;
       before.push(element);
       after.push({ ...element, strokeWidth: nextWidth, updatedAt: now });
@@ -13311,10 +13327,17 @@ var SelectionToolbarView = class {
       if (this.widthStepper) this.widthStepper.hidden = !hasWidthAdjustable;
       if (this.sizeReadout) this.sizeReadout.setText(currentWidthLabel(selected));
       const activeFill = currentFillColor(selected);
+      const fillableItems = selected.filter((el) => el.type === "text" || el.type === "shape" && !isLineLikeShape(el));
+      const allFillableAreSticky = fillableItems.length > 0 && fillableItems.every((el) => el.type === "text" && el.variant === "sticky");
+      const clearLabel = allFillableAreSticky ? t("selection.fillResetSticky") : t("selection.fillClear");
       for (const [fill, swatch] of this.fillSwatches) {
         const active = activeFill === fill;
         swatch.classList.toggle("is-active", active);
         swatch.setAttribute("aria-pressed", active ? "true" : "false");
+        if (fill === "transparent") {
+          swatch.setAttribute("aria-label", clearLabel);
+          swatch.setAttribute("title", clearLabel);
+        }
       }
       if (this.fillRow) this.fillRow.hidden = !hasFillable;
       if (this.fontRow) this.fontRow.hidden = !hasTextOrShape;
@@ -13336,10 +13359,12 @@ var SelectionToolbarView = class {
           return (_a2 = shape.routing) != null ? _a2 : "straight";
         });
         const activeRouting = routings.length > 0 && routings.every((value) => value === routings[0]) ? routings[0] : null;
+        const hasBoundConnector = lineShapes.some((shape) => Boolean(shape.startElementId && shape.endElementId));
         for (const [routing, button] of this.routingButtons) {
           const active = routing === activeRouting;
           button.classList.toggle("is-active", active);
           button.setAttribute("aria-pressed", active ? "true" : "false");
+          button.disabled = routing === "orthogonal" && !hasBoundConnector;
         }
         const styles = shapes.map((shape) => {
           var _a2;
@@ -16102,9 +16127,9 @@ function buildBoardUi(host) {
   });
   host.uiEvents.registerDomEvent(canvas, "keydown", (event) => host.onKeyDown(event));
   host.uiEvents.registerDomEvent(canvas, "paste", (event) => void host.onPaste(event));
-  const resizeObserver = new ResizeObserver(() => host.resizeCanvas());
-  resizeObserver.observe(host.contentEl);
-  resizeObserver.observe(canvas);
+  const resizeObserver = typeof ResizeObserver === "function" ? new ResizeObserver(() => host.resizeCanvas()) : null;
+  resizeObserver == null ? void 0 : resizeObserver.observe(host.contentEl);
+  resizeObserver == null ? void 0 : resizeObserver.observe(canvas);
   return {
     toolbarUi,
     toolbar: toolbarUi.toolbar,
@@ -17863,7 +17888,9 @@ var SelectionActionsController = class {
   setSelectedRouting(routing) {
     if (!this.host.isEditingAllowed()) return;
     this.host.settleInputForCommand();
-    const before = this.selectedElements().filter((element) => element.type === "shape" && !element.locked && isLineLikeShape(element));
+    const before = this.selectedElements().filter(
+      (element) => element.type === "shape" && !element.locked && isLineLikeShape(element) && (routing !== "orthogonal" || Boolean(element.startElementId && element.endElementId))
+    );
     if (!before.length) return;
     const now = (/* @__PURE__ */ new Date()).toISOString();
     const after = before.map((element) => ({ ...element, routing, updatedAt: now }));
@@ -17892,8 +17919,12 @@ var SelectionActionsController = class {
     if (!this.host.selection.selectedIds.size) return;
     this.host.settleInputForCommand();
     const data = this.host.getData();
+    const unlockedIds = new Set(
+      data.elements.filter((element) => this.host.selection.selectedIds.has(element.id) && !element.locked).map((element) => element.id)
+    );
+    if (!unlockedIds.size) return;
     const beforeIds = data.elements.map((element) => element.id);
-    const afterIds = reorderElements(data.elements, this.host.selection.selectedIds, direction).map((element) => element.id);
+    const afterIds = reorderElements(data.elements, unlockedIds, direction).map((element) => element.id);
     if (beforeIds.length === afterIds.length && beforeIds.every((id, index) => id === afterIds[index])) return;
     if (!this.host.submitEdit(new ReorderElementsCommand(beforeIds, afterIds))) return;
     this.host.scheduleSave();
@@ -21007,6 +21038,8 @@ var InfiniteBoardPlugin = class extends import_obsidian28.Plugin {
     this.saveSettingsTimer = 0;
     this.pendingSettingsSave = null;
     this.resolvePendingSettingsSave = null;
+    this.rejectPendingSettingsSave = null;
+    this.settingsWriteChain = Promise.resolve();
     this.welcomeService = new WelcomeGuideService(
       this.app,
       VIEW_TYPE,
@@ -21052,9 +21085,17 @@ var InfiniteBoardPlugin = class extends import_obsidian28.Plugin {
       window.clearTimeout(this.saveSettingsTimer);
       this.saveSettingsTimer = 0;
       const resolve = this.resolvePendingSettingsSave;
+      const reject = this.rejectPendingSettingsSave;
       this.resolvePendingSettingsSave = null;
+      this.rejectPendingSettingsSave = null;
       this.pendingSettingsSave = null;
-      void this.saveData(this.settings).finally(() => resolve == null ? void 0 : resolve());
+      void this.enqueueSettingsWrite().then(
+        () => resolve == null ? void 0 : resolve(),
+        (error) => {
+          console.error("Infinite Board: settings save failed on unload", error);
+          reject == null ? void 0 : reject(error);
+        }
+      );
     }
     if (this.unsavedRecovery.size) {
       new import_obsidian28.Notice(t("app.unloadUnsaved"), 15e3);
@@ -21063,19 +21104,28 @@ var InfiniteBoardPlugin = class extends import_obsidian28.Plugin {
   async saveUnsavedSnapshot(snapshot) {
     await saveEmergencyUnsavedSnapshot(this.app, this.unsavedRecovery, snapshot);
   }
+  enqueueSettingsWrite() {
+    const snapshot = typeof structuredClone === "function" ? structuredClone(this.settings) : JSON.parse(JSON.stringify(this.settings));
+    const next = this.settingsWriteChain.catch(() => void 0).then(() => this.saveData(snapshot));
+    this.settingsWriteChain = next;
+    return next;
+  }
   saveSettings() {
     if (!this.pendingSettingsSave) {
-      this.pendingSettingsSave = new Promise((resolve) => {
+      this.pendingSettingsSave = new Promise((resolve, reject) => {
         this.resolvePendingSettingsSave = resolve;
+        this.rejectPendingSettingsSave = reject;
       });
     }
     if (this.saveSettingsTimer) window.clearTimeout(this.saveSettingsTimer);
     this.saveSettingsTimer = window.setTimeout(() => {
       this.saveSettingsTimer = 0;
       const resolve = this.resolvePendingSettingsSave;
+      const reject = this.rejectPendingSettingsSave;
       this.resolvePendingSettingsSave = null;
+      this.rejectPendingSettingsSave = null;
       this.pendingSettingsSave = null;
-      void this.saveData(this.settings).finally(() => resolve == null ? void 0 : resolve());
+      void this.enqueueSettingsWrite().then(() => resolve == null ? void 0 : resolve(), (error) => reject == null ? void 0 : reject(error));
     }, 350);
     return this.pendingSettingsSave;
   }

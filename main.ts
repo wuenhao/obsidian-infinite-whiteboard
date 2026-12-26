@@ -19,6 +19,8 @@ export default class InfiniteBoardPlugin extends Plugin {
   private saveSettingsTimer = 0;
   private pendingSettingsSave: Promise<void> | null = null;
   private resolvePendingSettingsSave: (() => void) | null = null;
+  private rejectPendingSettingsSave: ((error: unknown) => void) | null = null;
+  private settingsWriteChain: Promise<void> = Promise.resolve();
   private readonly welcomeService = new WelcomeGuideService(
     this.app,
     VIEW_TYPE,
@@ -65,9 +67,17 @@ export default class InfiniteBoardPlugin extends Plugin {
       window.clearTimeout(this.saveSettingsTimer);
       this.saveSettingsTimer = 0;
       const resolve = this.resolvePendingSettingsSave;
+      const reject = this.rejectPendingSettingsSave;
       this.resolvePendingSettingsSave = null;
+      this.rejectPendingSettingsSave = null;
       this.pendingSettingsSave = null;
-      void this.saveData(this.settings).finally(() => resolve?.());
+      void this.enqueueSettingsWrite().then(
+        () => resolve?.(),
+        (error) => {
+          console.error("Infinite Board: settings save failed on unload", error);
+          reject?.(error);
+        }
+      );
     }
     if (this.unsavedRecovery.size) {
       new Notice(t("app.unloadUnsaved"), 15000);
@@ -78,19 +88,31 @@ export default class InfiniteBoardPlugin extends Plugin {
     await saveEmergencyUnsavedSnapshot(this.app, this.unsavedRecovery, snapshot);
   }
 
+  private enqueueSettingsWrite(): Promise<void> {
+    const snapshot = typeof structuredClone === "function"
+      ? structuredClone(this.settings)
+      : JSON.parse(JSON.stringify(this.settings)) as PluginSettings;
+    const next = this.settingsWriteChain.catch(() => undefined).then(() => this.saveData(snapshot));
+    this.settingsWriteChain = next;
+    return next;
+  }
+
   saveSettings(): Promise<void> {
     if (!this.pendingSettingsSave) {
-      this.pendingSettingsSave = new Promise<void>((resolve) => {
+      this.pendingSettingsSave = new Promise<void>((resolve, reject) => {
         this.resolvePendingSettingsSave = resolve;
+        this.rejectPendingSettingsSave = reject;
       });
     }
     if (this.saveSettingsTimer) window.clearTimeout(this.saveSettingsTimer);
     this.saveSettingsTimer = window.setTimeout(() => {
       this.saveSettingsTimer = 0;
       const resolve = this.resolvePendingSettingsSave;
+      const reject = this.rejectPendingSettingsSave;
       this.resolvePendingSettingsSave = null;
+      this.rejectPendingSettingsSave = null;
       this.pendingSettingsSave = null;
-      void this.saveData(this.settings).finally(() => resolve?.());
+      void this.enqueueSettingsWrite().then(() => resolve?.(), (error) => reject?.(error));
     }, 350);
     return this.pendingSettingsSave;
   }

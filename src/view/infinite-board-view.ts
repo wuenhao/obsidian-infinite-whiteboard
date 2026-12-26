@@ -164,7 +164,7 @@ export class InfiniteBoardView extends FileView {
   private imageInput!: HTMLInputElement;
   private diagnosticsEl!: HTMLElement;
   private readonly headerActionEls: HTMLElement[] = [];
-  private resizeObserver?: ResizeObserver;
+  private resizeObserver?: ResizeObserver | null;
   private frame = 0;
   private presentationFrame = 0;
   private presentationUntil = 0;
