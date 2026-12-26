@@ -125,6 +125,7 @@ export class BoardRecoveryCoordinator {
   private readonly discardedSnapshotIds = new Set<string>();
   private readonly verifiedOrphanSnapshotIds = new Set<string>();
   private readonly aliasesByCanonical = new Map<string, Set<string>>();
+  private totalAliasCount = 0;
   private preInitBytes = 0;
   private mutationVersion = 0;
   private disposed = false;
@@ -212,22 +213,48 @@ export class BoardRecoveryCoordinator {
   private linkAliasSnapshot(canonicalId: string, aliasId: string): void {
     if (!canonicalId || !aliasId || canonicalId === aliasId) return;
     let set = this.aliasesByCanonical.get(canonicalId);
+    if (set?.has(aliasId)) return;
+    // MIN9-01: enforce global cap across all canonical sets combined.
+    while (this.totalAliasCount >= MAX_DISCARDED_SNAPSHOT_IDS) {
+      const oldestCanonical = this.aliasesByCanonical.keys().next().value;
+      if (oldestCanonical === undefined) break;
+      const oldestSet = this.aliasesByCanonical.get(oldestCanonical);
+      if (!oldestSet || oldestSet.size === 0) {
+        this.aliasesByCanonical.delete(oldestCanonical);
+        continue;
+      }
+      const oldestAlias = oldestSet.values().next().value;
+      if (oldestAlias === undefined) {
+        this.aliasesByCanonical.delete(oldestCanonical);
+        continue;
+      }
+      oldestSet.delete(oldestAlias);
+      this.totalAliasCount = Math.max(0, this.totalAliasCount - 1);
+      if (oldestSet.size === 0) this.aliasesByCanonical.delete(oldestCanonical);
+    }
+    set = this.aliasesByCanonical.get(canonicalId);
     if (!set) {
       set = new Set<string>();
       this.aliasesByCanonical.set(canonicalId, set);
     }
-    set.add(aliasId);
-    while (this.aliasesByCanonical.size > MAX_DISCARDED_SNAPSHOT_IDS) {
-      const oldest = this.aliasesByCanonical.keys().next().value;
-      if (oldest === undefined) break;
-      this.aliasesByCanonical.delete(oldest);
+    if (!set.has(aliasId)) {
+      set.add(aliasId);
+      this.totalAliasCount += 1;
     }
+  }
+
+  /** M9-01: allow modal exact-identity dedup to compensate if async stale alias linking previously failed. */
+  registerVerifiedDuplicateAlias(canonicalId: string, aliasId: string): void {
+    if (!canonicalId || !aliasId || canonicalId === aliasId) return;
+    if (this.isDiscardedSnapshotId(canonicalId) || this.isDiscardedSnapshotId(aliasId)) return;
+    this.linkAliasSnapshot(canonicalId, aliasId);
   }
 
   private discardAliasesFor(canonicalId: string): void {
     const aliases = this.aliasesByCanonical.get(canonicalId);
     if (!aliases) return;
     this.aliasesByCanonical.delete(canonicalId);
+    this.totalAliasCount = Math.max(0, this.totalAliasCount - aliases.size);
     for (const aliasId of aliases) {
       this.recordDiscardedSnapshotId(aliasId);
       this.sessionMemory.recordDiscardedMirrorId(aliasId);
@@ -238,6 +265,36 @@ export class BoardRecoveryCoordinator {
         }
       }
       this.sessionMemory.completeExactMirror(aliasId, true);
+    }
+  }
+
+  /** B9-01: before clearing pre-init queues on init failure/degradation, protect every verified orphan in memory. */
+  private retainPreInitOrphansInMemory(): void {
+    const candidates: PreInitEntry[] = [];
+    for (const rec of this.preInitOrphansById.values()) {
+      candidates.push(rec.entry);
+    }
+    for (const entry of this.preInitByScope.values()) {
+      const isVerified = Boolean(
+        entry.boardCopyVerified ||
+        (entry.tempSnapshotId && this.isVerifiedOrphanId(entry.tempSnapshotId))
+      );
+      if (isVerified) candidates.push(entry);
+    }
+    for (const entry of candidates) {
+      const item = entry.params;
+      if (!item.draft) continue;
+      if (entry.tempSnapshotId && this.isDiscardedSnapshotId(entry.tempSnapshotId)) continue;
+      const raw = item.raw ?? (item.board ? serializeBoard(item.board) : "");
+      if (!raw) continue;
+      this.sessionMemory.retainVerifiedOrphan({
+        key: `${item.writerId}:${item.sessionId}`,
+        sourcePath: item.sourcePath,
+        raw,
+        draft: item.draft,
+        editRevision: item.editRevision,
+        mirrorId: entry.tempSnapshotId
+      });
     }
   }
 
@@ -322,6 +379,7 @@ export class BoardRecoveryCoordinator {
       this.vaultScope = `mem-${makeId("scope")}`;
       this.degradedReason = scopeInfo.reason ?? "unsupported-host-storage";
       this.store = new MemoryRecoveryStore();
+      this.retainPreInitOrphansInMemory();
       this.clearPreInitQueue();
       this.initialized = true;
       return;
@@ -330,6 +388,7 @@ export class BoardRecoveryCoordinator {
     if (!hasIndexedDbSupport()) {
       this.degradedReason = "indexeddb-unavailable";
       this.store = new MemoryRecoveryStore();
+      this.retainPreInitOrphansInMemory();
       this.clearPreInitQueue();
       this.initialized = true;
       return;
@@ -454,6 +513,7 @@ export class BoardRecoveryCoordinator {
       }
       this.degradedReason = "indexeddb-open-failed";
       this.store = new MemoryRecoveryStore();
+      this.retainPreInitOrphansInMemory();
       this.clearPreInitQueue();
     }
     this.initialized = true;
@@ -702,7 +762,7 @@ export class BoardRecoveryCoordinator {
             }
           }
           for (const oldKey of [...this.preInitByScope.keys()]) {
-            if (this.preInitByScope.size < PRE_INIT_MAX_ENTRIES && this.preInitBytes + byteLength <= maxPreInitBytes) {
+            if (this.preInitPendingCount < PRE_INIT_MAX_ENTRIES && this.preInitBytes + byteLength <= maxPreInitBytes) {
               break;
             }
             const oldEntry = this.preInitByScope.get(oldKey);
@@ -715,7 +775,7 @@ export class BoardRecoveryCoordinator {
               this.removePreInitEntry(oldKey);
             }
           }
-          if (this.preInitBytes + byteLength <= maxPreInitBytes) {
+          if (this.preInitPendingCount < PRE_INIT_MAX_ENTRIES && this.preInitBytes + byteLength <= maxPreInitBytes) {
             this.preInitByScope.set(scopeKey, {
               params: { ...params, raw },
               byteLength,
@@ -944,7 +1004,16 @@ export class BoardRecoveryCoordinator {
       if (queued && this.isResolvedByWatermark(scopeKey, queued.params.editRevision, queued.params.draft?.draftRevision ?? 0, Boolean(queued.params.draft))) {
         this.queuedByScope.delete(scopeKey);
       }
-    } else {
+    }
+    let ok = false;
+    try {
+      ok = await this.store.acknowledge(scopeKey, sequence, snapshotId, ackedDraftRevision);
+      this.pruneVersionCursorIfIdle(scopeKey);
+    } catch {
+      return false;
+    }
+    // M9-02: clean up pre-init queues, mirror IDs & aliases for exact snapshotId ONLY after store ACK commits.
+    if (ok && snapshotId) {
       this.removePreInitOrphan(snapshotId);
       const pre = this.preInitByScope.get(scopeKey);
       if (pre && pre.tempSnapshotId === snapshotId) {
@@ -955,13 +1024,7 @@ export class BoardRecoveryCoordinator {
       }
       this.discardAliasesFor(snapshotId);
     }
-    try {
-      const ok = await this.store.acknowledge(scopeKey, sequence, snapshotId, ackedDraftRevision);
-      this.pruneVersionCursorIfIdle(scopeKey);
-      return ok;
-    } catch {
-      return false;
-    }
+    return ok;
   }
 
   async listPendingMetadata(): Promise<RecoveryMetadata[]> {
@@ -998,38 +1061,90 @@ export class BoardRecoveryCoordinator {
     }
     if (!ok) return false;
     if (this.isDiscardedSnapshotId(snapshotId)) return false;
-    // B7-02 + B8-01: propagate orphan protection to independent pre-init orphan queue and memory mirror.
+    // B7-02 + B8-01 + B9-01 + M9-03: propagate orphan protection to bounded pre-init orphan queue and memory mirror.
     this.recordVerifiedOrphanId(snapshotId);
+    let fallbackSnap: RecoverySnapshotV1 | null = null;
     if (!this.initialized) {
       const moved = this.movePreInitEntryToOrphan(snapshotId);
       if (!moved && !this.preInitOrphansById.has(snapshotId)) {
-        const snap = await this.readSnapshot(snapshotId);
-        if (snap?.draft && !this.isDiscardedSnapshotId(snapshotId)) {
-          this.preInitOrphansById.set(snapshotId, {
-            scopeKey: snap.scopeKey,
-            entry: {
-              params: {
-                writerId: snap.writerId,
-                sessionId: snap.sessionId,
-                sourcePath: snap.sourcePath,
-                documentId: snap.documentId,
-                baseRevisionId: snap.baseRevisionId,
-                editRevision: snap.editRevision,
-                sourceSchemaVersion: snap.sourceSchemaVersion,
-                reason: snap.reason,
-                raw: snap.raw,
-                draft: snap.draft
-              },
-              byteLength: snap.byteLength,
-              tempSnapshotId: snapshotId,
-              boardCopyVerified: true
+        fallbackSnap = await this.readSnapshot(snapshotId);
+        if (fallbackSnap?.draft && !this.isDiscardedSnapshotId(snapshotId)) {
+          const maxPreInitBytes = Math.min(this.quota.totalBytes, PRE_INIT_MAX_BYTES);
+          for (const oldKey of [...this.preInitByScope.keys()]) {
+            if (this.preInitPendingCount < PRE_INIT_MAX_ENTRIES && this.preInitBytes + fallbackSnap.byteLength <= maxPreInitBytes) {
+              break;
             }
-          });
-          this.preInitBytes += snap.byteLength;
+            const oldEntry = this.preInitByScope.get(oldKey);
+            const oldVerified = Boolean(
+              oldEntry && (oldEntry.boardCopyVerified || (oldEntry.tempSnapshotId && this.isVerifiedOrphanId(oldEntry.tempSnapshotId)))
+            );
+            if (oldVerified && oldEntry?.tempSnapshotId) {
+              this.movePreInitEntryToOrphan(oldEntry.tempSnapshotId);
+            } else {
+              this.removePreInitEntry(oldKey);
+            }
+          }
+          if (this.preInitPendingCount < PRE_INIT_MAX_ENTRIES && this.preInitBytes + fallbackSnap.byteLength <= maxPreInitBytes) {
+            this.preInitOrphansById.set(snapshotId, {
+              scopeKey: fallbackSnap.scopeKey,
+              entry: {
+                params: {
+                  writerId: fallbackSnap.writerId,
+                  sessionId: fallbackSnap.sessionId,
+                  sourcePath: fallbackSnap.sourcePath,
+                  documentId: fallbackSnap.documentId,
+                  baseRevisionId: fallbackSnap.baseRevisionId,
+                  editRevision: fallbackSnap.editRevision,
+                  sourceSchemaVersion: fallbackSnap.sourceSchemaVersion,
+                  reason: fallbackSnap.reason,
+                  raw: fallbackSnap.raw,
+                  draft: fallbackSnap.draft
+                },
+                byteLength: fallbackSnap.byteLength,
+                tempSnapshotId: snapshotId,
+                boardCopyVerified: true
+              }
+            });
+            this.preInitBytes += fallbackSnap.byteLength;
+          } else {
+            this.sessionMemory.retainVerifiedOrphan({
+              key: `${fallbackSnap.writerId}:${fallbackSnap.sessionId}`,
+              sourcePath: fallbackSnap.sourcePath,
+              raw: fallbackSnap.raw,
+              draft: fallbackSnap.draft,
+              editRevision: fallbackSnap.editRevision,
+              mirrorId: snapshotId
+            });
+            new Notice(t("modal.unsavedFailed"), 7000);
+          }
         }
       }
     }
-    this.sessionMemory.markMirrorBoardVerified(snapshotId);
+    const mirrorProtected = this.sessionMemory.markMirrorBoardVerified(snapshotId);
+    if (!this.initialized && !mirrorProtected && !this.isDiscardedSnapshotId(snapshotId)) {
+      const queued = this.preInitOrphansById.get(snapshotId)?.entry;
+      const draft = queued?.params.draft ?? fallbackSnap?.draft;
+      const raw = queued
+        ? (queued.params.raw ?? (queued.params.board ? serializeBoard(queued.params.board) : ""))
+        : (fallbackSnap?.raw ?? "");
+      const writerId = queued?.params.writerId ?? fallbackSnap?.writerId;
+      const sessionId = queued?.params.sessionId ?? fallbackSnap?.sessionId;
+      const sourcePath = queued?.params.sourcePath ?? fallbackSnap?.sourcePath;
+      const editRevision = queued?.params.editRevision ?? fallbackSnap?.editRevision;
+      if (draft && raw && writerId && sessionId && sourcePath) {
+        const retained = this.sessionMemory.retainVerifiedOrphan({
+          key: `${writerId}:${sessionId}`,
+          sourcePath,
+          raw,
+          draft,
+          editRevision,
+          mirrorId: snapshotId
+        });
+        if (!retained && !this.isDiscardedSnapshotId(snapshotId)) {
+          return false;
+        }
+      }
+    }
     return true;
   }
 
@@ -1159,6 +1274,7 @@ export class BoardRecoveryCoordinator {
     this.discardedSnapshotIds.clear();
     this.verifiedOrphanSnapshotIds.clear();
     this.aliasesByCanonical.clear();
+    this.totalAliasCount = 0;
     this.clearPreInitQueue();
     this.store.close();
   }

@@ -3309,6 +3309,7 @@ var BoardRecoveryCoordinator = class {
     this.discardedSnapshotIds = /* @__PURE__ */ new Set();
     this.verifiedOrphanSnapshotIds = /* @__PURE__ */ new Set();
     this.aliasesByCanonical = /* @__PURE__ */ new Map();
+    this.totalAliasCount = 0;
     this.preInitBytes = 0;
     this.mutationVersion = 0;
     this.disposed = false;
@@ -3381,21 +3382,45 @@ var BoardRecoveryCoordinator = class {
   linkAliasSnapshot(canonicalId, aliasId) {
     if (!canonicalId || !aliasId || canonicalId === aliasId) return;
     let set = this.aliasesByCanonical.get(canonicalId);
+    if (set == null ? void 0 : set.has(aliasId)) return;
+    while (this.totalAliasCount >= MAX_DISCARDED_SNAPSHOT_IDS) {
+      const oldestCanonical = this.aliasesByCanonical.keys().next().value;
+      if (oldestCanonical === void 0) break;
+      const oldestSet = this.aliasesByCanonical.get(oldestCanonical);
+      if (!oldestSet || oldestSet.size === 0) {
+        this.aliasesByCanonical.delete(oldestCanonical);
+        continue;
+      }
+      const oldestAlias = oldestSet.values().next().value;
+      if (oldestAlias === void 0) {
+        this.aliasesByCanonical.delete(oldestCanonical);
+        continue;
+      }
+      oldestSet.delete(oldestAlias);
+      this.totalAliasCount = Math.max(0, this.totalAliasCount - 1);
+      if (oldestSet.size === 0) this.aliasesByCanonical.delete(oldestCanonical);
+    }
+    set = this.aliasesByCanonical.get(canonicalId);
     if (!set) {
       set = /* @__PURE__ */ new Set();
       this.aliasesByCanonical.set(canonicalId, set);
     }
-    set.add(aliasId);
-    while (this.aliasesByCanonical.size > MAX_DISCARDED_SNAPSHOT_IDS) {
-      const oldest = this.aliasesByCanonical.keys().next().value;
-      if (oldest === void 0) break;
-      this.aliasesByCanonical.delete(oldest);
+    if (!set.has(aliasId)) {
+      set.add(aliasId);
+      this.totalAliasCount += 1;
     }
+  }
+  /** M9-01: allow modal exact-identity dedup to compensate if async stale alias linking previously failed. */
+  registerVerifiedDuplicateAlias(canonicalId, aliasId) {
+    if (!canonicalId || !aliasId || canonicalId === aliasId) return;
+    if (this.isDiscardedSnapshotId(canonicalId) || this.isDiscardedSnapshotId(aliasId)) return;
+    this.linkAliasSnapshot(canonicalId, aliasId);
   }
   discardAliasesFor(canonicalId) {
     const aliases = this.aliasesByCanonical.get(canonicalId);
     if (!aliases) return;
     this.aliasesByCanonical.delete(canonicalId);
+    this.totalAliasCount = Math.max(0, this.totalAliasCount - aliases.size);
     for (const aliasId of aliases) {
       this.recordDiscardedSnapshotId(aliasId);
       this.sessionMemory.recordDiscardedMirrorId(aliasId);
@@ -3406,6 +3431,35 @@ var BoardRecoveryCoordinator = class {
         }
       }
       this.sessionMemory.completeExactMirror(aliasId, true);
+    }
+  }
+  /** B9-01: before clearing pre-init queues on init failure/degradation, protect every verified orphan in memory. */
+  retainPreInitOrphansInMemory() {
+    var _a;
+    const candidates = [];
+    for (const rec of this.preInitOrphansById.values()) {
+      candidates.push(rec.entry);
+    }
+    for (const entry of this.preInitByScope.values()) {
+      const isVerified = Boolean(
+        entry.boardCopyVerified || entry.tempSnapshotId && this.isVerifiedOrphanId(entry.tempSnapshotId)
+      );
+      if (isVerified) candidates.push(entry);
+    }
+    for (const entry of candidates) {
+      const item = entry.params;
+      if (!item.draft) continue;
+      if (entry.tempSnapshotId && this.isDiscardedSnapshotId(entry.tempSnapshotId)) continue;
+      const raw = (_a = item.raw) != null ? _a : item.board ? serializeBoard(item.board) : "";
+      if (!raw) continue;
+      this.sessionMemory.retainVerifiedOrphan({
+        key: `${item.writerId}:${item.sessionId}`,
+        sourcePath: item.sourcePath,
+        raw,
+        draft: item.draft,
+        editRevision: item.editRevision,
+        mirrorId: entry.tempSnapshotId
+      });
     }
   }
   clearPreInitQueue() {
@@ -3472,6 +3526,7 @@ var BoardRecoveryCoordinator = class {
       this.vaultScope = `mem-${makeId("scope")}`;
       this.degradedReason = (_a = scopeInfo.reason) != null ? _a : "unsupported-host-storage";
       this.store = new MemoryRecoveryStore();
+      this.retainPreInitOrphansInMemory();
       this.clearPreInitQueue();
       this.initialized = true;
       return;
@@ -3480,6 +3535,7 @@ var BoardRecoveryCoordinator = class {
     if (!hasIndexedDbSupport()) {
       this.degradedReason = "indexeddb-unavailable";
       this.store = new MemoryRecoveryStore();
+      this.retainPreInitOrphansInMemory();
       this.clearPreInitQueue();
       this.initialized = true;
       return;
@@ -3602,6 +3658,7 @@ var BoardRecoveryCoordinator = class {
       }
       this.degradedReason = "indexeddb-open-failed";
       this.store = new MemoryRecoveryStore();
+      this.retainPreInitOrphansInMemory();
       this.clearPreInitQueue();
     }
     this.initialized = true;
@@ -3808,7 +3865,7 @@ var BoardRecoveryCoordinator = class {
             }
           }
           for (const oldKey of [...this.preInitByScope.keys()]) {
-            if (this.preInitByScope.size < PRE_INIT_MAX_ENTRIES && this.preInitBytes + byteLength <= maxPreInitBytes) {
+            if (this.preInitPendingCount < PRE_INIT_MAX_ENTRIES && this.preInitBytes + byteLength <= maxPreInitBytes) {
               break;
             }
             const oldEntry = this.preInitByScope.get(oldKey);
@@ -3821,7 +3878,7 @@ var BoardRecoveryCoordinator = class {
               this.removePreInitEntry(oldKey);
             }
           }
-          if (this.preInitBytes + byteLength <= maxPreInitBytes) {
+          if (this.preInitPendingCount < PRE_INIT_MAX_ENTRIES && this.preInitBytes + byteLength <= maxPreInitBytes) {
             this.preInitByScope.set(scopeKey, {
               params: { ...params, raw },
               byteLength,
@@ -4031,7 +4088,15 @@ var BoardRecoveryCoordinator = class {
       if (queued && this.isResolvedByWatermark(scopeKey, queued.params.editRevision, (_g = (_f = queued.params.draft) == null ? void 0 : _f.draftRevision) != null ? _g : 0, Boolean(queued.params.draft))) {
         this.queuedByScope.delete(scopeKey);
       }
-    } else {
+    }
+    let ok = false;
+    try {
+      ok = await this.store.acknowledge(scopeKey, sequence, snapshotId, ackedDraftRevision);
+      this.pruneVersionCursorIfIdle(scopeKey);
+    } catch (e) {
+      return false;
+    }
+    if (ok && snapshotId) {
       this.removePreInitOrphan(snapshotId);
       const pre = this.preInitByScope.get(scopeKey);
       if (pre && pre.tempSnapshotId === snapshotId) {
@@ -4042,13 +4107,7 @@ var BoardRecoveryCoordinator = class {
       }
       this.discardAliasesFor(snapshotId);
     }
-    try {
-      const ok = await this.store.acknowledge(scopeKey, sequence, snapshotId, ackedDraftRevision);
-      this.pruneVersionCursorIfIdle(scopeKey);
-      return ok;
-    } catch (e) {
-      return false;
-    }
+    return ok;
   }
   async listPendingMetadata() {
     if (!this.vaultScope) return [];
@@ -4072,6 +4131,7 @@ var BoardRecoveryCoordinator = class {
     return res.status === "found" ? res.snapshot : null;
   }
   async markBoardRecoveredKeepDraft(snapshotId) {
+    var _a, _b, _c, _d, _e, _f, _g, _h;
     if (this.isDiscardedSnapshotId(snapshotId)) return false;
     let ok = false;
     try {
@@ -4082,36 +4142,86 @@ var BoardRecoveryCoordinator = class {
     if (!ok) return false;
     if (this.isDiscardedSnapshotId(snapshotId)) return false;
     this.recordVerifiedOrphanId(snapshotId);
+    let fallbackSnap = null;
     if (!this.initialized) {
       const moved = this.movePreInitEntryToOrphan(snapshotId);
       if (!moved && !this.preInitOrphansById.has(snapshotId)) {
-        const snap = await this.readSnapshot(snapshotId);
-        if ((snap == null ? void 0 : snap.draft) && !this.isDiscardedSnapshotId(snapshotId)) {
-          this.preInitOrphansById.set(snapshotId, {
-            scopeKey: snap.scopeKey,
-            entry: {
-              params: {
-                writerId: snap.writerId,
-                sessionId: snap.sessionId,
-                sourcePath: snap.sourcePath,
-                documentId: snap.documentId,
-                baseRevisionId: snap.baseRevisionId,
-                editRevision: snap.editRevision,
-                sourceSchemaVersion: snap.sourceSchemaVersion,
-                reason: snap.reason,
-                raw: snap.raw,
-                draft: snap.draft
-              },
-              byteLength: snap.byteLength,
-              tempSnapshotId: snapshotId,
-              boardCopyVerified: true
+        fallbackSnap = await this.readSnapshot(snapshotId);
+        if ((fallbackSnap == null ? void 0 : fallbackSnap.draft) && !this.isDiscardedSnapshotId(snapshotId)) {
+          const maxPreInitBytes = Math.min(this.quota.totalBytes, PRE_INIT_MAX_BYTES);
+          for (const oldKey of [...this.preInitByScope.keys()]) {
+            if (this.preInitPendingCount < PRE_INIT_MAX_ENTRIES && this.preInitBytes + fallbackSnap.byteLength <= maxPreInitBytes) {
+              break;
             }
-          });
-          this.preInitBytes += snap.byteLength;
+            const oldEntry = this.preInitByScope.get(oldKey);
+            const oldVerified = Boolean(
+              oldEntry && (oldEntry.boardCopyVerified || oldEntry.tempSnapshotId && this.isVerifiedOrphanId(oldEntry.tempSnapshotId))
+            );
+            if (oldVerified && (oldEntry == null ? void 0 : oldEntry.tempSnapshotId)) {
+              this.movePreInitEntryToOrphan(oldEntry.tempSnapshotId);
+            } else {
+              this.removePreInitEntry(oldKey);
+            }
+          }
+          if (this.preInitPendingCount < PRE_INIT_MAX_ENTRIES && this.preInitBytes + fallbackSnap.byteLength <= maxPreInitBytes) {
+            this.preInitOrphansById.set(snapshotId, {
+              scopeKey: fallbackSnap.scopeKey,
+              entry: {
+                params: {
+                  writerId: fallbackSnap.writerId,
+                  sessionId: fallbackSnap.sessionId,
+                  sourcePath: fallbackSnap.sourcePath,
+                  documentId: fallbackSnap.documentId,
+                  baseRevisionId: fallbackSnap.baseRevisionId,
+                  editRevision: fallbackSnap.editRevision,
+                  sourceSchemaVersion: fallbackSnap.sourceSchemaVersion,
+                  reason: fallbackSnap.reason,
+                  raw: fallbackSnap.raw,
+                  draft: fallbackSnap.draft
+                },
+                byteLength: fallbackSnap.byteLength,
+                tempSnapshotId: snapshotId,
+                boardCopyVerified: true
+              }
+            });
+            this.preInitBytes += fallbackSnap.byteLength;
+          } else {
+            this.sessionMemory.retainVerifiedOrphan({
+              key: `${fallbackSnap.writerId}:${fallbackSnap.sessionId}`,
+              sourcePath: fallbackSnap.sourcePath,
+              raw: fallbackSnap.raw,
+              draft: fallbackSnap.draft,
+              editRevision: fallbackSnap.editRevision,
+              mirrorId: snapshotId
+            });
+            new import_obsidian.Notice(t("modal.unsavedFailed"), 7e3);
+          }
         }
       }
     }
-    this.sessionMemory.markMirrorBoardVerified(snapshotId);
+    const mirrorProtected = this.sessionMemory.markMirrorBoardVerified(snapshotId);
+    if (!this.initialized && !mirrorProtected && !this.isDiscardedSnapshotId(snapshotId)) {
+      const queued = (_a = this.preInitOrphansById.get(snapshotId)) == null ? void 0 : _a.entry;
+      const draft = (_b = queued == null ? void 0 : queued.params.draft) != null ? _b : fallbackSnap == null ? void 0 : fallbackSnap.draft;
+      const raw = queued ? (_c = queued.params.raw) != null ? _c : queued.params.board ? serializeBoard(queued.params.board) : "" : (_d = fallbackSnap == null ? void 0 : fallbackSnap.raw) != null ? _d : "";
+      const writerId = (_e = queued == null ? void 0 : queued.params.writerId) != null ? _e : fallbackSnap == null ? void 0 : fallbackSnap.writerId;
+      const sessionId = (_f = queued == null ? void 0 : queued.params.sessionId) != null ? _f : fallbackSnap == null ? void 0 : fallbackSnap.sessionId;
+      const sourcePath = (_g = queued == null ? void 0 : queued.params.sourcePath) != null ? _g : fallbackSnap == null ? void 0 : fallbackSnap.sourcePath;
+      const editRevision = (_h = queued == null ? void 0 : queued.params.editRevision) != null ? _h : fallbackSnap == null ? void 0 : fallbackSnap.editRevision;
+      if (draft && raw && writerId && sessionId && sourcePath) {
+        const retained = this.sessionMemory.retainVerifiedOrphan({
+          key: `${writerId}:${sessionId}`,
+          sourcePath,
+          raw,
+          draft,
+          editRevision,
+          mirrorId: snapshotId
+        });
+        if (!retained && !this.isDiscardedSnapshotId(snapshotId)) {
+          return false;
+        }
+      }
+    }
     return true;
   }
   async discardSnapshot(snapshotId) {
@@ -4234,6 +4344,7 @@ var BoardRecoveryCoordinator = class {
     this.discardedSnapshotIds.clear();
     this.verifiedOrphanSnapshotIds.clear();
     this.aliasesByCanonical.clear();
+    this.totalAliasCount = 0;
     this.clearPreInitQueue();
     this.store.close();
   }
@@ -8518,8 +8629,15 @@ var UnsavedRecoveryModal = class extends import_obsidian4.Modal {
         if (meta.checksum !== memChecksum) continue;
         const fullSnap = await this.coordinator.readSnapshot(meta.snapshotId);
         if (fullSnap && fullSnap.raw === mem.raw && draftsEqual2(fullSnap.draft, mem.draft)) {
-          exactMatch = true;
-          break;
+          const expectedKey = `${fullSnap.writerId}:${fullSnap.sessionId}`;
+          const sameIdentity = (mem.key === expectedKey || mem.key.startsWith(`${expectedKey}::orphan::`)) && (mem.editRevision === void 0 || mem.editRevision === fullSnap.editRevision);
+          if (sameIdentity) {
+            if (mem.mirrorId && mem.mirrorId !== fullSnap.snapshotId) {
+              this.coordinator.registerVerifiedDuplicateAlias(fullSnap.snapshotId, mem.mirrorId);
+            }
+            exactMatch = true;
+            break;
+          }
         }
       }
       if (!exactMatch) uniqueMemoryItems.push(mem);
@@ -8550,6 +8668,8 @@ var UnsavedRecoveryModal = class extends import_obsidian4.Modal {
         box.value = draftText;
       };
       let rowBusy = false;
+      let verifiedPath = null;
+      let verifiedSnapshot = null;
       let discardBtn = null;
       const saveBtn = actions.createEl("button", { text: t("modal.unsavedSave"), attr: { type: "button" } });
       if (meta.boardCopyVerified) {
@@ -8563,7 +8683,37 @@ var UnsavedRecoveryModal = class extends import_obsidian4.Modal {
         rowBusy = true;
         saveBtn.disabled = true;
         if (discardBtn) discardBtn.disabled = true;
+        const finishVerifiedRow = (snapshot) => {
+          if (snapshot) {
+            for (const mem of this.recovery.list()) {
+              if (mem.sourcePath === snapshot.sourcePath && mem.raw === snapshot.raw && draftsEqual2(mem.draft, snapshot.draft)) {
+                this.recovery.complete(mem);
+              }
+            }
+          }
+          row.remove();
+          if (!listEl.children.length) this.close();
+        };
+        if (verifiedPath !== null) {
+          void this.coordinator.acknowledgeSaved(meta.scopeKey, meta.sequence, meta.snapshotId).then((acked) => {
+            if (!acked) {
+              rowBusy = false;
+              saveBtn.disabled = false;
+              if (discardBtn) discardBtn.disabled = false;
+              new import_obsidian4.Notice(t("modal.unsavedFailed"), 7e3);
+              return;
+            }
+            finishVerifiedRow(verifiedSnapshot);
+          }).catch(() => {
+            rowBusy = false;
+            saveBtn.disabled = false;
+            if (discardBtn) discardBtn.disabled = false;
+            new import_obsidian4.Notice(t("modal.unsavedFailed"), 7e3);
+          });
+          return;
+        }
         void this.coordinator.readSnapshot(meta.snapshotId).then(async (snapshot) => {
+          var _a2, _b2;
           if (!snapshot) throw new Error("Snapshot missing");
           const result = await this.savePersistedCopy(snapshot);
           if (result.unappliedDraft) {
@@ -8573,13 +8723,15 @@ var UnsavedRecoveryModal = class extends import_obsidian4.Modal {
             new import_obsidian4.Notice(t("modal.recoveryMissingDraft"), 9e3);
             return;
           }
-          for (const mem of this.recovery.list()) {
-            if (mem.sourcePath === snapshot.sourcePath && mem.raw === snapshot.raw && draftsEqual2(mem.draft, snapshot.draft)) {
-              this.recovery.complete(mem);
-            }
+          if ((_a2 = result.completion) == null ? void 0 : _a2.ackFailed) {
+            verifiedPath = (_b2 = result.path) != null ? _b2 : "verified";
+            verifiedSnapshot = snapshot;
+            rowBusy = false;
+            saveBtn.disabled = false;
+            if (discardBtn) discardBtn.disabled = false;
+            return;
           }
-          row.remove();
-          if (!listEl.children.length) this.close();
+          finishVerifiedRow(snapshot);
         }).catch((error) => {
           rowBusy = false;
           saveBtn.disabled = false;
@@ -9033,7 +9185,21 @@ async function saveRecoveredSnapshotCopy(app, coordinator, snapshot) {
     throw new Error("Recovery copy readback verification failed");
   }
   if (unappliedDraft === null) {
-    await coordinator.acknowledgeSaved(snapshot.scopeKey, snapshot.sequence, snapshot.snapshotId);
+    const acked = await coordinator.acknowledgeSaved(snapshot.scopeKey, snapshot.sequence, snapshot.snapshotId);
+    if (!acked) {
+      new import_obsidian6.Notice(t("modal.unsavedSaved", { path }), 8e3);
+      new import_obsidian6.Notice(t("modal.unsavedFailed"), 8e3);
+      return {
+        path,
+        missingAssets,
+        unappliedDraft: null,
+        completion: {
+          boardCopyVerified: true,
+          draftResolved: false,
+          ackFailed: true
+        }
+      };
+    }
   } else {
     if (coordinator.isExplicitlyDiscarded(snapshot.snapshotId)) {
       return {

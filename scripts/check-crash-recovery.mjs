@@ -2957,3 +2957,296 @@ function makeBoardJson(docId, markerId, imagePath) {
   }
   console.log("✓ CR81 (M8-03) reverse-order background transfer ACKs draft-less & applicable-draft copies cleanly");
 }
+
+// CR82 (B9-01): active slot replaced before V5 orphan promotion + openStore() rejects -> BOTH D2 orphan and V6 survive in memory
+{
+  let rejectOpen;
+  const openGate = new Promise((_, rej) => { rejectOpen = rej; });
+  const kv = new Map();
+  const fakeApp = { loadLocalStorage: (k) => kv.get(k), saveLocalStorage: (k, v) => { kv.set(k, v); } };
+  const mem = new M.UnsavedBoardRecovery();
+  const coord = new M.BoardRecoveryCoordinator(mem);
+  const files82 = new Map();
+  let createEntered;
+  const createEnteredP = new Promise((r) => { createEntered = r; });
+  let releaseCreate;
+  const createGate = new Promise((r) => { releaseCreate = r; });
+  const app82 = {
+    vault: {
+      getAbstractFileByPath: (p) => files82.get(p) ?? null,
+      createFolder: async (p) => { files82.set(p, new TestFolder(p)); },
+      create: async (p, content) => {
+        createEntered();
+        await createGate;
+        const f = Object.assign(new TestFile(), { path: p, content });
+        files82.set(p, f);
+        return f;
+      },
+      read: async (f) => f.content
+    }
+  };
+  const prevIdb = ctx.indexedDB;
+  ctx.indexedDB = { open: () => ({}) };
+  try {
+    const initP = coord.init(fakeApp, "infinite-board-dev", false, async () => openGate);
+    await coord.captureImmediate({
+      writerId: "w-82", sessionId: "1", sourcePath: "Boards/82.board", documentId: "doc-82",
+      baseRevisionId: "r0", editRevision: 5, sourceSchemaVersion: 6, reason: "draft",
+      raw: makeBoardJson("doc-82", "v5"),
+      draft: { elementId: "gone-82", elementType: "text", text: "开库失败保留孤儿-CR82", composing: false, draftRevision: 2 }
+    });
+    const preSnap = await coord.readSnapshot((await coord.listPendingMetadata())[0].snapshotId);
+    const copyP = M.saveRecoveredSnapshotCopy(app82, coord, preSnap);
+    await createEnteredP;
+    // Capture V6 BEFORE V5 orphan promotion finishes, replacing the active memory slot & preInitByScope
+    await coord.captureImmediate({
+      writerId: "w-82", sessionId: "1", sourcePath: "Boards/82.board", documentId: "doc-82",
+      baseRevisionId: "r0", editRevision: 6, sourceSchemaVersion: 6, reason: "checkpoint",
+      raw: makeBoardJson("doc-82", "v6")
+    });
+    releaseCreate();
+    await copyP;
+    // Now reject openStore() so temp store is replaced by fresh MemoryRecoveryStore and pre-init queues clear
+    rejectOpen(new Error("idb open failed"));
+    await initP;
+    assert.equal(coord.degradationReason, "indexeddb-open-failed");
+    assert.ok(mem.list().some((s) => s.boardCopyVerified && s.draft?.text === "开库失败保留孤儿-CR82"), "CR82 (B9-01): D2 orphan must survive openStore failure");
+    assert.ok(mem.list().some((s) => !s.boardCopyVerified && s.editRevision === 6), "CR82 (B9-01): V6 active snapshot must coexist beside D2");
+    coord.dispose();
+  } finally {
+    ctx.indexedDB = prevIdb;
+  }
+  console.log("✓ CR82 (B9-01) pre-init orphan survives active-slot replacement and openStore failure");
+}
+
+// CR83 (M9-01): modal exact-identity dedup compensates when initial stale alias lookup failed
+{
+  const makeEl83 = (tag = "div", spec = {}, parent = null) => {
+    const listeners = new Map();
+    const children = [];
+    let removed = false;
+    const el = {
+      tag, cls: spec.cls ?? "", attr: spec.attr ? { ...spec.attr } : {}, text: spec.text ?? "", value: "", disabled: false, children,
+      get removed() { return removed; },
+      empty() { children.length = 0; },
+      createDiv(s = {}) { const c = makeEl83("div", s, el); children.push(c); return c; },
+      createEl(t, s = {}) { const c = makeEl83(t, s, el); children.push(c); return c; },
+      querySelector(sel) {
+        for (const c of children) {
+          if (sel.startsWith(".") && c.cls.split(" ").includes(sel.slice(1))) return c;
+          const nested = c.querySelector(sel);
+          if (nested) return nested;
+        }
+        return null;
+      },
+      setText(t) { el.text = t; },
+      addEventListener(type, fn) { if (!listeners.has(type)) listeners.set(type, []); listeners.get(type).push(fn); },
+      dispatch(type) { for (const fn of [...(listeners.get(type) ?? [])]) fn(); },
+      remove() { removed = true; if (parent) { const idx = parent.children.indexOf(el); if (idx >= 0) parent.children.splice(idx, 1); } }
+    };
+    return el;
+  };
+  const store = new M.MemoryRecoveryStore();
+  const mem = new M.UnsavedBoardRecovery();
+  const coord = new M.BoardRecoveryCoordinator(mem);
+  coord.configureForTest(store, "v-cr83", "infinite-board-dev");
+  const raw = makeBoardJson("doc-83", "v10");
+  await coord.captureImmediate({
+    writerId: "w", sessionId: "1", sourcePath: "Boards/83.board", documentId: "doc-83",
+    baseRevisionId: "r0", editRevision: 10, sourceSchemaVersion: 6, reason: "checkpoint", raw
+  }, 0, undefined, "rec-canon-83");
+  // Inject failure during stale alias lookup so coordinator cannot link alias Y
+  const origList = store.listPendingMetadata.bind(store);
+  store.listPendingMetadata = async () => { throw new Error("transient list error"); };
+  const staleRes = await coord.captureImmediate({
+    writerId: "w", sessionId: "1", sourcePath: "Boards/83.board", documentId: "doc-83",
+    baseRevisionId: "r0", editRevision: 10, sourceSchemaVersion: 6, reason: "unload", raw
+  }, 0, undefined, "rec-alias-83");
+  assert.equal(staleRes.reason, "stale");
+  store.listPendingMetadata = origList;
+  // Seed same-session memory mirror Y + unrelated session memory snapshot Z (must NOT be touched)
+  mem.capture("w:1", "Boards/83.board", raw, { editRevision: 10, mirrorId: "rec-alias-83" });
+  mem.capture("other:2", "Boards/83.board", raw, { editRevision: 10, mirrorId: "rec-other-83" });
+  // Modal deduplicates Y against X and registers verified duplicate alias; Z stays visible separately
+  const modal = new M.UnsavedRecoveryModal({}, mem, async () => {}, coord, async () => ({ unappliedDraft: null }));
+  modal.contentEl = makeEl83("div");
+  modal.close = () => {};
+  const listEl = makeEl83("div");
+  await modal.renderEntries(listEl);
+  const rows = listEl.children.filter((c) => c.cls === "infinite-board-recovery-row");
+  assert.equal(rows.length, 2, "CR83: canonical X and unrelated session Z visible; Y deduplicated");
+  const discardBtn = rows[0].querySelector(".infinite-board-recovery-discard");
+  discardBtn.dispatch("click");
+  discardBtn.dispatch("click");
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal((await coord.listPendingMetadata()).length, 0);
+  assert.equal(mem.size, 1, "CR83 (M9-01): alias Y cleared, unrelated session Z preserved");
+  assert.equal(mem.list()[0].mirrorId, "rec-other-83");
+  coord.dispose();
+  console.log("✓ CR83 (M9-01) modal exact-identity dedup compensates failed stale alias lookup without touching other sessions");
+}
+
+// CR84 (M9-02): exact ACK failure (false & reject) keeps row open for ACK-only retry without duplicate recovery files
+{
+  const makeEl84 = (tag = "div", spec = {}, parent = null) => {
+    const listeners = new Map();
+    const children = [];
+    let removed = false;
+    const el = {
+      tag, cls: spec.cls ?? "", attr: spec.attr ? { ...spec.attr } : {}, text: spec.text ?? "", value: "", disabled: false, children,
+      get removed() { return removed; },
+      empty() { children.length = 0; },
+      createDiv(s = {}) { const c = makeEl84("div", s, el); children.push(c); return c; },
+      createEl(t, s = {}) { const c = makeEl84(t, s, el); children.push(c); return c; },
+      querySelector(sel) {
+        for (const c of children) {
+          if (sel.startsWith(".") && c.cls.split(" ").includes(sel.slice(1))) return c;
+          const nested = c.querySelector(sel);
+          if (nested) return nested;
+        }
+        return null;
+      },
+      setText(t) { el.text = t; },
+      addEventListener(type, fn) { if (!listeners.has(type)) listeners.set(type, []); listeners.get(type).push(fn); },
+      dispatch(type) { for (const fn of [...(listeners.get(type) ?? [])]) fn(); },
+      remove() { removed = true; if (parent) { const idx = parent.children.indexOf(el); if (idx >= 0) parent.children.splice(idx, 1); } }
+    };
+    return el;
+  };
+  for (const failMode of ["false", "reject"]) {
+    const store = new M.MemoryRecoveryStore();
+    const origAck = store.acknowledge.bind(store);
+    let failAck = true;
+    store.acknowledge = async (...args) => {
+      if (failAck) {
+        failAck = false;
+        if (failMode === "reject") throw new Error("ack tx failed");
+        return false;
+      }
+      return origAck(...args);
+    };
+    const mem = new M.UnsavedBoardRecovery();
+    const coord = new M.BoardRecoveryCoordinator(mem);
+    coord.configureForTest(store, `v-cr84-${failMode}`, "infinite-board-dev");
+    const raw = makeBoardJson(`doc-84-${failMode}`, "v2");
+    await coord.captureImmediate({
+      writerId: "w", sessionId: "1", sourcePath: `Boards/84-${failMode}.board`, documentId: `doc-84-${failMode}`,
+      baseRevisionId: "r0", editRevision: 2, sourceSchemaVersion: 6, reason: "checkpoint", raw
+    }, 0, undefined, `rec-84-${failMode}`);
+    mem.capture("w:1", `Boards/84-${failMode}.board`, raw, { editRevision: 2, mirrorId: `rec-84-${failMode}` });
+    let createCalls = 0;
+    const files84 = new Map();
+    const app84 = {
+      vault: {
+        getAbstractFileByPath: (p) => files84.get(p) ?? null,
+        createFolder: async (p) => { files84.set(p, new TestFolder(p)); },
+        create: async (p, content) => {
+          createCalls += 1;
+          const f = Object.assign(new TestFile(), { path: p, content });
+          files84.set(p, f);
+          return f;
+        },
+        read: async (f) => f.content
+      }
+    };
+    const modal = new M.UnsavedRecoveryModal(
+      app84,
+      mem,
+      async () => {},
+      coord,
+      (snap) => M.saveRecoveredSnapshotCopy(app84, coord, snap)
+    );
+    modal.contentEl = makeEl84("div");
+    modal.close = () => {};
+    const listEl = makeEl84("div");
+    await modal.renderEntries(listEl);
+    const row = listEl.children[0];
+    const saveBtn = row.children[1].children[0];
+    saveBtn.dispatch("click");
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(createCalls, 1, `CR84 (${failMode}): recovery copy created once`);
+    assert.equal(row.removed, false, `CR84 (${failMode}): failed ACK must keep row open`);
+    assert.equal(saveBtn.disabled, false, `CR84 (${failMode}): saveBtn re-enabled for ACK-only retry`);
+    assert.equal((await coord.listPendingMetadata()).length, 1, `CR84 (${failMode}): persisted record still pending`);
+    assert.equal(mem.size, 1, `CR84 (${failMode}): mirror NOT prematurely cleared on failed ACK`);
+    // Second click retries ONLY ACK -> 0 extra files created
+    saveBtn.dispatch("click");
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(createCalls, 1, `CR84 (${failMode}): retry MUST NOT create duplicate recovery file`);
+    assert.equal(row.removed, true, `CR84 (${failMode}): row removed after ACK succeeds`);
+    assert.equal((await coord.listPendingMetadata()).length, 0);
+    assert.equal(mem.size, 0);
+    coord.dispose();
+  }
+  console.log("✓ CR84 (M9-02) exact ACK false/reject keeps row open for ACK-only retry without duplicate files");
+}
+
+// CR85 (M9-03): pre-init unified 16-entry budget counts both normal scopes and independent orphans
+{
+  let releaseOpen;
+  const openGate = new Promise((r) => { releaseOpen = r; });
+  const kv = new Map();
+  const fakeApp = { loadLocalStorage: (k) => kv.get(k), saveLocalStorage: (k, v) => { kv.set(k, v); } };
+  const mem = new M.UnsavedBoardRecovery();
+  const coord = new M.BoardRecoveryCoordinator(mem);
+  const files85 = new Map();
+  const app85 = {
+    vault: {
+      getAbstractFileByPath: (p) => files85.get(p) ?? null,
+      createFolder: async (p) => { files85.set(p, new TestFolder(p)); },
+      create: async (p, content) => {
+        const f = Object.assign(new TestFile(), { path: p, content });
+        files85.set(p, f);
+        return f;
+      },
+      read: async (f) => f.content
+    }
+  };
+  const prevIdb = ctx.indexedDB;
+  ctx.indexedDB = { open: () => ({}) };
+  try {
+    const initP = coord.init(fakeApp, "infinite-board-dev", false, async () => {
+      await openGate;
+      throw new Error("open failed");
+    });
+    await coord.captureImmediate({
+      writerId: "w-o", sessionId: "0", sourcePath: "Boards/85-o.board", documentId: "doc-85-o",
+      baseRevisionId: "r0", editRevision: 1, sourceSchemaVersion: 6, reason: "draft",
+      raw: makeBoardJson("doc-85-o", "v1"),
+      draft: { elementId: "gone-85", elementType: "text", text: "预算内孤儿-CR85", composing: false, draftRevision: 1 }
+    });
+    const orphanSnap = await coord.readSnapshot((await coord.listPendingMetadata())[0].snapshotId);
+    await M.saveRecoveredSnapshotCopy(app85, coord, orphanSnap);
+    for (let i = 1; i <= 16; i += 1) {
+      await coord.captureImmediate({
+        writerId: "w-n", sessionId: String(i), sourcePath: `Boards/85-${i}.board`, documentId: `doc-85-${i}`,
+        baseRevisionId: "r0", editRevision: 1, sourceSchemaVersion: 6, reason: "checkpoint",
+        raw: makeBoardJson(`doc-85-${i}`, `v${i}`)
+      });
+    }
+    assert.ok(coord.preInitPendingCount <= 16, `CR85 (M9-03): combined pre-init count must stay <= 16 (got ${coord.preInitPendingCount})`);
+    releaseOpen();
+    await initP;
+    assert.ok(mem.list().some((s) => s.boardCopyVerified && s.draft?.text === "预算内孤儿-CR85"), "CR85: verified orphan preserved after open failure");
+    coord.dispose();
+  } finally {
+    ctx.indexedDB = prevIdb;
+  }
+  console.log("✓ CR85 (M9-03) unified pre-init 16-entry budget counts orphans and preserves them on open failure");
+}
+
+// CR86 (MIN9-01): aliasesByCanonical enforces global cap across repeated stale duplicates on one canonical ID
+{
+  const store = new M.MemoryRecoveryStore();
+  const mem = new M.UnsavedBoardRecovery();
+  const coord = new M.BoardRecoveryCoordinator(mem);
+  coord.configureForTest(store, "v-cr86", "infinite-board-dev");
+  for (let i = 0; i < 300; i += 1) {
+    coord.registerVerifiedDuplicateAlias("canon-86", `alias-${i}`);
+  }
+  let total = 0;
+  for (const s of coord.aliasesByCanonical.values()) total += s.size;
+  assert.ok(total <= 256, `CR86 (MIN9-01): total aliases across all sets must stay <= 256 (got ${total})`);
+  coord.dispose();
+  console.log("✓ CR86 (MIN9-01) global alias cap stays <= 256 under repeated duplicates on one canonical ID");
+}

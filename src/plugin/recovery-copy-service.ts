@@ -14,6 +14,7 @@ const RECOVERY_ROOT = "Infinite Board Recoveries";
 export interface RecoveryCompletion {
   readonly boardCopyVerified: boolean;
   readonly draftResolved: boolean;
+  readonly ackFailed?: boolean;
 }
 
 export interface SaveEmergencySnapshotResult {
@@ -168,7 +169,22 @@ export async function saveRecoveredSnapshotCopy(
     throw new Error("Recovery copy readback verification failed");
   }
   if (unappliedDraft === null) {
-    await coordinator.acknowledgeSaved(snapshot.scopeKey, snapshot.sequence, snapshot.snapshotId);
+    // M9-02: check exact ACK result; never report cleanup as done if persistent ACK failed.
+    const acked = await coordinator.acknowledgeSaved(snapshot.scopeKey, snapshot.sequence, snapshot.snapshotId);
+    if (!acked) {
+      new Notice(t("modal.unsavedSaved", { path }), 8000);
+      new Notice(t("modal.unsavedFailed"), 8000);
+      return {
+        path,
+        missingAssets,
+        unappliedDraft: null,
+        completion: {
+          boardCopyVerified: true,
+          draftResolved: false,
+          ackFailed: true
+        }
+      };
+    }
   } else {
     // M8-02: re-check explicit discard before and after persistent mark to prevent late orphan resurrection.
     if (coordinator.isExplicitlyDiscarded(snapshot.snapshotId)) {

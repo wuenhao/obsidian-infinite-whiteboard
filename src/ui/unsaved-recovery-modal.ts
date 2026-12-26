@@ -29,7 +29,13 @@ export class UnsavedRecoveryModal extends Modal {
       snapshot: UnsavedBoardSnapshot
     ) => Promise<{ unappliedDraft: { text: string } | null; promotedSnapshot?: UnsavedBoardSnapshot | null } | void>,
     private readonly coordinator?: BoardRecoveryCoordinator,
-    private readonly savePersistedCopy?: (snapshot: RecoverySnapshotV1) => Promise<{ unappliedDraft: { text: string } | null }>
+    private readonly savePersistedCopy?: (
+      snapshot: RecoverySnapshotV1
+    ) => Promise<{
+      path?: string;
+      unappliedDraft: { text: string } | null;
+      completion?: { boardCopyVerified: boolean; draftResolved: boolean; ackFailed?: boolean };
+    }>
   ) {
     super(app);
   }
@@ -91,8 +97,18 @@ export class UnsavedRecoveryModal extends Modal {
         if (meta.checksum !== memChecksum) continue;
         const fullSnap = await this.coordinator.readSnapshot(meta.snapshotId);
         if (fullSnap && fullSnap.raw === mem.raw && draftsEqual(fullSnap.draft, mem.draft)) {
-          exactMatch = true;
-          break;
+          const expectedKey = `${fullSnap.writerId}:${fullSnap.sessionId}`;
+          const sameIdentity =
+            (mem.key === expectedKey || mem.key.startsWith(`${expectedKey}::orphan::`)) &&
+            (mem.editRevision === undefined || mem.editRevision === fullSnap.editRevision);
+          if (sameIdentity) {
+            if (mem.mirrorId && mem.mirrorId !== fullSnap.snapshotId) {
+              // M9-01: register verified duplicate alias if async stale linking previously failed.
+              this.coordinator.registerVerifiedDuplicateAlias(fullSnap.snapshotId, mem.mirrorId);
+            }
+            exactMatch = true;
+            break;
+          }
         }
       }
       if (!exactMatch) uniqueMemoryItems.push(mem);
@@ -126,6 +142,8 @@ export class UnsavedRecoveryModal extends Modal {
       };
 
       let rowBusy = false;
+      let verifiedPath: string | null = null;
+      let verifiedSnapshot: RecoverySnapshotV1 | null = null;
       let discardBtn: HTMLButtonElement | null = null;
       const saveBtn = actions.createEl("button", { text: t("modal.unsavedSave"), attr: { type: "button" } });
       if (meta.boardCopyVerified) {
@@ -139,6 +157,37 @@ export class UnsavedRecoveryModal extends Modal {
         rowBusy = true;
         saveBtn.disabled = true;
         if (discardBtn) discardBtn.disabled = true;
+        const finishVerifiedRow = (snapshot: { sourcePath: string; raw: string; draft?: { elementId: string; text: string; draftRevision: number } } | null): void => {
+          if (snapshot) {
+            // Clear any identical in-memory duplicate only after verified disk readback & ACK succeeded.
+            for (const mem of this.recovery.list()) {
+              if (mem.sourcePath === snapshot.sourcePath && mem.raw === snapshot.raw && draftsEqual(mem.draft, snapshot.draft)) {
+                this.recovery.complete(mem);
+              }
+            }
+          }
+          row.remove();
+          if (!listEl.children.length) this.close();
+        };
+        if (verifiedPath !== null) {
+          // M9-02: recovery copy already verified on disk — retry ONLY persistent ACK (no duplicate file).
+          void this.coordinator.acknowledgeSaved(meta.scopeKey, meta.sequence, meta.snapshotId).then((acked) => {
+            if (!acked) {
+              rowBusy = false;
+              saveBtn.disabled = false;
+              if (discardBtn) discardBtn.disabled = false;
+              new Notice(t("modal.unsavedFailed"), 7000);
+              return;
+            }
+            finishVerifiedRow(verifiedSnapshot);
+          }).catch(() => {
+            rowBusy = false;
+            saveBtn.disabled = false;
+            if (discardBtn) discardBtn.disabled = false;
+            new Notice(t("modal.unsavedFailed"), 7000);
+          });
+          return;
+        }
         void this.coordinator.readSnapshot(meta.snapshotId).then(async (snapshot) => {
           if (!snapshot) throw new Error("Snapshot missing");
           const result = await this.savePersistedCopy!(snapshot);
@@ -150,14 +199,16 @@ export class UnsavedRecoveryModal extends Modal {
             new Notice(t("modal.recoveryMissingDraft"), 9000);
             return;
           }
-          // Clear any identical in-memory duplicate only after verified disk readback succeeded.
-          for (const mem of this.recovery.list()) {
-            if (mem.sourcePath === snapshot.sourcePath && mem.raw === snapshot.raw && draftsEqual(mem.draft, snapshot.draft)) {
-              this.recovery.complete(mem);
-            }
+          if (result.completion?.ackFailed) {
+            // M9-02: copy is verified on disk, keep row open for ACK-only retry (no duplicate file creation).
+            verifiedPath = result.path ?? "verified";
+            verifiedSnapshot = snapshot;
+            rowBusy = false;
+            saveBtn.disabled = false;
+            if (discardBtn) discardBtn.disabled = false;
+            return;
           }
-          row.remove();
-          if (!listEl.children.length) this.close();
+          finishVerifiedRow(snapshot);
         }).catch((error) => {
           rowBusy = false;
           saveBtn.disabled = false;
