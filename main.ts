@@ -120,7 +120,12 @@ export default class InfiniteBoardPlugin extends Plugin {
   async saveUnsavedSnapshot(
     snapshot: UnsavedBoardSnapshot
   ): Promise<{ unappliedDraft: { text: string } | null; promotedSnapshot: UnsavedBoardSnapshot | null }> {
-    const result = await saveEmergencyUnsavedSnapshot(this.app, this.unsavedRecovery, snapshot);
+    const result = await saveEmergencyUnsavedSnapshot(
+      this.app,
+      this.unsavedRecovery,
+      snapshot,
+      this.recoveryCoordinator
+    );
     return { unappliedDraft: result.unappliedDraft, promotedSnapshot: result.promotedSnapshot };
   }
 

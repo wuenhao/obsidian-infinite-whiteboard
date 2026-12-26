@@ -654,13 +654,17 @@ export class BoardSyncController {
       if (frozenHasPendingDraft) {
         // MIN5-01 + B6-01: promote matching orphan draft even if active slot was replaced mid-copy.
         const promoted = this.host.unsavedRecovery.promoteOrphanDraft(frozenRetained, frozenExpectedDraft);
-        if (!promoted && !frozenRetained.draft) {
+        if (promoted) {
+          if (promoted.mirrorId && this.host.recoveryCoordinator) {
+            void this.host.recoveryCoordinator.markBoardRecoveredKeepDraft(promoted.mirrorId);
+          }
+        } else if (!frozenRetained.draft) {
           this.host.unsavedRecovery.completeIfResolved(
             frozenRetained.key,
             frozenEditRevision,
             frozenCommittedDraftRevision
           );
-        } else if (!promoted && !this.host.unsavedRecovery.wasDiscarded(frozenRetained)) {
+        } else if (!this.host.unsavedRecovery.wasDiscarded(frozenRetained)) {
           throw new Error("Failed to preserve orphan recovery draft");
         }
       } else {

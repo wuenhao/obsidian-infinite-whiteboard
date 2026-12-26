@@ -2220,3 +2220,147 @@ function makeBoardJson(docId, markerId, imagePath) {
   coordB.dispose();
   console.log("✓ CR70 memory mirror discard blocks retry & promoted orphan survives retry success with full reconciliation");
 }
+
+// CR71 (B7-01): reverse order — background retry transfers mirror WHILE vault.create() is paused; D3 still promotes & survives pruning
+{
+  let failOnce = true;
+  let releaseRetry;
+  let retryAllowed;
+  const retryGate = new Promise((r) => { retryAllowed = r; });
+  const store = new M.MemoryRecoveryStore();
+  const origPut = store.putIfNewer.bind(store);
+  store.putIfNewer = async (snap, q) => {
+    if (failOnce) { failOnce = false; throw new Error("first fail"); }
+    if (snap.editRevision === 7 && releaseRetry !== false) {
+      await retryGate;
+    }
+    return origPut(snap, q);
+  };
+  const mem = new M.UnsavedBoardRecovery();
+  const coord = new M.BoardRecoveryCoordinator(mem);
+  coord.configureForTest(store, "v-cr71", "infinite-board-dev", M.getRecoveryQuota(false), [15]);
+  const files71 = new Map();
+  let createEntered;
+  const createEnteredP = new Promise((r) => { createEntered = r; });
+  let releaseCreate;
+  const createGate = new Promise((r) => { releaseCreate = r; });
+  const app71 = {
+    vault: {
+      getAbstractFileByPath: (p) => files71.get(p) ?? null,
+      createFolder: async (p) => { files71.set(p, new TestFolder(p)); },
+      create: async (p, content) => {
+        createEntered();
+        await createGate;
+        const f = Object.assign(new TestFile(), { path: p, content });
+        files71.set(p, f);
+        return f;
+      },
+      read: async (f) => f.content
+    }
+  };
+  await coord.captureImmediate({
+    writerId: "w", sessionId: "1", sourcePath: "Boards/71.board", documentId: "doc-71",
+    baseRevisionId: "r0", editRevision: 7, sourceSchemaVersion: 6, reason: "draft",
+    raw: makeBoardJson("doc-71", "v7"),
+    draft: { elementId: "gone-71", elementType: "text", text: "反向孤儿-CR71", composing: false, draftRevision: 3 }
+  });
+  const snap71 = mem.list()[0];
+  assert.ok(snap71 && snap71.mirrorId);
+  // Start recovery copy and pause inside vault.create()
+  const copyP = M.saveEmergencyUnsavedSnapshot(app71, mem, snap71, coord);
+  await createEnteredP;
+  // Let background retry succeed FIRST while vault.create() is still paused
+  retryAllowed();
+  await new Promise((r) => setTimeout(r, 50));
+  assert.equal((await coord.listPendingMetadata()).length, 1, "CR71: retry must have persisted record");
+  // Now resume vault.create() -> MUST still promote orphan D3 (NOT treat as discarded!)
+  releaseCreate();
+  const res = await copyP;
+  assert.equal(res.unappliedDraft?.text, "反向孤儿-CR71", "CR71 (B7-01): transferred mirror MUST NOT be treated as discarded");
+  assert.equal(res.promotedSnapshot?.boardCopyVerified, true);
+  // Append 2 newer versions in the same scope so history pruning runs
+  releaseRetry = false;
+  for (const rev of [8, 9]) {
+    await coord.captureImmediate({
+      writerId: "w", sessionId: "1", sourcePath: "Boards/71.board", documentId: "doc-71",
+      baseRevisionId: "r0", editRevision: rev, sourceSchemaVersion: 6, reason: "checkpoint",
+      raw: makeBoardJson("doc-71", `v${rev}`)
+    });
+  }
+  const reopened = new M.BoardRecoveryCoordinator(new M.UnsavedBoardRecovery());
+  reopened.configureForTest(store, "v-cr71", "infinite-board-dev");
+  const pendingAfter = await reopened.listPendingMetadata();
+  const orphanAfter = pendingAfter.find((m) => m.boardCopyVerified && m.hasDraft);
+  assert.ok(orphanAfter, "CR71: promoted orphan D3 must survive pruning and reopen");
+  assert.equal((await reopened.readSnapshot(orphanAfter.snapshotId))?.draft?.text, "反向孤儿-CR71");
+  coord.dispose();
+  reopened.dispose();
+  console.log("✓ CR71 (B7-01) reverse-order background transfer still promotes orphan D3 and protects it across pruning");
+}
+
+// CR72 (B7-02): orphan promoted on temporary store during pending init() keeps boardCopyVerified=true after migration, ACK & pruning
+{
+  let releaseOpen;
+  const openGate = new Promise((r) => { releaseOpen = r; });
+  const kv = new Map();
+  const fakeApp = { loadLocalStorage: (k) => kv.get(k), saveLocalStorage: (k, v) => { kv.set(k, v); } };
+  const targetStore = new M.MemoryRecoveryStore();
+  const mem = new M.UnsavedBoardRecovery();
+  const coord = new M.BoardRecoveryCoordinator(mem);
+  const files72 = new Map();
+  const app72 = {
+    vault: {
+      getAbstractFileByPath: (p) => files72.get(p) ?? null,
+      createFolder: async (p) => { files72.set(p, new TestFolder(p)); },
+      create: async (p, content) => {
+        const f = Object.assign(new TestFile(), { path: p, content });
+        files72.set(p, f);
+        return f;
+      },
+      read: async (f) => f.content
+    }
+  };
+  const prevIdb = ctx.indexedDB;
+  ctx.indexedDB = { open: () => ({}) };
+  try {
+    const initP = coord.init(fakeApp, "infinite-board-dev", false, async () => {
+      await openGate;
+      return targetStore;
+    });
+    await coord.captureImmediate({
+      writerId: "w-72", sessionId: "1", sourcePath: "Boards/72.board", documentId: "doc-72",
+      baseRevisionId: "r0", editRevision: 5, sourceSchemaVersion: 6, reason: "draft",
+      raw: makeBoardJson("doc-72", "v5"),
+      draft: { elementId: "gone-72", elementType: "text", text: "预初始化孤儿-CR72", composing: false, draftRevision: 2 }
+    });
+    const preMeta = (await coord.listPendingMetadata())[0];
+    const preSnap = await coord.readSnapshot(preMeta.snapshotId);
+    const saved = await M.saveRecoveredSnapshotCopy(app72, coord, preSnap);
+    assert.equal(saved.completion.boardCopyVerified, true);
+    assert.equal(saved.completion.draftResolved, false);
+    assert.equal((await coord.listPendingMetadata())[0].boardCopyVerified, true);
+    // Finish IDB open -> migrate to targetStore
+    releaseOpen();
+    await initP;
+    const sk = coord.scopeKeyFor("doc-72", "w-72", "1");
+    // Ordinary ACK + 2 newer versions + reopen
+    await coord.acknowledgeSaved(sk, 6, undefined, 2);
+    for (const rev of [7, 8]) {
+      await coord.captureImmediate({
+        writerId: "w-72", sessionId: "1", sourcePath: "Boards/72.board", documentId: "doc-72",
+        baseRevisionId: "r0", editRevision: rev, sourceSchemaVersion: 6, reason: "checkpoint",
+        raw: makeBoardJson("doc-72", `v${rev}`)
+      });
+    }
+    const reopened = new M.BoardRecoveryCoordinator(new M.UnsavedBoardRecovery());
+    reopened.configureForTest(targetStore, coord.scope, "infinite-board-dev");
+    const surviving = (await reopened.listPendingMetadata()).find((m) => m.boardCopyVerified && m.hasDraft);
+    assert.ok(surviving, "CR72 (B7-02): migrated orphan MUST retain boardCopyVerified=true across ACK and pruning");
+    assert.equal((await reopened.readSnapshot(surviving.snapshotId))?.draft?.text, "预初始化孤儿-CR72");
+    coord.dispose();
+    reopened.dispose();
+  } finally {
+    ctx.indexedDB = prevIdb;
+  }
+  console.log("✓ CR72 (B7-02) pre-init promoted orphan preserves boardCopyVerified=true across migration, ACK & pruning");
+}

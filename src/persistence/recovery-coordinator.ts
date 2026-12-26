@@ -30,7 +30,13 @@ interface PreInitEntry {
   params: CaptureRecoveryParams;
   byteLength: number;
   tempSnapshotId?: string;
+  boardCopyVerified?: boolean;
 }
+
+export type RecoveryReadResult =
+  | { readonly status: "found"; readonly snapshot: RecoverySnapshotV1 }
+  | { readonly status: "missing" }
+  | { readonly status: "error" };
 
 interface AckWatermark {
   sequence: number;
@@ -105,6 +111,7 @@ export class BoardRecoveryCoordinator {
   private readonly preInitByScope = new Map<string, PreInitEntry>();
   private readonly ackedWatermarkByScope = new Map<string, AckWatermark>();
   private readonly discardedSnapshotIds = new Set<string>();
+  private readonly verifiedOrphanSnapshotIds = new Set<string>();
   private preInitBytes = 0;
   private mutationVersion = 0;
   private disposed = false;
@@ -159,6 +166,20 @@ export class BoardRecoveryCoordinator {
 
   private isDiscardedSnapshotId(snapshotId: string): boolean {
     return this.discardedSnapshotIds.has(snapshotId) || this.sessionMemory.wasMirrorDiscarded(snapshotId);
+  }
+
+  private isVerifiedOrphanId(snapshotId: string): boolean {
+    return this.verifiedOrphanSnapshotIds.has(snapshotId) || this.sessionMemory.wasMirrorPromotedToOrphan(snapshotId);
+  }
+
+  private recordVerifiedOrphanId(snapshotId: string): void {
+    this.verifiedOrphanSnapshotIds.delete(snapshotId);
+    this.verifiedOrphanSnapshotIds.add(snapshotId);
+    while (this.verifiedOrphanSnapshotIds.size > MAX_DISCARDED_SNAPSHOT_IDS) {
+      const oldest = this.verifiedOrphanSnapshotIds.values().next().value;
+      if (oldest === undefined) break;
+      this.verifiedOrphanSnapshotIds.delete(oldest);
+    }
   }
 
   private recordDiscardedSnapshotId(snapshotId: string): void {
@@ -269,30 +290,40 @@ export class BoardRecoveryCoordinator {
         if (entry.tempSnapshotId && this.isDiscardedSnapshotId(entry.tempSnapshotId)) {
           continue;
         }
+        const entryVerified = Boolean(
+          entry.boardCopyVerified ||
+          (entry.tempSnapshotId && this.isVerifiedOrphanId(entry.tempSnapshotId))
+        );
         const draftRev = item.draft?.draftRevision ?? 0;
-        if (this.isResolvedByWatermark(origScopeKey, item.editRevision, draftRev, Boolean(item.draft))) {
+        if (!entryVerified && this.isResolvedByWatermark(origScopeKey, item.editRevision, draftRev, Boolean(item.draft))) {
           continue;
         }
         const resolvedScopeKey = this.scopeKeyFor(item.documentId, item.writerId, item.sessionId);
-        if (this.isResolvedByWatermark(resolvedScopeKey, item.editRevision, draftRev, Boolean(item.draft))) {
+        if (!entryVerified && this.isResolvedByWatermark(resolvedScopeKey, item.editRevision, draftRev, Boolean(item.draft))) {
           continue;
         }
-        const result = await this.writeSnapshot(resolvedScopeKey, item, entry.tempSnapshotId);
+        const result = await this.writeSnapshot(resolvedScopeKey, item, entry.tempSnapshotId, entryVerified);
         if (this.disposed) {
           this.clearPreInitQueue();
           opened.close();
           return;
         }
-        // M6-01 + M6-02: reconcile discards or ACKs that arrived while migration write was in flight.
+        // M6-01 + M6-02 + B7-02: reconcile discards or ACKs that arrived while migration write was in flight.
         if (entry.tempSnapshotId && this.isDiscardedSnapshotId(entry.tempSnapshotId)) {
           if (result.stored) {
             try { await opened.deleteSnapshot(entry.tempSnapshotId); } catch { /* best-effort */ }
           }
           continue;
         }
+        const entryVerifiedAfter = Boolean(
+          entryVerified ||
+          entry.boardCopyVerified ||
+          (entry.tempSnapshotId && this.isVerifiedOrphanId(entry.tempSnapshotId))
+        );
         if (
-          this.isResolvedByWatermark(origScopeKey, item.editRevision, draftRev, Boolean(item.draft)) ||
-          this.isResolvedByWatermark(resolvedScopeKey, item.editRevision, draftRev, Boolean(item.draft))
+          !entryVerifiedAfter &&
+          (this.isResolvedByWatermark(origScopeKey, item.editRevision, draftRev, Boolean(item.draft)) ||
+            this.isResolvedByWatermark(resolvedScopeKey, item.editRevision, draftRev, Boolean(item.draft)))
         ) {
           if (result.stored) {
             const wm = this.ackedWatermarkByScope.get(resolvedScopeKey) ?? this.ackedWatermarkByScope.get(origScopeKey);
@@ -304,10 +335,10 @@ export class BoardRecoveryCoordinator {
         }
         if (result.stored || result.reason === "stale") {
           if (entry.tempSnapshotId) {
-            if (result.stored && this.sessionMemory.wasMirrorPromotedToOrphan(entry.tempSnapshotId)) {
+            if (result.stored && entryVerifiedAfter) {
               try { await opened.markBoardRecoveredKeepDraft(entry.tempSnapshotId); } catch { /* best-effort */ }
             }
-            this.sessionMemory.completeExactMirror(entry.tempSnapshotId, false);
+            this.sessionMemory.completeExactMirror(entry.tempSnapshotId, false, "transfer");
           } else {
             this.sessionMemory.completeIfResolved(
               `${item.writerId}:${item.sessionId}`,
@@ -610,13 +641,12 @@ export class BoardRecoveryCoordinator {
         return { stored: false, reason: "stale" };
       }
       if (result.stored) {
-        // M6-01: if a prior failed attempt of this chain created a fallback mirror, clear only that active mirror.
-        // Never wipe a promoted orphan draft that an open modal may still be bound to; mirror its verified flag to store.
+        // M6-01 + B7-01: transfer active mirror without marking it discarded so an in-flight copy can still promote.
         if (this.initialized) {
-          if (this.sessionMemory.wasMirrorPromotedToOrphan(attemptSnapshotId)) {
+          if (this.isVerifiedOrphanId(attemptSnapshotId)) {
             try { await this.store.markBoardRecoveredKeepDraft(attemptSnapshotId); } catch { /* best-effort */ }
           }
-          this.sessionMemory.completeExactMirror(attemptSnapshotId, false);
+          this.sessionMemory.completeExactMirror(attemptSnapshotId, false, "transfer");
         }
         // B3-03: only clear pending/retry entries owned by this write (never cancel a newer D2).
         const pendingNow = this.pendingByScope.get(scopeKey);
@@ -693,7 +723,8 @@ export class BoardRecoveryCoordinator {
   private async writeSnapshot(
     scopeKey: string,
     params: CaptureRecoveryParams,
-    preferredSnapshotId?: string
+    preferredSnapshotId?: string,
+    boardCopyVerified?: boolean
   ): Promise<RecoveryPutResult> {
     if (!this.vaultScope) return { stored: false, reason: "error" };
     try {
@@ -703,6 +734,10 @@ export class BoardRecoveryCoordinator {
       const assetPaths = board ? extractSnapshotAssetPaths(board) : [];
       const byteLength = utf8ByteLength(raw) + (params.draft ? utf8ByteLength(params.draft.text) : 0);
       const snapshotId = preferredSnapshotId ?? makeId("rec");
+      const verifiedOrphan = Boolean(
+        params.draft &&
+        (boardCopyVerified || (preferredSnapshotId && this.isVerifiedOrphanId(preferredSnapshotId)))
+      );
       const snapshot: RecoverySnapshotV1 = {
         formatVersion: 1,
         snapshotId,
@@ -726,7 +761,8 @@ export class BoardRecoveryCoordinator {
         hasDraft: Boolean(params.draft),
         draftElementId: params.draft?.elementId,
         draftRevision: params.draft?.draftRevision,
-        draft: params.draft
+        draft: params.draft,
+        ...(verifiedOrphan ? { boardCopyVerified: true } : {})
       };
       const putRes = await this.store.putIfNewer(snapshot, this.quota);
       if (!this.initialized && putRes.stored) {
@@ -753,8 +789,9 @@ export class BoardRecoveryCoordinator {
       this.ackedWatermarkByScope.set(scopeKey, nextWm);
       this.enforceWatermarkBound();
       const pre = this.preInitByScope.get(scopeKey);
-      if (pre && this.isResolvedByWatermark(scopeKey, pre.params.editRevision, pre.params.draft?.draftRevision ?? 0, Boolean(pre.params.draft))) {
-        if (pre.tempSnapshotId) this.sessionMemory.completeExactMirror(pre.tempSnapshotId);
+      const preVerified = Boolean(pre?.boardCopyVerified || (pre?.tempSnapshotId && this.isVerifiedOrphanId(pre.tempSnapshotId)));
+      if (pre && !preVerified && this.isResolvedByWatermark(scopeKey, pre.params.editRevision, pre.params.draft?.draftRevision ?? 0, Boolean(pre.params.draft))) {
+        if (pre.tempSnapshotId) this.sessionMemory.completeExactMirror(pre.tempSnapshotId, false, "discard");
         this.removePreInitEntry(scopeKey);
       }
       const queued = this.queuedByScope.get(scopeKey);
@@ -787,20 +824,38 @@ export class BoardRecoveryCoordinator {
     }
   }
 
-  async readSnapshot(snapshotId: string): Promise<RecoverySnapshotV1 | null> {
+  async readSnapshotStatus(snapshotId: string): Promise<RecoveryReadResult> {
     try {
-      return await this.store.readSnapshot(snapshotId);
+      const snapshot = await this.store.readSnapshot(snapshotId);
+      if (!snapshot) return { status: "missing" };
+      return { status: "found", snapshot };
     } catch {
-      return null;
+      return { status: "error" };
     }
   }
 
+  async readSnapshot(snapshotId: string): Promise<RecoverySnapshotV1 | null> {
+    const res = await this.readSnapshotStatus(snapshotId);
+    return res.status === "found" ? res.snapshot : null;
+  }
+
   async markBoardRecoveredKeepDraft(snapshotId: string): Promise<boolean> {
+    let ok = false;
     try {
-      return await this.store.markBoardRecoveredKeepDraft(snapshotId);
+      ok = await this.store.markBoardRecoveredKeepDraft(snapshotId);
     } catch {
       return false;
     }
+    if (!ok) return false;
+    // B7-02: propagate orphan protection to pending pre-init migration entry and memory mirror.
+    this.recordVerifiedOrphanId(snapshotId);
+    for (const entry of this.preInitByScope.values()) {
+      if (entry.tempSnapshotId === snapshotId) {
+        entry.boardCopyVerified = true;
+      }
+    }
+    this.sessionMemory.markMirrorBoardVerified(snapshotId);
+    return true;
   }
 
   async discardSnapshot(snapshotId: string): Promise<boolean> {
@@ -924,6 +979,7 @@ export class BoardRecoveryCoordinator {
     this.latestVersionByScope.clear();
     this.ackedWatermarkByScope.clear();
     this.discardedSnapshotIds.clear();
+    this.verifiedOrphanSnapshotIds.clear();
     this.clearPreInitQueue();
     this.store.close();
   }

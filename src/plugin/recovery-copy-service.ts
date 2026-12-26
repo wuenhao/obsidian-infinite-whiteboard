@@ -72,7 +72,8 @@ function uniqueRecoveryPath(app: App, sourcePath: string, suffix: string): strin
 export async function saveEmergencyUnsavedSnapshot(
   app: App,
   recovery: UnsavedBoardRecovery,
-  snapshot: UnsavedBoardSnapshot
+  snapshot: UnsavedBoardSnapshot,
+  coordinator?: BoardRecoveryCoordinator
 ): Promise<SaveEmergencySnapshotResult> {
   // B6-01: freeze expected draft identity BEFORE any async file I/O.
   const frozenDraftId = snapshot.draft
@@ -91,7 +92,7 @@ export async function saveEmergencyUnsavedSnapshot(
     new Notice(t("modal.unsavedSaved", { path }), 8000);
     return { path, unappliedDraft: null, promotedSnapshot: null };
   }
-  // M3-02 + B6-01 + MIN6-01: promote orphan draft independently even if active slot was replaced.
+  // M3-02 + B6-01 + B7-01 + MIN6-01: promote orphan draft independently even if active slot was replaced or transferred.
   const promotedSnapshot = recovery.promoteOrphanDraft(snapshot, frozenDraftId);
   if (!promotedSnapshot) {
     if (recovery.wasDiscarded(snapshot)) {
@@ -99,6 +100,12 @@ export async function saveEmergencyUnsavedSnapshot(
       return { path, unappliedDraft: null, promotedSnapshot: null };
     }
     throw new Error("Failed to preserve unapplied emergency recovery draft");
+  }
+  if (promotedSnapshot.mirrorId && coordinator) {
+    const lookup = await coordinator.readSnapshotStatus(promotedSnapshot.mirrorId);
+    if (lookup.status === "found") {
+      await coordinator.markBoardRecoveredKeepDraft(promotedSnapshot.mirrorId);
+    }
   }
   new Notice(t("modal.unsavedSaved", { path }), 8000);
   return { path, unappliedDraft, promotedSnapshot };
@@ -136,8 +143,17 @@ export async function saveRecoveredSnapshotCopy(
   if (unappliedDraft === null) {
     await coordinator.acknowledgeSaved(snapshot.scopeKey, snapshot.sequence, snapshot.snapshotId);
   } else {
-    // B-R2: NEVER delete an unresolved orphan draft until the user explicitly handles or discards it.
-    await coordinator.markBoardRecoveredKeepDraft(snapshot.snapshotId);
+    // B-R2 + B7-02: NEVER delete an unresolved orphan draft; fallback to emergency memory if store mark fails.
+    const marked = await coordinator.markBoardRecoveredKeepDraft(snapshot.snapshotId);
+    if (!marked) {
+      const fallbackKey = `${snapshot.writerId}:${snapshot.sessionId}`;
+      coordinator.sessionMemory.capture(fallbackKey, snapshot.sourcePath, snapshot.raw, {
+        draft: snapshot.draft,
+        editRevision: snapshot.editRevision,
+        mirrorId: snapshot.snapshotId
+      });
+      coordinator.sessionMemory.markMirrorBoardVerified(snapshot.snapshotId);
+    }
   }
   if (missingAssets.length > 0) {
     new Notice(t("modal.recoverySavedMissingAssets", { path, count: missingAssets.length }), 10000);

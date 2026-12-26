@@ -155,6 +155,8 @@ export class IndexedDbRecoveryStore implements RecoveryStore {
 
       const existingHead = (await requestToPromise(headStore.get(snapshot.scopeKey))) as RecoveryHeadRecord | undefined;
       const incomingDraftRev = snapshot.draft?.draftRevision ?? 0;
+      const isVerifiedOrphan = Boolean(snapshot.boardCopyVerified && snapshot.hasDraft);
+      let newerThanHead = !existingHead;
       if (existingHead) {
         const olderThanLatest =
           snapshot.sequence < existingHead.latestSequence ||
@@ -162,7 +164,8 @@ export class IndexedDbRecoveryStore implements RecoveryStore {
         const olderThanAcked =
           snapshot.sequence <= existingHead.ackedSequence &&
           !(snapshot.draft && incomingDraftRev > (existingHead.ackedDraftRevision ?? 0));
-        if (olderThanLatest || olderThanAcked) {
+        newerThanHead = !olderThanLatest;
+        if (!isVerifiedOrphan && (olderThanLatest || olderThanAcked)) {
           return { stored: false, reason: "stale" };
         }
       }
@@ -203,7 +206,7 @@ export class IndexedDbRecoveryStore implements RecoveryStore {
         scopeKey: snapshot.scopeKey,
         vaultScope: snapshot.vaultScope,
         channel: snapshot.channel,
-        latestSnapshotId: snapshot.snapshotId,
+        latestSnapshotId: newerThanHead ? snapshot.snapshotId : existingHead!.latestSnapshotId,
         latestSequence: Math.max(existingHead?.latestSequence ?? -1, snapshot.sequence),
         latestDraftRevision: Math.max(existingHead?.latestDraftRevision ?? 0, incomingDraftRev),
         ackedSequence: existingHead?.ackedSequence ?? -1,

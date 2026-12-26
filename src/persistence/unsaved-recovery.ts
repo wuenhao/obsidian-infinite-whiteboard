@@ -52,6 +52,7 @@ export class UnsavedBoardRecovery {
   private readonly orphanDrafts = new Map<string, UnsavedBoardSnapshot>();
   private readonly knownSnapshots = new WeakSet<UnsavedBoardSnapshot>();
   private readonly discardedSnapshots = new WeakSet<UnsavedBoardSnapshot>();
+  private readonly transferredSnapshots = new WeakSet<UnsavedBoardSnapshot>();
   private readonly promotedOrphans = new WeakMap<UnsavedBoardSnapshot, UnsavedBoardSnapshot>();
   private readonly discardedMirrorIds = new Set<string>();
   private readonly promotedMirrorIds = new Set<string>();
@@ -182,17 +183,36 @@ export class UnsavedBoardRecovery {
     return true;
   }
 
+  markMirrorBoardVerified(mirrorId: string): boolean {
+    recordBounded(this.promotedMirrorIds, mirrorId);
+    for (const entry of [...this.snapshots.values()]) {
+      if (entry.mirrorId === mirrorId && entry.draft) {
+        this.promoteOrphanDraft(entry);
+      }
+    }
+    return true;
+  }
+
   /** Clear only entries matching an exact recovery mirrorId; never deletes by session key alone. */
-  completeExactMirror(mirrorId: string, includeOrphans = true): boolean {
+  completeExactMirror(
+    mirrorId: string,
+    includeOrphans = true,
+    reason: "discard" | "transfer" = "discard"
+  ): boolean {
     let deleted = false;
     for (const [key, entry] of [...this.snapshots.entries()]) {
       if (entry.mirrorId === mirrorId) {
         this.snapshots.delete(key);
-        this.discardedSnapshots.add(entry);
+        if (reason === "transfer") {
+          // B7-01: background persistence transfer MUST NOT mark an in-flight copy as explicitly discarded.
+          this.transferredSnapshots.add(entry);
+        } else {
+          this.discardedSnapshots.add(entry);
+        }
         deleted = true;
       }
     }
-    if (includeOrphans) {
+    if (includeOrphans && reason === "discard") {
       for (const [key, entry] of [...this.orphanDrafts.entries()]) {
         if (entry.mirrorId === mirrorId) {
           this.orphanDrafts.delete(key);
