@@ -39,6 +39,9 @@ export interface CaptureRecoveryParams {
 interface PendingSessionWrite {
   timer: number;
   token: number;
+  dueAt: number;
+  getParams: () => CaptureRecoveryParams | null;
+  isBlocked?: () => boolean;
 }
 
 interface RetryTimerEntry {
@@ -179,26 +182,40 @@ export class BoardRecoveryCoordinator {
     isBlocked?: () => boolean
   ): void {
     if (this.disposed) return;
+    const safeDelay = Math.max(200, delayMs);
+    const desiredDueAt = Date.now() + safeDelay;
     const existing = this.pendingByScope.get(scopeKey);
+    const prevGet = existing?.getParams;
+    const prevBlocked = existing?.isBlocked;
+    const mergedGet = prevGet ? () => getParams() ?? prevGet() : getParams;
+    const mergedBlocked = isBlocked ?? prevBlocked;
+    this.mutationVersion += 1;
+
+    // B4-01: coalesce same-scope checkpoints by preserving the EARLIER valid deadline.
+    if (existing && existing.timer && existing.dueAt <= desiredDueAt) {
+      existing.getParams = mergedGet;
+      existing.isBlocked = mergedBlocked;
+      return;
+    }
+
     if (existing?.timer) {
       window.clearTimeout(existing.timer);
     }
     const token = this.nextToken++;
-    const safeDelay = Math.max(200, delayMs);
-    this.mutationVersion += 1;
-    const arm = (): void => {
+    const arm = (delay: number): void => {
       if (this.disposed) return;
+      const dueAt = Date.now() + delay;
       const timer = window.setTimeout(() => {
         if (this.disposed) return;
         const entry = this.pendingByScope.get(scopeKey);
         if (!entry || entry.token !== token) return;
         entry.timer = 0;
-        if (isBlocked?.()) {
+        if (entry.isBlocked?.()) {
           // M-R2: never serialize mid-stroke or during active drag/preview.
-          arm();
+          arm(safeDelay);
           return;
         }
-        const fresh = getParams();
+        const fresh = entry.getParams();
         if (!fresh) {
           if (this.pendingByScope.get(scopeKey)?.token === token) {
             this.pendingByScope.delete(scopeKey);
@@ -209,10 +226,10 @@ export class BoardRecoveryCoordinator {
           this.pendingByScope.delete(scopeKey);
         }
         void this.captureImmediate(fresh, 0, token);
-      }, safeDelay);
-      this.pendingByScope.set(scopeKey, { timer, token });
+      }, delay);
+      this.pendingByScope.set(scopeKey, { timer, token, dueAt, getParams: mergedGet, isBlocked: mergedBlocked });
     };
-    arm();
+    arm(safeDelay);
   }
 
   cancelPendingCheckpoint(documentId: string, writerId: string, sessionId: string): void {

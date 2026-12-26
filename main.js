@@ -3361,40 +3361,54 @@ var BoardRecoveryCoordinator = class {
   }
   scheduleCheckpoint(scopeKey, delayMs, getParams, isBlocked) {
     if (this.disposed) return;
+    const safeDelay = Math.max(200, delayMs);
+    const desiredDueAt = Date.now() + safeDelay;
     const existing = this.pendingByScope.get(scopeKey);
+    const prevGet = existing == null ? void 0 : existing.getParams;
+    const prevBlocked = existing == null ? void 0 : existing.isBlocked;
+    const mergedGet = prevGet ? () => {
+      var _a;
+      return (_a = getParams()) != null ? _a : prevGet();
+    } : getParams;
+    const mergedBlocked = isBlocked != null ? isBlocked : prevBlocked;
+    this.mutationVersion += 1;
+    if (existing && existing.timer && existing.dueAt <= desiredDueAt) {
+      existing.getParams = mergedGet;
+      existing.isBlocked = mergedBlocked;
+      return;
+    }
     if (existing == null ? void 0 : existing.timer) {
       window.clearTimeout(existing.timer);
     }
     const token = this.nextToken++;
-    const safeDelay = Math.max(200, delayMs);
-    this.mutationVersion += 1;
-    const arm = () => {
+    const arm = (delay) => {
       if (this.disposed) return;
+      const dueAt = Date.now() + delay;
       const timer = window.setTimeout(() => {
-        var _a, _b;
+        var _a, _b, _c;
         if (this.disposed) return;
         const entry = this.pendingByScope.get(scopeKey);
         if (!entry || entry.token !== token) return;
         entry.timer = 0;
-        if (isBlocked == null ? void 0 : isBlocked()) {
-          arm();
+        if ((_a = entry.isBlocked) == null ? void 0 : _a.call(entry)) {
+          arm(safeDelay);
           return;
         }
-        const fresh = getParams();
+        const fresh = entry.getParams();
         if (!fresh) {
-          if (((_a = this.pendingByScope.get(scopeKey)) == null ? void 0 : _a.token) === token) {
+          if (((_b = this.pendingByScope.get(scopeKey)) == null ? void 0 : _b.token) === token) {
             this.pendingByScope.delete(scopeKey);
           }
           return;
         }
-        if (((_b = this.pendingByScope.get(scopeKey)) == null ? void 0 : _b.token) === token) {
+        if (((_c = this.pendingByScope.get(scopeKey)) == null ? void 0 : _c.token) === token) {
           this.pendingByScope.delete(scopeKey);
         }
         void this.captureImmediate(fresh, 0, token);
-      }, safeDelay);
-      this.pendingByScope.set(scopeKey, { timer, token });
+      }, delay);
+      this.pendingByScope.set(scopeKey, { timer, token, dueAt, getParams: mergedGet, isBlocked: mergedBlocked });
     };
-    arm();
+    arm(safeDelay);
   }
   cancelPendingCheckpoint(documentId, writerId, sessionId) {
     const scopeKey = this.scopeKeyFor(documentId, writerId, sessionId);
@@ -16413,7 +16427,7 @@ var BoardSyncController = class {
     const decision = this.state.decideSave(this.canSave, this.host.isInputActive());
     if (decision === "skip") return this.conflictDetected ? "conflict" : !this.canSave ? "error" : "clean";
     if (decision === "defer-input") {
-      this.host.onScheduleSave(600);
+      this.scheduleSave(600);
       return "deferred";
     }
     if (decision === "defer-saving") return "deferred";

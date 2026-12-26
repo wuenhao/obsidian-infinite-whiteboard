@@ -302,7 +302,8 @@ export class BoardSyncController {
     const decision = this.state.decideSave(this.canSave, this.host.isInputActive());
     if (decision === "skip") return this.conflictDetected ? "conflict" : !this.canSave ? "error" : "clean";
     if (decision === "defer-input") {
-      this.host.onScheduleSave(600);
+      // B4-01: autosave retry must NEVER reset pending IME draft / recovery checkpoints.
+      this.scheduleSave(600);
       return "deferred";
     }
     if (decision === "defer-saving") return "deferred";
