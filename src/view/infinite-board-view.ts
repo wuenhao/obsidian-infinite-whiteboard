@@ -190,6 +190,7 @@ export class InfiniteBoardView extends FileView {
   private preservedUncommittedDraft: RejectedTextDraft | null = null;
   private hasPersistentContentDirty = false;
   private draftRevisionCounter = 0;
+  private committedDraftRevision = 0;
   private strokePathCache = new Map<string, { pointCount: number; path: Path2D }>();
   private readonly activeStrokeCache = new ActiveStrokeCache();
   private readonly holdShapeScheduler = new HoldToShapeScheduler();
@@ -340,6 +341,7 @@ export class InfiniteBoardView extends FileView {
       isInputActive: () => this.drawingPointer !== null || this.penPointer !== null || Boolean(this.textEditorOverlay?.isActive()),
       hasPendingTextDraft: () => Boolean(this.textEditorOverlay?.hasUnsavedDraft() || this.preservedUncommittedDraft),
       getPendingDraftForRecovery: () => this.buildRecoveryDraft(),
+      getCommittedDraftRevision: () => this.committedDraftRevision,
       capturePendingTextDraft: () => this.capturePendingTextDraft(),
       flushPendingTextDraft: () => {
         this.capturePendingTextDraft();
@@ -739,6 +741,8 @@ export class InfiniteBoardView extends FileView {
     this.textEditorOverlay = null;
     this.preservedUncommittedDraft = null;
     this.hasPersistentContentDirty = false;
+    this.draftRevisionCounter = 0;
+    this.committedDraftRevision = 0;
     this.insertMenuView?.dispose();
     this.insertMenuView = null;
     if (this.phoneZoomToastTimer) {
@@ -805,11 +809,11 @@ export class InfiniteBoardView extends FileView {
     }
   }
 
-  private applyDraftToBoardSnapshot(board: BoardData, draft: RejectedTextDraft | null): BoardData {
+  private applyDraftToBoardSnapshotWithStatus(board: BoardData, draft: RejectedTextDraft | null): { snapshot: BoardData; draftApplied: boolean } {
     const snapshot = cloneBoard(board);
-    if (!draft) return snapshot;
+    if (!draft) return { snapshot, draftApplied: false };
     const target = snapshot.elements.find((el) => el.id === draft.elementId);
-    if (!target || target.locked || target.type !== draft.elementType) return snapshot;
+    if (!target || target.locked || target.type !== draft.elementType) return { snapshot, draftApplied: false };
     const now = new Date().toISOString();
     if (target.type === "text") {
       target.text = draft.text;
@@ -818,7 +822,11 @@ export class InfiniteBoardView extends FileView {
       target.label = draft.text.trim() || undefined;
       target.updatedAt = now;
     }
-    return snapshot;
+    return { snapshot, draftApplied: true };
+  }
+
+  private applyDraftToBoardSnapshot(board: BoardData, draft: RejectedTextDraft | null): BoardData {
+    return this.applyDraftToBoardSnapshotWithStatus(board, draft).snapshot;
   }
 
   async onUnloadFile(file: TFile): Promise<void> {
@@ -831,9 +839,11 @@ export class InfiniteBoardView extends FileView {
       this.finishInputForBackground();
       const draftAtUnload = this.preservedUncommittedDraft;
       const hasUncommittedDraft = draftAtUnload !== null;
+      const draftRevAtUnload = this.draftRevisionCounter;
+      const committedDraftRevAtUnload = this.committedDraftRevision;
       const unloadDirty = this.dirty || hasUncommittedDraft;
       const editRevisionAtUnload = this.syncController.revision;
-      const detachedSnapshot = this.applyDraftToBoardSnapshot(this.data, draftAtUnload);
+      const { snapshot: detachedSnapshot, draftApplied: detachedDraftApplied } = this.applyDraftToBoardSnapshotWithStatus(this.data, draftAtUnload);
       const detachedRaw = serializeBoard(detachedSnapshot);
       const recoveryKey = `${this.recoveryOwnerId}:${session.id}`;
       if (unloadDirty && this.plugin.recoveryCoordinator) {
@@ -855,13 +865,20 @@ export class InfiniteBoardView extends FileView {
         if (this.boardSession.isCurrent(session)) {
           await this.saveNow();
           if (this.boardSession.isCurrent(session) && (this.dirty || this.preservedUncommittedDraft !== null)) {
-            const finalSnapshot = this.applyDraftToBoardSnapshot(this.data, this.preservedUncommittedDraft);
+            const finalDraft = this.preservedUncommittedDraft;
+            const { snapshot: finalSnapshot, draftApplied: finalDraftApplied } = this.applyDraftToBoardSnapshotWithStatus(this.data, finalDraft);
             await this.syncController.createRecoveryCopy(t("save.closeBackupLabel"), {
               file,
               session,
-              snapshot: finalSnapshot
+              snapshot: finalSnapshot,
+              editRevision: this.syncController.revision,
+              committedDraftRevision: finalDraftApplied ? this.draftRevisionCounter : this.committedDraftRevision,
+              hasPendingDraft: Boolean(finalDraft && !finalDraftApplied)
             });
-            this.preservedUncommittedDraft = null;
+            if (!finalDraft || finalDraftApplied) {
+              if (finalDraftApplied) this.committedDraftRevision = this.draftRevisionCounter;
+              this.preservedUncommittedDraft = null;
+            }
           }
         }
         if (!this.boardSession.isCurrent(session) && unloadDirty) {
@@ -870,7 +887,10 @@ export class InfiniteBoardView extends FileView {
             await this.syncController.createRecoveryCopy(t("save.closeBackupLabel"), {
               file,
               session,
-              snapshot: detachedSnapshot
+              snapshot: detachedSnapshot,
+              editRevision: editRevisionAtUnload,
+              committedDraftRevision: detachedDraftApplied ? draftRevAtUnload : committedDraftRevAtUnload,
+              hasPendingDraft: hasUncommittedDraft && !detachedDraftApplied
             });
           }
         }
@@ -908,6 +928,8 @@ export class InfiniteBoardView extends FileView {
     this.textEditorOverlay = null;
     this.preservedUncommittedDraft = null;
     this.hasPersistentContentDirty = false;
+    this.draftRevisionCounter = 0;
+    this.committedDraftRevision = 0;
     this.notePreviews.clear();
     this.minimapView?.dispose();
     this.minimapView = null;
@@ -1159,7 +1181,10 @@ export class InfiniteBoardView extends FileView {
     this.textEditorOverlay = new TextEditorOverlay(this.contentEl, {
       onCommit: (id, nextText) => {
         const accepted = this.selectionActions.commitTextEdit(id, nextText);
-        if (accepted) this.preservedUncommittedDraft = null;
+        if (accepted) {
+          this.committedDraftRevision = this.draftRevisionCounter;
+          this.preservedUncommittedDraft = null;
+        }
         this.invalidateSceneCache();
         this.scheduleRender();
         this.iosViewportResync.schedulePostEditResync();

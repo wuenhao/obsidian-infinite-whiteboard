@@ -1,4 +1,4 @@
-import { RecoveryQuotaConfig, selectEvictableSnapshotIds } from "./recovery-retention";
+import { compareRecoveryOrder, isSnapshotUnresolved, RecoveryQuotaConfig, selectEvictableSnapshotIds } from "./recovery-retention";
 import {
   RecoveryHeadRecord,
   RecoveryMetadata,
@@ -11,7 +11,7 @@ import {
 export interface RecoveryStore {
   readonly mode: RecoveryStorageMode;
   putIfNewer(snapshot: RecoverySnapshotV1, quota: RecoveryQuotaConfig): Promise<RecoveryPutResult>;
-  acknowledge(scopeKey: string, sequence: number, snapshotId?: string): Promise<boolean>;
+  acknowledge(scopeKey: string, sequence: number, snapshotId?: string, ackedDraftRevision?: number): Promise<boolean>;
   listPendingMetadata(vaultScope: string, channel: string): Promise<RecoveryMetadata[]>;
   readSnapshot(snapshotId: string): Promise<RecoverySnapshotV1 | null>;
   markBoardRecoveredKeepDraft(snapshotId: string): Promise<boolean>;
@@ -47,13 +47,20 @@ export class MemoryRecoveryStore implements RecoveryStore {
     const scopeRecords = [...this.metadata.values()].filter(
       (m) => m.vaultScope === snapshot.vaultScope && m.channel === snapshot.channel
     );
-    const { evictIds, canFit } = selectEvictableSnapshotIds(scopeRecords, this.heads, snapshot.byteLength, snapshot.capturedAt, quota);
+    const { evictIds, canFit } = selectEvictableSnapshotIds(
+      scopeRecords,
+      this.heads,
+      { scopeKey: snapshot.scopeKey, byteLength: snapshot.byteLength },
+      snapshot.capturedAt,
+      quota
+    );
+    // M3-03: reject before evicting anything so a failed write never deletes old records.
+    if (!canFit) {
+      return { stored: false, reason: "quota", evictedCount: 0 };
+    }
     for (const id of evictIds) {
       this.snapshots.delete(id);
       this.metadata.delete(id);
-    }
-    if (!canFit) {
-      return { stored: false, reason: "quota", evictedCount: evictIds.length };
     }
     const meta = toRecoveryMetadata(snapshot);
     this.snapshots.set(snapshot.snapshotId, snapshot);
@@ -63,24 +70,26 @@ export class MemoryRecoveryStore implements RecoveryStore {
       vaultScope: snapshot.vaultScope,
       channel: snapshot.channel,
       latestSnapshotId: snapshot.snapshotId,
-      latestSequence: snapshot.sequence,
+      latestSequence: Math.max(existingHead?.latestSequence ?? -1, snapshot.sequence),
       latestDraftRevision: Math.max(existingHead?.latestDraftRevision ?? 0, incomingDraftRev),
       ackedSequence: existingHead?.ackedSequence ?? -1,
       ackedDraftRevision: existingHead?.ackedDraftRevision ?? 0,
       updatedAt: snapshot.capturedAt
     });
-    // Keep at most 2 latest snapshots per active scope.
+    // Keep at most 2 latest snapshots per active scope PLUS any verified-board orphan drafts.
     const sameScope = [...this.metadata.values()]
       .filter((m) => m.scopeKey === snapshot.scopeKey)
-      .sort((a, b) => (b.sequence !== a.sequence ? b.sequence - a.sequence : (b.draftRevision ?? 0) - (a.draftRevision ?? 0)));
+      .sort(compareRecoveryOrder);
     for (let i = 2; i < sameScope.length; i += 1) {
-      this.snapshots.delete(sameScope[i].snapshotId);
-      this.metadata.delete(sameScope[i].snapshotId);
+      const candidate = sameScope[i];
+      if (candidate.boardCopyVerified && candidate.hasDraft) continue;
+      this.snapshots.delete(candidate.snapshotId);
+      this.metadata.delete(candidate.snapshotId);
     }
     return { stored: true, evictedCount: evictIds.length };
   }
 
-  async acknowledge(scopeKey: string, sequence: number, snapshotId?: string): Promise<boolean> {
+  async acknowledge(scopeKey: string, sequence: number, snapshotId?: string, ackedDraftRevision?: number): Promise<boolean> {
     if (snapshotId) {
       const target = this.metadata.get(snapshotId);
       if (!target || target.scopeKey !== scopeKey || target.sequence > sequence) return false;
@@ -92,24 +101,41 @@ export class MemoryRecoveryStore implements RecoveryStore {
         this.heads.set(scopeKey, {
           ...existingHead,
           ackedSequence: Math.max(existingHead.ackedSequence, sequence),
-          ackedDraftRevision: Math.max(existingHead.ackedDraftRevision ?? 0, target.draftRevision ?? 0),
+          ackedDraftRevision: Math.max(existingHead.ackedDraftRevision ?? 0, ackedDraftRevision ?? target.draftRevision ?? 0),
           updatedAt: Date.now()
         });
       }
       return true;
     }
     const existingHead = this.heads.get(scopeKey);
-    if (!existingHead && ![...this.metadata.values()].some((m) => m.scopeKey === scopeKey)) {
+    const hasScopeMetas = [...this.metadata.values()].some((m) => m.scopeKey === scopeKey);
+    if (!existingHead && !hasScopeMetas) {
       return false;
     }
-    const nextAcked = Math.max(existingHead?.ackedSequence ?? -1, sequence);
-    if (existingHead) {
-      this.heads.set(scopeKey, { ...existingHead, ackedSequence: nextAcked, updatedAt: Date.now() });
+    const nextAckedSeq = Math.max(existingHead?.ackedSequence ?? -1, sequence);
+    const nextAckedDraftRev = ackedDraftRevision !== undefined
+      ? Math.max(existingHead?.ackedDraftRevision ?? 0, ackedDraftRevision)
+      : (existingHead?.ackedDraftRevision ?? 0);
+    const nextHead: RecoveryHeadRecord | undefined = existingHead
+      ? {
+          ...existingHead,
+          latestSequence: Math.max(existingHead.latestSequence, nextAckedSeq),
+          ackedSequence: nextAckedSeq,
+          ackedDraftRevision: nextAckedDraftRev,
+          updatedAt: Date.now()
+        }
+      : undefined;
+    if (nextHead) {
+      this.heads.set(scopeKey, nextHead);
     }
     let removed = false;
     for (const [id, meta] of [...this.metadata.entries()]) {
       if (meta.scopeKey !== scopeKey) continue;
-      if (meta.sequence <= nextAcked && !meta.boardCopyVerified) {
+      if (nextHead && !isSnapshotUnresolved(meta, nextHead)) {
+        this.metadata.delete(id);
+        this.snapshots.delete(id);
+        removed = true;
+      } else if (!nextHead && meta.sequence <= nextAckedSeq && !(meta.boardCopyVerified && meta.hasDraft) && !(meta.hasDraft && (meta.draftRevision ?? 0) > nextAckedDraftRev)) {
         this.metadata.delete(id);
         this.snapshots.delete(id);
         removed = true;
@@ -122,15 +148,11 @@ export class MemoryRecoveryStore implements RecoveryStore {
     const out: RecoveryMetadata[] = [];
     for (const meta of this.metadata.values()) {
       if (meta.vaultScope !== vaultScope || meta.channel !== channel) continue;
-      const head = this.heads.get(meta.scopeKey);
-      if (head && meta.sequence <= head.ackedSequence) continue;
+      if (!isSnapshotUnresolved(meta, this.heads.get(meta.scopeKey))) continue;
       out.push(meta);
     }
     return out.sort((a, b) => {
-      if (a.scopeKey === b.scopeKey) {
-        if (b.sequence !== a.sequence) return b.sequence - a.sequence;
-        return (b.draftRevision ?? 0) - (a.draftRevision ?? 0);
-      }
+      if (a.scopeKey === b.scopeKey) return compareRecoveryOrder(a, b);
       return b.capturedAt - a.capturedAt;
     });
   }
@@ -150,18 +172,21 @@ export class MemoryRecoveryStore implements RecoveryStore {
 
   async deleteSnapshot(snapshotId: string): Promise<boolean> {
     const meta = this.metadata.get(snapshotId);
+    const hadMeta = this.metadata.delete(snapshotId);
+    const hadSnap = this.snapshots.delete(snapshotId);
     if (meta) {
+      // B3-01: only advance scope ack watermark when NO sibling snapshots remain.
+      const hasRemaining = [...this.metadata.values()].some((m) => m.scopeKey === meta.scopeKey);
       const head = this.heads.get(meta.scopeKey);
-      if (head) {
+      if (head && !hasRemaining) {
         this.heads.set(meta.scopeKey, {
           ...head,
           ackedSequence: Math.max(head.ackedSequence, meta.sequence),
+          ackedDraftRevision: Math.max(head.ackedDraftRevision ?? 0, meta.draftRevision ?? 0),
           updatedAt: Date.now()
         });
       }
     }
-    const hadMeta = this.metadata.delete(snapshotId);
-    const hadSnap = this.snapshots.delete(snapshotId);
     return hadMeta || hadSnap;
   }
 
@@ -178,8 +203,7 @@ export class MemoryRecoveryStore implements RecoveryStore {
     const refs = new Set<string>();
     for (const meta of this.metadata.values()) {
       if (meta.vaultScope !== vaultScope) continue;
-      const head = this.heads.get(meta.scopeKey);
-      if (head && meta.sequence <= head.ackedSequence && !meta.boardCopyVerified) continue;
+      if (!isSnapshotUnresolved(meta, this.heads.get(meta.scopeKey))) continue;
       for (const path of meta.assetPaths) refs.add(path);
     }
     return refs;

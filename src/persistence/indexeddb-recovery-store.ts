@@ -1,4 +1,4 @@
-import { RecoveryQuotaConfig, selectEvictableSnapshotIds } from "./recovery-retention";
+import { compareRecoveryOrder, isSnapshotUnresolved, RecoveryQuotaConfig, selectEvictableSnapshotIds } from "./recovery-retention";
 import { RecoveryStore } from "./recovery-store";
 import {
   RecoveryHeadRecord,
@@ -150,14 +150,21 @@ export class IndexedDbRecoveryStore implements RecoveryStore {
         if (h && typeof h.scopeKey === "string") headMap.set(h.scopeKey, h);
       }
 
-      const { evictIds, canFit } = selectEvictableSnapshotIds(validMetas, headMap, snapshot.byteLength, snapshot.capturedAt, quota);
+      const { evictIds, canFit } = selectEvictableSnapshotIds(
+        validMetas,
+        headMap,
+        { scopeKey: snapshot.scopeKey, byteLength: snapshot.byteLength },
+        snapshot.capturedAt,
+        quota
+      );
+      // M3-03: reject before evicting anything so a failed write never deletes old records.
+      if (!canFit) {
+        await done;
+        return { stored: false, reason: "quota", evictedCount: 0 };
+      }
       for (const id of evictIds) {
         snapStore.delete(id);
         metaStore.delete(id);
-      }
-      if (!canFit) {
-        await done;
-        return { stored: false, reason: "quota", evictedCount: evictIds.length };
       }
 
       const meta = toRecoveryMetadata(snapshot);
@@ -168,22 +175,22 @@ export class IndexedDbRecoveryStore implements RecoveryStore {
         vaultScope: snapshot.vaultScope,
         channel: snapshot.channel,
         latestSnapshotId: snapshot.snapshotId,
-        latestSequence: snapshot.sequence,
+        latestSequence: Math.max(existingHead?.latestSequence ?? -1, snapshot.sequence),
         latestDraftRevision: Math.max(existingHead?.latestDraftRevision ?? 0, incomingDraftRev),
         ackedSequence: existingHead?.ackedSequence ?? -1,
         ackedDraftRevision: existingHead?.ackedDraftRevision ?? 0,
         updatedAt: snapshot.capturedAt
       });
 
-      // Retain at most 2 latest snapshots for this scope inside the same transaction.
-      const sameScope = validMetas
-        .filter((m) => m.scopeKey === snapshot.scopeKey)
-        .sort((a, b) => (b.sequence !== a.sequence ? b.sequence - a.sequence : (b.draftRevision ?? 0) - (a.draftRevision ?? 0)));
-      sameScope.unshift(meta);
-      sameScope.sort((a, b) => (b.sequence !== a.sequence ? b.sequence - a.sequence : (b.draftRevision ?? 0) - (a.draftRevision ?? 0)));
+      // Retain at most 2 latest snapshots for this scope PLUS any verified-board orphan drafts.
+      const sameScope = validMetas.filter((m) => m.scopeKey === snapshot.scopeKey);
+      sameScope.push(meta);
+      sameScope.sort(compareRecoveryOrder);
       for (let i = 2; i < sameScope.length; i += 1) {
-        snapStore.delete(sameScope[i].snapshotId);
-        metaStore.delete(sameScope[i].snapshotId);
+        const candidate = sameScope[i];
+        if (candidate.boardCopyVerified && candidate.hasDraft) continue;
+        snapStore.delete(candidate.snapshotId);
+        metaStore.delete(candidate.snapshotId);
       }
 
       await done;
@@ -195,7 +202,7 @@ export class IndexedDbRecoveryStore implements RecoveryStore {
     }
   }
 
-  async acknowledge(scopeKey: string, sequence: number, snapshotId?: string): Promise<boolean> {
+  async acknowledge(scopeKey: string, sequence: number, snapshotId?: string, ackedDraftRevision?: number): Promise<boolean> {
     const tx = this.db.transaction([STORE_SNAPSHOTS, STORE_METADATA, STORE_HEADS], "readwrite");
     const done = transactionDone(tx);
     const snapStore = tx.objectStore(STORE_SNAPSHOTS);
@@ -217,7 +224,7 @@ export class IndexedDbRecoveryStore implements RecoveryStore {
         headStore.put({
           ...existingHead,
           ackedSequence: Math.max(existingHead.ackedSequence, sequence),
-          ackedDraftRevision: Math.max(existingHead.ackedDraftRevision ?? 0, targetRaw.draftRevision ?? 0),
+          ackedDraftRevision: Math.max(existingHead.ackedDraftRevision ?? 0, ackedDraftRevision ?? targetRaw.draftRevision ?? 0),
           updatedAt: Date.now()
         });
       }
@@ -233,19 +240,29 @@ export class IndexedDbRecoveryStore implements RecoveryStore {
       await done;
       return false;
     }
-    const nextAcked = Math.max(existingHead?.ackedSequence ?? -1, sequence);
-    if (existingHead) {
-      headStore.put({
-        ...existingHead,
-        latestSequence: Math.max(existingHead.latestSequence, nextAcked),
-        ackedSequence: nextAcked,
-        updatedAt: Date.now()
-      });
+    const nextAckedSeq = Math.max(existingHead?.ackedSequence ?? -1, sequence);
+    const nextAckedDraftRev = ackedDraftRevision !== undefined
+      ? Math.max(existingHead?.ackedDraftRevision ?? 0, ackedDraftRevision)
+      : (existingHead?.ackedDraftRevision ?? 0);
+    const nextHead: RecoveryHeadRecord | undefined = existingHead
+      ? {
+          ...existingHead,
+          latestSequence: Math.max(existingHead.latestSequence, nextAckedSeq),
+          ackedSequence: nextAckedSeq,
+          ackedDraftRevision: nextAckedDraftRev,
+          updatedAt: Date.now()
+        }
+      : undefined;
+    if (nextHead) {
+      headStore.put(nextHead);
     }
 
     let removed = false;
     for (const meta of scopeMetas) {
-      if (meta.sequence <= nextAcked && !meta.boardCopyVerified) {
+      const unresolved = nextHead
+        ? isSnapshotUnresolved(meta, nextHead)
+        : !(meta.sequence <= nextAckedSeq && !(meta.boardCopyVerified && meta.hasDraft) && !(meta.hasDraft && (meta.draftRevision ?? 0) > nextAckedDraftRev));
+      if (!unresolved) {
         metaStore.delete(meta.snapshotId);
         snapStore.delete(meta.snapshotId);
         removed = true;
@@ -278,15 +295,11 @@ export class IndexedDbRecoveryStore implements RecoveryStore {
     const out: RecoveryMetadata[] = [];
     for (const raw of rawMetas) {
       if (!isValidRecoveryMetadata(raw)) continue; // CR19: skip corrupt metadata without hiding valid entries.
-      const head = headMap.get(raw.scopeKey);
-      if (head && raw.sequence <= head.ackedSequence) continue;
+      if (!isSnapshotUnresolved(raw, headMap.get(raw.scopeKey))) continue;
       out.push(raw);
     }
     return out.sort((a, b) => {
-      if (a.scopeKey === b.scopeKey) {
-        if (b.sequence !== a.sequence) return b.sequence - a.sequence;
-        return (b.draftRevision ?? 0) - (a.draftRevision ?? 0);
-      }
+      if (a.scopeKey === b.scopeKey) return compareRecoveryOrder(a, b);
       return b.capturedAt - a.capturedAt;
     });
   }
@@ -324,22 +337,24 @@ export class IndexedDbRecoveryStore implements RecoveryStore {
     const headStore = tx.objectStore(STORE_HEADS);
 
     const meta = (await requestToPromise(metaStore.get(snapshotId))) as unknown;
+    snapStore.delete(snapshotId);
+    metaStore.delete(snapshotId);
     if (isValidRecoveryMetadata(meta)) {
+      // B3-01: only advance scope ack watermark when NO sibling snapshots remain.
+      const scopeMetasRaw = (await requestToPromise(metaStore.index("byScopeKey").getAll(meta.scopeKey))) as unknown[];
+      const hasRemaining = scopeMetasRaw.filter(isValidRecoveryMetadata).some((m) => m.snapshotId !== snapshotId);
       const head = (await requestToPromise(headStore.get(meta.scopeKey))) as RecoveryHeadRecord | undefined;
-      if (head) {
+      if (head && !hasRemaining) {
         headStore.put({
           ...head,
           ackedSequence: Math.max(head.ackedSequence, meta.sequence),
+          ackedDraftRevision: Math.max(head.ackedDraftRevision ?? 0, meta.draftRevision ?? 0),
           updatedAt: Date.now()
         });
       }
-      metaStore.delete(snapshotId);
-      snapStore.delete(snapshotId);
       await done;
       return true;
     }
-    snapStore.delete(snapshotId);
-    metaStore.delete(snapshotId);
     await done;
     return false;
   }
@@ -376,8 +391,7 @@ export class IndexedDbRecoveryStore implements RecoveryStore {
     const refs = new Set<string>();
     for (const raw of rawMetas) {
       if (!isValidRecoveryMetadata(raw) || raw.vaultScope !== vaultScope) continue;
-      const head = headMap.get(raw.scopeKey);
-      if (head && raw.sequence <= head.ackedSequence && !raw.boardCopyVerified) continue;
+      if (!isSnapshotUnresolved(raw, headMap.get(raw.scopeKey))) continue;
       for (const path of raw.assetPaths) refs.add(path);
     }
     return refs;

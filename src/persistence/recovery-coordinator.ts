@@ -276,10 +276,10 @@ export class BoardRecoveryCoordinator {
     }
   }
 
-  async acknowledgeSaved(scopeKey: string, sequence: number, snapshotId?: string): Promise<boolean> {
+  async acknowledgeSaved(scopeKey: string, sequence: number, snapshotId?: string, ackedDraftRevision?: number): Promise<boolean> {
     this.mutationVersion += 1;
     try {
-      return await this.store.acknowledge(scopeKey, sequence, snapshotId);
+      return await this.store.acknowledge(scopeKey, sequence, snapshotId, ackedDraftRevision);
     } catch {
       return false;
     }

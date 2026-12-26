@@ -34,18 +34,58 @@ export function getRecoveryQuota(isMobile: boolean): RecoveryQuotaConfig {
   return isMobile ? MOBILE_RECOVERY_QUOTA : DESKTOP_RECOVERY_QUOTA;
 }
 
+/** Deterministic newest-first ordering shared by both recovery store backends. */
+export function compareRecoveryOrder(a: RecoveryMetadata, b: RecoveryMetadata): number {
+  if (b.sequence !== a.sequence) return b.sequence - a.sequence;
+  const draftDiff = (b.draftRevision ?? 0) - (a.draftRevision ?? 0);
+  if (draftDiff !== 0) return draftDiff;
+  return b.capturedAt - a.capturedAt;
+}
+
+/**
+ * Shared resolution predicate used by listing, ACK, retention, and asset protection.
+ * A normal board ACK (with ackedDraftRevision below a snapshot's draftRevision) NEVER
+ * hides or resolves an uncommitted draft, and a verified board copy with a pending
+ * orphan draft remains unresolved until explicitly dismissed or acknowledged by snapshotId.
+ */
+export function isSnapshotUnresolved(
+  meta: RecoveryMetadata,
+  head: RecoveryHeadRecord | undefined
+): boolean {
+  if (meta.boardCopyVerified && meta.hasDraft) return true;
+  if (!head) return true;
+  if (meta.sequence > head.ackedSequence) return true;
+  if (meta.hasDraft && (meta.draftRevision ?? 0) > (head.ackedDraftRevision ?? 0)) return true;
+  return false;
+}
+
+export interface IncomingRecoveryWrite {
+  readonly scopeKey: string;
+  readonly byteLength: number;
+}
+
 /**
  * Selects only evictable recovery snapshots (priority: acknowledged -> superseded older
- * checkpoints -> expired superseded). NEVER evicts the sole unresolved snapshot of any scope.
+ * checkpoints -> expired superseded). NEVER evicts the sole unresolved snapshot of any scope
+ * or any verified-board orphan draft. Computes canFit before returning eviction IDs so a
+ * rejected write never deletes existing records.
  */
 export function selectEvictableSnapshotIds(
   records: readonly RecoveryMetadata[],
   heads: ReadonlyMap<string, RecoveryHeadRecord>,
-  incomingBytes: number,
+  incoming: number | IncomingRecoveryWrite,
   now: number,
   quota: RecoveryQuotaConfig
 ): { evictIds: string[]; canFit: boolean } {
+  const incomingBytes = typeof incoming === "number" ? incoming : incoming.byteLength;
+  const incomingScopeKey = typeof incoming === "number" ? null : incoming.scopeKey;
+
+  if (incomingBytes > quota.hardBytes) {
+    return { evictIds: [], canFit: false };
+  }
+
   const byScope = new Map<string, RecoveryMetadata[]>();
+  const unresolvedScopes = new Set<string>();
   let totalBytes = 0;
   for (const rec of records) {
     totalBytes += rec.byteLength;
@@ -53,8 +93,20 @@ export function selectEvictableSnapshotIds(
     if (list) list.push(rec);
     else byScope.set(rec.scopeKey, [rec]);
   }
-  for (const list of byScope.values()) {
-    list.sort((a, b) => b.sequence - a.sequence);
+  for (const [scopeKey, list] of byScope) {
+    list.sort(compareRecoveryOrder);
+    const head = heads.get(scopeKey);
+    if (list.some((rec) => isSnapshotUnresolved(rec, head))) {
+      unresolvedScopes.add(scopeKey);
+    }
+  }
+
+  const maxScopes = Math.max(1, quota.maxUnresolved);
+  const scopeCountOk = incomingScopeKey === null
+    ? unresolvedScopes.size <= maxScopes
+    : unresolvedScopes.has(incomingScopeKey) || (unresolvedScopes.size + 1) <= maxScopes;
+  if (!scopeCountOk) {
+    return { evictIds: [], canFit: false };
   }
 
   const acked: RecoveryMetadata[] = [];
@@ -63,19 +115,26 @@ export function selectEvictableSnapshotIds(
 
   for (const [scopeKey, list] of byScope) {
     const head = heads.get(scopeKey);
-    const ackedSeq = head?.ackedSequence ?? -1;
-    list.forEach((rec, index) => {
-      if (rec.sequence <= ackedSeq) {
+    let unresolvedIndex = 0;
+    for (const rec of list) {
+      if (!isSnapshotUnresolved(rec, head)) {
         acked.push(rec);
-      } else if (index > 0) {
+        continue;
+      }
+      if (rec.boardCopyVerified && rec.hasDraft) {
+        // Orphan draft whose board copy was saved: NEVER auto-evict under quota pressure.
+        unresolvedIndex += 1;
+        continue;
+      }
+      if (unresolvedIndex > 0) {
         if (now - rec.capturedAt > quota.checkpointExpiryMs) {
           expiredSuperseded.push(rec);
         } else {
           superseded.push(rec);
         }
       }
-      // index === 0 && rec.sequence > ackedSeq: sole latest unresolved snapshot — NEVER auto-evict!
-    });
+      unresolvedIndex += 1;
+    }
   }
 
   const sortOldest = (a: RecoveryMetadata, b: RecoveryMetadata) => a.capturedAt - b.capturedAt;
@@ -92,16 +151,9 @@ export function selectEvictableSnapshotIds(
       projected -= rec.byteLength;
     }
   }
-  const unresolvedScopes = new Set<string>();
-  for (const [scopeKey, list] of byScope) {
-    const head = heads.get(scopeKey);
-    const ackedSeq = head?.ackedSequence ?? -1;
-    if (list.some((rec) => rec.sequence > ackedSeq || rec.boardCopyVerified)) {
-      unresolvedScopes.add(scopeKey);
-    }
+
+  if (projected > quota.totalBytes) {
+    return { evictIds: [], canFit: false };
   }
-  return {
-    evictIds,
-    canFit: incomingBytes <= quota.hardBytes && projected <= quota.totalBytes && unresolvedScopes.size <= Math.max(1, quota.maxUnresolved)
-  };
+  return { evictIds, canFit: true };
 }

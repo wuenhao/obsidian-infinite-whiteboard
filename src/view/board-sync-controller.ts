@@ -35,6 +35,7 @@ export interface BoardSyncHost {
   isInputActive(): boolean;
   hasPendingTextDraft?(): boolean;
   getPendingDraftForRecovery?(): RecoveryTextDraftV1 | undefined;
+  getCommittedDraftRevision?(): number;
   capturePendingTextDraft?(): void;
   flushPendingTextDraft?(): void;
   cancelPendingTextDraft?(): void;
@@ -307,6 +308,7 @@ export class BoardSyncController {
     this.host.traceInput("save-start", `revision=${this.revision} elements=${this.host.getData().elements.length}`);
     this.host.onSetSaveState("saving");
     const revisionAtStart = this.revision;
+    const committedDraftRevAtStart = this.host.getCommittedDraftRevision?.() ?? 0;
     let serializedSnapshot: { raw: string; editRevision: number; documentId: string; baseRevisionId: string } | null = null;
     const operation = (async (): Promise<SaveResult> => {
       try {
@@ -350,7 +352,7 @@ export class BoardSyncController {
         const recovery = this.host.recoveryCoordinator;
         if (recovery) {
           const scopeKey = recovery.scopeKeyFor(data.revision.documentId, this.host.recoveryOwnerId, String(session.id));
-          void recovery.acknowledgeSaved(scopeKey, revisionAtStart);
+          void recovery.acknowledgeSaved(scopeKey, revisionAtStart, undefined, committedDraftRevAtStart);
         }
         if (!this.dirty) {
           const retained = this.host.unsavedRecovery.list().find((snapshot) => snapshot.key === `${this.host.recoveryOwnerId}:${session.id}`);
@@ -532,6 +534,10 @@ export class BoardSyncController {
     const stamp = window.moment().format("YYYY-MM-DD HH-mm-ss");
     const conflictPath = normalizePath(`${parent}/${file.basename} (${t("sync.localConflictSuffix")} ${stamp} ${makeId("copy")}).${this.boardExtension}`);
     const externalPath = normalizePath(`${parent}/${file.basename} (${t("sync.syncVersionSuffix")} ${stamp} ${makeId("copy")}).${this.boardExtension}`);
+    const frozenRevision = this.revision;
+    const frozenDocId = this.host.getData().revision.documentId;
+    const frozenCommittedDraftRev = this.host.getCommittedDraftRevision?.() ?? 0;
+    const frozenHasDraft = Boolean(this.host.getPendingDraftForRecovery?.());
     const copies = await preserveConflictCopies({
       board: this.host.getData(),
       localPath: conflictPath,
@@ -560,13 +566,11 @@ export class BoardSyncController {
         draft: this.host.getPendingDraftForRecovery?.()
       });
     }
-    const hasDraft = Boolean(this.host.getPendingDraftForRecovery?.());
     if (copies.localPath) {
       this.conflictRecovery.record(copies.localPath);
-      if (this.host.recoveryCoordinator && !hasDraft) {
-        const data = this.host.getData();
-        const scopeKey = this.host.recoveryCoordinator.scopeKeyFor(data.revision.documentId, this.host.recoveryOwnerId, String(session.id));
-        void this.host.recoveryCoordinator.acknowledgeSaved(scopeKey, this.revision);
+      if (this.host.recoveryCoordinator && !frozenHasDraft) {
+        const scopeKey = this.host.recoveryCoordinator.scopeKeyFor(frozenDocId, this.host.recoveryOwnerId, String(session.id));
+        void this.host.recoveryCoordinator.acknowledgeSaved(scopeKey, frozenRevision, undefined, frozenCommittedDraftRev);
       }
     } else this.conflictRecovery.clear();
     if (copies.failures.length === 0) {
@@ -586,7 +590,14 @@ export class BoardSyncController {
 
   async createRecoveryCopy(
     label: string,
-    captured?: { file: TFile; session: BoardSessionToken | null; snapshot: BoardData }
+    captured?: {
+      file: TFile;
+      session: BoardSessionToken | null;
+      snapshot: BoardData;
+      editRevision?: number;
+      committedDraftRevision?: number;
+      hasPendingDraft?: boolean;
+    }
   ): Promise<string> {
     const file = captured?.file ?? this.host.getFile();
     if (!file) throw new Error(t("save.recoveryClosedError"));
@@ -601,21 +612,28 @@ export class BoardSyncController {
     if (this.host.app.vault.getAbstractFileByPath(path)) {
       path = normalizePath(`${prefix}${file.basename} (${label} ${stamp} ${makeId("copy")}).${this.boardExtension}`);
     }
-    const snapshot = cloneBoard(captured?.snapshot ?? this.host.getData());
-    const session = captured ? captured.session : this.host.boardSession.currentForFile(file);
-    const retained = session ? this.host.unsavedRecovery.list().find((entry) => entry.key === `${this.host.recoveryOwnerId}:${session.id}`) : undefined;
+    const frozenSourceBoard = captured?.snapshot ?? this.host.getData();
+    const frozenDocumentId = frozenSourceBoard.revision.documentId;
+    const frozenSession = captured ? captured.session : this.host.boardSession.currentForFile(file);
+    const frozenEditRevision = captured?.editRevision ?? this.revision;
+    const frozenCommittedDraftRevision = captured?.committedDraftRevision ?? (this.host.getCommittedDraftRevision?.() ?? 0);
+    const frozenHasPendingDraft = captured?.hasPendingDraft ?? Boolean(this.host.getPendingDraftForRecovery?.());
+    const frozenRetained = frozenSession
+      ? this.host.unsavedRecovery.list().find((entry) => entry.key === `${this.host.recoveryOwnerId}:${frozenSession.id}`)
+      : undefined;
+    const snapshot = cloneBoard(frozenSourceBoard);
     snapshot.revision = createBoardRevision();
     const raw = serializeBoard(snapshot);
     const created = await this.host.app.vault.create(path, raw);
     if (await this.host.app.vault.read(created) !== raw) throw new Error("Recovery copy verification failed");
-    if (retained) this.host.unsavedRecovery.complete(retained);
-    if (session && this.host.recoveryCoordinator && !this.host.getPendingDraftForRecovery?.()) {
+    if (frozenRetained) this.host.unsavedRecovery.complete(frozenRetained);
+    if (frozenSession && this.host.recoveryCoordinator && !frozenHasPendingDraft) {
       const scopeKey = this.host.recoveryCoordinator.scopeKeyFor(
-        (captured?.snapshot ?? this.host.getData()).revision.documentId,
+        frozenDocumentId,
         this.host.recoveryOwnerId,
-        String(session.id)
+        String(frozenSession.id)
       );
-      void this.host.recoveryCoordinator.acknowledgeSaved(scopeKey, this.revision);
+      void this.host.recoveryCoordinator.acknowledgeSaved(scopeKey, frozenEditRevision, undefined, frozenCommittedDraftRevision);
     }
     new Notice(t("save.recoverySaved", { path }), 7000);
     return path;
