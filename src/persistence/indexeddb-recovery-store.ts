@@ -11,7 +11,7 @@ import {
 import { isValidRecoveryMetadata } from "./recovery-validation";
 
 const DB_NAME = "infinite-board-recovery-v1";
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 const STORE_SNAPSHOTS = "snapshots";
 const STORE_METADATA = "metadata";
 const STORE_HEADS = "heads";
@@ -44,16 +44,33 @@ export class IndexedDbRecoveryStore implements RecoveryStore {
       const req = factory.open(DB_NAME, DB_VERSION);
       req.onupgradeneeded = () => {
         const database = req.result;
+        const tx = req.transaction;
         if (!database.objectStoreNames.contains(STORE_SNAPSHOTS)) {
           database.createObjectStore(STORE_SNAPSHOTS, { keyPath: "snapshotId" });
         }
+        let meta: IDBObjectStore;
         if (!database.objectStoreNames.contains(STORE_METADATA)) {
-          const meta = database.createObjectStore(STORE_METADATA, { keyPath: "snapshotId" });
+          meta = database.createObjectStore(STORE_METADATA, { keyPath: "snapshotId" });
+        } else {
+          meta = tx!.objectStore(STORE_METADATA);
+        }
+        if (!meta.indexNames.contains("byVaultChannel")) {
           meta.createIndex("byVaultChannel", ["vaultScope", "channel"], { unique: false });
+        }
+        if (!meta.indexNames.contains("byScopeKey")) {
           meta.createIndex("byScopeKey", "scopeKey", { unique: false });
         }
+        if (!meta.indexNames.contains("byVaultScope")) {
+          meta.createIndex("byVaultScope", "vaultScope", { unique: false });
+        }
+        let heads: IDBObjectStore;
         if (!database.objectStoreNames.contains(STORE_HEADS)) {
-          database.createObjectStore(STORE_HEADS, { keyPath: "scopeKey" });
+          heads = database.createObjectStore(STORE_HEADS, { keyPath: "scopeKey" });
+        } else {
+          heads = tx!.objectStore(STORE_HEADS);
+        }
+        if (!heads.indexNames.contains("byVaultChannel")) {
+          heads.createIndex("byVaultChannel", ["vaultScope", "channel"], { unique: false });
         }
       };
       req.onsuccess = () => resolve(req.result);
@@ -295,6 +312,36 @@ export class IndexedDbRecoveryStore implements RecoveryStore {
     const pending = await this.listPendingMetadata(vaultScope, channel);
     for (const meta of pending) {
       for (const path of meta.assetPaths) refs.add(path);
+    }
+    return refs;
+  }
+
+  /**
+   * Cross-channel asset-only protection (B-R3): reads ONLY opaque assetPaths across
+   * all channels sharing the same vaultScope so dev/release never delete each other's
+   * recovery-referenced attachments, without ever exposing snapshot bodies.
+   */
+  async listProtectedAssetPathsForVault(vaultScope: string): Promise<Set<string>> {
+    const tx = this.db.transaction([STORE_METADATA, STORE_HEADS], "readonly");
+    const done = transactionDone(tx);
+    const metaStore = tx.objectStore(STORE_METADATA);
+    const rawMetas = (await requestToPromise(
+      metaStore.indexNames.contains("byVaultScope")
+        ? metaStore.index("byVaultScope").getAll(vaultScope)
+        : metaStore.getAll()
+    )) as unknown[];
+    const rawHeads = (await requestToPromise(tx.objectStore(STORE_HEADS).getAll())) as RecoveryHeadRecord[];
+    await done;
+    const headMap = new Map<string, RecoveryHeadRecord>();
+    for (const h of rawHeads) {
+      if (h && typeof h.scopeKey === "string") headMap.set(h.scopeKey, h);
+    }
+    const refs = new Set<string>();
+    for (const raw of rawMetas) {
+      if (!isValidRecoveryMetadata(raw) || raw.vaultScope !== vaultScope) continue;
+      const head = headMap.get(raw.scopeKey);
+      if (head && raw.sequence <= head.ackedSequence && !raw.boardCopyVerified) continue;
+      for (const path of raw.assetPaths) refs.add(path);
     }
     return refs;
   }

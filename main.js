@@ -2237,7 +2237,7 @@ function validateRecoverySnapshot(record2, expectedVaultScope, expectedChannel, 
 
 // src/persistence/indexeddb-recovery-store.ts
 var DB_NAME = "infinite-board-recovery-v1";
-var DB_VERSION = 1;
+var DB_VERSION = 2;
 var STORE_SNAPSHOTS = "snapshots";
 var STORE_METADATA = "metadata";
 var STORE_HEADS = "heads";
@@ -2276,16 +2276,33 @@ var IndexedDbRecoveryStore = class _IndexedDbRecoveryStore {
       const req = factory.open(DB_NAME, DB_VERSION);
       req.onupgradeneeded = () => {
         const database = req.result;
+        const tx = req.transaction;
         if (!database.objectStoreNames.contains(STORE_SNAPSHOTS)) {
           database.createObjectStore(STORE_SNAPSHOTS, { keyPath: "snapshotId" });
         }
+        let meta;
         if (!database.objectStoreNames.contains(STORE_METADATA)) {
-          const meta = database.createObjectStore(STORE_METADATA, { keyPath: "snapshotId" });
+          meta = database.createObjectStore(STORE_METADATA, { keyPath: "snapshotId" });
+        } else {
+          meta = tx.objectStore(STORE_METADATA);
+        }
+        if (!meta.indexNames.contains("byVaultChannel")) {
           meta.createIndex("byVaultChannel", ["vaultScope", "channel"], { unique: false });
+        }
+        if (!meta.indexNames.contains("byScopeKey")) {
           meta.createIndex("byScopeKey", "scopeKey", { unique: false });
         }
+        if (!meta.indexNames.contains("byVaultScope")) {
+          meta.createIndex("byVaultScope", "vaultScope", { unique: false });
+        }
+        let heads;
         if (!database.objectStoreNames.contains(STORE_HEADS)) {
-          database.createObjectStore(STORE_HEADS, { keyPath: "scopeKey" });
+          heads = database.createObjectStore(STORE_HEADS, { keyPath: "scopeKey" });
+        } else {
+          heads = tx.objectStore(STORE_HEADS);
+        }
+        if (!heads.indexNames.contains("byVaultChannel")) {
+          heads.createIndex("byVaultChannel", ["vaultScope", "channel"], { unique: false });
         }
       };
       req.onsuccess = () => resolve(req.result);
@@ -2512,6 +2529,33 @@ var IndexedDbRecoveryStore = class _IndexedDbRecoveryStore {
     }
     return refs;
   }
+  /**
+   * Cross-channel asset-only protection (B-R3): reads ONLY opaque assetPaths across
+   * all channels sharing the same vaultScope so dev/release never delete each other's
+   * recovery-referenced attachments, without ever exposing snapshot bodies.
+   */
+  async listProtectedAssetPathsForVault(vaultScope) {
+    const tx = this.db.transaction([STORE_METADATA, STORE_HEADS], "readonly");
+    const done = transactionDone(tx);
+    const metaStore = tx.objectStore(STORE_METADATA);
+    const rawMetas = await requestToPromise(
+      metaStore.indexNames.contains("byVaultScope") ? metaStore.index("byVaultScope").getAll(vaultScope) : metaStore.getAll()
+    );
+    const rawHeads = await requestToPromise(tx.objectStore(STORE_HEADS).getAll());
+    await done;
+    const headMap = /* @__PURE__ */ new Map();
+    for (const h of rawHeads) {
+      if (h && typeof h.scopeKey === "string") headMap.set(h.scopeKey, h);
+    }
+    const refs = /* @__PURE__ */ new Set();
+    for (const raw of rawMetas) {
+      if (!isValidRecoveryMetadata(raw) || raw.vaultScope !== vaultScope) continue;
+      const head = headMap.get(raw.scopeKey);
+      if (head && raw.sequence <= head.ackedSequence && !raw.boardCopyVerified) continue;
+      for (const path of raw.assetPaths) refs.add(path);
+    }
+    return refs;
+  }
   close() {
     try {
       this.db.close();
@@ -2664,6 +2708,16 @@ var MemoryRecoveryStore = class {
     const refs = /* @__PURE__ */ new Set();
     const pending = await this.listPendingMetadata(vaultScope, channel);
     for (const meta of pending) {
+      for (const path of meta.assetPaths) refs.add(path);
+    }
+    return refs;
+  }
+  async listProtectedAssetPathsForVault(vaultScope) {
+    const refs = /* @__PURE__ */ new Set();
+    for (const meta of this.metadata.values()) {
+      if (meta.vaultScope !== vaultScope) continue;
+      const head = this.heads.get(meta.scopeKey);
+      if (head && meta.sequence <= head.ackedSequence && !meta.boardCopyVerified) continue;
       for (const path of meta.assetPaths) refs.add(path);
     }
     return refs;
@@ -2964,6 +3018,10 @@ var BoardRecoveryCoordinator = class {
     this.pendingByScope = /* @__PURE__ */ new Map();
     this.inFlightScopes = /* @__PURE__ */ new Set();
     this.queuedByScope = /* @__PURE__ */ new Map();
+    this.mutationVersion = 0;
+  }
+  get refMutationVersion() {
+    return this.mutationVersion;
   }
   get storageMode() {
     return this.store.mode;
@@ -3029,6 +3087,7 @@ var BoardRecoveryCoordinator = class {
       window.clearTimeout(existing.timer);
     }
     const safeDelay = Math.max(200, delayMs);
+    this.mutationVersion += 1;
     const arm = () => {
       var _a;
       const timer = window.setTimeout(() => {
@@ -3070,6 +3129,7 @@ var BoardRecoveryCoordinator = class {
       return { stored: false, reason: "stale" };
     }
     this.inFlightScopes.add(scopeKey);
+    this.mutationVersion += 1;
     try {
       const result = await this.writeSnapshot(scopeKey, params);
       if (result.stored) {
@@ -3133,6 +3193,7 @@ var BoardRecoveryCoordinator = class {
     }
   }
   async acknowledgeSaved(scopeKey, sequence, snapshotId) {
+    this.mutationVersion += 1;
     try {
       return await this.store.acknowledge(scopeKey, sequence, snapshotId);
     } catch (e) {
@@ -3162,6 +3223,7 @@ var BoardRecoveryCoordinator = class {
     }
   }
   async discardSnapshot(snapshotId) {
+    this.mutationVersion += 1;
     try {
       return await this.store.deleteSnapshot(snapshotId);
     } catch (e) {
@@ -3200,13 +3262,25 @@ var BoardRecoveryCoordinator = class {
     return unresolved;
   }
   async listProtectedAssetPaths() {
+    var _a;
+    if (this.degradedReason === "indexeddb-open-failed") {
+      throw new Error("Persistent recovery store unavailable; refusing attachment cleanup");
+    }
     const refs = /* @__PURE__ */ new Set();
     if (this.vaultScope) {
       try {
-        const persisted = await this.store.listProtectedAssetPaths(this.vaultScope, this.channel);
+        const persisted = await this.store.listProtectedAssetPathsForVault(this.vaultScope);
         for (const p of persisted) refs.add(p);
       } catch (e) {
         throw new Error("Failed to read persisted recovery asset references");
+      }
+    }
+    for (const queued of this.queuedByScope.values()) {
+      const board = (_a = queued.board) != null ? _a : queued.raw ? parseBoard(queued.raw) : null;
+      if (board) {
+        for (const el of board.elements) {
+          for (const p of referencedAssetPaths(el)) refs.add(p);
+        }
       }
     }
     for (const snapshot of this.sessionMemory.list()) {
@@ -11541,13 +11615,15 @@ async function ensureMigrationBackup(storage, request) {
 function captureFileIdentity(file) {
   var _a, _b;
   return {
+    path: file.path,
     mtime: (_a = file.stat) == null ? void 0 : _a.mtime,
     size: (_b = file.stat) == null ? void 0 : _b.size
   };
 }
-function fileIdentityMatches(file, expected) {
+function fileIdentityMatches(file, expected, initialEntry) {
   var _a, _b;
-  return ((_a = file.stat) == null ? void 0 : _a.mtime) === expected.mtime && ((_b = file.stat) == null ? void 0 : _b.size) === expected.size;
+  if (initialEntry && file !== initialEntry) return false;
+  return file.path === expected.path && ((_a = file.stat) == null ? void 0 : _a.mtime) === expected.mtime && ((_b = file.stat) == null ? void 0 : _b.size) === expected.size;
 }
 function listSiblingBoardFiles(app, currentPath, boardExtension) {
   if (typeof app.vault.getFiles !== "function") return [];
@@ -11875,7 +11951,7 @@ var BoardIoController = class {
     var _a, _b, _c, _d, _e, _f, _g, _h;
     const file = this.host.getFile();
     return Boolean(
-      file && file.path === session.file.path && this.host.boardSession.isCurrent(session) && !this.host.isUnloadingSession(session) && this.host.isEditingAllowed() && this.host.isCanSave() && !this.host.isConflictDetected() && !((_b = (_a = this.host).isReadFailed) == null ? void 0 : _b.call(_a)) && !((_d = (_c = this.host).isProtectedBackup) == null ? void 0 : _d.call(_c)) && !((_f = (_e = this.host).isSaving) == null ? void 0 : _f.call(_e)) && !((_h = (_g = this.host).hasPendingExternalCheck) == null ? void 0 : _h.call(_g)) && this.host.getDamagedRawContent() === null
+      file && file.path === session.file.path && this.host.boardSession.isCurrent(session) && !this.host.isUnloadingSession(session) && this.host.isEditingAllowed() && this.host.isCanSave() && !this.host.isConflictDetected() && !((_b = (_a = this.host).isReadFailed) == null ? void 0 : _b.call(_a)) && !((_d = (_c = this.host).isProtectedBackup) == null ? void 0 : _d.call(_c)) && !((_f = (_e = this.host).isSaving) == null ? void 0 : _f.call(_e)) && !((_h = (_g = this.host).hasPendingExternalCheck) == null ? void 0 : _h.call(_g)) && this.host.imageImportTasks.size === 0 && this.host.imageRecoverySessions.size === 0 && this.host.getDamagedRawContent() === null
     );
   }
   async inspectAndRecoverImages() {
@@ -11919,7 +11995,7 @@ var BoardIoController = class {
     }
   }
   async trashUnlinkedAttachmentsInner(paths, session) {
-    var _a, _b, _c;
+    var _a, _b, _c, _d, _e, _f, _g, _h, _i;
     const file = this.host.getFile();
     let startDiskRaw;
     try {
@@ -11955,6 +12031,7 @@ var BoardIoController = class {
       return;
     }
     let extraProtectedRefs = /* @__PURE__ */ new Set();
+    let startExtraVersion = (_f = (_e = (_d = this.host).getAdditionalProtectedRefsVersion) == null ? void 0 : _e.call(_d)) != null ? _f : 0;
     if (this.host.getAdditionalProtectedRefs) {
       try {
         extraProtectedRefs = await this.host.getAdditionalProtectedRefs();
@@ -11967,6 +12044,7 @@ var BoardIoController = class {
         new import_obsidian11.Notice(t("io.trashBlockedReadOnly"), 6e3);
         return;
       }
+      startExtraVersion = (_i = (_h = (_g = this.host).getAdditionalProtectedRefsVersion) == null ? void 0 : _h.call(_g)) != null ? _i : startExtraVersion;
     }
     let skipped = 0;
     const candidates = [];
@@ -12027,6 +12105,9 @@ var BoardIoController = class {
       if (startSiblingStamp !== null && computeSiblingBoardStamp(listSiblingBoardFiles(this.host.app, file.path, BOARD_EXTENSION)) !== startSiblingStamp) {
         return false;
       }
+      if (this.host.getAdditionalProtectedRefsVersion && this.host.getAdditionalProtectedRefsVersion() !== startExtraVersion) {
+        return false;
+      }
       const recoveryNow = collectRecoverySnapshotAssetRefs(this.host.unsavedRecovery);
       if (!recoveryNow.ok) return false;
       if (targetPath !== void 0) {
@@ -12039,7 +12120,17 @@ var BoardIoController = class {
       return true;
     };
     const verifyUnchanged = async (targetPath) => {
+      var _a2, _b2, _c2;
       if (!verifySyncInvariants(targetPath)) return false;
+      if (this.host.getAdditionalProtectedRefs) {
+        try {
+          extraProtectedRefs = await this.host.getAdditionalProtectedRefs();
+          startExtraVersion = (_c2 = (_b2 = (_a2 = this.host).getAdditionalProtectedRefsVersion) == null ? void 0 : _b2.call(_a2)) != null ? _c2 : startExtraVersion;
+        } catch (e) {
+          return false;
+        }
+        if (targetPath !== void 0 && extraProtectedRefs.has(targetPath)) return false;
+      }
       let freshDiskRaw;
       try {
         freshDiskRaw = await this.host.app.vault.read(file);
@@ -12068,7 +12159,7 @@ var BoardIoController = class {
         break;
       }
       const entry = this.host.app.vault.getAbstractFileByPath(path);
-      if (!(entry instanceof import_obsidian11.TFile) || !fileIdentityMatches(entry, expectedIdentity)) {
+      if (!(entry instanceof import_obsidian11.TFile) || !fileIdentityMatches(entry, expectedIdentity, initialEntry)) {
         skipped += 1;
         continue;
       }
@@ -20342,6 +20433,10 @@ var InfiniteBoardView = class extends import_obsidian28.FileView {
       getAdditionalProtectedRefs: () => {
         var _a, _b;
         return (_b = (_a = this.plugin.recoveryCoordinator) == null ? void 0 : _a.listProtectedAssetPaths()) != null ? _b : Promise.resolve(/* @__PURE__ */ new Set());
+      },
+      getAdditionalProtectedRefsVersion: () => {
+        var _a, _b;
+        return (_b = (_a = this.plugin.recoveryCoordinator) == null ? void 0 : _a.refMutationVersion) != null ? _b : 0;
       },
       viewType: VIEW_TYPE,
       ownerView: this,

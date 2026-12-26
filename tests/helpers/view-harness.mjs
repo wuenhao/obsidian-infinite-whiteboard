@@ -109,6 +109,15 @@ export function harness() {
   };
   const contents = new Map([[files.a.path, fixture("a")], [files.b.path, fixture("b")]]);
   const binaries = new Map();
+  const fileObjects = new Map();
+  const fileObjFor = (path) => {
+    let obj = fileObjects.get(path);
+    if (!obj) {
+      obj = Object.assign(new TestFile(), { path });
+      fileObjects.set(path, obj);
+    }
+    return obj;
+  };
   const trashed = [];
   const writes = [];
   const created = [];
@@ -153,7 +162,7 @@ export function harness() {
       writes.push(file.path);
       return content;
     },
-    async create(path, content) { created.push(path); contents.set(path, content); binaries.delete(path); return Object.assign(new TestFile(), { path }); },
+    async create(path, content) { created.push(path); contents.set(path, content); binaries.delete(path); fileObjects.delete(path); return fileObjFor(path); },
     async createFolder() {},
     async createBinary(path, buffer) {
       if (delayedBinary) {
@@ -171,9 +180,10 @@ export function harness() {
       trashed.push(file.path);
       contents.delete(file.path);
       binaries.delete(file.path);
+      fileObjects.delete(file.path);
     },
-    getFiles: () => [...new Set([...contents.keys(), ...binaries.keys()])].map((path) => Object.assign(new TestFile(), { path })),
-    getAbstractFileByPath: path => (contents.has(path) || binaries.has(path)) ? Object.assign(new TestFile(), { path }) : null,
+    getFiles: () => [...new Set([...contents.keys(), ...binaries.keys()])].map((path) => fileObjFor(path)),
+    getAbstractFileByPath: path => (contents.has(path) || binaries.has(path)) ? fileObjFor(path) : null,
     on: () => ({})
   };
   const workspace = { on: (name, callback) => {

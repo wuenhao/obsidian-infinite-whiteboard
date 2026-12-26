@@ -51,6 +51,7 @@ export interface BoardIoHost {
   readonly viewType?: string;
   readonly ownerView?: unknown;
   getAdditionalProtectedRefs?(): Promise<ReadonlySet<string>>;
+  getAdditionalProtectedRefsVersion?(): number;
   getNotePreview?(path: string): NotePreview | undefined;
   getFile(): TFile | null;
   getData(): BoardData;
@@ -205,6 +206,8 @@ export class BoardIoController {
       !this.host.isProtectedBackup?.() &&
       !this.host.isSaving?.() &&
       !this.host.hasPendingExternalCheck?.() &&
+      this.host.imageImportTasks.size === 0 &&
+      this.host.imageRecoverySessions.size === 0 &&
       this.host.getDamagedRawContent() === null
     );
   }
@@ -286,6 +289,7 @@ export class BoardIoController {
       return;
     }
     let extraProtectedRefs: ReadonlySet<string> = new Set();
+    let startExtraVersion = this.host.getAdditionalProtectedRefsVersion?.() ?? 0;
     if (this.host.getAdditionalProtectedRefs) {
       try {
         extraProtectedRefs = await this.host.getAdditionalProtectedRefs();
@@ -298,6 +302,7 @@ export class BoardIoController {
         new Notice(t("io.trashBlockedReadOnly"), 6000);
         return;
       }
+      startExtraVersion = this.host.getAdditionalProtectedRefsVersion?.() ?? startExtraVersion;
     }
 
     let skipped = 0;
@@ -375,6 +380,9 @@ export class BoardIoController {
       ) {
         return false;
       }
+      if (this.host.getAdditionalProtectedRefsVersion && this.host.getAdditionalProtectedRefsVersion() !== startExtraVersion) {
+        return false;
+      }
       const recoveryNow = collectRecoverySnapshotAssetRefs(this.host.unsavedRecovery);
       if (!recoveryNow.ok) return false;
       if (targetPath !== undefined) {
@@ -389,6 +397,15 @@ export class BoardIoController {
 
     const verifyUnchanged = async (targetPath?: string): Promise<boolean> => {
       if (!verifySyncInvariants(targetPath)) return false;
+      if (this.host.getAdditionalProtectedRefs) {
+        try {
+          extraProtectedRefs = await this.host.getAdditionalProtectedRefs();
+          startExtraVersion = this.host.getAdditionalProtectedRefsVersion?.() ?? startExtraVersion;
+        } catch {
+          return false;
+        }
+        if (targetPath !== undefined && extraProtectedRefs.has(targetPath)) return false;
+      }
       let freshDiskRaw: string;
       try {
         freshDiskRaw = await this.host.app.vault.read(file);
@@ -419,7 +436,7 @@ export class BoardIoController {
         break;
       }
       const entry = this.host.app.vault.getAbstractFileByPath(path);
-      if (!(entry instanceof TFile) || !fileIdentityMatches(entry, expectedIdentity)) {
+      if (!(entry instanceof TFile) || !fileIdentityMatches(entry, expectedIdentity, initialEntry)) {
         skipped += 1;
         continue;
       }

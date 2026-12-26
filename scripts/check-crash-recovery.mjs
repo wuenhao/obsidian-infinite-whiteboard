@@ -376,3 +376,58 @@ function makeBoardJson(docId, markerId, imagePath) {
   coord.dispose();
   console.log("✓ CR28 (M-R2) active input defers checkpoint serialization until idle");
 }
+
+// CR30, CR31, CR32 (B-R3): degraded IDB blocks cleanup, mid-scan recovery write cancels cleanup, active import blocks cleanup
+{
+  // CR30: indexeddb-open-failed must fail closed on attachment cleanup
+  const h30 = harness();
+  const p30 = "Boards/a.assets/cr30.png";
+  h30.contents.set(p30, "png");
+  const coord30 = new M.BoardRecoveryCoordinator(h30.view.plugin.unsavedRecovery);
+  coord30.configureForTest(new M.MemoryRecoveryStore(), "v-cr30", "infinite-board-dev");
+  coord30.degradedReason = "indexeddb-open-failed";
+  h30.view.plugin.recoveryCoordinator = coord30;
+  await h30.view.onLoadFile(h30.files.a);
+  await h30.view.ioController.trashUnlinkedAttachments([p30], h30.view.boardSession.currentForFile(h30.files.a));
+  assert.equal(h30.trashed.length, 0, "CR30 (B-R3): degraded IDB open failure must conservatively block cleanup");
+
+  // CR31: mid-scan recovery write referencing target asset cancels cleanup
+  const h31 = harness();
+  const p31 = "Boards/a.assets/cr31.png";
+  h31.contents.set(p31, "png");
+  const store31 = new M.MemoryRecoveryStore();
+  const coord31 = new M.BoardRecoveryCoordinator(h31.view.plugin.unsavedRecovery);
+  coord31.configureForTest(store31, "v-cr31", "infinite-board-dev");
+  h31.view.plugin.recoveryCoordinator = coord31;
+  await h31.view.onLoadFile(h31.files.a);
+  const origRead31 = h31.view.app.vault.read;
+  let reads31 = 0;
+  h31.view.app.vault.read = async (f) => {
+    const val = await origRead31.call(h31.view.app.vault, f);
+    if (f.path === h31.files.a.path) {
+      reads31 += 1;
+      if (reads31 === 2) {
+        await coord31.captureImmediate({
+          writerId: "other-closed-view", sessionId: "77", sourcePath: "Boards/other.board", documentId: "doc-o",
+          baseRevisionId: "r0", editRevision: 3, sourceSchemaVersion: 6, reason: "unload",
+          raw: makeBoardJson("doc-o", "s77", p31)
+        });
+      }
+    }
+    return val;
+  };
+  await h31.view.ioController.trashUnlinkedAttachments([p31], h31.view.boardSession.currentForFile(h31.files.a));
+  assert.equal(h31.trashed.length, 0, "CR31 (B-R3): asset added to recovery store mid-scan must not be trashed");
+
+  // CR32: active imageImportTasks blocks attachment cleanup
+  const h32 = harness();
+  const p32 = "Boards/a.assets/cr32.png";
+  h32.contents.set(p32, "png");
+  await h32.view.onLoadFile(h32.files.a);
+  const fakeTask = { cancelled: false };
+  h32.view.imageImportTasks.add(fakeTask);
+  await h32.view.ioController.trashUnlinkedAttachments([p32], h32.view.boardSession.currentForFile(h32.files.a));
+  h32.view.imageImportTasks.delete(fakeTask);
+  assert.equal(h32.trashed.length, 0, "CR32 (B-R3): active image import must block attachment cleanup");
+  console.log("✓ CR30/CR31/CR32 (B-R3) degraded IDB, mid-scan recovery write & active import block attachment cleanup");
+}

@@ -56,8 +56,13 @@ export class BoardRecoveryCoordinator {
   private readonly pendingByScope = new Map<string, PendingSessionWrite>();
   private readonly inFlightScopes = new Set<string>();
   private readonly queuedByScope = new Map<string, CaptureRecoveryParams>();
+  private mutationVersion = 0;
 
   constructor(readonly sessionMemory: UnsavedBoardRecovery) {}
+
+  get refMutationVersion(): number {
+    return this.mutationVersion;
+  }
 
   get storageMode(): RecoveryStorageMode {
     return this.store.mode;
@@ -134,6 +139,7 @@ export class BoardRecoveryCoordinator {
       window.clearTimeout(existing.timer);
     }
     const safeDelay = Math.max(200, delayMs);
+    this.mutationVersion += 1;
     const arm = (): void => {
       const timer = window.setTimeout(() => {
         const entry = this.pendingByScope.get(scopeKey);
@@ -176,6 +182,7 @@ export class BoardRecoveryCoordinator {
       return { stored: false, reason: "stale" };
     }
     this.inFlightScopes.add(scopeKey);
+    this.mutationVersion += 1;
     try {
       const result = await this.writeSnapshot(scopeKey, params);
       if (result.stored) {
@@ -240,6 +247,7 @@ export class BoardRecoveryCoordinator {
   }
 
   async acknowledgeSaved(scopeKey: string, sequence: number, snapshotId?: string): Promise<boolean> {
+    this.mutationVersion += 1;
     try {
       return await this.store.acknowledge(scopeKey, sequence, snapshotId);
     } catch {
@@ -273,6 +281,7 @@ export class BoardRecoveryCoordinator {
   }
 
   async discardSnapshot(snapshotId: string): Promise<boolean> {
+    this.mutationVersion += 1;
     try {
       return await this.store.deleteSnapshot(snapshotId);
     } catch {
@@ -314,13 +323,25 @@ export class BoardRecoveryCoordinator {
   }
 
   async listProtectedAssetPaths(): Promise<ReadonlySet<string>> {
+    // CR30 (B-R3): if persistent IndexedDB failed to open despite host support, prior persisted snapshots may exist!
+    if (this.degradedReason === "indexeddb-open-failed") {
+      throw new Error("Persistent recovery store unavailable; refusing attachment cleanup");
+    }
     const refs = new Set<string>();
     if (this.vaultScope) {
       try {
-        const persisted = await this.store.listProtectedAssetPaths(this.vaultScope, this.channel);
+        const persisted = await this.store.listProtectedAssetPathsForVault(this.vaultScope);
         for (const p of persisted) refs.add(p);
       } catch {
         throw new Error("Failed to read persisted recovery asset references");
+      }
+    }
+    for (const queued of this.queuedByScope.values()) {
+      const board = queued.board ?? (queued.raw ? parseBoard(queued.raw) : null);
+      if (board) {
+        for (const el of board.elements) {
+          for (const p of referencedAssetPaths(el)) refs.add(p);
+        }
       }
     }
     for (const snapshot of this.sessionMemory.list()) {

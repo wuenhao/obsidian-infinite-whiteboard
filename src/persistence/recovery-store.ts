@@ -17,6 +17,7 @@ export interface RecoveryStore {
   markBoardRecoveredKeepDraft(snapshotId: string): Promise<boolean>;
   deleteSnapshot(snapshotId: string): Promise<boolean>;
   listProtectedAssetPaths(vaultScope: string, channel: string): Promise<Set<string>>;
+  listProtectedAssetPathsForVault(vaultScope: string): Promise<Set<string>>;
   close(): void;
 }
 
@@ -168,6 +169,17 @@ export class MemoryRecoveryStore implements RecoveryStore {
     const refs = new Set<string>();
     const pending = await this.listPendingMetadata(vaultScope, channel);
     for (const meta of pending) {
+      for (const path of meta.assetPaths) refs.add(path);
+    }
+    return refs;
+  }
+
+  async listProtectedAssetPathsForVault(vaultScope: string): Promise<Set<string>> {
+    const refs = new Set<string>();
+    for (const meta of this.metadata.values()) {
+      if (meta.vaultScope !== vaultScope) continue;
+      const head = this.heads.get(meta.scopeKey);
+      if (head && meta.sequence <= head.ackedSequence && !meta.boardCopyVerified) continue;
       for (const path of meta.assetPaths) refs.add(path);
     }
     return refs;

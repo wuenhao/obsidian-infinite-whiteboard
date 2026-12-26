@@ -562,6 +562,7 @@ export class InfiniteBoardView extends FileView {
       strokePathCache: this.strokePathCache,
       unsavedRecovery: this.plugin.unsavedRecovery,
       getAdditionalProtectedRefs: () => this.plugin.recoveryCoordinator?.listProtectedAssetPaths() ?? Promise.resolve(new Set()),
+      getAdditionalProtectedRefsVersion: () => this.plugin.recoveryCoordinator?.refMutationVersion ?? 0,
       viewType: VIEW_TYPE,
       ownerView: this,
       getNotePreview: (path) => this.notePreviews.get(path),

@@ -5,19 +5,22 @@ import { BoardData } from "../model/types";
 import { UnsavedBoardRecovery } from "../persistence/unsaved-recovery";
 
 export interface FileStatIdentity {
+  readonly path: string;
   readonly mtime: number | undefined;
   readonly size: number | undefined;
 }
 
 export function captureFileIdentity(file: TFile): FileStatIdentity {
   return {
+    path: file.path,
     mtime: file.stat?.mtime,
     size: file.stat?.size
   };
 }
 
-export function fileIdentityMatches(file: TFile, expected: FileStatIdentity): boolean {
-  return file.stat?.mtime === expected.mtime && file.stat?.size === expected.size;
+export function fileIdentityMatches(file: TFile, expected: FileStatIdentity, initialEntry?: TFile): boolean {
+  if (initialEntry && file !== initialEntry) return false;
+  return file.path === expected.path && file.stat?.mtime === expected.mtime && file.stat?.size === expected.size;
 }
 
 export function listSiblingBoardFiles(app: App, currentPath: string, boardExtension: string): TFile[] {
