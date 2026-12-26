@@ -612,9 +612,10 @@ export class BoardSyncController {
       snapshot: BoardData;
       editRevision?: number;
       committedDraftRevision?: number;
-      hasPendingDraft?: boolean;
-      pendingDraft?: RecoveryTextDraftV1;
-    }
+    } & (
+      | { hasPendingDraft: false; pendingDraft?: undefined }
+      | { hasPendingDraft: true; pendingDraft?: RecoveryTextDraftV1 }
+    )
   ): Promise<string> {
     const file = captured?.file ?? this.host.getFile();
     if (!file) throw new Error(t("save.recoveryClosedError"));

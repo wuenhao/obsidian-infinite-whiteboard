@@ -290,8 +290,14 @@ export class UnsavedRecoveryModal extends Modal {
           const mirrorId = currentSnapshot.mirrorId;
           if (mirrorId && this.coordinator) {
             discardBtn.disabled = true;
-            void this.coordinator.readSnapshot(mirrorId).then(async (persisted) => {
-              if (persisted) {
+            void this.coordinator.readSnapshotStatus(mirrorId).then(async (lookup) => {
+              if (lookup.status === "error") {
+                // M7-01: read failure must NOT be treated as missing; preserve both layers & row.
+                discardBtn.disabled = false;
+                new Notice(t("modal.unsavedFailed"), 7000);
+                return;
+              }
+              if (lookup.status === "found") {
                 const deleted = await this.coordinator!.discardSnapshot(mirrorId);
                 if (!deleted) {
                   discardBtn.disabled = false;

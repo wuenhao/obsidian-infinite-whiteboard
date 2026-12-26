@@ -2364,3 +2364,164 @@ function makeBoardJson(docId, markerId, imagePath) {
   }
   console.log("✓ CR72 (B7-02) pre-init promoted orphan preserves boardCopyVerified=true across migration, ACK & pruning");
 }
+
+// CR73 (M7-01): store read error during memory-row discard keeps BOTH layers and DOM row intact
+{
+  const makeEl73 = (tag = "div", spec = {}, parent = null) => {
+    const listeners = new Map();
+    const children = [];
+    let removed = false;
+    const el = {
+      tag, cls: spec.cls ?? "", attr: spec.attr ? { ...spec.attr } : {}, text: spec.text ?? "", value: "", disabled: false, children,
+      get removed() { return removed; },
+      empty() { children.length = 0; },
+      createDiv(s = {}) { const c = makeEl73("div", s, el); children.push(c); return c; },
+      createEl(t, s = {}) { const c = makeEl73(t, s, el); children.push(c); return c; },
+      querySelector(sel) {
+        for (const c of children) {
+          if (sel.startsWith(".") && c.cls.split(" ").includes(sel.slice(1))) return c;
+          const nested = c.querySelector(sel);
+          if (nested) return nested;
+        }
+        return null;
+      },
+      setText(t) { el.text = t; },
+      addEventListener(type, fn) { if (!listeners.has(type)) listeners.set(type, []); listeners.get(type).push(fn); },
+      dispatch(type) { for (const fn of [...(listeners.get(type) ?? [])]) fn(); },
+      remove() { removed = true; if (parent) { const idx = parent.children.indexOf(el); if (idx >= 0) parent.children.splice(idx, 1); } }
+    };
+    return el;
+  };
+  const store = new M.MemoryRecoveryStore();
+  const mem = new M.UnsavedBoardRecovery();
+  const coord = new M.BoardRecoveryCoordinator(mem);
+  coord.configureForTest(store, "v-cr73", "infinite-board-dev");
+  const raw = makeBoardJson("doc-73", "v1");
+  await coord.captureImmediate({
+    writerId: "w", sessionId: "1", sourcePath: "Boards/73.board", documentId: "doc-73",
+    baseRevisionId: "r0", editRevision: 3, sourceSchemaVersion: 6, reason: "draft", raw,
+    draft: { elementId: "gone-73", elementType: "text", text: "读取异常保留草稿-CR73", composing: false, draftRevision: 1 }
+  });
+  const persistedId = (await coord.listPendingMetadata())[0].snapshotId;
+  // Seed mirror sharing the same persistedId (as happens after runtime retry succeeds)
+  mem.capture("w:1", "Boards/73.board", raw, {
+    draft: { elementId: "gone-73", elementType: "text", text: "读取异常保留草稿-CR73", composing: false, draftRevision: 1 },
+    editRevision: 3,
+    mirrorId: persistedId
+  });
+  const orphan = mem.promoteOrphanDraft(mem.list()[0]);
+  assert.ok(orphan);
+  // Force store readSnapshot to throw (simulating transient IDB transaction failure)
+  const origRead = store.readSnapshot.bind(store);
+  store.readSnapshot = async () => { throw new Error("readonly tx failed"); };
+  // Render modal directly with memory item (skip persisted dedup by temporarily calling renderEntries with failing list)
+  const origList = coord.listPendingMetadata.bind(coord);
+  coord.listPendingMetadata = async () => [];
+  const modal = new M.UnsavedRecoveryModal({}, mem, async () => {}, coord, async () => ({ unappliedDraft: null }));
+  modal.contentEl = makeEl73("div");
+  const listEl = makeEl73("div");
+  await modal.renderEntries(listEl);
+  coord.listPendingMetadata = origList;
+  const row = listEl.children[0];
+  const discardBtn = row.querySelector(".infinite-board-recovery-discard");
+  discardBtn.dispatch("click"); // arm
+  discardBtn.dispatch("click"); // confirm -> read throws!
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(row.removed, false, "CR73 (M7-01): read error must keep DOM row open");
+  assert.equal(discardBtn.disabled, false, "CR73 (M7-01): read error must re-enable discard button");
+  assert.equal(mem.size, 1, "CR73 (M7-01): read error must preserve memory orphan");
+  store.readSnapshot = origRead;
+  assert.equal((await coord.listPendingMetadata()).length, 1, "CR73 (M7-01): read error must preserve persisted record");
+  coord.dispose();
+  console.log("✓ CR73 (M7-01) store read error during discard keeps persisted, memory orphan & DOM row intact");
+}
+
+// CR74 (M7-02): consecutive write failures with orphan promotion in between keep exactly 1 logical record
+{
+  let putCalls = 0;
+  const store = new M.MemoryRecoveryStore();
+  store.putIfNewer = async () => {
+    putCalls += 1;
+    throw new Error("persistent outage");
+  };
+  const mem = new M.UnsavedBoardRecovery();
+  const coord = new M.BoardRecoveryCoordinator(mem);
+  coord.configureForTest(store, "v-cr74", "infinite-board-dev", M.getRecoveryQuota(false), [20, 20]);
+  await coord.captureImmediate({
+    writerId: "w", sessionId: "1", sourcePath: "Boards/74.board", documentId: "doc-74",
+    baseRevisionId: "r0", editRevision: 2, sourceSchemaVersion: 6, reason: "draft",
+    raw: makeBoardJson("doc-74", "v2"),
+    draft: { elementId: "gone-74", elementType: "text", text: "连续失败孤儿-CR74", composing: false, draftRevision: 1 }
+  });
+  assert.equal(mem.size, 1);
+  const orphan = mem.promoteOrphanDraft(mem.list()[0]);
+  assert.ok(orphan && orphan.boardCopyVerified);
+  // Wait for 2nd (and 3rd) failing retry to fire
+  await new Promise((r) => setTimeout(r, 80));
+  assert.ok(putCalls >= 2, "CR74: at least 2 failing writes must have executed");
+  assert.equal(mem.size, 1, "CR74 (M7-02): repeated failures must NOT duplicate active snapshot beside live orphan");
+  assert.equal(mem.list()[0].boardCopyVerified, true);
+  assert.equal(mem.complete(orphan), true);
+  assert.equal(mem.size, 0, "CR74: discarding orphan clears completely");
+  coord.dispose();
+  console.log("✓ CR74 (M7-02) consecutive write failures after orphan promotion keep exactly 1 logical record");
+}
+
+// CR75 (M7-03): real onUnloadFile with IDB success + Vault primary/recovery both failing shares mirrorId so 1 discard clears both
+{
+  const makeEl75 = (tag = "div", spec = {}, parent = null) => {
+    const listeners = new Map();
+    const children = [];
+    let removed = false;
+    const el = {
+      tag, cls: spec.cls ?? "", attr: spec.attr ? { ...spec.attr } : {}, text: spec.text ?? "", value: "", disabled: false, children,
+      get removed() { return removed; },
+      empty() { children.length = 0; },
+      createDiv(s = {}) { const c = makeEl75("div", s, el); children.push(c); return c; },
+      createEl(t, s = {}) { const c = makeEl75(t, s, el); children.push(c); return c; },
+      querySelector(sel) {
+        for (const c of children) {
+          if (sel.startsWith(".") && c.cls.split(" ").includes(sel.slice(1))) return c;
+          const nested = c.querySelector(sel);
+          if (nested) return nested;
+        }
+        return null;
+      },
+      setText(t) { el.text = t; },
+      addEventListener(type, fn) { if (!listeners.has(type)) listeners.set(type, []); listeners.get(type).push(fn); },
+      dispatch(type) { for (const fn of [...(listeners.get(type) ?? [])]) fn(); },
+      remove() { removed = true; if (parent) { const idx = parent.children.indexOf(el); if (idx >= 0) parent.children.splice(idx, 1); } }
+    };
+    return el;
+  };
+  const store = new M.MemoryRecoveryStore();
+  const mem = new M.UnsavedBoardRecovery();
+  const coord = new M.BoardRecoveryCoordinator(mem);
+  coord.configureForTest(store, "v-cr75", "infinite-board-dev");
+  const h = harness({ unsavedRecovery: mem, recoveryCoordinator: coord });
+  await h.view.onLoadFile(h.files.a);
+  h.view.markDirty();
+  h.view.app.vault.process = async () => { throw new Error("vault process fail"); };
+  h.view.app.vault.create = async () => { throw new Error("vault create fail"); };
+  await assert.rejects(() => h.view.onUnloadFile(h.files.a));
+  const pending = await coord.listPendingMetadata();
+  assert.equal(pending.length, 1);
+  assert.equal(mem.size, 1);
+  assert.equal(mem.list()[0].mirrorId, pending[0].snapshotId, "CR75 (M7-03): unchanged unload fallback must share exact snapshotId/mirrorId");
+  // Confirm single modal discard clears BOTH persisted and emergency memory layers
+  const modal = new M.UnsavedRecoveryModal({}, mem, async () => {}, coord, async () => ({ unappliedDraft: null }));
+  modal.contentEl = makeEl75("div");
+  modal.close = () => {};
+  const listEl = makeEl75("div");
+  await modal.renderEntries(listEl);
+  assert.equal(listEl.children.filter((c) => c.cls === "infinite-board-recovery-row").length, 1);
+  const discardBtn = listEl.children[0].querySelector(".infinite-board-recovery-discard");
+  discardBtn.dispatch("click"); // arm
+  discardBtn.dispatch("click"); // confirm
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal((await coord.listPendingMetadata()).length, 0, "CR75: persisted unload snapshot must be deleted");
+  assert.equal(mem.size, 0, "CR75 (M7-03): matching emergency fallback mirror must ALSO be deleted");
+  clearTimeout(h.view.syncController.saveTimer);
+  coord.dispose();
+  console.log("✓ CR75 (M7-03) real onUnloadFile shares snapshotId/mirrorId so single discard clears both layers");
+}

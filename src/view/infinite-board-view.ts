@@ -878,6 +878,8 @@ export class InfiniteBoardView extends FileView {
       const { snapshot: detachedSnapshot, draftApplied: detachedDraftApplied } = this.applyDraftToBoardSnapshotWithStatus(this.data, draftAtUnload);
       const detachedRaw = serializeBoard(detachedSnapshot);
       const recoveryKey = `${this.recoveryOwnerId}:${session.id}`;
+      // M7-03: pre-allocate one snapshot/mirror identity shared between coordinator and unchanged fallback capture.
+      const unloadSnapshotId = makeId("rec");
       if (unloadDirty && this.plugin.recoveryCoordinator) {
         void this.plugin.recoveryCoordinator.captureImmediate({
           writerId: this.recoveryOwnerId,
@@ -889,8 +891,8 @@ export class InfiniteBoardView extends FileView {
           sourceSchemaVersion: this.syncController.sourceSchemaVersion,
           reason: "unload",
           raw: detachedRaw,
-          draft: this.buildRecoveryDraft()
-        });
+          draft: unloadRecoveryDraft
+        }, 0, undefined, unloadSnapshotId);
       }
       try {
         await this.saveFlights.wait(session);
@@ -908,15 +910,19 @@ export class InfiniteBoardView extends FileView {
                   draftRevision: this.draftRevisionCounter
                 })
               : undefined;
-            await this.syncController.createRecoveryCopy(t("save.closeBackupLabel"), {
+            const baseCapture = {
               file,
               session,
               snapshot: finalSnapshot,
               editRevision: this.syncController.revision,
-              committedDraftRevision: finalDraftApplied ? this.draftRevisionCounter : this.committedDraftRevision,
-              hasPendingDraft: Boolean(finalDraft && !finalDraftApplied),
-              pendingDraft: activePendingDraft
-            });
+              committedDraftRevision: finalDraftApplied ? this.draftRevisionCounter : this.committedDraftRevision
+            };
+            await this.syncController.createRecoveryCopy(
+              t("save.closeBackupLabel"),
+              activePendingDraft
+                ? { ...baseCapture, hasPendingDraft: true, pendingDraft: activePendingDraft }
+                : { ...baseCapture, hasPendingDraft: false }
+            );
             if (!finalDraft || finalDraftApplied) {
               if (finalDraftApplied) this.committedDraftRevision = this.draftRevisionCounter;
               this.preservedUncommittedDraft = null;
@@ -926,15 +932,20 @@ export class InfiniteBoardView extends FileView {
         if (!this.boardSession.isCurrent(session) && unloadDirty) {
           const alreadySaved = !hasUncommittedDraft && this.syncController.lastSavedRevisionForSession(session.id) >= editRevisionAtUnload;
           if (!alreadySaved) {
-            await this.syncController.createRecoveryCopy(t("save.closeBackupLabel"), {
+            const detachedPendingDraft = hasUncommittedDraft && !detachedDraftApplied ? unloadRecoveryDraft : undefined;
+            const baseDetached = {
               file,
               session,
               snapshot: detachedSnapshot,
               editRevision: editRevisionAtUnload,
-              committedDraftRevision: detachedDraftApplied ? draftRevAtUnload : committedDraftRevAtUnload,
-              hasPendingDraft: hasUncommittedDraft && !detachedDraftApplied,
-              pendingDraft: hasUncommittedDraft && !detachedDraftApplied ? unloadRecoveryDraft : undefined
-            });
+              committedDraftRevision: detachedDraftApplied ? draftRevAtUnload : committedDraftRevAtUnload
+            };
+            await this.syncController.createRecoveryCopy(
+              t("save.closeBackupLabel"),
+              hasUncommittedDraft && !detachedDraftApplied
+                ? { ...baseDetached, hasPendingDraft: true, pendingDraft: detachedPendingDraft }
+                : { ...baseDetached, hasPendingDraft: false }
+            );
           }
         }
       } catch (error) {
@@ -942,14 +953,25 @@ export class InfiniteBoardView extends FileView {
         if (this.boardSession.isCurrent(session)) {
           const { snapshot: recoverySnap, draftApplied } = this.applyDraftToBoardSnapshotWithStatus(this.data, this.preservedUncommittedDraft);
           const recoveryRaw = serializeBoard(recoverySnap);
+          const recoveryDraft = draftApplied ? undefined : (this.buildRecoveryDraft() ?? unloadRecoveryDraft);
+          const sameDraft =
+            recoveryDraft?.elementId === unloadRecoveryDraft?.elementId &&
+            recoveryDraft?.text === unloadRecoveryDraft?.text &&
+            recoveryDraft?.draftRevision === unloadRecoveryDraft?.draftRevision;
+          const matchesFrozenUnload =
+            recoveryRaw === detachedRaw &&
+            this.syncController.revision === editRevisionAtUnload &&
+            sameDraft;
           capturedEmergency = this.plugin.unsavedRecovery.capture(recoveryKey, file.path, recoveryRaw, {
-            draft: draftApplied ? undefined : (this.buildRecoveryDraft() ?? unloadRecoveryDraft),
-            editRevision: this.syncController.revision
+            draft: recoveryDraft,
+            editRevision: this.syncController.revision,
+            ...(matchesFrozenUnload ? { mirrorId: unloadSnapshotId } : {})
           });
         } else {
           capturedEmergency = this.plugin.unsavedRecovery.capture(recoveryKey, file.path, detachedRaw, {
             draft: detachedDraftApplied ? undefined : unloadRecoveryDraft,
-            editRevision: editRevisionAtUnload
+            editRevision: editRevisionAtUnload,
+            mirrorId: unloadSnapshotId
           });
         }
         if (!capturedEmergency) {

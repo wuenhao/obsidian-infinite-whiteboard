@@ -74,8 +74,19 @@ export class UnsavedBoardRecovery {
     return this.promotedMirrorIds.has(mirrorId);
   }
 
+  hasLiveOrphanForMirror(mirrorId: string): boolean {
+    for (const entry of this.orphanDrafts.values()) {
+      if (entry.mirrorId === mirrorId) return true;
+    }
+    return false;
+  }
+
   capture(key: string, sourcePath: string, raw: string, options?: CaptureMemoryOptions): boolean {
     if (options?.mirrorId && this.discardedMirrorIds.has(options.mirrorId)) {
+      return false;
+    }
+    // M7-02: if a live orphan draft already exists for this mirrorId, never create a duplicate active snapshot.
+    if (options?.mirrorId && this.hasLiveOrphanForMirror(options.mirrorId)) {
       return false;
     }
     const existing = this.snapshots.get(key);
@@ -226,18 +237,24 @@ export class UnsavedBoardRecovery {
 
   /** Clear only the exact snapshot or orphan draft that was verified or explicitly discarded. */
   complete(snapshot: UnsavedBoardSnapshot): boolean {
+    let deleted = false;
     if (this.snapshots.get(snapshot.key) === snapshot) {
       this.snapshots.delete(snapshot.key);
       this.discardedSnapshots.add(snapshot);
-      if (snapshot.mirrorId) recordBounded(this.discardedMirrorIds, snapshot.mirrorId);
-      return true;
-    }
-    if (this.orphanDrafts.get(snapshot.key) === snapshot) {
+      deleted = true;
+    } else if (this.orphanDrafts.get(snapshot.key) === snapshot) {
       this.orphanDrafts.delete(snapshot.key);
       this.discardedSnapshots.add(snapshot);
-      if (snapshot.mirrorId) recordBounded(this.discardedMirrorIds, snapshot.mirrorId);
-      return true;
+      deleted = true;
     }
-    return false;
+    if (snapshot.mirrorId) {
+      // M7-02: explicit discard removes all entries sharing the exact mirrorId and blocks future retries.
+      const siblingsDeleted = this.completeExactMirror(snapshot.mirrorId, true, "discard");
+      if (deleted || siblingsDeleted) {
+        recordBounded(this.discardedMirrorIds, snapshot.mirrorId);
+        return true;
+      }
+    }
+    return deleted;
   }
 }
