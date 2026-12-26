@@ -275,3 +275,88 @@ console.log("✓ absolute, external and escaping image references cannot enter w
   assert.ok(h.notices.some((msg) => msg.includes("1 个") && msg.includes("2 个")), `expected 1 trashed + 2 skipped (no double count), got: ${JSON.stringify(h.notices)}`);
   console.log("✓ R08 exact trashed/skipped counts without double counting");
 }
+
+// BLOCKER-02: open-view unsaved refs, Markdown links/embeds, unsavedRecovery snapshots, last-await race & TFile identity replacement
+{
+  // 1. Open unsaved board view referencing asset from A
+  const hOpen = harness();
+  const pOpen = "Boards/a.assets/open-view-ref.png";
+  hOpen.contents.set(pOpen, "png");
+  await hOpen.view.onLoadFile(hOpen.files.a);
+  const sOpen = hOpen.view.boardSession.currentForFile(hOpen.files.a);
+  hOpen.view.app.workspace.getLeavesOfType = () => [{
+    view: { getLiveAssetRefs: () => [pOpen] }
+  }];
+  await hOpen.view.ioController.trashUnlinkedAttachments([pOpen], sOpen);
+  assert.equal(hOpen.trashed.length, 0, "BLOCKER-02: asset referenced by another open unsaved board view must not be trashed");
+
+  // 2. Markdown resolvedLinks and unresolvedLinks basename
+  const hMd = harness();
+  const pResolved = "Boards/a.assets/md-resolved.png";
+  const pUnresolved = "Boards/a.assets/md-embed.png";
+  const pOrphan = "Boards/a.assets/md-orphan.png";
+  hMd.contents.set(pResolved, "png");
+  hMd.contents.set(pUnresolved, "png");
+  hMd.contents.set(pOrphan, "png");
+  await hMd.view.onLoadFile(hMd.files.a);
+  const sMd = hMd.view.boardSession.currentForFile(hMd.files.a);
+  hMd.view.app.metadataCache = {
+    resolvedLinks: { "Notes/doc.md": { [pResolved]: 1 } },
+    unresolvedLinks: { "Notes/draft.md": { "md-embed.png|400": 1 } }
+  };
+  await hMd.view.ioController.trashUnlinkedAttachments([pResolved, pUnresolved, pOrphan], sMd);
+  assert.deepEqual(hMd.trashed, [pOrphan], "BLOCKER-02: Markdown resolved/unresolved embeds must protect referenced assets");
+
+  // 3. unsavedRecovery snapshot ref (and fail-closed on unparseable snapshot)
+  const hRec = harness();
+  const pRec = "Boards/a.assets/recovery-ref.png";
+  hRec.contents.set(pRec, "png");
+  await hRec.view.onLoadFile(hRec.files.a);
+  const sRec = hRec.view.boardSession.currentForFile(hRec.files.a);
+  const recBoard = JSON.parse(fixture("a"));
+  recBoard.elements = [{ id: "rec-img", type: "image", path: pRec, x: 0, y: 0, width: 10, height: 10 }];
+  hRec.view.plugin.unsavedRecovery.capture("rec-1", hRec.files.a.path, JSON.stringify(recBoard));
+  await hRec.view.ioController.trashUnlinkedAttachments([pRec], sRec);
+  assert.equal(hRec.trashed.length, 0, "BLOCKER-02: asset referenced in unsavedRecovery snapshot must not be trashed");
+
+  // 4. Last-await race: sibling board stat changes / open view adds ref DURING final vault.read(file)
+  const hRace = harness();
+  const pRace = "Boards/a.assets/last-await.png";
+  hRace.contents.set(pRace, "png");
+  await hRace.view.onLoadFile(hRace.files.a);
+  const sRace = hRace.view.boardSession.currentForFile(hRace.files.a);
+  let openRefs = [];
+  hRace.view.app.workspace.getLeavesOfType = () => [{ view: { getLiveAssetRefs: () => openRefs } }];
+  let readCalls = 0;
+  const origReadRace = hRace.view.app.vault.read;
+  hRace.view.app.vault.read = async (f) => {
+    const val = await origReadRace.call(hRace.view.app.vault, f);
+    if (f.path === hRace.files.a.path) {
+      readCalls += 1;
+      if (readCalls === 3) openRefs = [pRace]; // added right inside final await before trash!
+    }
+    return val;
+  };
+  await hRace.view.ioController.trashUnlinkedAttachments([pRace], sRace);
+  assert.equal(hRace.trashed.length, 0, "BLOCKER-02: reference added inside last await before vault.trash must cancel cleanup");
+
+  // 5. Target TFile replaced (stat.mtime changed) right before vault.trash
+  const hStat = harness();
+  const pStat = "Boards/a.assets/replaced.png";
+  hStat.contents.set(pStat, "png");
+  await hStat.view.onLoadFile(hStat.files.a);
+  const sStat = hStat.view.boardSession.currentForFile(hStat.files.a);
+  const origGetFile = hStat.view.app.vault.getAbstractFileByPath;
+  let lookCount = 0;
+  hStat.view.app.vault.getAbstractFileByPath = (p) => {
+    const entry = origGetFile.call(hStat.view.app.vault, p);
+    if (p === pStat && entry) {
+      lookCount += 1;
+      entry.stat = { mtime: lookCount >= 2 ? 9999 : 1000, size: 100 };
+    }
+    return entry;
+  };
+  await hStat.view.ioController.trashUnlinkedAttachments([pStat], sStat);
+  assert.equal(hStat.trashed.length, 0, "BLOCKER-02: replaced TFile identity must skip trash");
+  console.log("✓ BLOCKER-02 unified attachment guard blocks open-view, Markdown, recovery, last-await race & replaced TFile");
+}

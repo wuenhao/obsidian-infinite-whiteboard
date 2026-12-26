@@ -10248,6 +10248,111 @@ async function ensureMigrationBackup(storage, request) {
   return path;
 }
 
+// src/assets/attachment-reference-guard.ts
+function captureFileIdentity(file) {
+  var _a, _b;
+  return {
+    mtime: (_a = file.stat) == null ? void 0 : _a.mtime,
+    size: (_b = file.stat) == null ? void 0 : _b.size
+  };
+}
+function fileIdentityMatches(file, expected) {
+  var _a, _b;
+  return ((_a = file.stat) == null ? void 0 : _a.mtime) === expected.mtime && ((_b = file.stat) == null ? void 0 : _b.size) === expected.size;
+}
+function listSiblingBoardFiles(app, currentPath, boardExtension) {
+  if (typeof app.vault.getFiles !== "function") return [];
+  const suffix = `.${boardExtension.toLowerCase()}`;
+  return app.vault.getFiles().filter(
+    (candidate) => candidate.path !== currentPath && candidate.path.toLowerCase().endsWith(suffix)
+  );
+}
+function computeSiblingBoardStamp(files) {
+  return files.map((entry) => {
+    var _a, _b, _c, _d;
+    return `${entry.path}:${(_b = (_a = entry.stat) == null ? void 0 : _a.mtime) != null ? _b : ""}:${(_d = (_c = entry.stat) == null ? void 0 : _c.size) != null ? _d : ""}`;
+  }).sort().join("\n");
+}
+function normalizedBasename(path) {
+  const slash = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"));
+  return (slash >= 0 ? path.slice(slash + 1) : path).trim().toLowerCase();
+}
+function collectOpenViewAssetRefs(app, viewType, excludeView) {
+  var _a, _b;
+  const refs = /* @__PURE__ */ new Set();
+  const leaves = typeof ((_a = app.workspace) == null ? void 0 : _a.getLeavesOfType) === "function" ? app.workspace.getLeavesOfType(viewType) : [];
+  for (const leaf of leaves) {
+    const view = leaf == null ? void 0 : leaf.view;
+    if (!view || view === excludeView) continue;
+    if (typeof view.getLiveAssetRefs === "function") {
+      for (const ref of view.getLiveAssetRefs()) refs.add(ref);
+    } else if (Array.isArray((_b = view.data) == null ? void 0 : _b.elements)) {
+      for (const element of view.data.elements) {
+        for (const ref of referencedAssetPaths(element)) refs.add(ref);
+      }
+    }
+  }
+  return refs;
+}
+function collectRecoverySnapshotAssetRefs(recovery) {
+  const refs = /* @__PURE__ */ new Set();
+  if (!recovery) return { refs, ok: true };
+  for (const snapshot of recovery.list()) {
+    try {
+      const parsed = parseBoard(snapshot.raw);
+      for (const element of parsed.elements) {
+        for (const ref of referencedAssetPaths(element)) refs.add(ref);
+      }
+    } catch (e) {
+      return { refs, ok: false };
+    }
+  }
+  return { refs, ok: true };
+}
+function collectMarkdownProtectedRefs(app, candidates) {
+  const protectedPaths = /* @__PURE__ */ new Set();
+  if (!candidates.length) return protectedPaths;
+  const cache = app.metadataCache;
+  if (!cache) return protectedPaths;
+  const candidateSet = new Set(candidates);
+  const candidateByBasename = /* @__PURE__ */ new Map();
+  for (const candidate of candidates) {
+    const base = normalizedBasename(candidate);
+    const list = candidateByBasename.get(base);
+    if (list) list.push(candidate);
+    else candidateByBasename.set(base, [candidate]);
+  }
+  const resolved = cache.resolvedLinks;
+  if (resolved && typeof resolved === "object") {
+    for (const targets of Object.values(resolved)) {
+      if (!targets || typeof targets !== "object") continue;
+      for (const targetPath of Object.keys(targets)) {
+        if (candidateSet.has(targetPath)) protectedPaths.add(targetPath);
+      }
+    }
+  }
+  const unresolved = cache.unresolvedLinks;
+  if (unresolved && typeof unresolved === "object") {
+    for (const targets of Object.values(unresolved)) {
+      if (!targets || typeof targets !== "object") continue;
+      for (const rawTarget of Object.keys(targets)) {
+        const cleaned = rawTarget.split("|")[0].split("#")[0].trim().replace(/\\/g, "/");
+        if (!cleaned) continue;
+        if (candidateSet.has(cleaned)) {
+          protectedPaths.add(cleaned);
+          continue;
+        }
+        const base = normalizedBasename(cleaned);
+        const matches = candidateByBasename.get(base);
+        if (matches) {
+          for (const match of matches) protectedPaths.add(match);
+        }
+      }
+    }
+  }
+  return protectedPaths;
+}
+
 // src/assets/board-health.ts
 function boardHealthSnapshot(boardBytes, assets) {
   return {
@@ -10525,7 +10630,7 @@ var BoardIoController = class {
     }
   }
   async trashUnlinkedAttachmentsInner(paths, session) {
-    var _a, _b;
+    var _a, _b, _c;
     const file = this.host.getFile();
     let startDiskRaw;
     try {
@@ -10554,29 +10659,48 @@ var BoardIoController = class {
     const diskRefs = new Set(diskBoard.elements.flatMap(referencedAssetPaths));
     const liveReferenced = currentRefs();
     for (const ref of diskRefs) liveReferenced.add(ref);
+    const viewType = (_c = this.host.viewType) != null ? _c : "infinite-board-view";
+    const initialRecoveryRefs = collectRecoverySnapshotAssetRefs(this.host.unsavedRecovery);
+    if (!initialRecoveryRefs.ok) {
+      new import_obsidian9.Notice(t("io.trashSkippedCrossCheck"), 7e3);
+      return;
+    }
+    let extraProtectedRefs = /* @__PURE__ */ new Set();
+    if (this.host.getAdditionalProtectedRefs) {
+      try {
+        extraProtectedRefs = await this.host.getAdditionalProtectedRefs();
+      } catch (error) {
+        console.error("Infinite Board: aborted attachment cleanup due to extra reference check failure", error);
+        new import_obsidian9.Notice(t("io.trashSkippedCrossCheck"), 7e3);
+        return;
+      }
+      if (!this.canTrashUnlinkedAttachments(session) || this.host.getData().revision.revisionId !== startRevision) {
+        new import_obsidian9.Notice(t("io.trashBlockedReadOnly"), 6e3);
+        return;
+      }
+    }
     let skipped = 0;
     const candidates = [];
     const seen = /* @__PURE__ */ new Set();
+    const openViewRefsInitial = collectOpenViewAssetRefs(this.host.app, viewType, this.host.ownerView);
     for (const path of paths) {
       if (seen.has(path)) continue;
       seen.add(path);
-      if (!path.startsWith(folderPrefix) || liveReferenced.has(path)) {
+      if (!path.startsWith(folderPrefix) || liveReferenced.has(path) || openViewRefsInitial.has(path) || initialRecoveryRefs.refs.has(path) || extraProtectedRefs.has(path)) {
         skipped += 1;
         continue;
       }
       candidates.push(path);
     }
-    const listSiblingBoards = () => typeof this.host.app.vault.getFiles === "function" ? this.host.app.vault.getFiles().filter(
-      (candidate) => candidate.path !== file.path && candidate.path.toLowerCase().endsWith(`.${BOARD_EXTENSION}`)
-    ) : [];
-    const siblingStamp = (files) => files.map((entry) => {
-      var _a2, _b2, _c, _d;
-      return `${entry.path}:${(_b2 = (_a2 = entry.stat) == null ? void 0 : _a2.mtime) != null ? _b2 : ""}:${(_d = (_c = entry.stat) == null ? void 0 : _c.size) != null ? _d : ""}`;
-    }).sort().join("\n");
-    let safeCandidates = candidates;
-    const startSiblingStamp = safeCandidates.length > 0 && typeof this.host.app.vault.getFiles === "function" ? siblingStamp(listSiblingBoards()) : null;
+    const mdRefsInitial = collectMarkdownProtectedRefs(this.host.app, candidates);
+    let safeCandidates = [];
+    for (const candidate of candidates) {
+      if (mdRefsInitial.has(candidate)) skipped += 1;
+      else safeCandidates.push(candidate);
+    }
+    const startSiblingStamp = safeCandidates.length > 0 && typeof this.host.app.vault.getFiles === "function" ? computeSiblingBoardStamp(listSiblingBoardFiles(this.host.app, file.path, BOARD_EXTENSION)) : null;
     if (safeCandidates.length > 0 && typeof this.host.app.vault.getFiles === "function") {
-      const otherBoards = listSiblingBoards();
+      const otherBoards = listSiblingBoardFiles(this.host.app, file.path, BOARD_EXTENSION);
       const inUseElsewhere = /* @__PURE__ */ new Set();
       for (const other of otherBoards) {
         let raw;
@@ -10609,14 +10733,32 @@ var BoardIoController = class {
         skipped += before - safeCandidates.length;
       }
     }
-    const verifyUnchanged = async () => {
+    const verifySyncInvariants = (targetPath) => {
       if (!this.canTrashUnlinkedAttachments(session) || this.host.getData().revision.revisionId !== startRevision) return false;
-      if (startSiblingStamp !== null && siblingStamp(listSiblingBoards()) !== startSiblingStamp) return false;
+      if (startSiblingStamp !== null && computeSiblingBoardStamp(listSiblingBoardFiles(this.host.app, file.path, BOARD_EXTENSION)) !== startSiblingStamp) {
+        return false;
+      }
+      const recoveryNow = collectRecoverySnapshotAssetRefs(this.host.unsavedRecovery);
+      if (!recoveryNow.ok) return false;
+      if (targetPath !== void 0) {
+        if (currentRefs().has(targetPath) || diskRefs.has(targetPath)) return false;
+        if (recoveryNow.refs.has(targetPath)) return false;
+        if (extraProtectedRefs.has(targetPath)) return false;
+        if (collectOpenViewAssetRefs(this.host.app, viewType, this.host.ownerView).has(targetPath)) return false;
+        if (collectMarkdownProtectedRefs(this.host.app, [targetPath]).has(targetPath)) return false;
+      }
+      return true;
+    };
+    const verifyUnchanged = async (targetPath) => {
+      if (!verifySyncInvariants(targetPath)) return false;
+      let freshDiskRaw;
       try {
-        return await this.host.app.vault.read(file) === startDiskRaw;
+        freshDiskRaw = await this.host.app.vault.read(file);
       } catch (e) {
         return false;
       }
+      if (freshDiskRaw !== startDiskRaw) return false;
+      return verifySyncInvariants(targetPath);
     };
     if (safeCandidates.length > 0 && !await verifyUnchanged()) {
       new import_obsidian9.Notice(t("io.trashBlockedReadOnly"), 6e3);
@@ -10626,12 +10768,18 @@ var BoardIoController = class {
     let failed = 0;
     for (let index = 0; index < safeCandidates.length; index += 1) {
       const path = safeCandidates[index];
-      if (!await verifyUnchanged() || currentRefs().has(path) || diskRefs.has(path)) {
+      const initialEntry = this.host.app.vault.getAbstractFileByPath(path);
+      if (!(initialEntry instanceof import_obsidian9.TFile)) {
+        skipped += 1;
+        continue;
+      }
+      const expectedIdentity = captureFileIdentity(initialEntry);
+      if (!await verifyUnchanged(path)) {
         skipped += safeCandidates.length - index;
         break;
       }
       const entry = this.host.app.vault.getAbstractFileByPath(path);
-      if (!(entry instanceof import_obsidian9.TFile)) {
+      if (!(entry instanceof import_obsidian9.TFile) || !fileIdentityMatches(entry, expectedIdentity)) {
         skipped += 1;
         continue;
       }
@@ -18756,6 +18904,9 @@ var InfiniteBoardView = class extends import_obsidian26.FileView {
       imageImportTasks: this.imageImportTasks,
       imageRecoverySessions: this.imageRecoverySessions,
       strokePathCache: this.strokePathCache,
+      unsavedRecovery: this.plugin.unsavedRecovery,
+      viewType: VIEW_TYPE,
+      ownerView: this,
       getNotePreview: (path) => this.notePreviews.get(path),
       getFile: () => this.file,
       getData: () => this.data,
@@ -19010,6 +19161,13 @@ var InfiniteBoardView = class extends import_obsidian26.FileView {
   }
   getIcon() {
     return "pen-tool";
+  }
+  getLiveAssetRefs() {
+    const refs = [];
+    for (const element of this.data.elements) {
+      if (element.type === "image") refs.push(element.path);
+    }
+    return refs;
   }
   registerBoardTitleRename() {
     this.syncController.registerBoardTitleRename(this.containerEl, this.uiEvents);

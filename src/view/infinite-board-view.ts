@@ -552,6 +552,9 @@ export class InfiniteBoardView extends FileView {
       imageImportTasks: this.imageImportTasks,
       imageRecoverySessions: this.imageRecoverySessions,
       strokePathCache: this.strokePathCache,
+      unsavedRecovery: this.plugin.unsavedRecovery,
+      viewType: VIEW_TYPE,
+      ownerView: this,
       getNotePreview: (path) => this.notePreviews.get(path),
       getFile: () => this.file,
       getData: () => this.data,
@@ -676,6 +679,14 @@ export class InfiniteBoardView extends FileView {
 
   getIcon(): string {
     return "pen-tool";
+  }
+
+  getLiveAssetRefs(): readonly string[] {
+    const refs: string[] = [];
+    for (const element of this.data.elements) {
+      if (element.type === "image") refs.push(element.path);
+    }
+    return refs;
   }
 
   private registerBoardTitleRename(): void {

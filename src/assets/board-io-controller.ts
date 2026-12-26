@@ -10,6 +10,16 @@ import { createBoardBundle } from "../persistence/board-bundle";
 import { BoardSession, BoardSessionToken } from "../persistence/board-session";
 import { InsertElementsCommand } from "../history/element-commands";
 import { Command } from "../history/command-history";
+import { UnsavedBoardRecovery } from "../persistence/unsaved-recovery";
+import {
+  captureFileIdentity,
+  collectMarkdownProtectedRefs,
+  collectOpenViewAssetRefs,
+  collectRecoverySnapshotAssetRefs,
+  computeSiblingBoardStamp,
+  fileIdentityMatches,
+  listSiblingBoardFiles
+} from "./attachment-reference-guard";
 import { looksLikeImage, readImageUrlDimensions } from "./image-assets";
 import { BoardAssetCoordinator } from "./board-asset-coordinator";
 import { buildNoteExcerpt } from "./note-excerpt";
@@ -36,6 +46,10 @@ export interface BoardIoHost {
   readonly imageImportTasks: Set<ImageImportTask>;
   readonly imageRecoverySessions: Set<BoardSessionToken>;
   readonly strokePathCache: Map<string, { pointCount: number; path: Path2D }>;
+  readonly unsavedRecovery?: UnsavedBoardRecovery;
+  readonly viewType?: string;
+  readonly ownerView?: unknown;
+  getAdditionalProtectedRefs?(): Promise<ReadonlySet<string>>;
   getNotePreview?(path: string): NotePreview | undefined;
   getFile(): TFile | null;
   getData(): BoardData;
@@ -263,36 +277,60 @@ export class BoardIoController {
     const diskRefs = new Set(diskBoard.elements.flatMap(referencedAssetPaths));
     const liveReferenced = currentRefs();
     for (const ref of diskRefs) liveReferenced.add(ref);
+    const viewType = this.host.viewType ?? "infinite-board-view";
+
+    const initialRecoveryRefs = collectRecoverySnapshotAssetRefs(this.host.unsavedRecovery);
+    if (!initialRecoveryRefs.ok) {
+      new Notice(t("io.trashSkippedCrossCheck"), 7000);
+      return;
+    }
+    let extraProtectedRefs: ReadonlySet<string> = new Set();
+    if (this.host.getAdditionalProtectedRefs) {
+      try {
+        extraProtectedRefs = await this.host.getAdditionalProtectedRefs();
+      } catch (error) {
+        console.error("Infinite Board: aborted attachment cleanup due to extra reference check failure", error);
+        new Notice(t("io.trashSkippedCrossCheck"), 7000);
+        return;
+      }
+      if (!this.canTrashUnlinkedAttachments(session) || this.host.getData().revision.revisionId !== startRevision) {
+        new Notice(t("io.trashBlockedReadOnly"), 6000);
+        return;
+      }
+    }
 
     let skipped = 0;
     const candidates: string[] = [];
     const seen = new Set<string>();
+    const openViewRefsInitial = collectOpenViewAssetRefs(this.host.app, viewType, this.host.ownerView);
     for (const path of paths) {
       if (seen.has(path)) continue;
       seen.add(path);
-      if (!path.startsWith(folderPrefix) || liveReferenced.has(path)) {
+      if (
+        !path.startsWith(folderPrefix) ||
+        liveReferenced.has(path) ||
+        openViewRefsInitial.has(path) ||
+        initialRecoveryRefs.refs.has(path) ||
+        extraProtectedRefs.has(path)
+      ) {
         skipped += 1;
         continue;
       }
       candidates.push(path);
     }
 
-    const listSiblingBoards = () => typeof this.host.app.vault.getFiles === "function"
-      ? this.host.app.vault.getFiles().filter(
-        (candidate) => candidate.path !== file.path && candidate.path.toLowerCase().endsWith(`.${BOARD_EXTENSION}`)
-      )
-      : [];
-    const siblingStamp = (files: readonly TFile[]): string => files
-      .map((entry) => `${entry.path}:${entry.stat?.mtime ?? ""}:${entry.stat?.size ?? ""}`)
-      .sort()
-      .join("\n");
+    const mdRefsInitial = collectMarkdownProtectedRefs(this.host.app, candidates);
+    let safeCandidates: string[] = [];
+    for (const candidate of candidates) {
+      if (mdRefsInitial.has(candidate)) skipped += 1;
+      else safeCandidates.push(candidate);
+    }
 
-    let safeCandidates = candidates;
     const startSiblingStamp = safeCandidates.length > 0 && typeof this.host.app.vault.getFiles === "function"
-      ? siblingStamp(listSiblingBoards())
+      ? computeSiblingBoardStamp(listSiblingBoardFiles(this.host.app, file.path, BOARD_EXTENSION))
       : null;
     if (safeCandidates.length > 0 && typeof this.host.app.vault.getFiles === "function") {
-      const otherBoards = listSiblingBoards();
+      const otherBoards = listSiblingBoardFiles(this.host.app, file.path, BOARD_EXTENSION);
       const inUseElsewhere = new Set<string>();
       for (const other of otherBoards) {
         let raw: string;
@@ -328,15 +366,38 @@ export class BoardIoController {
       }
     }
 
-    const verifyUnchanged = async (): Promise<boolean> => {
+    const verifySyncInvariants = (targetPath?: string): boolean => {
       if (!this.canTrashUnlinkedAttachments(session) || this.host.getData().revision.revisionId !== startRevision) return false;
-      if (startSiblingStamp !== null && siblingStamp(listSiblingBoards()) !== startSiblingStamp) return false;
+      if (
+        startSiblingStamp !== null &&
+        computeSiblingBoardStamp(listSiblingBoardFiles(this.host.app, file.path, BOARD_EXTENSION)) !== startSiblingStamp
+      ) {
+        return false;
+      }
+      const recoveryNow = collectRecoverySnapshotAssetRefs(this.host.unsavedRecovery);
+      if (!recoveryNow.ok) return false;
+      if (targetPath !== undefined) {
+        if (currentRefs().has(targetPath) || diskRefs.has(targetPath)) return false;
+        if (recoveryNow.refs.has(targetPath)) return false;
+        if (extraProtectedRefs.has(targetPath)) return false;
+        if (collectOpenViewAssetRefs(this.host.app, viewType, this.host.ownerView).has(targetPath)) return false;
+        if (collectMarkdownProtectedRefs(this.host.app, [targetPath]).has(targetPath)) return false;
+      }
+      return true;
+    };
+
+    const verifyUnchanged = async (targetPath?: string): Promise<boolean> => {
+      if (!verifySyncInvariants(targetPath)) return false;
+      let freshDiskRaw: string;
       try {
-        return await this.host.app.vault.read(file) === startDiskRaw;
+        freshDiskRaw = await this.host.app.vault.read(file);
       } catch {
         return false;
       }
+      if (freshDiskRaw !== startDiskRaw) return false;
+      return verifySyncInvariants(targetPath);
     };
+
     if (safeCandidates.length > 0 && !(await verifyUnchanged())) {
       new Notice(t("io.trashBlockedReadOnly"), 6000);
       return;
@@ -346,12 +407,18 @@ export class BoardIoController {
     let failed = 0;
     for (let index = 0; index < safeCandidates.length; index += 1) {
       const path = safeCandidates[index];
-      if (!(await verifyUnchanged()) || currentRefs().has(path) || diskRefs.has(path)) {
+      const initialEntry = this.host.app.vault.getAbstractFileByPath(path);
+      if (!(initialEntry instanceof TFile)) {
+        skipped += 1;
+        continue;
+      }
+      const expectedIdentity = captureFileIdentity(initialEntry);
+      if (!(await verifyUnchanged(path))) {
         skipped += safeCandidates.length - index;
         break;
       }
       const entry = this.host.app.vault.getAbstractFileByPath(path);
-      if (!(entry instanceof TFile)) {
+      if (!(entry instanceof TFile) || !fileIdentityMatches(entry, expectedIdentity)) {
         skipped += 1;
         continue;
       }
