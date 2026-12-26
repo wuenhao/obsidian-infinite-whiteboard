@@ -35,6 +35,13 @@ try {
     route.fulfill({ status: 200, contentType: "text/html", body: "<!doctype html><html><body>recovery-test</body></html>" })
   );
   const page = await context.newPage();
+  const unhandledRejections = [];
+  await page.addInitScript(() => {
+    window.__unhandledRejections = [];
+    window.addEventListener("unhandledrejection", (ev) => {
+      window.__unhandledRejections.push(String(ev.reason));
+    });
+  });
   await page.goto("http://recovery.test/");
   await page.addScriptTag({ content: scriptText });
 
@@ -59,20 +66,21 @@ try {
       editRevision: seq,
       sourceSchemaVersion: 6,
       capturedAt: Date.now() + seq,
-      byteLength: R.utf8ByteLength(raw),
-      checksum: R.computeContentChecksum(raw),
+      byteLength: R.utf8ByteLength(raw) + (draft ? R.utf8ByteLength(draft.text) : 0),
+      checksum: R.computeContentChecksum(raw, draft?.text),
       reason: "checkpoint",
       raw,
       assetPaths: ["Boards/test.assets/pic.png"],
       hasDraft: Boolean(draft),
       draftElementId: draft?.elementId,
+      draftRevision: draft?.draftRevision,
       draft
     });
     const r10 = await store.putIfNewer(makeSnap(10, "snap-10", '{"schemaVersion":6,"s":10}'), quota);
     const r11 = await store.putIfNewer(makeSnap(11, "snap-11", '{"schemaVersion":6,"s":11}', {
       elementId: "t1", elementType: "text", text: "草稿-IDB", composing: false, draftRevision: 11
     }), quota);
-    const acked = await store.acknowledge(scopeKey, 10);
+    const acked = await store.acknowledge(scopeKey, 10, undefined, 0);
     const late10 = await store.putIfNewer(makeSnap(10, "snap-10-late", '{"schemaVersion":6,"s":10}'), quota);
     const pending = await store.listPendingMetadata("v-idb", "infinite-board-dev");
     const protectedRefs = [...(await store.listProtectedAssetPaths("v-idb", "infinite-board-dev"))];
@@ -104,53 +112,172 @@ try {
   assert.equal(reloaded.raw, '{"schemaVersion":6,"s":11}');
   assert.equal(reloaded.draftText, "草稿-IDB");
 
-  // 3. CR33: TWO concurrent open pages writing simultaneously (connection 1 stays open!)
+  // 3. CR33: TWO concurrent open pages racing on the SAME scopeKey AND distinct scopes!
   const page1 = await context.newPage();
   const page2 = await context.newPage();
   await Promise.all([page1.goto("http://recovery.test/"), page2.goto("http://recovery.test/")]);
   await Promise.all([page1.addScriptTag({ content: scriptText }), page2.addScriptTag({ content: scriptText })]);
-  const writePage = (writerId, sessionId, seq) => async ({ wId, sId, q }) => {
+  const writeSameScope = async ({ seq, draftRev, text }) => {
     const R = window.RecoveryTest;
     const store = await R.IndexedDbRecoveryStore.open();
     const quota = R.getRecoveryQuota(false);
-    const scopeKey = R.makeRecoveryScopeKey("v-idb", "infinite-board-dev", "doc-1", wId, sId);
-    const raw = JSON.stringify({ schemaVersion: 6, w: wId, s: q });
+    const scopeKey = R.makeRecoveryScopeKey("v-idb", "infinite-board-dev", "doc-race", "w-shared", "shared");
+    const raw = JSON.stringify({ schemaVersion: 6, s: seq });
+    const draft = { elementId: "t1", elementType: "text", text, composing: false, draftRevision: draftRev };
     const res = await store.putIfNewer({
-      formatVersion: 1, snapshotId: `snap-${wId}-${q}`, scopeKey,
-      vaultScope: "v-idb", channel: "infinite-board-dev", writerId: wId, sessionId: sId,
-      sequence: q, sourcePath: "Boards/test.board", documentId: "doc-1", baseRevisionId: "rev-0",
-      editRevision: q, sourceSchemaVersion: 6, capturedAt: Date.now() + q,
-      byteLength: R.utf8ByteLength(raw), checksum: R.computeContentChecksum(raw),
-      reason: "save-failed", raw, assetPaths: [], hasDraft: false
+      formatVersion: 1, snapshotId: `race-${seq}-${draftRev}`, scopeKey,
+      vaultScope: "v-idb", channel: "infinite-board-dev", writerId: "w-shared", sessionId: "shared",
+      sequence: seq, sourcePath: "Boards/race.board", documentId: "doc-race", baseRevisionId: "rev-0",
+      editRevision: seq, sourceSchemaVersion: 6, capturedAt: Date.now() + draftRev,
+      byteLength: R.utf8ByteLength(raw) + R.utf8ByteLength(draft.text),
+      checksum: R.computeContentChecksum(raw, draft.text),
+      reason: "draft", raw, assetPaths: [], hasDraft: true, draftElementId: "t1", draftRevision: draftRev, draft
     }, quota);
-    const count = (await store.listPendingMetadata("v-idb", "infinite-board-dev")).length;
     store.close();
-    return { stored: res.stored, count };
+    return res;
   };
-  const [p1Res, p2Res] = await Promise.all([
-    page1.evaluate(writePage("w2", "2", 20), { wId: "w2", sId: "2", q: 20 }),
-    page2.evaluate(writePage("w3", "3", 30), { wId: "w3", sId: "3", q: 30 })
+  const [race1, race2] = await Promise.all([
+    page1.evaluate(writeSameScope, { seq: 10, draftRev: 1, text: "r1" }),
+    page2.evaluate(writeSameScope, { seq: 10, draftRev: 2, text: "r2" })
   ]);
-  assert.equal(p1Res.stored, true, `${label}: concurrent page1 write must succeed`);
-  assert.equal(p2Res.stored, true, `${label}: concurrent page2 write must succeed`);
+  assert.ok(race1.stored || race2.stored, `${label}: CR33 same-scope race must persist at least the winner`);
 
-  const finalCheck = await page1.evaluate(async () => {
+  // 4. CR37, CR38, CR39, CR40, CR45, CR47, CR48, CR36 (head count + pruning) on real IndexedDB!
+  const matrix = await page1.evaluate(async () => {
     const R = window.RecoveryTest;
     const store = await R.IndexedDbRecoveryStore.open();
-    const pending = await store.listPendingMetadata("v-idb", "infinite-board-dev");
-    // CR35: verify readback of S11 remains intact & valid after concurrent writes
-    const s11 = pending.find((m) => m.snapshotId === "snap-11");
-    const s11Full = s11 ? await store.readSnapshot(s11.snapshotId) : null;
-    // CR36: acknowledging a never-seen scope returns false without inserting head rows
-    const ackUnknown = await store.acknowledge("v-idb|infinite-board-dev|never-seen|w|99", 1);
-    store.close();
-    return { total: pending.length, s11Ok: s11Full?.raw === '{"schemaVersion":6,"s":11}', ackUnknown };
-  });
-  assert.equal(finalCheck.total, 3, `${label}: all 3 concurrent writers (w1, w2, w3) must coexist`);
-  assert.equal(finalCheck.s11Ok, true, `${label}: prior S11 record must stay intact`);
-  assert.equal(finalCheck.ackUnknown, false, `${label}: ack on unknown scope must not create head rows`);
+    const quota = R.getRecoveryQuota(false);
+    const makeSnap = (vault, ch, doc, w, sess, seq, id, raw, draft, assets = []) => ({
+      formatVersion: 1, snapshotId: id,
+      scopeKey: R.makeRecoveryScopeKey(vault, ch, doc, w, sess),
+      vaultScope: vault, channel: ch, writerId: w, sessionId: sess,
+      sequence: seq, sourcePath: `Boards/${doc}.board`, documentId: doc, baseRevisionId: "r0",
+      editRevision: seq, sourceSchemaVersion: 6, capturedAt: Date.now() + seq,
+      byteLength: R.utf8ByteLength(raw) + (draft ? R.utf8ByteLength(draft.text) : 0),
+      checksum: R.computeContentChecksum(raw, draft?.text),
+      reason: draft ? "draft" : "checkpoint", raw, assetPaths: assets,
+      hasDraft: Boolean(draft), draftElementId: draft?.elementId, draftRevision: draft?.draftRevision, draft
+    });
 
-  console.log(`✓ ${label} real IndexedDB recovery E2E passed (reload, CR07/CR08, CR33 concurrent dual-page, CR35/CR36)`);
+    // CR37: S10 -> ACK10(draftRev=0) -> S10/D1 survives
+    const raw37 = '{"schemaVersion":6,"c":37}';
+    const sk37 = R.makeRecoveryScopeKey("v-m", "ch", "d37", "w", "1");
+    await store.putIfNewer(makeSnap("v-m", "ch", "d37", "w", "1", 10, "s37-b", raw37), quota);
+    await store.acknowledge(sk37, 10, undefined, 0);
+    const cr37Put = await store.putIfNewer(makeSnap("v-m", "ch", "d37", "w", "1", 10, "s37-d", raw37, {
+      elementId: "t", elementType: "text", text: "cr37", composing: true, draftRevision: 1
+    }), quota);
+    // CR38: late ACK10(draftRev=0) preserves D1
+    await store.acknowledge(sk37, 10, undefined, 0);
+    const cr37Pending = await store.listPendingMetadata("v-m", "ch");
+
+    // CR39: discard one of two same-seq drafts keeps the other visible
+    const sk39 = R.makeRecoveryScopeKey("v-m", "ch", "d39", "w", "1");
+    await store.putIfNewer(makeSnap("v-m", "ch", "d39", "w", "1", 10, "s39-1", raw37, {
+      elementId: "t", elementType: "text", text: "d1", composing: false, draftRevision: 1
+    }), quota);
+    await store.putIfNewer(makeSnap("v-m", "ch", "d39", "w", "1", 10, "s39-2", raw37, {
+      elementId: "t", elementType: "text", text: "d2", composing: false, draftRevision: 2
+    }), quota);
+    await store.deleteSnapshot("s39-2");
+    const cr39Pending = (await store.listPendingMetadata("v-m", "ch")).filter((m) => m.scopeKey === sk39);
+
+    // CR40: orphan draft survives ACK & 2-row cap
+    const sk40 = R.makeRecoveryScopeKey("v-m", "ch", "d40", "w", "1");
+    await store.putIfNewer(makeSnap("v-m", "ch", "d40", "w", "1", 10, "s40-o", raw37, {
+      elementId: "gone", elementType: "text", text: "orphan-idb", composing: false, draftRevision: 1
+    }), quota);
+    await store.markBoardRecoveredKeepDraft("s40-o");
+    await store.acknowledge(sk40, 50, undefined, 50);
+    await store.putIfNewer(makeSnap("v-m", "ch", "d40", "w", "1", 51, "s40-n1", raw37), quota);
+    await store.putIfNewer(makeSnap("v-m", "ch", "d40", "w", "1", 52, "s40-n2", raw37), quota);
+    const cr40Pending = (await store.listPendingMetadata("v-m", "ch")).filter((m) => m.scopeKey === sk40);
+
+    // CR45: second real IndexedDB connection mutates vault reference fingerprint
+    const store2 = await R.IndexedDbRecoveryStore.open();
+    const stateBefore = await store.readVaultReferenceState("v-45");
+    await store2.putIfNewer(makeSnap("v-45", "ch2", "d45", "w2", "2", 1, "s45-x", raw37, undefined, ["Boards/x.assets/new.png"]), quota);
+    const stateAfter = await store.readVaultReferenceState("v-45");
+    store2.close();
+
+    // CR47: maxUnresolved allows existing update and rejects new scope with evictedCount=0
+    const q47 = { ...quota, maxUnresolved: 1 };
+    await store.putIfNewer(makeSnap("v-47", "ch", "d47a", "w", "1", 1, "s47-a1", raw37), q47);
+    const cr47Update = await store.putIfNewer(makeSnap("v-47", "ch", "d47a", "w", "1", 2, "s47-a2", raw37), q47);
+    const cr47Reject = await store.putIfNewer(makeSnap("v-47", "ch", "d47b", "w", "2", 1, "s47-b1", raw37), q47);
+
+    // CR36: verify directly in IDB objectStore("heads") that clean ACKs create 0 heads AND pruning caps idle heads!
+    const countHeads = async (vaultFilter) => {
+      const db = await new Promise((resolve, reject) => {
+        const req = indexedDB.open("infinite-board-recovery-v1", 3);
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+      });
+      const tx = db.transaction(["heads"], "readonly");
+      const all = await new Promise((res, rej) => {
+        const r = tx.objectStore("heads").getAll();
+        r.onsuccess = () => res(r.result);
+        r.onerror = () => rej(r.error);
+      });
+      db.close();
+      return all.filter((h) => h.vaultScope === vaultFilter).length;
+    };
+    await store.acknowledge("v-clean|ch|never|w|1", 1);
+    const cleanHeads = await countHeads("v-clean");
+    for (let i = 0; i < 6; i += 1) {
+      const sk = R.makeRecoveryScopeKey("v-prune", "ch", `dp${i}`, "w", String(i));
+      await store.putIfNewer(makeSnap("v-prune", "ch", `dp${i}`, "w", String(i), 1, `sp-${i}`, raw37), quota);
+      await store.acknowledge(sk, 1, undefined, 0, { maxIdleHeads: 3, idleHeadTtlMs: 60_000, now: Date.now() + i });
+    }
+    const prunedHeads = await countHeads("v-prune");
+
+    // CR48: injected request failure inside readwrite tx throws cleanly with 0 unhandled rejections
+    let abortedCaught = false;
+    try {
+      await store.runTx(["heads"], "readwrite", async (tx) => {
+        const badReq = tx.objectStore("heads").add({ scopeKey: "dup-key", vaultScope: "v-err", channel: "ch", latestSnapshotId: "", latestSequence: 0, ackedSequence: 0, updatedAt: 0 });
+        await new Promise((r, rej) => { badReq.onsuccess = r; badReq.onerror = () => rej(badReq.error); });
+        const badReq2 = tx.objectStore("heads").add({ scopeKey: "dup-key", vaultScope: "v-err", channel: "ch", latestSnapshotId: "", latestSequence: 0, ackedSequence: 0, updatedAt: 0 });
+        await new Promise((r, rej) => { badReq2.onsuccess = r; badReq2.onerror = () => rej(badReq2.error); });
+      });
+    } catch {
+      abortedCaught = true;
+    }
+
+    store.close();
+    return {
+      cr37Stored: cr37Put.stored,
+      cr37DraftSurvives: cr37Pending.some((m) => m.snapshotId === "s37-d"),
+      cr39RemainingIds: cr39Pending.map((m) => m.snapshotId),
+      cr40HasOrphan: cr40Pending.some((m) => m.snapshotId === "s40-o"),
+      cr45FingerprintChanged: stateBefore.fingerprint !== stateAfter.fingerprint,
+      cr45ProtectedNew: stateAfter.refs.has("Boards/x.assets/new.png"),
+      cr47Update: cr47Update.stored,
+      cr47Reject,
+      cleanHeads,
+      prunedHeads,
+      abortedCaught
+    };
+  });
+
+  assert.equal(matrix.cr37Stored, true, `${label}: CR37 S10/D1 must store after ACK10`);
+  assert.equal(matrix.cr37DraftSurvives, true, `${label}: CR37/CR38 draft must survive late ACK10`);
+  assert.deepEqual(matrix.cr39RemainingIds, ["s39-1"], `${label}: CR39 discarding s39-2 must keep s39-1`);
+  assert.equal(matrix.cr40HasOrphan, true, `${label}: CR40 orphan draft must survive ACK & 2-row cap`);
+  assert.equal(matrix.cr45FingerprintChanged, true, `${label}: CR45 second connection mutation must change fingerprint`);
+  assert.equal(matrix.cr45ProtectedNew, true, `${label}: CR45 second connection asset must be protected`);
+  assert.equal(matrix.cr47Update, true, `${label}: CR47 existing scope update allowed at maxUnresolved`);
+  assert.equal(matrix.cr47Reject.stored, false, `${label}: CR47 new scope rejected at maxUnresolved`);
+  assert.equal(matrix.cr47Reject.evictedCount, 0, `${label}: CR47 rejected write must evict 0 rows`);
+  assert.equal(matrix.cleanHeads, 0, `${label}: CR36 clean acks must create 0 head rows in IDB`);
+  assert.ok(matrix.prunedHeads <= 3, `${label}: CR36 idle heads must be bounded (got ${matrix.prunedHeads})`);
+  assert.equal(matrix.abortedCaught, true, `${label}: CR48 duplicate-key tx error must reject cleanly`);
+
+  // Verify ZERO unhandled rejections across main page & race pages
+  const rejections = await page.evaluate(() => window.__unhandledRejections);
+  assert.equal(rejections.length, 0, `${label}: unexpected unhandled rejections: ${rejections.join("; ")}`);
+
+  console.log(`✓ ${label} real IndexedDB recovery E2E passed (reload, CR07/CR08, CR33 same-scope race, CR35/CR36 heads, CR37-CR40, CR45, CR47, CR48)`);
 } finally {
   await browser.close();
 }

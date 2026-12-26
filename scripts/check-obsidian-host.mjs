@@ -289,7 +289,17 @@ try {
   {
     const detached = await page.evaluate(async () => {
       const view = window.foundationView;
+      const targetSessionId = String(view.boardSession.currentForFile(view.file).id);
+      const coord = app.plugins.plugins["infinite-board-dev"].recoveryCoordinator;
       view.data.camera.x = 876; view.markDirty();
+      const targetSeq = view.syncController.revision;
+      // CR49: seed a stale historical snapshot with the SAME path and SAME sequence from another session.
+      const decoyRaw = JSON.stringify({ ...view.data, camera: { x: 111, y: 0, zoom: 1 } });
+      await coord.captureImmediate({
+        writerId: "decoy-writer", sessionId: "99999", sourcePath: "Synthetic.board",
+        documentId: view.data.revision.documentId, baseRevisionId: view.data.revision.revisionId,
+        editRevision: targetSeq, sourceSchemaVersion: 6, reason: "save-failed", raw: decoyRaw
+      });
       const originalProcess = app.vault.process, originalCreate = app.vault.create;
       app.vault.process = async () => { throw new Error("forced close primary failure"); };
       app.vault.create = async () => { throw new Error("forced close recovery failure"); };
@@ -300,27 +310,22 @@ try {
       try {
         view.leaf.detach();
         await closed;
-        return { attached: !!view.containerEl.isConnected, content: view.data.camera.x, file: view.file?.path, memoryRecoveryCount: view.plugin.unsavedRecovery?.size ?? 0 };
+        return { targetSessionId, targetSeq, attached: !!view.containerEl.isConnected, content: view.data.camera.x, file: view.file?.path, memoryRecoveryCount: view.plugin.unsavedRecovery?.size ?? 0 };
       } finally { app.vault.process = originalProcess; app.vault.create = originalCreate; }
     });
     console.log(`Actual forced-tab-close behavior: ${JSON.stringify(detached)}`);
     assert.ok(detached.attached || detached.memoryRecoveryCount > 0, "forced tab close must not discard the only unsaved snapshot");
     await page.evaluate(() => app.commands.executeCommandById("infinite-board-dev:recover-unsaved-session"));
-    await page.waitForSelector('.infinite-board-recovery-row[data-recovery-path="Synthetic.board"]');
-    const targetRow = await page.evaluate(() => {
-      const rows = [...document.querySelectorAll('.infinite-board-recovery-row[data-recovery-path="Synthetic.board"]')];
-      rows.sort((a, b) => Number(b.getAttribute("data-recovery-seq") || 0) - Number(a.getAttribute("data-recovery-seq") || 0));
-      return rows[0]?.getAttribute("data-recovery-seq") ?? "";
-    });
-    assert.ok(Number(targetRow) >= 1, `expected positive sequence for Synthetic.board recovery row, got ${targetRow}`);
-    await page.locator(`.infinite-board-recovery-row[data-recovery-path="Synthetic.board"][data-recovery-seq="${targetRow}"]`).first().getByRole("button", { name: "另存恢复副本", exact: true }).click();
+    const exactSelector = `.infinite-board-recovery-row[data-recovery-path="Synthetic.board"][data-recovery-session-id="${detached.targetSessionId}"]`;
+    await page.waitForSelector(exactSelector);
+    await page.locator(exactSelector).getByRole("button", { name: "另存恢复副本", exact: true }).click();
     await page.waitForFunction(() => app.plugins.plugins["infinite-board-dev"].unsavedRecovery.size === 0);
     const recovered = await page.evaluate(async () => {
       const file = app.vault.getFiles().find(file => file.path.includes("会话恢复"));
       return file ? JSON.parse(await app.vault.read(file)).camera.x : null;
     });
-    assert.equal(recovered, 876);
-    console.log("✓ forced tab closure retains an actionable plugin-session snapshot and the recovery command saves it");
+    assert.equal(recovered, 876, "CR49: must recover the exact target session (876), never the same-path same-sequence decoy (111)");
+    console.log("✓ forced tab closure retains an actionable plugin-session snapshot and CR49 exact session selection saves it");
   }
   console.log(JSON.stringify({ isolatedProfile: profile, vault, url: page.url(), title: await page.title(), text: (await page.locator("body").innerText()).slice(0, 1000) }, null, 2));
 } finally {

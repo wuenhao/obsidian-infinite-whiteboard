@@ -14,7 +14,8 @@ const bundled = await esbuild.build({
       export { UnsavedBoardRecovery } from "./src/persistence/unsaved-recovery";
       export { resolveVaultRecoveryScope } from "./src/platform/recovery-scope";
       export { preserveConflictCopies } from "./src/persistence/conflict-copies";
-      export { saveRecoveredSnapshotCopy } from "./src/plugin/recovery-copy-service";
+      export { saveRecoveredSnapshotCopy, saveEmergencyUnsavedSnapshot } from "./src/plugin/recovery-copy-service";
+      export { InFlightAssetRegistry } from "./src/assets/in-flight-asset-registry";
       export { emptyBoard, parseBoard } from "./src/model/board";
       export { serializeBoard } from "./src/persistence/serialization";
     `,
@@ -432,14 +433,14 @@ function makeBoardJson(docId, markerId, imagePath) {
   console.log("✓ CR30/CR31/CR32 (B-R3) degraded IDB, mid-scan recovery write & active import block attachment cleanup");
 }
 
-// CR29 (M-R3) & CR36 (M-R5): disposed stops retries; 100 normal acks without snapshots create zero heads
+// CR29 (M-R3) & CR36 (M-R5): fast backoff proves dispose cancels retries; 100 normal acks create zero heads
 {
   let putCalls = 0;
   const failingStore = new M.MemoryRecoveryStore();
   const origPut = failingStore.putIfNewer.bind(failingStore);
   failingStore.putIfNewer = async () => { putCalls += 1; throw new Error("idb write error"); };
   const coord = new M.BoardRecoveryCoordinator(new M.UnsavedBoardRecovery());
-  coord.configureForTest(failingStore, "v-cr29", "infinite-board-dev");
+  coord.configureForTest(failingStore, "v-cr29", "infinite-board-dev", M.getRecoveryQuota(false), [25, 50]);
   const r = await coord.captureImmediate({
     writerId: "w-29", sessionId: "1", sourcePath: "a.board", documentId: "d29",
     baseRevisionId: "r0", editRevision: 1, sourceSchemaVersion: 6, reason: "save-failed", raw: makeBoardJson("d29", "s")
@@ -449,7 +450,7 @@ function makeBoardJson(docId, markerId, imagePath) {
   coord.dispose();
   const callsAtDispose = putCalls;
   await new Promise((res) => setTimeout(res, 100));
-  assert.equal(putCalls, callsAtDispose, "CR29 (M-R3): zero writes allowed after dispose()");
+  assert.equal(putCalls, callsAtDispose, "CR29 (M-R3): zero writes allowed after dispose() past first retry backoff (25ms)");
 
   // CR36: 100 normal open/save/close acknowledgments with no prior recovery snapshots create 0 head rows
   const cleanStore = new M.MemoryRecoveryStore();
@@ -460,5 +461,453 @@ function makeBoardJson(docId, markerId, imagePath) {
   }
   assert.equal((await coord36.listPendingMetadata()).length, 0);
   cleanStore.putIfNewer = origPut;
-  console.log("✓ CR29/CR36 (M-R3/M-R4/M-R5) runtime fallback, dispose stops retries & zero head growth on clean sessions");
+  console.log("✓ CR29/CR36 (M-R3/M-R4/M-R5) runtime fallback, dispose cancels 25ms retry & zero head growth on clean sessions");
+}
+
+// CR37 (B3-01): S10 -> ACK10(draftRev=0) -> S10/D1 -> reload retains draft
+{
+  const store = new M.MemoryRecoveryStore();
+  const coord = new M.BoardRecoveryCoordinator(new M.UnsavedBoardRecovery());
+  coord.configureForTest(store, "v-cr37", "infinite-board-dev");
+  const raw = makeBoardJson("doc-37", "s10");
+  const scopeKey = coord.scopeKeyFor("doc-37", "w", "1");
+  assert.equal((await coord.captureImmediate({
+    writerId: "w", sessionId: "1", sourcePath: "Boards/37.board", documentId: "doc-37",
+    baseRevisionId: "r0", editRevision: 10, sourceSchemaVersion: 6, reason: "checkpoint", raw
+  })).stored, true);
+  await coord.acknowledgeSaved(scopeKey, 10, undefined, 0);
+  assert.equal((await coord.listPendingMetadata()).length, 0);
+  assert.equal((await coord.captureImmediate({
+    writerId: "w", sessionId: "1", sourcePath: "Boards/37.board", documentId: "doc-37",
+    baseRevisionId: "r0", editRevision: 10, sourceSchemaVersion: 6, reason: "draft", raw,
+    draft: { elementId: "t1", elementType: "text", text: "新草稿D1", composing: true, draftRevision: 1 }
+  })).stored, true);
+  const pending = await coord.listPendingMetadata();
+  assert.equal(pending.length, 1, "CR37: draft D1 at same board sequence S10 MUST remain visible after ACK10");
+  assert.equal((await coord.readSnapshot(pending[0].snapshotId)).draft.text, "新草稿D1");
+  console.log("✓ CR37 (B3-01) S10 -> ACK10 -> S10/D1 keeps draft visible");
+}
+
+// CR38 (B3-01): S10/D1 written -> late ACK10(draftRev=0) keeps draft -> S11+ACK11(draftRev=1) resolves
+{
+  const store = new M.MemoryRecoveryStore();
+  const coord = new M.BoardRecoveryCoordinator(new M.UnsavedBoardRecovery());
+  coord.configureForTest(store, "v-cr38", "infinite-board-dev");
+  const raw = makeBoardJson("doc-38", "s10");
+  const scopeKey = coord.scopeKeyFor("doc-38", "w", "1");
+  await coord.captureImmediate({
+    writerId: "w", sessionId: "1", sourcePath: "Boards/38.board", documentId: "doc-38",
+    baseRevisionId: "r0", editRevision: 10, sourceSchemaVersion: 6, reason: "draft", raw,
+    draft: { elementId: "t1", elementType: "text", text: "迟到ACK保护草稿", composing: false, draftRevision: 1 }
+  });
+  await coord.acknowledgeSaved(scopeKey, 10, undefined, 0);
+  assert.equal((await coord.listPendingMetadata()).length, 1, "CR38: late ACK10(draftRev=0) MUST NOT delete D1");
+  await coord.acknowledgeSaved(scopeKey, 11, undefined, 1);
+  assert.equal((await coord.listPendingMetadata()).length, 0, "CR38: committed S11+ACK11(draftRev=1) resolves draft");
+  console.log("✓ CR38 (B3-01) late board ACK preserves newer draft until committed");
+}
+
+// CR39 (B3-01): discarding one snapshot at same sequence keeps sibling unresolved draft visible
+{
+  const store = new M.MemoryRecoveryStore();
+  const coord = new M.BoardRecoveryCoordinator(new M.UnsavedBoardRecovery());
+  coord.configureForTest(store, "v-cr39", "infinite-board-dev");
+  const raw = makeBoardJson("doc-39", "s10");
+  await coord.captureImmediate({
+    writerId: "w", sessionId: "1", sourcePath: "Boards/39.board", documentId: "doc-39",
+    baseRevisionId: "r0", editRevision: 10, sourceSchemaVersion: 6, reason: "draft", raw,
+    draft: { elementId: "t1", elementType: "text", text: "D1-keep", composing: false, draftRevision: 1 }
+  });
+  await coord.captureImmediate({
+    writerId: "w", sessionId: "1", sourcePath: "Boards/39.board", documentId: "doc-39",
+    baseRevisionId: "r0", editRevision: 10, sourceSchemaVersion: 6, reason: "draft", raw,
+    draft: { elementId: "t1", elementType: "text", text: "D2-discard", composing: false, draftRevision: 2 }
+  });
+  const before = await coord.listPendingMetadata();
+  assert.equal(before.length, 2);
+  const d2 = before.find((m) => m.draftRevision === 2);
+  await coord.discardSnapshot(d2.snapshotId);
+  const after = await coord.listPendingMetadata();
+  assert.equal(after.length, 1, "CR39: discarding D2 must NOT advance ack watermark and hide D1");
+  assert.equal(after[0].draftRevision, 1);
+  console.log("✓ CR39 (B3-01) single-row discard leaves sibling draft visible");
+}
+
+// CR40 (B3-01/M3-03): orphan draft (boardCopyVerified=true) survives normal ACK and quota pressure
+{
+  const store = new M.MemoryRecoveryStore();
+  const quota = { ...M.getRecoveryQuota(false), totalBytes: 2500, hardBytes: 2500, maxUnresolved: 5 };
+  const coord = new M.BoardRecoveryCoordinator(new M.UnsavedBoardRecovery());
+  coord.configureForTest(store, "v-cr40", "infinite-board-dev", quota);
+  const raw = makeBoardJson("doc-40", "s10");
+  const scopeKey = coord.scopeKeyFor("doc-40", "w", "1");
+  await coord.captureImmediate({
+    writerId: "w", sessionId: "1", sourcePath: "Boards/40.board", documentId: "doc-40",
+    baseRevisionId: "r0", editRevision: 10, sourceSchemaVersion: 6, reason: "draft", raw,
+    draft: { elementId: "deleted-id", elementType: "text", text: "孤儿草稿必须存活", composing: false, draftRevision: 1 }
+  });
+  const orphanMeta = (await coord.listPendingMetadata())[0];
+  await coord.markBoardRecoveredKeepDraft(orphanMeta.snapshotId);
+  await coord.acknowledgeSaved(scopeKey, 100, undefined, 99);
+  assert.equal((await coord.listPendingMetadata()).length, 1, "CR40: orphan draft survives normal ACK");
+  // Trigger quota pressure with 2 more checkpoints on same scope
+  await coord.captureImmediate({
+    writerId: "w", sessionId: "1", sourcePath: "Boards/40.board", documentId: "doc-40",
+    baseRevisionId: "r0", editRevision: 101, sourceSchemaVersion: 6, reason: "checkpoint", raw
+  });
+  await coord.captureImmediate({
+    writerId: "w", sessionId: "1", sourcePath: "Boards/40.board", documentId: "doc-40",
+    baseRevisionId: "r0", editRevision: 102, sourceSchemaVersion: 6, reason: "checkpoint", raw
+  });
+  const surviving = await coord.listPendingMetadata();
+  assert.ok(surviving.some((m) => m.snapshotId === orphanMeta.snapshotId), "CR40: orphan draft survives 2-row cap and quota pressure");
+  console.log("✓ CR40 (B3-01/M3-03) verified-board orphan draft survives ACK & quota pressure");
+}
+
+// CR41 (B3-02): failed V10 write while actively drawing V11 preserves complete stroke points & pressures
+{
+  const h = harness();
+  const store = new M.MemoryRecoveryStore();
+  const coord = new M.BoardRecoveryCoordinator(h.view.plugin.unsavedRecovery);
+  coord.configureForTest(store, "v-cr41", "infinite-board-dev");
+  h.view.plugin.recoveryCoordinator = coord;
+  h.view.syncController.host.recoveryCoordinator = coord;
+  await h.view.onLoadFile(h.files.a);
+  const now = new Date().toISOString();
+  h.view.data.elements.push({ id: "v10-stroke", type: "stroke", tool: "pen", color: "#111", size: 3, createdAt: now, updatedAt: now, points: [{ x: 1, y: 1, pressure: 0.4, time: 0 }] });
+  h.view.markDirty();
+  const rev10 = h.view.syncController.revision;
+
+  let releaseWrite;
+  const startedWrite = new Promise((r) => {
+    const origProcess = h.view.app.vault.process;
+    h.view.app.vault.process = async (f, fn) => {
+      r();
+      await new Promise((res) => { releaseWrite = res; });
+      h.view.app.vault.process = origProcess;
+      throw new Error("v10 write failed");
+    };
+  });
+  const savePromise = h.view.saveNow();
+  await startedWrite;
+
+  // Start next stroke V11 (active input, only first sample point so far!)
+  const stroke11 = { id: "v11-full-stroke", type: "stroke", tool: "pen", color: "#222", size: 4, createdAt: now, updatedAt: now, points: [{ x: 10, y: 10, pressure: 0.2, time: 1 }] };
+  h.view.markDirty(false);
+  h.view.currentStroke = stroke11;
+  h.view.drawingPointer = 7;
+  h.view.data.elements.push(stroke11);
+  const rev11 = h.view.syncController.revision;
+  assert.ok(rev11 > rev10);
+
+  // V10 fails while stroke V11 is STILL active
+  releaseWrite();
+  await savePromise;
+  await new Promise((r) => setTimeout(r, 30));
+  const midPending = await coord.listPendingMetadata();
+  assert.ok(midPending.every((m) => m.sequence < rev11), "CR41: half-drawn active stroke MUST NOT occupy V11 recovery sequence");
+
+  // User appends remaining samples and finishes stroke V11
+  stroke11.points.push({ x: 50, y: 60, pressure: 0.65, time: 20 });
+  stroke11.points.push({ x: 99, y: 123, pressure: 0.91, time: 40 });
+  h.view.currentStroke = null;
+  h.view.drawingPointer = null;
+  h.view.scheduleSave(900);
+  await new Promise((r) => setTimeout(r, 300));
+  const afterPending = await coord.listPendingMetadata();
+  const latest = afterPending.find((m) => m.sequence === rev11);
+  assert.ok(latest, "CR41: completed stroke V11 must be persisted after input finishes");
+  const snap = await coord.readSnapshot(latest.snapshotId);
+  const parsed = M.parseBoard(snap.raw);
+  const recoveredStroke = parsed.elements.find((el) => el.id === "v11-full-stroke");
+  assert.equal(recoveredStroke.points.length, 3, "CR41: must preserve ALL stroke sample points");
+  assert.equal(recoveredStroke.points[2].x, 99);
+  assert.equal(recoveredStroke.points[2].y, 123);
+  assert.equal(recoveredStroke.points[2].pressure, 0.91);
+  coord.dispose();
+  console.log("✓ CR41 (B3-02) failed V10 during active V11 stroke preserves full trajectory & pressure");
+}
+
+// CR42 & CR43 (B3-03): completing D1 never cancels D2; stale D1 retry never overwrites D2
+{
+  const store = new M.MemoryRecoveryStore();
+  let releaseFirst;
+  let callCount = 0;
+  const origPut = store.putIfNewer.bind(store);
+  store.putIfNewer = async (snap, q) => {
+    callCount += 1;
+    if (callCount === 1) {
+      await new Promise((res) => { releaseFirst = res; });
+    }
+    return origPut(snap, q);
+  };
+  const coord = new M.BoardRecoveryCoordinator(new M.UnsavedBoardRecovery());
+  coord.configureForTest(store, "v-cr42", "infinite-board-dev", M.getRecoveryQuota(false), [40, 80]);
+  const raw = makeBoardJson("doc-42", "s1");
+  const scopeKey = coord.scopeKeyFor("doc-42", "w", "1");
+  const p1 = coord.captureImmediate({
+    writerId: "w", sessionId: "1", sourcePath: "Boards/42.board", documentId: "doc-42",
+    baseRevisionId: "r0", editRevision: 5, sourceSchemaVersion: 6, reason: "draft", raw,
+    draft: { elementId: "t1", elementType: "text", text: "D1", composing: true, draftRevision: 1 }
+  });
+  await new Promise((r) => setTimeout(r, 15));
+  // Schedule D2 while D1 is still in flight
+  coord.scheduleCheckpoint(scopeKey, 200, () => ({
+    writerId: "w", sessionId: "1", sourcePath: "Boards/42.board", documentId: "doc-42",
+    baseRevisionId: "r0", editRevision: 5, sourceSchemaVersion: 6, reason: "draft", raw,
+    draft: { elementId: "t1", elementType: "text", text: "D2", composing: false, draftRevision: 2 }
+  }));
+  releaseFirst();
+  await p1;
+  await new Promise((r) => setTimeout(r, 280));
+  const pending42 = await coord.listPendingMetadata();
+  assert.equal(pending42[0].draftRevision, 2, "CR42: completing D1 must NEVER cancel newly scheduled D2");
+  coord.dispose();
+
+  // CR43: failed D1 schedules retry; D2 succeeds before retry fires; D1 retry must NOT overwrite or cancel D2
+  const store43 = new M.MemoryRecoveryStore();
+  let calls43 = 0;
+  const origPut43 = store43.putIfNewer.bind(store43);
+  store43.putIfNewer = async (snap, q) => {
+    calls43 += 1;
+    if (snap.draft?.draftRevision === 1) throw new Error("transient d1 fail");
+    return origPut43(snap, q);
+  };
+  const coord43 = new M.BoardRecoveryCoordinator(new M.UnsavedBoardRecovery());
+  coord43.configureForTest(store43, "v-cr43", "infinite-board-dev", M.getRecoveryQuota(false), [40, 80]);
+  await coord43.captureImmediate({
+    writerId: "w", sessionId: "1", sourcePath: "Boards/43.board", documentId: "doc-43",
+    baseRevisionId: "r0", editRevision: 5, sourceSchemaVersion: 6, reason: "draft", raw,
+    draft: { elementId: "t1", elementType: "text", text: "D1-fail", composing: true, draftRevision: 1 }
+  });
+  await coord43.captureImmediate({
+    writerId: "w", sessionId: "1", sourcePath: "Boards/43.board", documentId: "doc-43",
+    baseRevisionId: "r0", editRevision: 5, sourceSchemaVersion: 6, reason: "draft", raw,
+    draft: { elementId: "t1", elementType: "text", text: "D2-ok", composing: false, draftRevision: 2 }
+  });
+  const callsAfterD2 = calls43;
+  await new Promise((r) => setTimeout(r, 120));
+  assert.equal(calls43, callsAfterD2, "CR43: stale D1 retry must not run after newer D2 succeeded");
+  assert.equal((await coord43.listPendingMetadata())[0].draftRevision, 2);
+  coord43.dispose();
+  console.log("✓ CR42/CR43 (B3-03) in-flight completion & stale retries never cancel or overwrite newer checkpoints");
+}
+
+// CR44 (B3-04): Vault-wide in-flight import registry blocks View B cleanup while View A batch imports
+{
+  const registry = new M.InFlightAssetRegistry();
+  const hA = harness();
+  const hB = harness();
+  // Share same contents & inFlightAssets across two views
+  const sharedPath = "Boards/a.assets/cr44-first.png";
+  hB.contents = hA.contents;
+  hA.view.plugin.inFlightAssets = registry;
+  hA.view.ioController.host.inFlightAssets = registry;
+  hB.view.plugin.inFlightAssets = registry;
+  hB.view.ioController.host.inFlightAssets = registry;
+  await hA.view.onLoadFile(hA.files.a);
+  await hB.view.onLoadFile(hB.files.a);
+  // View A starts import & writes first image (paused before InsertElementsCommand)
+  const tok = registry.beginImport();
+  const releasePath = registry.protectPath(sharedPath);
+  hA.contents.set(sharedPath, "png-bytes");
+  // View B attempts cleanup while View A is still decoding image 2
+  await hB.view.ioController.trashUnlinkedAttachments([sharedPath], hB.view.boardSession.currentForFile(hB.files.a));
+  assert.equal(hB.trashed.length, 0, "CR44: View B must NOT trash View A's in-flight imported attachment");
+  releasePath();
+  registry.endImport(tok);
+  console.log("✓ CR44 (B3-04) vault-wide in-flight import blocks sibling view cleanup");
+}
+
+// CR45 (B3-04): uninitialized coordinator and cross-store fingerprint mutation fail closed
+{
+  const h = harness();
+  const p = "Boards/a.assets/cr45.png";
+  h.contents.set(p, "png");
+  const uninitCoord = new M.BoardRecoveryCoordinator(h.view.plugin.unsavedRecovery);
+  h.view.plugin.recoveryCoordinator = uninitCoord;
+  await h.view.onLoadFile(h.files.a);
+  await h.view.ioController.trashUnlinkedAttachments([p], h.view.boardSession.currentForFile(h.files.a));
+  assert.equal(h.trashed.length, 0, "CR45: uninitialized coordinator must fail closed");
+  // Simulate second-window mutation during final verifyUnchanged disk read
+  const store = new M.MemoryRecoveryStore();
+  const coord = new M.BoardRecoveryCoordinator(h.view.plugin.unsavedRecovery);
+  coord.configureForTest(store, "v-cr45", "infinite-board-dev");
+  h.view.plugin.recoveryCoordinator = coord;
+  let injected = false;
+  const origRead = h.view.app.vault.read;
+  h.view.app.vault.read = async (f) => {
+    const val = await origRead.call(h.view.app.vault, f);
+    if (!injected && f.path === h.files.a.path) {
+      injected = true;
+      // Directly mutate backing store bypassing coordinator mutationVersion!
+      await store.putIfNewer({
+        formatVersion: 1, snapshotId: "other-win-snap", scopeKey: "v-cr45|other|d|w|99",
+        vaultScope: "v-cr45", channel: "other", writerId: "w", sessionId: "99",
+        sequence: 1, sourcePath: "Boards/other.board", documentId: "d", baseRevisionId: "r0",
+        editRevision: 1, sourceSchemaVersion: 6, capturedAt: Date.now(),
+        byteLength: 10, checksum: "abc", reason: "save-failed", raw: "{}", assetPaths: [p], hasDraft: false
+      }, M.getRecoveryQuota(false));
+    }
+    return val;
+  };
+  await h.view.ioController.trashUnlinkedAttachments([p], h.view.boardSession.currentForFile(h.files.a));
+  assert.equal(h.trashed.length, 0, "CR45: second-window store mutation during final check must abort cleanup");
+  console.log("✓ CR45 (B3-04) uninitialized coordinator & cross-window store mutation fail closed");
+}
+
+// CR46 (M3-02): runtime IDB failure preserves full IME draft in emergency session memory
+{
+  const failingStore = new M.MemoryRecoveryStore();
+  failingStore.putIfNewer = async () => { throw new Error("quota/runtime error"); };
+  const mem = new M.UnsavedBoardRecovery();
+  const coord = new M.BoardRecoveryCoordinator(mem);
+  coord.configureForTest(failingStore, "v-cr46", "infinite-board-dev", M.getRecoveryQuota(false), []);
+  const raw = makeBoardJson("doc-46", "s1");
+  await coord.captureImmediate({
+    writerId: "w", sessionId: "1", sourcePath: "Boards/46.board", documentId: "doc-46",
+    baseRevisionId: "r0", editRevision: 5, sourceSchemaVersion: 6, reason: "draft", raw,
+    draft: { elementId: "orphan-el", elementType: "text", text: "内存回退IME草稿", composing: true, draftRevision: 3 }
+  });
+  // Older failed retry must NOT overwrite newer memory draft
+  await coord.captureImmediate({
+    writerId: "w", sessionId: "1", sourcePath: "Boards/46.board", documentId: "doc-46",
+    baseRevisionId: "r0", editRevision: 5, sourceSchemaVersion: 6, reason: "draft", raw,
+    draft: { elementId: "orphan-el", elementType: "text", text: "旧草稿不应覆盖", composing: true, draftRevision: 1 }
+  });
+  assert.equal(mem.size, 1);
+  assert.equal(mem.list()[0].draft.text, "内存回退IME草稿");
+  const vault = new Map();
+  const app = {
+    vault: {
+      getAbstractFileByPath: (p) => (p === "Infinite Board Recoveries" ? new TestFolder() : (vault.has(p) ? Object.assign(new TestFile(), { path: p }) : null)),
+      createFolder: async () => {},
+      create: async (p, c) => { vault.set(p, c); return Object.assign(new TestFile(), { path: p }); },
+      read: async (f) => vault.get(f.path)
+    }
+  };
+  const saved = await M.saveEmergencyUnsavedSnapshot(app, mem, mem.list()[0]);
+  assert.equal(saved.unappliedDraft.text, "内存回退IME草稿");
+  assert.equal(mem.size, 1, "CR46: orphan draft must remain in emergency memory after board copy save");
+  assert.equal(mem.list()[0].boardCopyVerified, true);
+  coord.dispose();
+  console.log("✓ CR46 (M3-02) runtime failure retains full IME draft & orphan draft in emergency memory");
+}
+
+// CR47 (M3-03): at maxUnresolved, existing scope updates succeed while new scope fails with evictedCount=0
+{
+  const store = new M.MemoryRecoveryStore();
+  const quota = { ...M.getRecoveryQuota(false), maxUnresolved: 2, totalBytes: 1_000_000, hardBytes: 100_000 };
+  const coord = new M.BoardRecoveryCoordinator(new M.UnsavedBoardRecovery());
+  coord.configureForTest(store, "v-cr47", "infinite-board-dev", quota);
+  const raw = makeBoardJson("doc-47", "s1");
+  assert.equal((await coord.captureImmediate({
+    writerId: "w", sessionId: "1", sourcePath: "a.board", documentId: "d1",
+    baseRevisionId: "r0", editRevision: 1, sourceSchemaVersion: 6, reason: "checkpoint", raw
+  })).stored, true);
+  assert.equal((await coord.captureImmediate({
+    writerId: "w", sessionId: "2", sourcePath: "b.board", documentId: "d2",
+    baseRevisionId: "r0", editRevision: 1, sourceSchemaVersion: 6, reason: "checkpoint", raw
+  })).stored, true);
+  // Updating existing scope 1 MUST still succeed
+  assert.equal((await coord.captureImmediate({
+    writerId: "w", sessionId: "1", sourcePath: "a.board", documentId: "d1",
+    baseRevisionId: "r0", editRevision: 2, sourceSchemaVersion: 6, reason: "checkpoint", raw
+  })).stored, true);
+  // Adding new scope 3 MUST fail with evictedCount === 0 and preserve existing scopes
+  const rejected = await coord.captureImmediate({
+    writerId: "w", sessionId: "3", sourcePath: "c.board", documentId: "d3",
+    baseRevisionId: "r0", editRevision: 1, sourceSchemaVersion: 6, reason: "checkpoint", raw
+  });
+  assert.equal(rejected.stored, false);
+  assert.equal(rejected.reason, "quota");
+  assert.equal(rejected.evictedCount, 0);
+  assert.equal((await coord.listPendingMetadata()).length, 3, "CR47: old records (2 in scope 1 + 1 in scope 2) must stay intact");
+  console.log("✓ CR47 (M3-03) maxUnresolved permits existing scope updates and rejects new scope without evicting");
+}
+
+// CR48 (M3-04): dispose() while init() is awaiting DB open immediately closes late-opened store
+{
+  let closed = false;
+  let resolveOpen;
+  const openPromise = new Promise((res) => { resolveOpen = res; });
+  const kv = new Map();
+  const fakeApp = {
+    loadLocalStorage: (k) => kv.get(k),
+    saveLocalStorage: (k, v) => { kv.set(k, v); }
+  };
+  const coord = new M.BoardRecoveryCoordinator(new M.UnsavedBoardRecovery());
+  const prevIdb = ctx.indexedDB;
+  ctx.indexedDB = { open: () => ({}) };
+  try {
+    const initPromise = coord.init(fakeApp, "infinite-board-dev", false, async () => {
+      await openPromise;
+      return {
+        mode: "indexeddb",
+        putIfNewer: async () => ({ stored: true }),
+        acknowledge: async () => false,
+        listPendingMetadata: async () => [],
+        readSnapshot: async () => null,
+        markBoardRecoveredKeepDraft: async () => false,
+        deleteSnapshot: async () => false,
+        listProtectedAssetPaths: async () => new Set(),
+        listProtectedAssetPathsForVault: async () => new Set(),
+        close: () => { closed = true; }
+      };
+    });
+    coord.dispose();
+    resolveOpen();
+    await initPromise;
+    assert.equal(closed, true, "CR48: late-opened store after dispose() must be closed immediately");
+  } finally {
+    ctx.indexedDB = prevIdb;
+  }
+  console.log("✓ CR48 (M3-04) dispose() during async init() closes late-opened store");
+}
+
+// M3-01 & MIN3-02: createRecoveryCopy ACKs frozen revision only; camera-only markCameraDirty skips checkpoints
+{
+  const h = harness();
+  const store = new M.MemoryRecoveryStore();
+  const coord = new M.BoardRecoveryCoordinator(h.view.plugin.unsavedRecovery);
+  coord.configureForTest(store, "v-m301", "infinite-board-dev");
+  h.view.plugin.recoveryCoordinator = coord;
+  h.view.syncController.host.recoveryCoordinator = coord;
+  await h.view.onLoadFile(h.files.a);
+  // MIN3-02: camera-only markCameraDirty must NOT trigger persistent recovery checkpoint
+  h.view.markCameraDirty();
+  assert.equal(h.view.hasPersistentContentDirty, false, "MIN3-02: camera-only change must not mark persistent content dirty");
+  // M3-01: capture V10 copy, advance revision to V11 during async create, verify V11 snapshot is NOT acked
+  h.view.markDirty();
+  const rev10 = h.view.syncController.revision;
+  const session = h.view.boardSession.currentForFile(h.files.a);
+  const frozenSnapshot = structuredClone(h.view.data);
+  let releaseCreate;
+  const origCreate = h.view.app.vault.create;
+  let createStarted;
+  const started = new Promise((r) => { createStarted = r; });
+  h.view.app.vault.create = async (p, c) => {
+    createStarted();
+    await new Promise((r) => { releaseCreate = r; });
+    return origCreate.call(h.view.app.vault, p, c);
+  };
+  const copyPromise = h.view.syncController.createRecoveryCopy("备份", {
+    file: h.files.a, session, snapshot: frozenSnapshot, editRevision: rev10, committedDraftRevision: 0, hasPendingDraft: false
+  });
+  await started;
+  h.view.markDirty();
+  const rev11 = h.view.syncController.revision;
+  await coord.captureImmediate({
+    writerId: h.view.recoveryOwnerId, sessionId: String(session.id), sourcePath: h.files.a.path,
+    documentId: h.view.data.revision.documentId, baseRevisionId: h.view.data.revision.revisionId,
+    editRevision: rev11, sourceSchemaVersion: 6, reason: "checkpoint", raw: M.serializeBoard(h.view.data)
+  });
+  releaseCreate();
+  await copyPromise;
+  await new Promise((r) => setTimeout(r, 20));
+  const remaining = await coord.listPendingMetadata();
+  assert.equal(remaining.length, 1, "M3-01: recovery copy of V10 must NOT acknowledge newer V11");
+  assert.equal(remaining[0].sequence, rev11);
+  coord.dispose();
+  console.log("✓ M3-01 & MIN3-02 frozen recovery copy ACK & camera-only dirty separation");
 }
