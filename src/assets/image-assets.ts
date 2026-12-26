@@ -156,13 +156,20 @@ export function readImageUrlDimensions(
   });
 }
 
-const DEFAULT_MAX_MIPMAP_BYTES = 24 * 1024 * 1024;
+const DEFAULT_MAX_MIPMAP_BYTES = 64 * 1024 * 1024;
 const DEFAULT_MAX_CONCURRENT_LOADS = 6;
+const MIPMAP_TIERS = [256, 512, 1024, 1536] as const;
+
+interface MipmapEntry {
+  path: string;
+  tier: number;
+  canvas: HTMLCanvasElement;
+}
 
 /** Owns decoded browser images without retaining duplicate resources. */
 export class ImageAssetCache {
   private readonly images = new Map<string, HTMLImageElement>();
-  private readonly mipmaps = new Map<string, { tier: number; canvas: HTMLCanvasElement }>();
+  private readonly mipmaps = new Map<string, MipmapEntry>();
   private readonly mipmapBytes = new Map<string, number>();
   private totalMipmapBytes = 0;
   private readonly estimatedBytes = new Map<string, number>();
@@ -245,28 +252,77 @@ export class ImageAssetCache {
     return image;
   }
 
+  private mipmapKey(path: string, tier: number): string {
+    return `${path}\0${tier}`;
+  }
+
+  private hasMipmapForPath(path: string): boolean {
+    for (const entry of this.mipmaps.values()) {
+      if (entry.path === path) return true;
+    }
+    return false;
+  }
+
+  private findReusableMipmap(path: string, minTier: number, targetDoc?: Document): { key: string; entry: MipmapEntry } | null {
+    let bestKey: string | null = null;
+    let bestEntry: MipmapEntry | null = null;
+    for (const [key, entry] of this.mipmaps.entries()) {
+      if (entry.path !== path) continue;
+      if (targetDoc && entry.canvas.ownerDocument && entry.canvas.ownerDocument !== targetDoc) continue;
+      if (minTier === 0) {
+        // Fallback when full-resolution HTMLImageElement was evicted: pick the highest retained tier.
+        if (!bestEntry || entry.tier > bestEntry.tier) {
+          bestKey = key;
+          bestEntry = entry;
+        }
+      } else if (entry.tier >= minTier && entry.tier <= minTier * 2) {
+        // Reuse nearby tier to prevent rebuild thrashing across differently sized instances or zoom steps.
+        if (!bestEntry || entry.tier < bestEntry.tier) {
+          bestKey = key;
+          bestEntry = entry;
+        }
+      }
+    }
+    return bestKey && bestEntry ? { key: bestKey, entry: bestEntry } : null;
+  }
+
   /**
    * Returns a downscaled cached canvas when the source image is much larger
-   * than its on-screen draw size, cutting GPU upload and memory bandwidth on mobile.
+   * than its on-screen physical pixel draw size, cutting GPU upload and memory bandwidth on mobile.
    * Never alters the Vault source file; zooming in automatically returns the full image.
    */
-  getRenderSource(path: string, screenWidthPx: number, screenHeightPx: number): CanvasImageSource | undefined {
+  getRenderSource(path: string, screenWidthPx: number, screenHeightPx: number, targetDoc?: Document): CanvasImageSource | undefined {
     const image = this.get(path);
-    if (!image?.complete || !image.naturalWidth || !image.naturalHeight) return image;
+    if (!image) {
+      const retained = this.findReusableMipmap(path, 0, targetDoc) ?? this.findReusableMipmap(path, 0);
+      if (retained) {
+        this.mipmaps.delete(retained.key);
+        this.mipmaps.set(retained.key, retained.entry);
+        return retained.entry.canvas;
+      }
+      return undefined;
+    }
+    if (!image.complete || !image.naturalWidth || !image.naturalHeight) return image;
     const needed = Math.max(screenWidthPx, screenHeightPx);
     const naturalMax = Math.max(image.naturalWidth, image.naturalHeight);
-    if (needed <= 0 || naturalMax <= needed * 2.2) return image;
-    const tier = needed <= 512 ? 512 : needed <= 1024 ? 1024 : 0;
-    if (!tier || naturalMax <= tier * 1.35) return image;
+    if (needed <= 0 || naturalMax <= needed * 1.4) return image;
+    let tier = 0;
+    for (const candidate of MIPMAP_TIERS) {
+      if (needed <= candidate) {
+        tier = candidate;
+        break;
+      }
+    }
+    if (!tier || naturalMax <= tier * 1.25) return image;
 
-    const cached = this.mipmaps.get(path);
-    if (cached && cached.tier === tier) {
-      this.mipmaps.delete(path);
-      this.mipmaps.set(path, cached);
-      return cached.canvas;
+    const doc = targetDoc ?? image.ownerDocument;
+    const reusable = this.findReusableMipmap(path, tier, doc);
+    if (reusable) {
+      this.mipmaps.delete(reusable.key);
+      this.mipmaps.set(reusable.key, reusable.entry);
+      return reusable.entry.canvas;
     }
 
-    const doc = image.ownerDocument;
     if (!doc) return image;
     const scale = tier / naturalMax;
     const width = Math.max(1, Math.round(image.naturalWidth * scale));
@@ -277,10 +333,11 @@ export class ImageAssetCache {
     const ctx = canvas.getContext("2d");
     if (!ctx) return image;
     ctx.drawImage(image, 0, 0, width, height);
-    this.dropMipmap(path);
+    const key = this.mipmapKey(path, tier);
+    this.dropMipmapKey(key);
     const bytes = width * height * 4;
-    this.mipmaps.set(path, { tier, canvas });
-    this.mipmapBytes.set(path, bytes);
+    this.mipmaps.set(key, { path, tier, canvas });
+    this.mipmapBytes.set(key, bytes);
     this.totalMipmapBytes += bytes;
     this.enforceMipmapBudget();
     return canvas;
@@ -345,17 +402,23 @@ export class ImageAssetCache {
     }
   }
 
-  private dropMipmap(path: string): void {
-    const mipmap = this.mipmaps.get(path);
+  private dropMipmapKey(key: string): void {
+    const mipmap = this.mipmaps.get(key);
     if (mipmap) {
       mipmap.canvas.width = 1;
       mipmap.canvas.height = 1;
-      this.mipmaps.delete(path);
+      this.mipmaps.delete(key);
     }
-    const bytes = this.mipmapBytes.get(path) ?? 0;
+    const bytes = this.mipmapBytes.get(key) ?? 0;
     if (bytes > 0) {
       this.totalMipmapBytes = Math.max(0, this.totalMipmapBytes - bytes);
-      this.mipmapBytes.delete(path);
+      this.mipmapBytes.delete(key);
+    }
+  }
+
+  private dropMipmapsForPath(path: string): void {
+    for (const [key, entry] of [...this.mipmaps.entries()]) {
+      if (entry.path === path) this.dropMipmapKey(key);
     }
   }
 
@@ -363,11 +426,11 @@ export class ImageAssetCache {
     while (this.totalMipmapBytes > this.maxMipmapBytes && this.mipmaps.size > 0) {
       const oldest = this.mipmaps.keys().next().value;
       if (oldest === undefined) break;
-      this.dropMipmap(oldest);
+      this.dropMipmapKey(oldest);
     }
   }
 
-  delete(path: string, preserveDeferred = false): void {
+  delete(path: string, preserveDeferred = false, preserveMipmaps = false): void {
     const image = this.images.get(path);
     if (image) {
       image.onload = null;
@@ -378,7 +441,7 @@ export class ImageAssetCache {
     const queuedIdx = this.loadQueue.indexOf(path);
     if (queuedIdx >= 0) this.loadQueue.splice(queuedIdx, 1);
     if (!preserveDeferred) this.deferredOverBudget.delete(path);
-    this.dropMipmap(path);
+    if (!preserveMipmaps) this.dropMipmapsForPath(path);
     this.images.delete(path);
     this.decodedBytes -= this.estimatedBytes.get(path) ?? 0;
     this.estimatedBytes.delete(path);
@@ -387,6 +450,7 @@ export class ImageAssetCache {
 
   release(): void {
     for (const path of [...this.images.keys()]) this.delete(path);
+    for (const key of [...this.mipmaps.keys()]) this.dropMipmapKey(key);
     for (const timer of this.retryTimers.values()) this.scheduler.cancel(timer);
     this.retryTimers.clear();
     this.retryAttempts.clear();
@@ -430,8 +494,10 @@ export class ImageAssetCache {
       const offscreen = [...this.images.keys()].find((path) => !this.visible.has(path));
       const victim = offscreen ?? this.images.keys().next().value;
       if (victim === undefined) break;
-      if (this.visible.has(victim)) this.deferredOverBudget.add(victim);
-      this.delete(victim, true);
+      const isVisible = this.visible.has(victim);
+      const keepMipmap = isVisible && this.hasMipmapForPath(victim);
+      if (isVisible) this.deferredOverBudget.add(victim);
+      this.delete(victim, true, keepMipmap);
     }
   }
 }

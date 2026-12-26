@@ -104,12 +104,20 @@ export function drawImageElement(
   ctx.save();
   ctx.translate(centerX, centerY);
   ctx.rotate(item.rotation * Math.PI / 180);
-  if (image?.complete && image.naturalWidth) {
-    const source = renderSource ?? image;
-    const srcW = source instanceof HTMLCanvasElement ? source.width : image.naturalWidth;
-    const srcH = source instanceof HTMLCanvasElement ? source.height : image.naturalHeight;
+  const source = renderSource ?? image;
+  const isCanvasSource = Boolean(
+    source &&
+    source !== image &&
+    typeof (source as HTMLCanvasElement).width === "number" &&
+    typeof (source as HTMLCanvasElement).height === "number" &&
+    (source as HTMLCanvasElement).width > 0 &&
+    (source as HTMLCanvasElement).height > 0
+  );
+  if (isCanvasSource || (image?.complete && image.naturalWidth)) {
+    const srcW = isCanvasSource ? (source as HTMLCanvasElement).width : image!.naturalWidth;
+    const srcH = isCanvasSource ? (source as HTMLCanvasElement).height : image!.naturalHeight;
     ctx.drawImage(
-      source,
+      source!,
       srcW * item.crop.x,
       srcH * item.crop.y,
       srcW * item.crop.width,

@@ -291,20 +291,23 @@ export class BrushSettingsPanel {
     const presetRow = presetCard.createDiv({ cls: "infinite-board-preset-row", attr: { role: "group", "aria-label": t("brush.favoritesAria") } });
     const shortKind: Record<BrushKind, string> = { ballpoint: t("tool.ballpointShort"), pen: t("tool.penShort"), highlighter: t("tool.highlighterShort") };
     for (const preset of this.settings.favoriteBrushes) {
-      const chip = presetRow.createEl("button", {
+      const chip = presetRow.createDiv({
         cls: "infinite-board-preset-chip",
+        attr: { "data-preset-id": preset.id }
+      });
+      const applyBtn = chip.createEl("button", {
+        cls: "infinite-board-preset-apply",
         attr: {
           type: "button",
-          "aria-label": t("brush.presetAria", { kind: shortKind[preset.kind], size: preset.size, color: preset.color }),
-          "data-preset-id": preset.id
+          "aria-label": t("brush.presetAria", { kind: shortKind[preset.kind], size: preset.size, color: preset.color })
         }
       });
-      const dot = chip.createSpan({ cls: "infinite-board-preset-dot", attr: { "aria-hidden": "true" } });
+      const dot = applyBtn.createSpan({ cls: "infinite-board-preset-dot", attr: { "aria-hidden": "true" } });
       dot.style.setProperty("--preset-color", preset.color);
-      chip.createSpan({ cls: "infinite-board-preset-label", text: `${shortKind[preset.kind]} ${preset.size}` });
-      const remove = chip.createSpan({
+      applyBtn.createSpan({ cls: "infinite-board-preset-label", text: `${shortKind[preset.kind]} ${preset.size}` });
+      const remove = chip.createEl("button", {
         cls: "infinite-board-preset-remove",
-        attr: { role: "button", "aria-label": t("brush.presetRemoveAria"), title: t("common.remove") }
+        attr: { type: "button", "aria-label": t("brush.presetRemoveAria"), title: t("common.remove") }
       });
       setIcon(remove, "x");
       remove.addEventListener("click", (event) => {
@@ -313,7 +316,8 @@ export class BrushSettingsPanel {
         this.actions.saveSettings();
         this.render(tool, colorOnlyRequested);
       }, { signal });
-      chip.addEventListener("click", () => {
+      chip.addEventListener("click", (event) => {
+        if ((event.target as Element | null)?.closest(".infinite-board-preset-remove")) return;
         this.actions.applyPreset(preset);
       }, { signal });
     }

@@ -34,8 +34,8 @@ export class BoardAssetCoordinator {
     return this.cache.get(path);
   }
 
-  getRenderSource(path: string, screenWidthPx: number, screenHeightPx: number): CanvasImageSource | undefined {
-    return this.cache.getRenderSource(path, screenWidthPx, screenHeightPx);
+  getRenderSource(path: string, screenWidthPx: number, screenHeightPx: number, targetDoc?: Document): CanvasImageSource | undefined {
+    return this.cache.getRenderSource(path, screenWidthPx, screenHeightPx, targetDoc);
   }
 
   load(path: string): void {

@@ -638,7 +638,7 @@ export function drawCalligraphyStroke(
     paths = built.paths;
     outlineCount = built.outlineCount;
     if (isComplete) {
-      if (strokePathCache.size >= 3000) {
+      if (strokePathCache.size >= 12000) {
         const oldest = strokePathCache.keys().next().value;
         if (oldest !== undefined) strokePathCache.delete(oldest);
       }

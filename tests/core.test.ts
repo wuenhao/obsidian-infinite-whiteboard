@@ -3559,3 +3559,72 @@ test("MAJOR-01 oversized visible image defers without reload thrash; MAJOR-03 fl
   assert.ok(narrow.h <= 96.01 && narrow.w <= 240.01, `CR50 narrow split-screen rotated AABB must fit inside 96x240: ${JSON.stringify(narrow)}`);
   assert.ok(narrow.doneX >= 12 - 0.5 && narrow.doneX + 64 <= 108 + 0.5, "CR50 narrow split-screen Done button must fit inside viewport");
 });
+
+test("iPad multi-tier image mipmap reuses nearby tiers and survives hard-budget eviction", () => {
+  const createdDocs: Array<{ width: number; height: number; ownerDocument: unknown; getContext: () => unknown }> = [];
+  const fakeDoc = {
+    createElement: (tag: string) => {
+      assert.equal(tag, "canvas");
+      const canvas = {
+        width: 0,
+        height: 0,
+        ownerDocument: fakeDoc,
+        getContext: () => ({ drawImage: () => {} })
+      };
+      createdDocs.push(canvas);
+      return canvas;
+    }
+  };
+  const fakeImages: Array<Record<string, unknown>> = [];
+  const cache = new ImageAssetCache(
+    { resourceUrl: (p) => `app://${p}`, onReady: () => {} },
+    () => {
+      const img: Record<string, unknown> = { complete: true, naturalWidth: 2732, naturalHeight: 2048, ownerDocument: fakeDoc, src: "" };
+      fakeImages.push(img);
+      return img as unknown as HTMLImageElement;
+    },
+    { schedule: () => 1, cancel: () => {} },
+    { maxImages: 2, maxDecodedBytes: 30 * 1024 * 1024, hardMaxDecodedBytes: 10 * 1024 * 1024, maxMipmapBytes: 8 * 1024 * 1024 }
+  );
+
+  cache.retainVisible(["big.png"]);
+  // Load settles above hardMaxDecodedBytes (2732*2048*4 ~= 22.3MB > 10MB).
+  // Build mipmap FIRST before hard eviction to simulate real board draw followed by RAM pressure from a 2nd image.
+  const cache2 = new ImageAssetCache(
+    { resourceUrl: (p) => `app://${p}`, onReady: () => {} },
+    () => {
+      const img: Record<string, unknown> = { complete: true, naturalWidth: 2732, naturalHeight: 2048, ownerDocument: fakeDoc, src: "" };
+      fakeImages.push(img);
+      return img as unknown as HTMLImageElement;
+    },
+    { schedule: () => 1, cancel: () => {} },
+    { maxImages: 4, maxDecodedBytes: 30 * 1024 * 1024, hardMaxDecodedBytes: 25 * 1024 * 1024, maxMipmapBytes: 8 * 1024 * 1024 }
+  );
+  cache2.retainVisible(["a.png"]);
+  const mip256 = cache2.getRenderSource("a.png", 210, 157, fakeDoc as unknown as Document) as { width: number; height: number };
+  assert.equal(mip256.width, 256, "small draw selects 256px mipmap tier");
+  const mipReused = cache2.getRenderSource("a.png", 240, 180, fakeDoc as unknown as Document);
+  assert.equal(mipReused, mip256, "nearby size reuses cached mipmap without rebuilding");
+  const mip512 = cache2.getRenderSource("a.png", 420, 315, fakeDoc as unknown as Document) as { width: number; height: number };
+  assert.equal(mip512.width, 512, "larger draw selects 512px mipmap tier");
+  const mipReusedMid = cache2.getRenderSource("a.png", 360, 270, fakeDoc as unknown as Document);
+  assert.equal(mipReusedMid, mip512, "intermediate size reuses higher nearby tier without thrashing");
+
+  // Second 22MB image triggers hard-budget eviction of a.png raw HTMLImageElement, retaining its mipmap!
+  const imgA = cache2.get("a.png") as unknown as { onload?: () => void };
+  imgA.onload?.();
+  cache2.retainVisible(["a.png", "b.png"]);
+  const imgB = cache2.get("b.png") as unknown as { onload?: () => void };
+  imgB.onload?.();
+  assert.equal(cache2.get("a.png"), undefined, "raw decoded image evicted under hard ceiling");
+  const fallbackMip = cache2.getRenderSource("a.png", 210, 157, fakeDoc as unknown as Document);
+  assert.equal(fallbackMip, mip512, "retained highest mipmap stays available after raw eviction");
+
+  // Refresh/delete drops retained mipmaps cleanly.
+  cache2.delete("a.png");
+  assert.equal(cache2.getRenderSource("a.png", 210, 157, fakeDoc as unknown as Document), undefined);
+
+  cache.release();
+  cache2.release();
+  assert.ok(createdDocs.length >= 2);
+});

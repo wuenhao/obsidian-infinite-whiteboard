@@ -63,6 +63,8 @@ export class SelectionActionsController {
   private connectorDragOriginals = new Map<string, BoardShape>();
   private lastTap: { time: number; world: ScreenPoint; elementId: string | null; onRotateHandle: boolean } | null = null;
   private activeTapStart: { world: ScreenPoint; elementId: string | null; onRotateHandle: boolean } | null = null;
+  private dragHasConnectors = false;
+  private dragBoxCandidates: BoardElement[] | null = null;
 
   get connectStartId(): string | null {
     return this.connectModeActive ? this.connectModeStartId : null;
@@ -117,6 +119,8 @@ export class SelectionActionsController {
       elementId: tappedId,
       onRotateHandle: this.host.selection.lastStartedOnBottomRotateHandle
     };
+    this.dragHasConnectors = data.elements.some((el) => el.type === "shape" && Boolean(el.startElementId || el.endElementId));
+    this.dragBoxCandidates = null;
     this.host.setActiveInputPersistent(false);
     this.host.scheduleRender();
   }
@@ -132,16 +136,18 @@ export class SelectionActionsController {
       const justPromoted = !this.draggingSelectionActive;
       this.draggingSelectionActive = true;
       for (const id of this.host.selection.selectedIds) this.host.strokePathCache.delete(id);
-      const synced = syncConnectedShapes(data.elements, this.host.selection.selectedIds);
       let newlyConnected = false;
-      for (const orig of synced.before) {
-        if (!this.connectorDragOriginals.has(orig.id)) this.connectorDragOriginals.set(orig.id, orig);
-        if (!this.draggingConnectedIds.has(orig.id)) {
-          this.draggingConnectedIds.add(orig.id);
-          newlyConnected = true;
+      if (this.dragHasConnectors) {
+        const synced = syncConnectedShapes(data.elements, this.host.selection.selectedIds);
+        for (const orig of synced.before) {
+          if (!this.connectorDragOriginals.has(orig.id)) this.connectorDragOriginals.set(orig.id, orig);
+          if (!this.draggingConnectedIds.has(orig.id)) {
+            this.draggingConnectedIds.add(orig.id);
+            newlyConnected = true;
+          }
         }
+        for (const conn of synced.after) this.host.spatialIndex.upsert(conn);
       }
-      for (const conn of synced.after) this.host.spatialIndex.upsert(conn);
       for (const element of this.host.selection.selected(data.elements)) this.host.spatialIndex.upsert(element);
       if (justPromoted || newlyConnected) this.host.invalidateSceneCache();
     }
@@ -195,6 +201,8 @@ export class SelectionActionsController {
       }
     }
     this.connectorDragOriginals.clear();
+    this.dragBoxCandidates = null;
+    this.dragHasConnectors = false;
     if (wasDragging || committed) this.host.invalidateSceneCache();
     if (!committed && !wasDragging && tapStart && this.host.isEditingAllowed()) {
       const now = Date.now();
@@ -269,6 +277,8 @@ export class SelectionActionsController {
       this.host.invalidateSceneCache();
     }
     this.connectorDragOriginals.clear();
+    this.dragBoxCandidates = null;
+    this.dragHasConnectors = false;
     this.host.scheduleRender();
   }
 
@@ -806,21 +816,24 @@ export class SelectionActionsController {
       maxY: originals.maxY + dy
     };
     const threshold = 6 / data.camera.zoom;
-    const queryBounds = this.host.getViewportBounds?.() ?? {
-      minX: moving.minX - 600,
-      minY: moving.minY - 600,
-      maxX: moving.maxX + 600,
-      maxY: moving.maxY + 600
-    };
-    const rawCandidates = this.host.spatialIndex.query(data.elements, queryBounds);
+    if (!this.dragBoxCandidates) {
+      const queryBounds = this.host.getViewportBounds?.() ?? {
+        minX: moving.minX - 600,
+        minY: moving.minY - 600,
+        maxX: moving.maxX + 600,
+        maxY: moving.maxY + 600
+      };
+      const rawCandidates = this.host.spatialIndex.query(data.elements, queryBounds);
+      this.dragBoxCandidates = rawCandidates.filter((element) =>
+        element.type !== "stroke"
+        && !isLineLikeShape(element)
+        && !this.host.selection.selectedIds.has(element.id)
+        && !this.draggingConnectedIds.has(element.id)
+      );
+    }
     const movingCx = (moving.minX + moving.maxX) / 2;
     const movingCy = (moving.minY + moving.maxY) / 2;
-    const boxCandidates = rawCandidates.filter((element) =>
-      element.type !== "stroke"
-      && !isLineLikeShape(element)
-      && !this.host.selection.selectedIds.has(element.id)
-      && !this.draggingConnectedIds.has(element.id)
-    );
+    const boxCandidates = this.dragBoxCandidates;
     let candidates = boxCandidates;
     if (boxCandidates.length > 64) {
       candidates = boxCandidates
@@ -955,6 +968,8 @@ export class SelectionActionsController {
     this.connectModeStartId = null;
     this.lastTap = null;
     this.activeTapStart = null;
+    this.dragBoxCandidates = null;
+    this.dragHasConnectors = false;
   }
 
   private cloneWithOffset(sources: readonly BoardElement[], offset: number, now: string): BoardElement[] {

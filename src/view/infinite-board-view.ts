@@ -396,6 +396,7 @@ export class InfiniteBoardView extends FileView {
       isEditingAllowed: () => this.editingAllowed,
       isReadOnlyNavigation: () => Platform.isPhone && !this.phoneAnnotateMode,
       canPersistCameraChange: () => this.canPersistCameraChange(),
+      getCameraSettleMs: () => (Platform.isIosApp || Platform.isMobile ? 180 : 110),
       onZoomChanged: (percent) => this.flashPhoneZoomToast(percent),
       markDirty: () => this.markCameraDirty(),
       queueSave: () => this.queueSave(),
@@ -472,7 +473,11 @@ export class InfiniteBoardView extends FileView {
       getCurrentSession: () => (this.file ? this.boardSession.currentForFile(this.file) : null),
       isCurrentSession: (session) => this.boardSession.isCurrent(session),
       importImages: (files, expectedSession) => this.importImages(files, undefined, expectedSession),
-      traceInput: (event, details) => this.traceInput(event, details)
+      traceInput: (event, details) => this.traceInput(event, details),
+      getTool: () => this.tool,
+      isDraggingSelection: () => this.selectionActions.draggingSelectionActive,
+      hasHoldShapePreview: () => Boolean(this.currentStroke && this.holdShapeScheduler.getPreview(this.currentStroke.id)),
+      cancelStationaryStylusInputForPaste: () => this.cancelStationaryStylusInputForPaste()
     });
 
     this.selectionToolbarView = new SelectionToolbarView({
@@ -503,6 +508,7 @@ export class InfiniteBoardView extends FileView {
         return this.selectionActions.draggingSelectionActive
           || kind === "move" || kind === "resize" || kind === "rotate" || kind === "endpoint" || kind === "crop";
       },
+      isCameraInteracting: () => this.viewport.cameraInteracting,
       getTool: () => this.tool,
       getSelected: () => this.selectionActions.selectedElements(),
       getBounds: () => this.selection.bounds(this.data.elements),
@@ -1498,6 +1504,33 @@ export class InfiniteBoardView extends FileView {
   showNativePasteTarget(): void { this.pasteController.showNativeTarget(); }
   private hideCanvasPasteMenu(): void { this.pasteController.hide(); }
 
+  private cancelStationaryStylusInputForPaste(): void {
+    const stroke = this.currentStroke;
+    if (stroke) {
+      const idx = this.data.elements.findIndex((el) => el.id === stroke.id);
+      if (idx >= 0) this.data.elements.splice(idx, 1);
+      this.spatialIndex.remove(stroke.id);
+      this.strokePathCache.delete(stroke.id);
+      this.activeStrokeCache.invalidate(stroke.id);
+      this.holdShapeScheduler.clear();
+      this.currentStroke = null;
+      this.activeInputPersistent = false;
+      this.activeDiagnosticTool = null;
+      this.invalidateSceneCache();
+      this.scheduleRender();
+    }
+    if (this.selection.activePointerId !== null) {
+      this.cancelSelection();
+    }
+    this.drawingPointer = null;
+    this.penPointer = null;
+    this.stylusTouchId = null;
+    this.stylusPointerIds.clear();
+    this.activeInputSource = null;
+    this.lastTouchCenter = null;
+    this.activePointerStartedAt = 0;
+  }
+
   private setSaveState(state: SaveState, detail?: string): void {
     this.syncController.setSaveState(state, detail);
     if (state === "saved") this.diagnostics.logEvent("save", "save-ok", detail ?? "");
@@ -2189,8 +2222,14 @@ export class InfiniteBoardView extends FileView {
 
   private drawImage(ctx: CanvasRenderingContext2D, item: BoardImage): void {
     const image = this.boardAssets.get(item.path);
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const renderSource = this.canvas
-      ? this.boardAssets.getRenderSource(item.path, item.width * this.data.camera.zoom, item.height * this.data.camera.zoom)
+      ? this.boardAssets.getRenderSource(
+          item.path,
+          item.width * this.data.camera.zoom * dpr,
+          item.height * this.data.camera.zoom * dpr,
+          this.canvas.ownerDocument
+        )
       : undefined;
     drawImageElement(ctx, item, image, renderSource);
   }

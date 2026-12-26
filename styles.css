@@ -3035,16 +3035,16 @@ body .infinite-board-view button.infinite-board-style-size-btn:hover {
   gap: 6px;
 }
 
-body .infinite-board-view button.infinite-board-preset-chip,
+body .infinite-board-view .infinite-board-preset-chip,
 body .infinite-board-view button.infinite-board-preset-add {
   box-sizing: border-box;
   appearance: none;
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  height: 28px;
-  min-height: 28px;
-  padding: 0 9px;
+  gap: 2px;
+  height: 30px;
+  min-height: 30px;
+  padding: 0 4px 0 9px;
   border-radius: 999px;
   border: 0;
   background: var(--freeform-card-bg);
@@ -3055,9 +3055,33 @@ body .infinite-board-view button.infinite-board-preset-add {
   cursor: pointer;
 }
 
+.infinite-board-view:is(.is-tablet, .is-phone) .infinite-board-preset-chip,
+.infinite-board-view:is(.is-tablet, .is-phone) button.infinite-board-preset-add {
+  height: 34px;
+  min-height: 34px;
+}
+
 body .infinite-board-view button.infinite-board-preset-add {
+  padding: 0 10px;
   color: var(--freeform-blue, #007aff);
   font-weight: 600;
+}
+
+body .infinite-board-view button.infinite-board-preset-apply {
+  box-sizing: border-box;
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 100%;
+  min-height: 0;
+  padding: 0 2px 0 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none !important;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
 }
 
 .infinite-board-preset-dot {
@@ -3069,21 +3093,66 @@ body .infinite-board-view button.infinite-board-preset-add {
   flex: none;
 }
 
-.infinite-board-preset-remove,
-.infinite-board-bookmark-remove {
+body .infinite-board-view button.infinite-board-preset-remove,
+body .infinite-board-view button.infinite-board-bookmark-remove {
+  box-sizing: border-box;
+  appearance: none;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 14px;
-  height: 14px;
+  flex: none;
+  padding: 0;
+  border: 0;
   border-radius: 50%;
-  opacity: 0.55;
+  background: transparent;
+  box-shadow: none !important;
+  color: inherit;
+  opacity: 0.6;
+  cursor: pointer;
+  touch-action: manipulation;
 }
 
-.infinite-board-preset-remove svg,
-.infinite-board-bookmark-remove svg {
-  width: 10px;
-  height: 10px;
+body .infinite-board-view button.infinite-board-preset-remove {
+  width: 24px;
+  min-width: 24px;
+  height: 24px;
+  min-height: 24px;
+}
+
+body .infinite-board-view button.infinite-board-bookmark-remove {
+  width: 22px;
+  min-width: 22px;
+  height: 22px;
+  min-height: 22px;
+}
+
+.infinite-board-view:is(.is-tablet, .is-phone) button.infinite-board-preset-remove {
+  width: 28px;
+  min-width: 28px;
+  height: 28px;
+  min-height: 28px;
+}
+
+.infinite-board-view:is(.is-tablet, .is-phone) button.infinite-board-bookmark-remove {
+  width: 26px;
+  min-width: 26px;
+  height: 26px;
+  min-height: 26px;
+}
+
+body .infinite-board-view button.infinite-board-preset-remove:hover,
+body .infinite-board-view button.infinite-board-preset-remove:active,
+body .infinite-board-view button.infinite-board-bookmark-remove:hover,
+body .infinite-board-view button.infinite-board-bookmark-remove:active {
+  background: rgba(128, 128, 128, 0.16);
+  opacity: 1;
+}
+
+body .infinite-board-view button.infinite-board-preset-remove svg,
+body .infinite-board-view button.infinite-board-bookmark-remove svg {
+  width: 12px;
+  height: 12px;
+  pointer-events: none;
 }
 
 /* ===== Phase 2A: Minimap & Bookmarks ===== */
@@ -3266,15 +3335,14 @@ body .infinite-board-view button.infinite-board-minimap-close > svg {
   display: none;
 }
 
-body .infinite-board-view button.infinite-board-bookmark-chip {
+body .infinite-board-view .infinite-board-bookmark-chip {
   box-sizing: border-box;
-  appearance: none;
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  height: 22px;
-  min-height: 22px;
-  padding: 0 8px;
+  gap: 2px;
+  height: 24px;
+  min-height: 24px;
+  padding: 0 2px 0 8px;
   border-radius: 999px;
   border: 0;
   background: var(--freeform-card-bg);
@@ -3282,6 +3350,23 @@ body .infinite-board-view button.infinite-board-bookmark-chip {
   font-size: 11px;
   font-weight: 500;
   box-shadow: var(--freeform-card-shadow) !important;
+  cursor: pointer;
+}
+
+body .infinite-board-view button.infinite-board-bookmark-apply {
+  box-sizing: border-box;
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 100%;
+  min-height: 0;
+  padding: 0 2px 0 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none !important;
+  color: inherit;
+  font: inherit;
   cursor: pointer;
 }
 

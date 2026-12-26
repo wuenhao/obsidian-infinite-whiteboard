@@ -34,6 +34,7 @@ export interface SelectionToolbarCallbacks {
   copySelectionAsImage(): void;
   isTextEditing?(): boolean;
   isDragging?(): boolean;
+  isCameraInteracting?(): boolean;
   getTool(): Tool;
   getSelected(): BoardElement[];
   getBounds(): Bounds | null;
@@ -443,6 +444,14 @@ export class SelectionToolbarView {
       && (!this.morePopover || this.morePopover.hidden)
       && this.lastSelectionSig === ""
     ) {
+      return;
+    }
+
+    if (this.callbacks.isCameraInteracting?.()) {
+      if (!toolbar.hidden) toolbar.hidden = true;
+      if (this.stylePopover && !this.stylePopover.hidden) this.stylePopover.hidden = true;
+      if (this.arrangePopover && !this.arrangePopover.hidden) this.arrangePopover.hidden = true;
+      if (this.morePopover && !this.morePopover.hidden) this.morePopover.hidden = true;
       return;
     }
 

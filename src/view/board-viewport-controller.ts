@@ -27,6 +27,7 @@ export interface BoardViewportHost {
   isEditingAllowed(): boolean;
   isReadOnlyNavigation?: () => boolean;
   canPersistCameraChange?: () => boolean;
+  getCameraSettleMs?: () => number;
   onZoomChanged?: (percent: number) => void;
   markDirty(invalidateScene?: boolean): void;
   queueSave(): void;
@@ -131,12 +132,13 @@ export class BoardViewportController {
   markCameraInteracting(): void {
     this.cameraInteracting = true;
     window.clearTimeout(this.cameraSettleTimer);
+    const settleMs = this.host.getCameraSettleMs?.() ?? 110;
     this.cameraSettleTimer = window.setTimeout(() => {
       this.cameraSettleTimer = 0;
       this.cameraInteracting = false;
       this.host.invalidateSceneCache();
       this.host.scheduleRender();
-    }, 110);
+    }, settleMs);
   }
 
   viewportBounds(padding = 80): Bounds {

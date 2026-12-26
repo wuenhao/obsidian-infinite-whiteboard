@@ -5863,7 +5863,7 @@ function drawCalligraphyStroke(ctx, stroke, brush2, isComplete, strokePathCache,
     paths = built.paths;
     outlineCount = built.outlineCount;
     if (isComplete) {
-      if (strokePathCache.size >= 3e3) {
+      if (strokePathCache.size >= 12e3) {
         const oldest = strokePathCache.keys().next().value;
         if (oldest !== void 0) strokePathCache.delete(oldest);
       }
@@ -6134,10 +6134,13 @@ function drawImageElement(ctx, item, image, renderSource) {
   ctx.save();
   ctx.translate(centerX, centerY);
   ctx.rotate(item.rotation * Math.PI / 180);
-  if ((image == null ? void 0 : image.complete) && image.naturalWidth) {
-    const source = renderSource != null ? renderSource : image;
-    const srcW = source instanceof HTMLCanvasElement ? source.width : image.naturalWidth;
-    const srcH = source instanceof HTMLCanvasElement ? source.height : image.naturalHeight;
+  const source = renderSource != null ? renderSource : image;
+  const isCanvasSource = Boolean(
+    source && source !== image && typeof source.width === "number" && typeof source.height === "number" && source.width > 0 && source.height > 0
+  );
+  if (isCanvasSource || (image == null ? void 0 : image.complete) && image.naturalWidth) {
+    const srcW = isCanvasSource ? source.width : image.naturalWidth;
+    const srcH = isCanvasSource ? source.height : image.naturalHeight;
     ctx.drawImage(
       source,
       srcW * item.crop.x,
@@ -12576,8 +12579,9 @@ function readImageUrlDimensions(url, fallback = { width: 800, height: 600 }, tim
     image.src = url;
   });
 }
-var DEFAULT_MAX_MIPMAP_BYTES = 24 * 1024 * 1024;
+var DEFAULT_MAX_MIPMAP_BYTES = 64 * 1024 * 1024;
 var DEFAULT_MAX_CONCURRENT_LOADS = 6;
+var MIPMAP_TIERS = [256, 512, 1024, 1536];
 var ImageAssetCache = class {
   constructor(adapter, createImage = () => new Image(), scheduler = {
     schedule: (callback, delayMs) => window.setTimeout(callback, delayMs),
@@ -12657,26 +12661,71 @@ var ImageAssetCache = class {
     }
     return image;
   }
+  mipmapKey(path, tier) {
+    return `${path}\0${tier}`;
+  }
+  hasMipmapForPath(path) {
+    for (const entry of this.mipmaps.values()) {
+      if (entry.path === path) return true;
+    }
+    return false;
+  }
+  findReusableMipmap(path, minTier, targetDoc) {
+    let bestKey = null;
+    let bestEntry = null;
+    for (const [key, entry] of this.mipmaps.entries()) {
+      if (entry.path !== path) continue;
+      if (targetDoc && entry.canvas.ownerDocument && entry.canvas.ownerDocument !== targetDoc) continue;
+      if (minTier === 0) {
+        if (!bestEntry || entry.tier > bestEntry.tier) {
+          bestKey = key;
+          bestEntry = entry;
+        }
+      } else if (entry.tier >= minTier && entry.tier <= minTier * 2) {
+        if (!bestEntry || entry.tier < bestEntry.tier) {
+          bestKey = key;
+          bestEntry = entry;
+        }
+      }
+    }
+    return bestKey && bestEntry ? { key: bestKey, entry: bestEntry } : null;
+  }
   /**
    * Returns a downscaled cached canvas when the source image is much larger
-   * than its on-screen draw size, cutting GPU upload and memory bandwidth on mobile.
+   * than its on-screen physical pixel draw size, cutting GPU upload and memory bandwidth on mobile.
    * Never alters the Vault source file; zooming in automatically returns the full image.
    */
-  getRenderSource(path, screenWidthPx, screenHeightPx) {
+  getRenderSource(path, screenWidthPx, screenHeightPx, targetDoc) {
+    var _a;
     const image = this.get(path);
-    if (!(image == null ? void 0 : image.complete) || !image.naturalWidth || !image.naturalHeight) return image;
+    if (!image) {
+      const retained = (_a = this.findReusableMipmap(path, 0, targetDoc)) != null ? _a : this.findReusableMipmap(path, 0);
+      if (retained) {
+        this.mipmaps.delete(retained.key);
+        this.mipmaps.set(retained.key, retained.entry);
+        return retained.entry.canvas;
+      }
+      return void 0;
+    }
+    if (!image.complete || !image.naturalWidth || !image.naturalHeight) return image;
     const needed = Math.max(screenWidthPx, screenHeightPx);
     const naturalMax = Math.max(image.naturalWidth, image.naturalHeight);
-    if (needed <= 0 || naturalMax <= needed * 2.2) return image;
-    const tier = needed <= 512 ? 512 : needed <= 1024 ? 1024 : 0;
-    if (!tier || naturalMax <= tier * 1.35) return image;
-    const cached = this.mipmaps.get(path);
-    if (cached && cached.tier === tier) {
-      this.mipmaps.delete(path);
-      this.mipmaps.set(path, cached);
-      return cached.canvas;
+    if (needed <= 0 || naturalMax <= needed * 1.4) return image;
+    let tier = 0;
+    for (const candidate of MIPMAP_TIERS) {
+      if (needed <= candidate) {
+        tier = candidate;
+        break;
+      }
     }
-    const doc = image.ownerDocument;
+    if (!tier || naturalMax <= tier * 1.25) return image;
+    const doc = targetDoc != null ? targetDoc : image.ownerDocument;
+    const reusable = this.findReusableMipmap(path, tier, doc);
+    if (reusable) {
+      this.mipmaps.delete(reusable.key);
+      this.mipmaps.set(reusable.key, reusable.entry);
+      return reusable.entry.canvas;
+    }
     if (!doc) return image;
     const scale = tier / naturalMax;
     const width = Math.max(1, Math.round(image.naturalWidth * scale));
@@ -12687,10 +12736,11 @@ var ImageAssetCache = class {
     const ctx = canvas.getContext("2d");
     if (!ctx) return image;
     ctx.drawImage(image, 0, 0, width, height);
-    this.dropMipmap(path);
+    const key = this.mipmapKey(path, tier);
+    this.dropMipmapKey(key);
     const bytes = width * height * 4;
-    this.mipmaps.set(path, { tier, canvas });
-    this.mipmapBytes.set(path, bytes);
+    this.mipmaps.set(key, { path, tier, canvas });
+    this.mipmapBytes.set(key, bytes);
     this.totalMipmapBytes += bytes;
     this.enforceMipmapBudget();
     return canvas;
@@ -12753,28 +12803,33 @@ var ImageAssetCache = class {
       this.startLoad(next);
     }
   }
-  dropMipmap(path) {
+  dropMipmapKey(key) {
     var _a;
-    const mipmap = this.mipmaps.get(path);
+    const mipmap = this.mipmaps.get(key);
     if (mipmap) {
       mipmap.canvas.width = 1;
       mipmap.canvas.height = 1;
-      this.mipmaps.delete(path);
+      this.mipmaps.delete(key);
     }
-    const bytes = (_a = this.mipmapBytes.get(path)) != null ? _a : 0;
+    const bytes = (_a = this.mipmapBytes.get(key)) != null ? _a : 0;
     if (bytes > 0) {
       this.totalMipmapBytes = Math.max(0, this.totalMipmapBytes - bytes);
-      this.mipmapBytes.delete(path);
+      this.mipmapBytes.delete(key);
+    }
+  }
+  dropMipmapsForPath(path) {
+    for (const [key, entry] of [...this.mipmaps.entries()]) {
+      if (entry.path === path) this.dropMipmapKey(key);
     }
   }
   enforceMipmapBudget() {
     while (this.totalMipmapBytes > this.maxMipmapBytes && this.mipmaps.size > 0) {
       const oldest = this.mipmaps.keys().next().value;
       if (oldest === void 0) break;
-      this.dropMipmap(oldest);
+      this.dropMipmapKey(oldest);
     }
   }
-  delete(path, preserveDeferred = false) {
+  delete(path, preserveDeferred = false, preserveMipmaps = false) {
     var _a;
     const image = this.images.get(path);
     if (image) {
@@ -12786,7 +12841,7 @@ var ImageAssetCache = class {
     const queuedIdx = this.loadQueue.indexOf(path);
     if (queuedIdx >= 0) this.loadQueue.splice(queuedIdx, 1);
     if (!preserveDeferred) this.deferredOverBudget.delete(path);
-    this.dropMipmap(path);
+    if (!preserveMipmaps) this.dropMipmapsForPath(path);
     this.images.delete(path);
     this.decodedBytes -= (_a = this.estimatedBytes.get(path)) != null ? _a : 0;
     this.estimatedBytes.delete(path);
@@ -12794,6 +12849,7 @@ var ImageAssetCache = class {
   }
   release() {
     for (const path of [...this.images.keys()]) this.delete(path);
+    for (const key of [...this.mipmaps.keys()]) this.dropMipmapKey(key);
     for (const timer of this.retryTimers.values()) this.scheduler.cancel(timer);
     this.retryTimers.clear();
     this.retryAttempts.clear();
@@ -12835,8 +12891,10 @@ var ImageAssetCache = class {
       const offscreen = [...this.images.keys()].find((path) => !this.visible.has(path));
       const victim = offscreen != null ? offscreen : this.images.keys().next().value;
       if (victim === void 0) break;
-      if (this.visible.has(victim)) this.deferredOverBudget.add(victim);
-      this.delete(victim, true);
+      const isVisible = this.visible.has(victim);
+      const keepMipmap = isVisible && this.hasMipmapForPath(victim);
+      if (isVisible) this.deferredOverBudget.add(victim);
+      this.delete(victim, true, keepMipmap);
     }
   }
 };
@@ -12854,8 +12912,8 @@ var BoardAssetCoordinator = class {
   get(path) {
     return this.cache.get(path);
   }
-  getRenderSource(path, screenWidthPx, screenHeightPx) {
-    return this.cache.getRenderSource(path, screenWidthPx, screenHeightPx);
+  getRenderSource(path, screenWidthPx, screenHeightPx, targetDoc) {
+    return this.cache.getRenderSource(path, screenWidthPx, screenHeightPx, targetDoc);
   }
   load(path) {
     this.cache.load(path);
@@ -14786,20 +14844,23 @@ var BrushSettingsPanel = class {
     const presetRow = presetCard.createDiv({ cls: "infinite-board-preset-row", attr: { role: "group", "aria-label": t("brush.favoritesAria") } });
     const shortKind = { ballpoint: t("tool.ballpointShort"), pen: t("tool.penShort"), highlighter: t("tool.highlighterShort") };
     for (const preset of this.settings.favoriteBrushes) {
-      const chip = presetRow.createEl("button", {
+      const chip = presetRow.createDiv({
         cls: "infinite-board-preset-chip",
+        attr: { "data-preset-id": preset.id }
+      });
+      const applyBtn = chip.createEl("button", {
+        cls: "infinite-board-preset-apply",
         attr: {
           type: "button",
-          "aria-label": t("brush.presetAria", { kind: shortKind[preset.kind], size: preset.size, color: preset.color }),
-          "data-preset-id": preset.id
+          "aria-label": t("brush.presetAria", { kind: shortKind[preset.kind], size: preset.size, color: preset.color })
         }
       });
-      const dot = chip.createSpan({ cls: "infinite-board-preset-dot", attr: { "aria-hidden": "true" } });
+      const dot = applyBtn.createSpan({ cls: "infinite-board-preset-dot", attr: { "aria-hidden": "true" } });
       dot.style.setProperty("--preset-color", preset.color);
-      chip.createSpan({ cls: "infinite-board-preset-label", text: `${shortKind[preset.kind]} ${preset.size}` });
-      const remove = chip.createSpan({
+      applyBtn.createSpan({ cls: "infinite-board-preset-label", text: `${shortKind[preset.kind]} ${preset.size}` });
+      const remove = chip.createEl("button", {
         cls: "infinite-board-preset-remove",
-        attr: { role: "button", "aria-label": t("brush.presetRemoveAria"), title: t("common.remove") }
+        attr: { type: "button", "aria-label": t("brush.presetRemoveAria"), title: t("common.remove") }
       });
       (0, import_obsidian14.setIcon)(remove, "x");
       remove.addEventListener("click", (event) => {
@@ -14808,7 +14869,9 @@ var BrushSettingsPanel = class {
         this.actions.saveSettings();
         this.render(tool, colorOnlyRequested);
       }, { signal });
-      chip.addEventListener("click", () => {
+      chip.addEventListener("click", (event) => {
+        var _a2;
+        if ((_a2 = event.target) == null ? void 0 : _a2.closest(".infinite-board-preset-remove")) return;
         this.actions.applyPreset(preset);
       }, { signal });
     }
@@ -15578,13 +15641,20 @@ var BoardMinimapView = class {
       return;
     }
     for (const bm of bookmarks) {
-      const chip = row.createEl("button", {
+      const chip = row.createDiv({
         cls: "infinite-board-bookmark-chip",
-        attr: { type: "button", "aria-label": t("minimap.jumpAria", { name: bm.name }), "data-bookmark-id": bm.id }
+        attr: { "data-bookmark-id": bm.id }
       });
-      chip.createSpan({ cls: "infinite-board-bookmark-dot", attr: { "aria-hidden": "true" } });
-      chip.createSpan({ text: bm.name });
-      const remove = chip.createSpan({ cls: "infinite-board-bookmark-remove", attr: { role: "button", "aria-label": t("minimap.removeAria") } });
+      const applyBtn = chip.createEl("button", {
+        cls: "infinite-board-bookmark-apply",
+        attr: { type: "button", "aria-label": t("minimap.jumpAria", { name: bm.name }) }
+      });
+      applyBtn.createSpan({ cls: "infinite-board-bookmark-dot", attr: { "aria-hidden": "true" } });
+      applyBtn.createSpan({ text: bm.name });
+      const remove = chip.createEl("button", {
+        cls: "infinite-board-bookmark-remove",
+        attr: { type: "button", "aria-label": t("minimap.removeAria"), title: t("common.remove") }
+      });
       (0, import_obsidian17.setIcon)(remove, "x");
       remove.addEventListener("click", (event) => {
         event.stopPropagation();
@@ -15593,7 +15663,9 @@ var BoardMinimapView = class {
         this.renderBookmarks();
         this.drawNow();
       });
-      chip.addEventListener("click", () => {
+      chip.addEventListener("click", (event) => {
+        var _a;
+        if ((_a = event.target) == null ? void 0 : _a.closest(".infinite-board-bookmark-remove")) return;
         this.host.jumpToCamera({ ...bm.camera });
         this.drawNow();
       });
@@ -15857,17 +15929,36 @@ var CanvasPasteController = class {
     });
   }
   beginLongPress(event) {
-    if (event.pointerType !== "touch" || isStylusPointer(event) || this.host.isPenActive()) return;
-    if (useSystemPasteTarget(import_obsidian18.Platform.isIosApp, import_obsidian18.Platform.isTablet) && this.host.getTouchCount() > 0) {
-      this.cancelLongPress();
-      return;
+    var _a, _b, _c;
+    const stylus = isStylusPointer(event);
+    const directSystemPaste = useSystemPasteTarget(import_obsidian18.Platform.isIosApp, import_obsidian18.Platform.isTablet);
+    if (stylus) {
+      if (!directSystemPaste || this.host.isPenActive()) return;
+      const tool = (_c = (_b = (_a = this.host).getTool) == null ? void 0 : _b.call(_a)) != null ? _c : "pen";
+      if (tool === "eraser" || tool === "laser") return;
+    } else {
+      if (event.pointerType !== "touch" || this.host.isPenActive()) return;
+      if (directSystemPaste && this.host.getTouchCount() > 0) {
+        this.cancelLongPress();
+        return;
+      }
     }
     this.cancelLongPress();
     const point = this.host.eventPoint(event);
-    const directSystemPaste = useSystemPasteTarget(import_obsidian18.Platform.isIosApp, import_obsidian18.Platform.isTablet);
     const timer = window.setTimeout(() => {
+      var _a2, _b2, _c2, _d, _e, _f;
       const press = this.longPress;
       if (!press || press.pointerId !== event.pointerId) return;
+      if (press.isStylus) {
+        if (((_b2 = (_a2 = this.host).isDraggingSelection) == null ? void 0 : _b2.call(_a2)) || ((_d = (_c2 = this.host).hasHoldShapePreview) == null ? void 0 : _d.call(_c2))) {
+          this.cancelLongPress(event.pointerId);
+          return;
+        }
+        this.longPress = null;
+        (_f = (_e = this.host).cancelStationaryStylusInputForPaste) == null ? void 0 : _f.call(_e);
+        this.showMenu(press.clientX, press.clientY);
+        return;
+      }
       if (directSystemPaste) {
         if (this.host.getTouchCount() > 1) {
           this.cancelLongPress(event.pointerId);
@@ -15879,13 +15970,19 @@ var CanvasPasteController = class {
       this.longPress = null;
       this.showMenu(event.clientX, event.clientY);
     }, 560);
-    this.longPress = { pointerId: event.pointerId, x: point.x, y: point.y, clientX: event.clientX, clientY: event.clientY, timer, ready: false };
+    this.longPress = { pointerId: event.pointerId, x: point.x, y: point.y, clientX: event.clientX, clientY: event.clientY, timer, ready: false, isStylus: stylus };
   }
   updateLongPress(event) {
+    var _a, _b, _c, _d;
     const press = this.longPress;
     if (!press || press.pointerId !== event.pointerId) return;
+    if (press.isStylus && (((_b = (_a = this.host).isDraggingSelection) == null ? void 0 : _b.call(_a)) || ((_d = (_c = this.host).hasHoldShapePreview) == null ? void 0 : _d.call(_c)))) {
+      this.cancelLongPress(event.pointerId);
+      return;
+    }
     const point = this.host.eventPoint(event);
-    if (Math.hypot(point.x - press.x, point.y - press.y) > 10) this.cancelLongPress(event.pointerId);
+    const threshold = press.isStylus ? 8 : 10;
+    if (Math.hypot(point.x - press.x, point.y - press.y) > threshold) this.cancelLongPress(event.pointerId);
   }
   cancelLongPress(pointerId) {
     const press = this.longPress;
@@ -15896,6 +15993,10 @@ var CanvasPasteController = class {
   finishLongPress(event) {
     const press = this.longPress;
     if (!press || press.pointerId !== event.pointerId) return;
+    if (press.isStylus) {
+      this.cancelLongPress(event.pointerId);
+      return;
+    }
     const requestSystemPaste = press.ready && useSystemPasteTarget(import_obsidian18.Platform.isIosApp, import_obsidian18.Platform.isTablet);
     this.cancelLongPress(event.pointerId);
     if (!requestSystemPaste) return;
@@ -15980,7 +16081,19 @@ var CanvasPasteController = class {
     this.menu.style.top = `${position.y}px`;
   }
   handleContextMenu(event) {
+    var _a, _b, _c, _d, _e, _f, _g;
     event.preventDefault();
+    if ((_a = this.longPress) == null ? void 0 : _a.isStylus) {
+      const press = this.longPress;
+      if (((_c = (_b = this.host).isDraggingSelection) == null ? void 0 : _c.call(_b)) || ((_e = (_d = this.host).hasHoldShapePreview) == null ? void 0 : _e.call(_d))) {
+        this.cancelLongPress(press.pointerId);
+        return;
+      }
+      this.cancelLongPress(press.pointerId);
+      (_g = (_f = this.host).cancelStationaryStylusInputForPaste) == null ? void 0 : _g.call(_f);
+      this.requestSystemPaste(press.clientX, press.clientY);
+      return;
+    }
     if (event.pointerType === "pen") return;
     if (useSystemPasteTarget(import_obsidian18.Platform.isIosApp, import_obsidian18.Platform.isTablet)) {
       const press = this.longPress;
@@ -16627,14 +16740,21 @@ var SelectionToolbarView = class {
     this.el = toolbar;
   }
   update() {
-    var _a, _b, _c, _d;
+    var _a, _b, _c, _d, _e, _f;
     const toolbar = this.el;
     if (!toolbar) return;
     if (this.callbacks.getTool() !== "select" && toolbar.hidden && (!this.stylePopover || this.stylePopover.hidden) && (!this.arrangePopover || this.arrangePopover.hidden) && (!this.morePopover || this.morePopover.hidden) && this.lastSelectionSig === "") {
       return;
     }
-    const editingText = Boolean((_b = (_a = this.callbacks).isTextEditing) == null ? void 0 : _b.call(_a));
-    const dragging = Boolean((_d = (_c = this.callbacks).isDragging) == null ? void 0 : _d.call(_c));
+    if ((_b = (_a = this.callbacks).isCameraInteracting) == null ? void 0 : _b.call(_a)) {
+      if (!toolbar.hidden) toolbar.hidden = true;
+      if (this.stylePopover && !this.stylePopover.hidden) this.stylePopover.hidden = true;
+      if (this.arrangePopover && !this.arrangePopover.hidden) this.arrangePopover.hidden = true;
+      if (this.morePopover && !this.morePopover.hidden) this.morePopover.hidden = true;
+      return;
+    }
+    const editingText = Boolean((_d = (_c = this.callbacks).isTextEditing) == null ? void 0 : _d.call(_c));
+    const dragging = Boolean((_f = (_e = this.callbacks).isDragging) == null ? void 0 : _f.call(_e));
     const rawSelected = this.callbacks.getTool() === "select" ? this.callbacks.getSelected() : [];
     const rawSingleBox = rawSelected.length === 1 && isBoxElement(rawSelected[0]) ? rawSelected[0] : null;
     if (!dragging && !editingText) {
@@ -19941,14 +20061,16 @@ var BoardViewportController = class {
     this.host.scheduleRender();
   }
   markCameraInteracting() {
+    var _a, _b, _c;
     this.cameraInteracting = true;
     window.clearTimeout(this.cameraSettleTimer);
+    const settleMs = (_c = (_b = (_a = this.host).getCameraSettleMs) == null ? void 0 : _b.call(_a)) != null ? _c : 110;
     this.cameraSettleTimer = window.setTimeout(() => {
       this.cameraSettleTimer = 0;
       this.cameraInteracting = false;
       this.host.invalidateSceneCache();
       this.host.scheduleRender();
-    }, 110);
+    }, settleMs);
   }
   viewportBounds(padding = 80) {
     const canvas = this.host.getCanvas();
@@ -21012,6 +21134,8 @@ var SelectionActionsController = class {
     this.connectorDragOriginals = /* @__PURE__ */ new Map();
     this.lastTap = null;
     this.activeTapStart = null;
+    this.dragHasConnectors = false;
+    this.dragBoxCandidates = null;
   }
   get connectStartId() {
     return this.connectModeActive ? this.connectModeStartId : null;
@@ -21062,6 +21186,8 @@ var SelectionActionsController = class {
       elementId: tappedId,
       onRotateHandle: this.host.selection.lastStartedOnBottomRotateHandle
     };
+    this.dragHasConnectors = data.elements.some((el) => el.type === "shape" && Boolean(el.startElementId || el.endElementId));
+    this.dragBoxCandidates = null;
     this.host.setActiveInputPersistent(false);
     this.host.scheduleRender();
   }
@@ -21077,16 +21203,18 @@ var SelectionActionsController = class {
       const justPromoted = !this.draggingSelectionActive;
       this.draggingSelectionActive = true;
       for (const id of this.host.selection.selectedIds) this.host.strokePathCache.delete(id);
-      const synced = syncConnectedShapes(data.elements, this.host.selection.selectedIds);
       let newlyConnected = false;
-      for (const orig of synced.before) {
-        if (!this.connectorDragOriginals.has(orig.id)) this.connectorDragOriginals.set(orig.id, orig);
-        if (!this.draggingConnectedIds.has(orig.id)) {
-          this.draggingConnectedIds.add(orig.id);
-          newlyConnected = true;
+      if (this.dragHasConnectors) {
+        const synced = syncConnectedShapes(data.elements, this.host.selection.selectedIds);
+        for (const orig of synced.before) {
+          if (!this.connectorDragOriginals.has(orig.id)) this.connectorDragOriginals.set(orig.id, orig);
+          if (!this.draggingConnectedIds.has(orig.id)) {
+            this.draggingConnectedIds.add(orig.id);
+            newlyConnected = true;
+          }
         }
+        for (const conn of synced.after) this.host.spatialIndex.upsert(conn);
       }
-      for (const conn of synced.after) this.host.spatialIndex.upsert(conn);
       for (const element of this.host.selection.selected(data.elements)) this.host.spatialIndex.upsert(element);
       if (justPromoted || newlyConnected) this.host.invalidateSceneCache();
     }
@@ -21140,6 +21268,8 @@ var SelectionActionsController = class {
       }
     }
     this.connectorDragOriginals.clear();
+    this.dragBoxCandidates = null;
+    this.dragHasConnectors = false;
     if (wasDragging || committed) this.host.invalidateSceneCache();
     if (!committed && !wasDragging && tapStart && this.host.isEditingAllowed()) {
       const now = Date.now();
@@ -21210,6 +21340,8 @@ var SelectionActionsController = class {
       this.host.invalidateSceneCache();
     }
     this.connectorDragOriginals.clear();
+    this.dragBoxCandidates = null;
+    this.dragHasConnectors = false;
     this.host.scheduleRender();
   }
   deleteSelection() {
@@ -21710,18 +21842,21 @@ var SelectionActionsController = class {
       maxY: originals.maxY + dy
     };
     const threshold = 6 / data.camera.zoom;
-    const queryBounds = (_c = (_b = (_a = this.host).getViewportBounds) == null ? void 0 : _b.call(_a)) != null ? _c : {
-      minX: moving.minX - 600,
-      minY: moving.minY - 600,
-      maxX: moving.maxX + 600,
-      maxY: moving.maxY + 600
-    };
-    const rawCandidates = this.host.spatialIndex.query(data.elements, queryBounds);
+    if (!this.dragBoxCandidates) {
+      const queryBounds = (_c = (_b = (_a = this.host).getViewportBounds) == null ? void 0 : _b.call(_a)) != null ? _c : {
+        minX: moving.minX - 600,
+        minY: moving.minY - 600,
+        maxX: moving.maxX + 600,
+        maxY: moving.maxY + 600
+      };
+      const rawCandidates = this.host.spatialIndex.query(data.elements, queryBounds);
+      this.dragBoxCandidates = rawCandidates.filter(
+        (element) => element.type !== "stroke" && !isLineLikeShape(element) && !this.host.selection.selectedIds.has(element.id) && !this.draggingConnectedIds.has(element.id)
+      );
+    }
     const movingCx = (moving.minX + moving.maxX) / 2;
     const movingCy = (moving.minY + moving.maxY) / 2;
-    const boxCandidates = rawCandidates.filter(
-      (element) => element.type !== "stroke" && !isLineLikeShape(element) && !this.host.selection.selectedIds.has(element.id) && !this.draggingConnectedIds.has(element.id)
-    );
+    const boxCandidates = this.dragBoxCandidates;
     let candidates = boxCandidates;
     if (boxCandidates.length > 64) {
       candidates = boxCandidates.map((element) => {
@@ -21844,6 +21979,8 @@ var SelectionActionsController = class {
     this.connectModeStartId = null;
     this.lastTap = null;
     this.activeTapStart = null;
+    this.dragBoxCandidates = null;
+    this.dragHasConnectors = false;
   }
   cloneWithOffset(sources, offset, now) {
     const idMap = /* @__PURE__ */ new Map();
@@ -22083,6 +22220,7 @@ var InfiniteBoardView = class extends import_obsidian29.FileView {
       isEditingAllowed: () => this.editingAllowed,
       isReadOnlyNavigation: () => import_obsidian29.Platform.isPhone && !this.phoneAnnotateMode,
       canPersistCameraChange: () => this.canPersistCameraChange(),
+      getCameraSettleMs: () => import_obsidian29.Platform.isIosApp || import_obsidian29.Platform.isMobile ? 180 : 110,
       onZoomChanged: (percent) => this.flashPhoneZoomToast(percent),
       markDirty: () => this.markCameraDirty(),
       queueSave: () => this.queueSave(),
@@ -22169,7 +22307,11 @@ var InfiniteBoardView = class extends import_obsidian29.FileView {
       getCurrentSession: () => this.file ? this.boardSession.currentForFile(this.file) : null,
       isCurrentSession: (session) => this.boardSession.isCurrent(session),
       importImages: (files, expectedSession) => this.importImages(files, void 0, expectedSession),
-      traceInput: (event, details) => this.traceInput(event, details)
+      traceInput: (event, details) => this.traceInput(event, details),
+      getTool: () => this.tool,
+      isDraggingSelection: () => this.selectionActions.draggingSelectionActive,
+      hasHoldShapePreview: () => Boolean(this.currentStroke && this.holdShapeScheduler.getPreview(this.currentStroke.id)),
+      cancelStationaryStylusInputForPaste: () => this.cancelStationaryStylusInputForPaste()
     });
     this.selectionToolbarView = new SelectionToolbarView({
       duplicate: () => this.duplicateSelection(),
@@ -22204,6 +22346,7 @@ var InfiniteBoardView = class extends import_obsidian29.FileView {
         const kind = (_a = this.selection.dragView) == null ? void 0 : _a.kind;
         return this.selectionActions.draggingSelectionActive || kind === "move" || kind === "resize" || kind === "rotate" || kind === "endpoint" || kind === "crop";
       },
+      isCameraInteracting: () => this.viewport.cameraInteracting,
       getTool: () => this.tool,
       getSelected: () => this.selectionActions.selectedElements(),
       getBounds: () => this.selection.bounds(this.data.elements),
@@ -23396,6 +23539,32 @@ var InfiniteBoardView = class extends import_obsidian29.FileView {
   hideCanvasPasteMenu() {
     this.pasteController.hide();
   }
+  cancelStationaryStylusInputForPaste() {
+    const stroke = this.currentStroke;
+    if (stroke) {
+      const idx = this.data.elements.findIndex((el) => el.id === stroke.id);
+      if (idx >= 0) this.data.elements.splice(idx, 1);
+      this.spatialIndex.remove(stroke.id);
+      this.strokePathCache.delete(stroke.id);
+      this.activeStrokeCache.invalidate(stroke.id);
+      this.holdShapeScheduler.clear();
+      this.currentStroke = null;
+      this.activeInputPersistent = false;
+      this.activeDiagnosticTool = null;
+      this.invalidateSceneCache();
+      this.scheduleRender();
+    }
+    if (this.selection.activePointerId !== null) {
+      this.cancelSelection();
+    }
+    this.drawingPointer = null;
+    this.penPointer = null;
+    this.stylusTouchId = null;
+    this.stylusPointerIds.clear();
+    this.activeInputSource = null;
+    this.lastTouchCenter = null;
+    this.activePointerStartedAt = 0;
+  }
   setSaveState(state, detail) {
     this.syncController.setSaveState(state, detail);
     if (state === "saved") this.diagnostics.logEvent("save", "save-ok", detail != null ? detail : "");
@@ -24083,7 +24252,13 @@ var InfiniteBoardView = class extends import_obsidian29.FileView {
   }
   drawImage(ctx, item) {
     const image = this.boardAssets.get(item.path);
-    const renderSource = this.canvas ? this.boardAssets.getRenderSource(item.path, item.width * this.data.camera.zoom, item.height * this.data.camera.zoom) : void 0;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const renderSource = this.canvas ? this.boardAssets.getRenderSource(
+      item.path,
+      item.width * this.data.camera.zoom * dpr,
+      item.height * this.data.camera.zoom * dpr,
+      this.canvas.ownerDocument
+    ) : void 0;
     drawImageElement(ctx, item, image, renderSource);
   }
   drawNoteCard(ctx, item, darkCanvas = this.effectiveDarkCanvas()) {

@@ -257,13 +257,20 @@ export class BoardMinimapView {
       return;
     }
     for (const bm of bookmarks) {
-      const chip = row.createEl("button", {
+      const chip = row.createDiv({
         cls: "infinite-board-bookmark-chip",
-        attr: { type: "button", "aria-label": t("minimap.jumpAria", { name: bm.name }), "data-bookmark-id": bm.id }
+        attr: { "data-bookmark-id": bm.id }
       });
-      chip.createSpan({ cls: "infinite-board-bookmark-dot", attr: { "aria-hidden": "true" } });
-      chip.createSpan({ text: bm.name });
-      const remove = chip.createSpan({ cls: "infinite-board-bookmark-remove", attr: { role: "button", "aria-label": t("minimap.removeAria") } });
+      const applyBtn = chip.createEl("button", {
+        cls: "infinite-board-bookmark-apply",
+        attr: { type: "button", "aria-label": t("minimap.jumpAria", { name: bm.name }) }
+      });
+      applyBtn.createSpan({ cls: "infinite-board-bookmark-dot", attr: { "aria-hidden": "true" } });
+      applyBtn.createSpan({ text: bm.name });
+      const remove = chip.createEl("button", {
+        cls: "infinite-board-bookmark-remove",
+        attr: { type: "button", "aria-label": t("minimap.removeAria"), title: t("common.remove") }
+      });
       setIcon(remove, "x");
       remove.addEventListener("click", (event) => {
         event.stopPropagation();
@@ -272,7 +279,8 @@ export class BoardMinimapView {
         this.renderBookmarks();
         this.drawNow();
       });
-      chip.addEventListener("click", () => {
+      chip.addEventListener("click", (event) => {
+        if ((event.target as Element | null)?.closest(".infinite-board-bookmark-remove")) return;
         this.host.jumpToCamera({ ...bm.camera });
         this.drawNow();
       });

@@ -406,6 +406,70 @@ const output = fs.mkdtempSync(path.join(os.tmpdir(), 'infinite-board-ui-'));
             inputDocument.execCommand = previousCommand;
           });
           assert.equal(await page.locator('.infinite-board-canvas-paste-target').isVisible(), true, 'rejected command keeps the one-layer fallback');
+          // Verify iPad favorite brush delete button is a sibling <button> with >= 24x24 hit target and deletes cleanly
+          const presetCheck = await page.evaluate(() => {
+            window.ui.hideCanvasPasteMenu();
+            const wasHidden = window.ui.brushPanel.hidden;
+            if (wasHidden) window.ui.toggleBrushPanel(false);
+            const savedPresets = [...window.ui.plugin.settings.favoriteBrushes];
+            const before = savedPresets.length;
+            const chip = document.querySelector('.infinite-board-preset-chip');
+            const applyBtn = chip?.querySelector('button.infinite-board-preset-apply');
+            const removeBtn = chip?.querySelector('button.infinite-board-preset-remove');
+            const rect = removeBtn?.getBoundingClientRect();
+            const isNestedButton = Boolean(removeBtn?.parentElement?.tagName === 'BUTTON');
+            if (removeBtn) removeBtn.click();
+            const after = window.ui.plugin.settings.favoriteBrushes.length;
+            window.ui.plugin.settings.favoriteBrushes = savedPresets;
+            window.ui.renderBrushPanel();
+            if (wasHidden && !window.ui.brushPanel.hidden) window.ui.toggleBrushPanel(false);
+            return { before, after, hasApply: Boolean(applyBtn), isNestedButton, w: rect?.width ?? 0, h: rect?.height ?? 0 };
+          });
+          assert.equal(presetCheck.hasApply, true, 'favorite brush chip has dedicated apply button');
+          assert.equal(presetCheck.isNestedButton, false, 'favorite brush remove button must NOT be nested inside another button');
+          assert.ok(presetCheck.w >= 24 && presetCheck.h >= 24, `tablet preset remove hit target must be >= 24x24 (got ${presetCheck.w}x${presetCheck.h})`);
+          assert.equal(presetCheck.after, presetCheck.before - 1, 'clicking preset remove button deletes the favorite brush');
+
+          // Verify Apple Pencil stationary 560ms long-press shows Paste menu and discards accidental dot;
+          // moving stroke or short tap must NOT open Paste menu.
+          const penPasteCheck = await page.evaluate(async () => {
+            const view = window.ui;
+            const prevTool = view.tool;
+            const wasHidden = view.brushPanel.hidden;
+            view.hideCanvasPasteMenu();
+            view.setTool('pen');
+            const penDown = { pointerId: 88, pointerType: 'pen', clientX: 320, clientY: 260, button: 0, pressure: 0.5, timeStamp: 100 };
+            // 1. Short tap does NOT open paste menu
+            view.beginCanvasLongPress(penDown);
+            view.finishCanvasLongPress(penDown);
+            await new Promise(resolve => setTimeout(resolve, 600));
+            const shortTapHidden = view.canvasPasteMenu.hidden;
+
+            // 2. Moving stroke (> 8px) does NOT open paste menu
+            view.beginCanvasLongPress({ ...penDown, pointerId: 89 });
+            view.updateCanvasLongPress({ ...penDown, pointerId: 89, clientX: 340 });
+            await new Promise(resolve => setTimeout(resolve, 600));
+            const moveHidden = view.canvasPasteMenu.hidden;
+            view.finishCanvasLongPress({ ...penDown, pointerId: 89 });
+
+            // 3. Stationary 560ms Pencil hold opens Paste menu and removes accidental dot
+            const countBefore = view.data.elements.length;
+            view.currentStroke = { id: 'accidental-dot', type: 'stroke', tool: 'pen', color: '#111', size: 2, opacity: 1, points: [{ x: 10, y: 10, pressure: 0.5, time: 1 }] };
+            view.data.elements.push(view.currentStroke);
+            view.spatialIndex.upsert(view.currentStroke);
+            view.beginCanvasLongPress({ ...penDown, pointerId: 90 });
+            await new Promise(resolve => setTimeout(resolve, 600));
+            const holdVisible = !view.canvasPasteMenu.hidden;
+            const dotRemoved = view.currentStroke === null && view.data.elements.length === countBefore;
+            view.finishCanvasLongPress({ ...penDown, pointerId: 90 });
+            const stillVisibleAfterLift = !view.canvasPasteMenu.hidden;
+            view.hideCanvasPasteMenu();
+            view.setTool(prevTool);
+            if (!wasHidden && view.brushPanel.hidden) view.toggleBrushPanel(false);
+            else if (wasHidden && !view.brushPanel.hidden) view.toggleBrushPanel(false);
+            return { shortTapHidden, moveHidden, holdVisible, dotRemoved, stillVisibleAfterLift };
+          });
+          assert.deepEqual(penPasteCheck, { shortTapHidden: true, moveHidden: true, holdVisible: true, dotRemoved: true, stillVisibleAfterLift: true }, 'Apple Pencil stationary long-press shows Paste menu without leaving a dot');
           await page.evaluate(() => window.ui.hideCanvasPasteMenu());
         }
       }
