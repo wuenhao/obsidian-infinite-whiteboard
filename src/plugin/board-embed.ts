@@ -309,6 +309,12 @@ export function registerBoardEmbedProcessor(plugin: Plugin, getSettings: () => P
       }));
       child.registerEvent(plugin.app.vault.on("delete", (file) => {
         if (file.path === targetFile.path) {
+          // MIN-R2: invalidate any in-flight reload before clearing preview resources.
+          loadSeq += 1;
+          if (reloadTimer) {
+            window.clearTimeout(reloadTimer);
+            reloadTimer = 0;
+          }
           loadedBoard = null;
           releaseEmbedImages(decodedImages);
           notePreviews.clear();

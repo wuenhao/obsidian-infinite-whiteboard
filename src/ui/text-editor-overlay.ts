@@ -6,13 +6,16 @@ import { adaptInkColorForCanvas, isLightColor } from "../rendering/dark-theme-co
 export type EditableTextElement = BoardText | BoardShape;
 
 export interface EditorParentRect {
+  left?: number;
   top: number;
   width: number;
   height: number;
 }
 
 export interface EditorVisualViewport {
+  offsetLeft?: number;
   offsetTop: number;
+  width?: number;
   height: number;
 }
 
@@ -29,14 +32,19 @@ export function clampEditorRectToVisualViewport(
   }
   const margin = 12;
   const donePillReserve = 44;
-  const maxW = Math.max(110, parentRect.width - margin * 2);
+  const parentLeft = parentRect.left ?? 0;
+  const vpLeft = viewport.offsetLeft ?? 0;
+  const vpWidth = viewport.width && viewport.width > 0 ? viewport.width : parentRect.width;
+  const visibleLeft = Math.max(margin, vpLeft - parentLeft + margin);
+  const visibleRight = Math.min(parentRect.width - margin, vpLeft + vpWidth - parentLeft - margin);
+  const maxW = Math.max(110, visibleRight - visibleLeft);
   const clampedW = Math.min(w, maxW);
   const visibleTop = Math.max(margin, viewport.offsetTop - parentRect.top + margin);
   const visibleBottom = Math.min(parentRect.height - margin, viewport.offsetTop + viewport.height - parentRect.top - margin);
   const maxBottom = Math.max(visibleTop + 48, visibleBottom - donePillReserve);
   const clampedH = Math.min(h, Math.max(48, maxBottom - visibleTop));
   const clampedY = Math.min(Math.max(y, visibleTop), Math.max(visibleTop, maxBottom - clampedH));
-  const clampedX = Math.min(Math.max(x, margin), Math.max(margin, parentRect.width - clampedW - margin));
+  const clampedX = Math.min(Math.max(x, visibleLeft), Math.max(visibleLeft, visibleRight - clampedW));
   return { x: clampedX, y: clampedY, w: clampedW, h: clampedH };
 }
 

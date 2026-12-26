@@ -1,4 +1,5 @@
-import { App, TFile } from "obsidian";
+import { App, Notice, TFile } from "obsidian";
+import { t } from "../i18n";
 import { makeId, parseBoard } from "../model/board";
 import { referencedAssetPaths } from "../model/element-visitor";
 import { BoardData } from "../model/types";
@@ -56,7 +57,10 @@ export class BoardRecoveryCoordinator {
   private readonly pendingByScope = new Map<string, PendingSessionWrite>();
   private readonly inFlightScopes = new Set<string>();
   private readonly queuedByScope = new Map<string, CaptureRecoveryParams>();
+  private readonly retryTimersByScope = new Map<string, number>();
   private mutationVersion = 0;
+  private disposed = false;
+  private lastWarningAt = 0;
 
   constructor(readonly sessionMemory: UnsavedBoardRecovery) {}
 
@@ -134,6 +138,7 @@ export class BoardRecoveryCoordinator {
     getParams: () => CaptureRecoveryParams | null,
     isBlocked?: () => boolean
   ): void {
+    if (this.disposed) return;
     const existing = this.pendingByScope.get(scopeKey);
     if (existing?.timer) {
       window.clearTimeout(existing.timer);
@@ -141,7 +146,9 @@ export class BoardRecoveryCoordinator {
     const safeDelay = Math.max(200, delayMs);
     this.mutationVersion += 1;
     const arm = (): void => {
+      if (this.disposed) return;
       const timer = window.setTimeout(() => {
+        if (this.disposed) return;
         const entry = this.pendingByScope.get(scopeKey);
         if (!entry) return;
         entry.timer = 0;
@@ -168,14 +175,23 @@ export class BoardRecoveryCoordinator {
     const existing = this.pendingByScope.get(scopeKey);
     if (existing?.timer) window.clearTimeout(existing.timer);
     this.pendingByScope.delete(scopeKey);
+    const retryTimer = this.retryTimersByScope.get(scopeKey);
+    if (retryTimer) window.clearTimeout(retryTimer);
+    this.retryTimersByScope.delete(scopeKey);
   }
 
-  async captureImmediate(params: CaptureRecoveryParams): Promise<RecoveryPutResult> {
+  async captureImmediate(params: CaptureRecoveryParams, retryAttempt = 0): Promise<RecoveryPutResult> {
+    if (this.disposed) return { stored: false, reason: "error" };
     const scopeKey = this.scopeKeyFor(params.documentId, params.writerId, params.sessionId);
     const existingPending = this.pendingByScope.get(scopeKey);
     if (existingPending?.timer) {
       window.clearTimeout(existingPending.timer);
       existingPending.timer = 0;
+    }
+    const existingRetry = this.retryTimersByScope.get(scopeKey);
+    if (existingRetry && retryAttempt === 0) {
+      window.clearTimeout(existingRetry);
+      this.retryTimersByScope.delete(scopeKey);
     }
     if (this.inFlightScopes.has(scopeKey)) {
       this.queuedByScope.set(scopeKey, params);
@@ -185,24 +201,38 @@ export class BoardRecoveryCoordinator {
     this.mutationVersion += 1;
     try {
       const result = await this.writeSnapshot(scopeKey, params);
+      if (this.disposed) return result;
       if (result.stored) {
         this.pendingByScope.delete(scopeKey);
-      } else if (result.reason === "error" && (existingPending?.retries ?? 0) < BACKOFF_MS.length) {
-        const retries = (existingPending?.retries ?? 0) + 1;
-        const delay = BACKOFF_MS[Math.min(retries - 1, BACKOFF_MS.length - 1)];
-        const timer = window.setTimeout(() => {
-          this.pendingByScope.delete(scopeKey);
-          void this.captureImmediate(params);
-        }, delay);
-        this.pendingByScope.set(scopeKey, { timer, params, retries });
+        this.retryTimersByScope.delete(scopeKey);
+      } else if (result.reason !== "stale") {
+        // M-R4: runtime fallback into emergency session memory + rate-limited notice
+        const raw = params.raw ?? (params.board ? serializeBoard(params.board) : "");
+        if (raw) {
+          this.sessionMemory.capture(`${params.writerId}:${params.sessionId}`, params.sourcePath, raw);
+        }
+        const now = Date.now();
+        if (now - this.lastWarningAt > 60_000) {
+          this.lastWarningAt = now;
+          new Notice(t("modal.unsavedFailed"), 7000);
+        }
+        // M-R3: bounded retry backoff using explicit retryAttempt parameter (never resets to 0).
+        if (result.reason === "error" && retryAttempt < BACKOFF_MS.length) {
+          const delay = BACKOFF_MS[retryAttempt];
+          const timer = window.setTimeout(() => {
+            this.retryTimersByScope.delete(scopeKey);
+            if (!this.disposed) void this.captureImmediate(params, retryAttempt + 1);
+          }, delay);
+          this.retryTimersByScope.set(scopeKey, timer);
+        }
       }
       return result;
     } finally {
       this.inFlightScopes.delete(scopeKey);
       const next = this.queuedByScope.get(scopeKey);
-      if (next) {
+      if (next && !this.disposed) {
         this.queuedByScope.delete(scopeKey);
-        void this.captureImmediate(next);
+        void this.captureImmediate(next, 0);
       }
     }
   }
@@ -214,7 +244,7 @@ export class BoardRecoveryCoordinator {
       const raw = params.raw ?? (params.board ? serializeBoard(params.board) : "");
       if (!raw) return { stored: false, reason: "error" };
       const assetPaths = board ? extractSnapshotAssetPaths(board) : [];
-      const byteLength = utf8ByteLength(raw);
+      const byteLength = utf8ByteLength(raw) + (params.draft ? utf8ByteLength(params.draft.text) : 0);
       const snapshot: RecoverySnapshotV1 = {
         formatVersion: 1,
         snapshotId: makeId("rec"),
@@ -231,7 +261,7 @@ export class BoardRecoveryCoordinator {
         sourceSchemaVersion: params.sourceSchemaVersion,
         capturedAt: Date.now(),
         byteLength,
-        checksum: computeContentChecksum(raw),
+        checksum: computeContentChecksum(raw, params.draft?.text),
         reason: params.reason,
         raw,
         assetPaths,
@@ -358,10 +388,15 @@ export class BoardRecoveryCoordinator {
   }
 
   dispose(): void {
+    this.disposed = true;
     for (const entry of this.pendingByScope.values()) {
       if (entry.timer) window.clearTimeout(entry.timer);
     }
+    for (const timer of this.retryTimersByScope.values()) {
+      if (timer) window.clearTimeout(timer);
+    }
     this.pendingByScope.clear();
+    this.retryTimersByScope.clear();
     this.queuedByScope.clear();
     this.inFlightScopes.clear();
     this.store.close();

@@ -10,8 +10,9 @@ export function utf8ByteLength(text: string): number {
 }
 
 /** Deterministic dual-32-bit FNV-1a checksum over UTF-8 bytes for corruption detection. */
-export function computeContentChecksum(raw: string): string {
-  const bytes = textEncoder.encode(raw);
+export function computeContentChecksum(raw: string, draftText?: string): string {
+  const input = draftText === undefined ? raw : `${raw}\0${draftText}`;
+  const bytes = textEncoder.encode(input);
   let h1 = 0x811c9dc5;
   let h2 = 0x01000193;
   for (let i = 0; i < bytes.length; i += 1) {
@@ -89,11 +90,16 @@ export function validateRecoverySnapshot(
   if (typeof snap.raw !== "string") {
     return { ok: false, reason: "missing-raw" };
   }
-  const actualBytes = utf8ByteLength(snap.raw);
+  const draftText = snap.draft && typeof snap.draft === "object" && typeof snap.draft.text === "string"
+    ? snap.draft.text
+    : undefined;
+  const actualBytes = utf8ByteLength(snap.raw) + (draftText ? utf8ByteLength(draftText) : 0);
   if (actualBytes > maxHardBytes) {
     return { ok: false, reason: "oversized" };
   }
-  if (computeContentChecksum(snap.raw) !== snap.checksum) {
+  const matchesWithDraft = computeContentChecksum(snap.raw, draftText) === snap.checksum;
+  const matchesRawOnly = draftText === undefined || computeContentChecksum(snap.raw) === snap.checksum;
+  if (!matchesWithDraft && !(draftText !== undefined && matchesRawOnly && snap.formatVersion === 1)) {
     return { ok: false, reason: "checksum-mismatch" };
   }
   let parsed: { board: BoardData; sourceSchemaVersion: number };

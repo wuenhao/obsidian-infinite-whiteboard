@@ -104,31 +104,53 @@ try {
   assert.equal(reloaded.raw, '{"schemaVersion":6,"s":11}');
   assert.equal(reloaded.draftText, "草稿-IDB");
 
-  // 3. Second concurrent page writing distinct writerId does not clobber w1
+  // 3. CR33: TWO concurrent open pages writing simultaneously (connection 1 stays open!)
+  const page1 = await context.newPage();
   const page2 = await context.newPage();
-  await page2.goto("http://recovery.test/");
-  await page2.addScriptTag({ content: scriptText });
-  const concurrentCount = await page2.evaluate(async () => {
+  await Promise.all([page1.goto("http://recovery.test/"), page2.goto("http://recovery.test/")]);
+  await Promise.all([page1.addScriptTag({ content: scriptText }), page2.addScriptTag({ content: scriptText })]);
+  const writePage = (writerId, sessionId, seq) => async ({ wId, sId, q }) => {
     const R = window.RecoveryTest;
     const store = await R.IndexedDbRecoveryStore.open();
     const quota = R.getRecoveryQuota(false);
-    const scopeKey = R.makeRecoveryScopeKey("v-idb", "infinite-board-dev", "doc-1", "w2", "2");
-    const raw = '{"schemaVersion":6,"s":20}';
-    await store.putIfNewer({
-      formatVersion: 1, snapshotId: "snap-w2-20", scopeKey,
-      vaultScope: "v-idb", channel: "infinite-board-dev", writerId: "w2", sessionId: "2",
-      sequence: 20, sourcePath: "Boards/test.board", documentId: "doc-1", baseRevisionId: "rev-0",
-      editRevision: 20, sourceSchemaVersion: 6, capturedAt: Date.now() + 50,
+    const scopeKey = R.makeRecoveryScopeKey("v-idb", "infinite-board-dev", "doc-1", wId, sId);
+    const raw = JSON.stringify({ schemaVersion: 6, w: wId, s: q });
+    const res = await store.putIfNewer({
+      formatVersion: 1, snapshotId: `snap-${wId}-${q}`, scopeKey,
+      vaultScope: "v-idb", channel: "infinite-board-dev", writerId: wId, sessionId: sId,
+      sequence: q, sourcePath: "Boards/test.board", documentId: "doc-1", baseRevisionId: "rev-0",
+      editRevision: q, sourceSchemaVersion: 6, capturedAt: Date.now() + q,
       byteLength: R.utf8ByteLength(raw), checksum: R.computeContentChecksum(raw),
       reason: "save-failed", raw, assetPaths: [], hasDraft: false
     }, quota);
-    const pending = await store.listPendingMetadata("v-idb", "infinite-board-dev");
+    const count = (await store.listPendingMetadata("v-idb", "infinite-board-dev")).length;
     store.close();
-    return pending.length;
-  });
-  assert.equal(concurrentCount, 2, `${label}: concurrent writerId must retain both recovery branches`);
+    return { stored: res.stored, count };
+  };
+  const [p1Res, p2Res] = await Promise.all([
+    page1.evaluate(writePage("w2", "2", 20), { wId: "w2", sId: "2", q: 20 }),
+    page2.evaluate(writePage("w3", "3", 30), { wId: "w3", sId: "3", q: 30 })
+  ]);
+  assert.equal(p1Res.stored, true, `${label}: concurrent page1 write must succeed`);
+  assert.equal(p2Res.stored, true, `${label}: concurrent page2 write must succeed`);
 
-  console.log(`✓ ${label} real IndexedDB recovery E2E passed (persist across reload, CR07/CR08 tx, concurrent writers, protected asset refs)`);
+  const finalCheck = await page1.evaluate(async () => {
+    const R = window.RecoveryTest;
+    const store = await R.IndexedDbRecoveryStore.open();
+    const pending = await store.listPendingMetadata("v-idb", "infinite-board-dev");
+    // CR35: verify readback of S11 remains intact & valid after concurrent writes
+    const s11 = pending.find((m) => m.snapshotId === "snap-11");
+    const s11Full = s11 ? await store.readSnapshot(s11.snapshotId) : null;
+    // CR36: acknowledging a never-seen scope returns false without inserting head rows
+    const ackUnknown = await store.acknowledge("v-idb|infinite-board-dev|never-seen|w|99", 1);
+    store.close();
+    return { total: pending.length, s11Ok: s11Full?.raw === '{"schemaVersion":6,"s":11}', ackUnknown };
+  });
+  assert.equal(finalCheck.total, 3, `${label}: all 3 concurrent writers (w1, w2, w3) must coexist`);
+  assert.equal(finalCheck.s11Ok, true, `${label}: prior S11 record must stay intact`);
+  assert.equal(finalCheck.ackUnknown, false, `${label}: ack on unknown scope must not create head rows`);
+
+  console.log(`✓ ${label} real IndexedDB recovery E2E passed (reload, CR07/CR08, CR33 concurrent dual-page, CR35/CR36)`);
 } finally {
   await browser.close();
 }

@@ -92,8 +92,16 @@ export function selectEvictableSnapshotIds(
       projected -= rec.byteLength;
     }
   }
+  const unresolvedScopes = new Set<string>();
+  for (const [scopeKey, list] of byScope) {
+    const head = heads.get(scopeKey);
+    const ackedSeq = head?.ackedSequence ?? -1;
+    if (list.some((rec) => rec.sequence > ackedSeq || rec.boardCopyVerified)) {
+      unresolvedScopes.add(scopeKey);
+    }
+  }
   return {
     evictIds,
-    canFit: incomingBytes <= quota.hardBytes && projected <= quota.totalBytes
+    canFit: incomingBytes <= quota.hardBytes && projected <= quota.totalBytes && unresolvedScopes.size <= Math.max(1, quota.maxUnresolved)
   };
 }

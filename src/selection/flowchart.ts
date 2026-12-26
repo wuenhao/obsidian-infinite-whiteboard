@@ -257,8 +257,7 @@ export function planQuickAdd(
         }
       }
       if (!placed) {
-        node.x = baseX + 7 * px;
-        node.y = baseY + 7 * py;
+        return null;
       }
     }
   }

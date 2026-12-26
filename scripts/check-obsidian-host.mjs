@@ -306,8 +306,14 @@ try {
     console.log(`Actual forced-tab-close behavior: ${JSON.stringify(detached)}`);
     assert.ok(detached.attached || detached.memoryRecoveryCount > 0, "forced tab close must not discard the only unsaved snapshot");
     await page.evaluate(() => app.commands.executeCommandById("infinite-board-dev:recover-unsaved-session"));
-    const saveButtons = page.getByRole("button", { name: "另存恢复副本", exact: true });
-    await saveButtons.first().click();
+    await page.waitForSelector('.infinite-board-recovery-row[data-recovery-path="Synthetic.board"]');
+    const targetRow = await page.evaluate(() => {
+      const rows = [...document.querySelectorAll('.infinite-board-recovery-row[data-recovery-path="Synthetic.board"]')];
+      rows.sort((a, b) => Number(b.getAttribute("data-recovery-seq") || 0) - Number(a.getAttribute("data-recovery-seq") || 0));
+      return rows[0]?.getAttribute("data-recovery-seq") ?? "";
+    });
+    assert.ok(Number(targetRow) >= 1, `expected positive sequence for Synthetic.board recovery row, got ${targetRow}`);
+    await page.locator(`.infinite-board-recovery-row[data-recovery-path="Synthetic.board"][data-recovery-seq="${targetRow}"]`).first().getByRole("button", { name: "另存恢复副本", exact: true }).click();
     await page.waitForFunction(() => app.plugins.plugins["infinite-board-dev"].unsavedRecovery.size === 0);
     const recovered = await page.evaluate(async () => {
       const file = app.vault.getFiles().find(file => file.path.includes("会话恢复"));

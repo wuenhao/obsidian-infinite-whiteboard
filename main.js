@@ -2084,7 +2084,7 @@ function getRecoveryQuota(isMobile) {
   return isMobile ? MOBILE_RECOVERY_QUOTA : DESKTOP_RECOVERY_QUOTA;
 }
 function selectEvictableSnapshotIds(records, heads, incomingBytes, now, quota) {
-  var _a;
+  var _a, _b;
   const byScope = /* @__PURE__ */ new Map();
   let totalBytes = 0;
   for (const rec of records) {
@@ -2127,9 +2127,17 @@ function selectEvictableSnapshotIds(records, heads, incomingBytes, now, quota) {
       projected -= rec.byteLength;
     }
   }
+  const unresolvedScopes = /* @__PURE__ */ new Set();
+  for (const [scopeKey, list] of byScope) {
+    const head = heads.get(scopeKey);
+    const ackedSeq = (_b = head == null ? void 0 : head.ackedSequence) != null ? _b : -1;
+    if (list.some((rec) => rec.sequence > ackedSeq || rec.boardCopyVerified)) {
+      unresolvedScopes.add(scopeKey);
+    }
+  }
   return {
     evictIds,
-    canFit: incomingBytes <= quota.hardBytes && projected <= quota.totalBytes
+    canFit: incomingBytes <= quota.hardBytes && projected <= quota.totalBytes && unresolvedScopes.size <= Math.max(1, quota.maxUnresolved)
   };
 }
 
@@ -2170,8 +2178,9 @@ var textEncoder = new TextEncoder();
 function utf8ByteLength(text) {
   return textEncoder.encode(text).byteLength;
 }
-function computeContentChecksum(raw) {
-  const bytes = textEncoder.encode(raw);
+function computeContentChecksum(raw, draftText) {
+  const input = draftText === void 0 ? raw : `${raw}\0${draftText}`;
+  const bytes = textEncoder.encode(input);
   let h1 = 2166136261;
   let h2 = 16777619;
   for (let i = 0; i < bytes.length; i += 1) {
@@ -2211,11 +2220,14 @@ function validateRecoverySnapshot(record2, expectedVaultScope, expectedChannel, 
   if (typeof snap.raw !== "string") {
     return { ok: false, reason: "missing-raw" };
   }
-  const actualBytes = utf8ByteLength(snap.raw);
+  const draftText = snap.draft && typeof snap.draft === "object" && typeof snap.draft.text === "string" ? snap.draft.text : void 0;
+  const actualBytes = utf8ByteLength(snap.raw) + (draftText ? utf8ByteLength(draftText) : 0);
   if (actualBytes > maxHardBytes) {
     return { ok: false, reason: "oversized" };
   }
-  if (computeContentChecksum(snap.raw) !== snap.checksum) {
+  const matchesWithDraft = computeContentChecksum(snap.raw, draftText) === snap.checksum;
+  const matchesRawOnly = draftText === void 0 || computeContentChecksum(snap.raw) === snap.checksum;
+  if (!matchesWithDraft && !(draftText !== void 0 && matchesRawOnly && snap.formatVersion === 1)) {
     return { ok: false, reason: "checksum-mismatch" };
   }
   let parsed;
@@ -2273,6 +2285,7 @@ var IndexedDbRecoveryStore = class _IndexedDbRecoveryStore {
       throw new Error("IndexedDB unavailable");
     }
     const db = await new Promise((resolve, reject) => {
+      let settled = false;
       const req = factory.open(DB_NAME, DB_VERSION);
       req.onupgradeneeded = () => {
         const database = req.result;
@@ -2305,12 +2318,35 @@ var IndexedDbRecoveryStore = class _IndexedDbRecoveryStore {
           heads.createIndex("byVaultChannel", ["vaultScope", "channel"], { unique: false });
         }
       };
-      req.onsuccess = () => resolve(req.result);
+      req.onsuccess = () => {
+        const database = req.result;
+        if (settled) {
+          try {
+            database.close();
+          } catch (e) {
+          }
+          return;
+        }
+        settled = true;
+        database.onversionchange = () => {
+          try {
+            database.close();
+          } catch (e) {
+          }
+        };
+        resolve(database);
+      };
       req.onerror = () => {
         var _a;
-        return reject((_a = req.error) != null ? _a : new Error("Failed to open recovery IndexedDB"));
+        if (settled) return;
+        settled = true;
+        reject((_a = req.error) != null ? _a : new Error("Failed to open recovery IndexedDB"));
       };
-      req.onblocked = () => reject(new Error("Recovery IndexedDB open blocked"));
+      req.onblocked = () => {
+        if (settled) return;
+        settled = true;
+        reject(new Error("Recovery IndexedDB open blocked"));
+      };
     });
     try {
       const probe = db.transaction([STORE_HEADS], "readwrite");
@@ -2328,65 +2364,77 @@ var IndexedDbRecoveryStore = class _IndexedDbRecoveryStore {
     }
     const tx = this.db.transaction([STORE_SNAPSHOTS, STORE_METADATA, STORE_HEADS], "readwrite");
     const done = transactionDone(tx);
-    const snapStore = tx.objectStore(STORE_SNAPSHOTS);
-    const metaStore = tx.objectStore(STORE_METADATA);
-    const headStore = tx.objectStore(STORE_HEADS);
-    const existingHead = await requestToPromise(headStore.get(snapshot.scopeKey));
-    const incomingDraftRev = (_b = (_a = snapshot.draft) == null ? void 0 : _a.draftRevision) != null ? _b : 0;
-    if (existingHead) {
-      const olderThanLatest = snapshot.sequence < existingHead.latestSequence || snapshot.sequence === existingHead.latestSequence && incomingDraftRev <= ((_c = existingHead.latestDraftRevision) != null ? _c : 0);
-      const olderThanAcked = snapshot.sequence <= existingHead.ackedSequence && !(snapshot.draft && incomingDraftRev > ((_d = existingHead.ackedDraftRevision) != null ? _d : 0));
-      if (olderThanLatest || olderThanAcked) {
-        await done;
-        return { stored: false, reason: "stale" };
+    try {
+      const snapStore = tx.objectStore(STORE_SNAPSHOTS);
+      const metaStore = tx.objectStore(STORE_METADATA);
+      const headStore = tx.objectStore(STORE_HEADS);
+      const existingHead = await requestToPromise(headStore.get(snapshot.scopeKey));
+      const incomingDraftRev = (_b = (_a = snapshot.draft) == null ? void 0 : _a.draftRevision) != null ? _b : 0;
+      if (existingHead) {
+        const olderThanLatest = snapshot.sequence < existingHead.latestSequence || snapshot.sequence === existingHead.latestSequence && incomingDraftRev <= ((_c = existingHead.latestDraftRevision) != null ? _c : 0);
+        const olderThanAcked = snapshot.sequence <= existingHead.ackedSequence && !(snapshot.draft && incomingDraftRev > ((_d = existingHead.ackedDraftRevision) != null ? _d : 0));
+        if (olderThanLatest || olderThanAcked) {
+          await done;
+          return { stored: false, reason: "stale" };
+        }
       }
-    }
-    const scopeIndex = metaStore.index("byVaultChannel");
-    const rawMetas = await requestToPromise(scopeIndex.getAll([snapshot.vaultScope, snapshot.channel]));
-    const validMetas = rawMetas.filter(isValidRecoveryMetadata);
-    const allHeadsRaw = await requestToPromise(headStore.getAll());
-    const headMap = /* @__PURE__ */ new Map();
-    for (const h of allHeadsRaw) {
-      if (h && typeof h.scopeKey === "string") headMap.set(h.scopeKey, h);
-    }
-    const { evictIds, canFit } = selectEvictableSnapshotIds(validMetas, headMap, snapshot.byteLength, snapshot.capturedAt, quota);
-    for (const id of evictIds) {
-      snapStore.delete(id);
-      metaStore.delete(id);
-    }
-    if (!canFit) {
+      const scopeIndex = metaStore.index("byVaultChannel");
+      const rawMetas = await requestToPromise(scopeIndex.getAll([snapshot.vaultScope, snapshot.channel]));
+      const validMetas = rawMetas.filter(isValidRecoveryMetadata);
+      const scopedHeadsRaw = await requestToPromise(
+        headStore.indexNames.contains("byVaultChannel") ? headStore.index("byVaultChannel").getAll([snapshot.vaultScope, snapshot.channel]) : headStore.getAll()
+      );
+      const headMap = /* @__PURE__ */ new Map();
+      for (const h of scopedHeadsRaw) {
+        if (h && typeof h.scopeKey === "string") headMap.set(h.scopeKey, h);
+      }
+      const { evictIds, canFit } = selectEvictableSnapshotIds(validMetas, headMap, snapshot.byteLength, snapshot.capturedAt, quota);
+      for (const id of evictIds) {
+        snapStore.delete(id);
+        metaStore.delete(id);
+      }
+      if (!canFit) {
+        await done;
+        return { stored: false, reason: "quota", evictedCount: evictIds.length };
+      }
+      const meta = toRecoveryMetadata(snapshot);
+      snapStore.put(snapshot);
+      metaStore.put(meta);
+      headStore.put({
+        scopeKey: snapshot.scopeKey,
+        vaultScope: snapshot.vaultScope,
+        channel: snapshot.channel,
+        latestSnapshotId: snapshot.snapshotId,
+        latestSequence: snapshot.sequence,
+        latestDraftRevision: Math.max((_e = existingHead == null ? void 0 : existingHead.latestDraftRevision) != null ? _e : 0, incomingDraftRev),
+        ackedSequence: (_f = existingHead == null ? void 0 : existingHead.ackedSequence) != null ? _f : -1,
+        ackedDraftRevision: (_g = existingHead == null ? void 0 : existingHead.ackedDraftRevision) != null ? _g : 0,
+        updatedAt: snapshot.capturedAt
+      });
+      const sameScope = validMetas.filter((m) => m.scopeKey === snapshot.scopeKey).sort((a, b) => {
+        var _a2, _b2;
+        return b.sequence !== a.sequence ? b.sequence - a.sequence : ((_a2 = b.draftRevision) != null ? _a2 : 0) - ((_b2 = a.draftRevision) != null ? _b2 : 0);
+      });
+      sameScope.unshift(meta);
+      sameScope.sort((a, b) => {
+        var _a2, _b2;
+        return b.sequence !== a.sequence ? b.sequence - a.sequence : ((_a2 = b.draftRevision) != null ? _a2 : 0) - ((_b2 = a.draftRevision) != null ? _b2 : 0);
+      });
+      for (let i = 2; i < sameScope.length; i += 1) {
+        snapStore.delete(sameScope[i].snapshotId);
+        metaStore.delete(sameScope[i].snapshotId);
+      }
       await done;
-      return { stored: false, reason: "quota", evictedCount: evictIds.length };
+      return { stored: true, evictedCount: evictIds.length };
+    } catch (error) {
+      try {
+        tx.abort();
+      } catch (e) {
+      }
+      await done.catch(() => {
+      });
+      throw error;
     }
-    const meta = toRecoveryMetadata(snapshot);
-    snapStore.put(snapshot);
-    metaStore.put(meta);
-    headStore.put({
-      scopeKey: snapshot.scopeKey,
-      vaultScope: snapshot.vaultScope,
-      channel: snapshot.channel,
-      latestSnapshotId: snapshot.snapshotId,
-      latestSequence: snapshot.sequence,
-      latestDraftRevision: Math.max((_e = existingHead == null ? void 0 : existingHead.latestDraftRevision) != null ? _e : 0, incomingDraftRev),
-      ackedSequence: (_f = existingHead == null ? void 0 : existingHead.ackedSequence) != null ? _f : -1,
-      ackedDraftRevision: (_g = existingHead == null ? void 0 : existingHead.ackedDraftRevision) != null ? _g : 0,
-      updatedAt: snapshot.capturedAt
-    });
-    const sameScope = validMetas.filter((m) => m.scopeKey === snapshot.scopeKey).sort((a, b) => {
-      var _a2, _b2;
-      return b.sequence !== a.sequence ? b.sequence - a.sequence : ((_a2 = b.draftRevision) != null ? _a2 : 0) - ((_b2 = a.draftRevision) != null ? _b2 : 0);
-    });
-    sameScope.unshift(meta);
-    sameScope.sort((a, b) => {
-      var _a2, _b2;
-      return b.sequence !== a.sequence ? b.sequence - a.sequence : ((_a2 = b.draftRevision) != null ? _a2 : 0) - ((_b2 = a.draftRevision) != null ? _b2 : 0);
-    });
-    for (let i = 2; i < sameScope.length; i += 1) {
-      snapStore.delete(sameScope[i].snapshotId);
-      metaStore.delete(sameScope[i].snapshotId);
-    }
-    await done;
-    return { stored: true, evictedCount: evictIds.length };
   }
   async acknowledge(scopeKey, sequence, snapshotId) {
     var _a, _b, _c;
@@ -2447,10 +2495,14 @@ var IndexedDbRecoveryStore = class _IndexedDbRecoveryStore {
   async listPendingMetadata(vaultScope, channel) {
     const tx = this.db.transaction([STORE_METADATA, STORE_HEADS], "readonly");
     const done = transactionDone(tx);
+    const metaStore = tx.objectStore(STORE_METADATA);
+    const headStore = tx.objectStore(STORE_HEADS);
     const rawMetas = await requestToPromise(
-      tx.objectStore(STORE_METADATA).index("byVaultChannel").getAll([vaultScope, channel])
+      metaStore.index("byVaultChannel").getAll([vaultScope, channel])
     );
-    const rawHeads = await requestToPromise(tx.objectStore(STORE_HEADS).getAll());
+    const rawHeads = await requestToPromise(
+      headStore.indexNames.contains("byVaultChannel") ? headStore.index("byVaultChannel").getAll([vaultScope, channel]) : headStore.getAll()
+    );
     await done;
     const headMap = /* @__PURE__ */ new Map();
     for (const h of rawHeads) {
@@ -3018,7 +3070,10 @@ var BoardRecoveryCoordinator = class {
     this.pendingByScope = /* @__PURE__ */ new Map();
     this.inFlightScopes = /* @__PURE__ */ new Set();
     this.queuedByScope = /* @__PURE__ */ new Map();
+    this.retryTimersByScope = /* @__PURE__ */ new Map();
     this.mutationVersion = 0;
+    this.disposed = false;
+    this.lastWarningAt = 0;
   }
   get refMutationVersion() {
     return this.mutationVersion;
@@ -3082,6 +3137,7 @@ var BoardRecoveryCoordinator = class {
     return makeRecoveryScopeKey((_a = this.vaultScope) != null ? _a : "mem", this.channel, documentId, writerId, sessionId);
   }
   scheduleCheckpoint(scopeKey, delayMs, getParams, isBlocked) {
+    if (this.disposed) return;
     const existing = this.pendingByScope.get(scopeKey);
     if (existing == null ? void 0 : existing.timer) {
       window.clearTimeout(existing.timer);
@@ -3090,7 +3146,9 @@ var BoardRecoveryCoordinator = class {
     this.mutationVersion += 1;
     const arm = () => {
       var _a;
+      if (this.disposed) return;
       const timer = window.setTimeout(() => {
+        if (this.disposed) return;
         const entry = this.pendingByScope.get(scopeKey);
         if (!entry) return;
         entry.timer = 0;
@@ -3115,14 +3173,23 @@ var BoardRecoveryCoordinator = class {
     const existing = this.pendingByScope.get(scopeKey);
     if (existing == null ? void 0 : existing.timer) window.clearTimeout(existing.timer);
     this.pendingByScope.delete(scopeKey);
+    const retryTimer = this.retryTimersByScope.get(scopeKey);
+    if (retryTimer) window.clearTimeout(retryTimer);
+    this.retryTimersByScope.delete(scopeKey);
   }
-  async captureImmediate(params) {
-    var _a, _b;
+  async captureImmediate(params, retryAttempt = 0) {
+    var _a;
+    if (this.disposed) return { stored: false, reason: "error" };
     const scopeKey = this.scopeKeyFor(params.documentId, params.writerId, params.sessionId);
     const existingPending = this.pendingByScope.get(scopeKey);
     if (existingPending == null ? void 0 : existingPending.timer) {
       window.clearTimeout(existingPending.timer);
       existingPending.timer = 0;
+    }
+    const existingRetry = this.retryTimersByScope.get(scopeKey);
+    if (existingRetry && retryAttempt === 0) {
+      window.clearTimeout(existingRetry);
+      this.retryTimersByScope.delete(scopeKey);
     }
     if (this.inFlightScopes.has(scopeKey)) {
       this.queuedByScope.set(scopeKey, params);
@@ -3132,36 +3199,48 @@ var BoardRecoveryCoordinator = class {
     this.mutationVersion += 1;
     try {
       const result = await this.writeSnapshot(scopeKey, params);
+      if (this.disposed) return result;
       if (result.stored) {
         this.pendingByScope.delete(scopeKey);
-      } else if (result.reason === "error" && ((_a = existingPending == null ? void 0 : existingPending.retries) != null ? _a : 0) < BACKOFF_MS.length) {
-        const retries = ((_b = existingPending == null ? void 0 : existingPending.retries) != null ? _b : 0) + 1;
-        const delay = BACKOFF_MS[Math.min(retries - 1, BACKOFF_MS.length - 1)];
-        const timer = window.setTimeout(() => {
-          this.pendingByScope.delete(scopeKey);
-          void this.captureImmediate(params);
-        }, delay);
-        this.pendingByScope.set(scopeKey, { timer, params, retries });
+        this.retryTimersByScope.delete(scopeKey);
+      } else if (result.reason !== "stale") {
+        const raw = (_a = params.raw) != null ? _a : params.board ? serializeBoard(params.board) : "";
+        if (raw) {
+          this.sessionMemory.capture(`${params.writerId}:${params.sessionId}`, params.sourcePath, raw);
+        }
+        const now = Date.now();
+        if (now - this.lastWarningAt > 6e4) {
+          this.lastWarningAt = now;
+          new import_obsidian.Notice(t("modal.unsavedFailed"), 7e3);
+        }
+        if (result.reason === "error" && retryAttempt < BACKOFF_MS.length) {
+          const delay = BACKOFF_MS[retryAttempt];
+          const timer = window.setTimeout(() => {
+            this.retryTimersByScope.delete(scopeKey);
+            if (!this.disposed) void this.captureImmediate(params, retryAttempt + 1);
+          }, delay);
+          this.retryTimersByScope.set(scopeKey, timer);
+        }
       }
       return result;
     } finally {
       this.inFlightScopes.delete(scopeKey);
       const next = this.queuedByScope.get(scopeKey);
-      if (next) {
+      if (next && !this.disposed) {
         this.queuedByScope.delete(scopeKey);
-        void this.captureImmediate(next);
+        void this.captureImmediate(next, 0);
       }
     }
   }
   async writeSnapshot(scopeKey, params) {
-    var _a, _b, _c, _d;
+    var _a, _b, _c, _d, _e;
     if (!this.vaultScope) return { stored: false, reason: "error" };
     try {
       const board = (_a = params.board) != null ? _a : params.raw ? parseBoard(params.raw) : null;
       const raw = (_b = params.raw) != null ? _b : params.board ? serializeBoard(params.board) : "";
       if (!raw) return { stored: false, reason: "error" };
       const assetPaths = board ? extractSnapshotAssetPaths(board) : [];
-      const byteLength = utf8ByteLength(raw);
+      const byteLength = utf8ByteLength(raw) + (params.draft ? utf8ByteLength(params.draft.text) : 0);
       const snapshot = {
         formatVersion: 1,
         snapshotId: makeId("rec"),
@@ -3178,13 +3257,13 @@ var BoardRecoveryCoordinator = class {
         sourceSchemaVersion: params.sourceSchemaVersion,
         capturedAt: Date.now(),
         byteLength,
-        checksum: computeContentChecksum(raw),
+        checksum: computeContentChecksum(raw, (_c = params.draft) == null ? void 0 : _c.text),
         reason: params.reason,
         raw,
         assetPaths,
         hasDraft: Boolean(params.draft),
-        draftElementId: (_c = params.draft) == null ? void 0 : _c.elementId,
-        draftRevision: (_d = params.draft) == null ? void 0 : _d.draftRevision,
+        draftElementId: (_d = params.draft) == null ? void 0 : _d.elementId,
+        draftRevision: (_e = params.draft) == null ? void 0 : _e.draftRevision,
         draft: params.draft
       };
       return await this.store.putIfNewer(snapshot, this.quota);
@@ -3296,10 +3375,15 @@ var BoardRecoveryCoordinator = class {
     return refs;
   }
   dispose() {
+    this.disposed = true;
     for (const entry of this.pendingByScope.values()) {
       if (entry.timer) window.clearTimeout(entry.timer);
     }
+    for (const timer of this.retryTimersByScope.values()) {
+      if (timer) window.clearTimeout(timer);
+    }
     this.pendingByScope.clear();
+    this.retryTimersByScope.clear();
     this.queuedByScope.clear();
     this.inFlightScopes.clear();
     this.store.close();
@@ -6343,6 +6427,11 @@ function registerBoardEmbedProcessor(plugin, getSettings) {
       }));
       child.registerEvent(plugin.app.vault.on("delete", (file) => {
         if (file.path === targetFile.path) {
+          loadSeq += 1;
+          if (reloadTimer) {
+            window.clearTimeout(reloadTimer);
+            reloadTimer = 0;
+          }
           loadedBoard = null;
           releaseEmbedImages(decodedImages);
           notePreviews.clear();
@@ -13153,19 +13242,25 @@ var InsertNoteCardModal = class extends import_obsidian14.FuzzySuggestModal {
 // src/ui/text-editor-overlay.ts
 var import_obsidian15 = require("obsidian");
 function clampEditorRectToVisualViewport(x, y, w, h, parentRect, viewport) {
+  var _a, _b;
   if (!viewport || parentRect.width <= 0 || parentRect.height <= 0 || viewport.height <= 0) {
     return { x, y, w, h };
   }
   const margin = 12;
   const donePillReserve = 44;
-  const maxW = Math.max(110, parentRect.width - margin * 2);
+  const parentLeft = (_a = parentRect.left) != null ? _a : 0;
+  const vpLeft = (_b = viewport.offsetLeft) != null ? _b : 0;
+  const vpWidth = viewport.width && viewport.width > 0 ? viewport.width : parentRect.width;
+  const visibleLeft = Math.max(margin, vpLeft - parentLeft + margin);
+  const visibleRight = Math.min(parentRect.width - margin, vpLeft + vpWidth - parentLeft - margin);
+  const maxW = Math.max(110, visibleRight - visibleLeft);
   const clampedW = Math.min(w, maxW);
   const visibleTop = Math.max(margin, viewport.offsetTop - parentRect.top + margin);
   const visibleBottom = Math.min(parentRect.height - margin, viewport.offsetTop + viewport.height - parentRect.top - margin);
   const maxBottom = Math.max(visibleTop + 48, visibleBottom - donePillReserve);
   const clampedH = Math.min(h, Math.max(48, maxBottom - visibleTop));
   const clampedY = Math.min(Math.max(y, visibleTop), Math.max(visibleTop, maxBottom - clampedH));
-  const clampedX = Math.min(Math.max(x, margin), Math.max(margin, parentRect.width - clampedW - margin));
+  const clampedX = Math.min(Math.max(x, visibleLeft), Math.max(visibleLeft, visibleRight - clampedW));
   return { x: clampedX, y: clampedY, w: clampedW, h: clampedH };
 }
 var TextEditorOverlay = class {
@@ -19014,8 +19109,7 @@ function planQuickAdd(source, direction, now, nextId, existingElements) {
         }
       }
       if (!placed) {
-        node.x = baseX + 7 * px;
-        node.y = baseY + 7 * py;
+        return null;
       }
     }
   }

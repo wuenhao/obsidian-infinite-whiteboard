@@ -431,3 +431,34 @@ function makeBoardJson(docId, markerId, imagePath) {
   assert.equal(h32.trashed.length, 0, "CR32 (B-R3): active image import must block attachment cleanup");
   console.log("✓ CR30/CR31/CR32 (B-R3) degraded IDB, mid-scan recovery write & active import block attachment cleanup");
 }
+
+// CR29 (M-R3) & CR36 (M-R5): disposed stops retries; 100 normal acks without snapshots create zero heads
+{
+  let putCalls = 0;
+  const failingStore = new M.MemoryRecoveryStore();
+  const origPut = failingStore.putIfNewer.bind(failingStore);
+  failingStore.putIfNewer = async () => { putCalls += 1; throw new Error("idb write error"); };
+  const coord = new M.BoardRecoveryCoordinator(new M.UnsavedBoardRecovery());
+  coord.configureForTest(failingStore, "v-cr29", "infinite-board-dev");
+  const r = await coord.captureImmediate({
+    writerId: "w-29", sessionId: "1", sourcePath: "a.board", documentId: "d29",
+    baseRevisionId: "r0", editRevision: 1, sourceSchemaVersion: 6, reason: "save-failed", raw: makeBoardJson("d29", "s")
+  });
+  assert.equal(r.stored, false);
+  assert.equal(coord.sessionMemory.size, 1, "M-R4: failed persisted write must mirror into emergency session memory");
+  coord.dispose();
+  const callsAtDispose = putCalls;
+  await new Promise((res) => setTimeout(res, 100));
+  assert.equal(putCalls, callsAtDispose, "CR29 (M-R3): zero writes allowed after dispose()");
+
+  // CR36: 100 normal open/save/close acknowledgments with no prior recovery snapshots create 0 head rows
+  const cleanStore = new M.MemoryRecoveryStore();
+  const coord36 = new M.BoardRecoveryCoordinator(new M.UnsavedBoardRecovery());
+  coord36.configureForTest(cleanStore, "v-cr36", "infinite-board-dev");
+  for (let i = 0; i < 100; i += 1) {
+    assert.equal(await coord36.acknowledgeSaved(coord36.scopeKeyFor(`doc-${i}`, "w", String(i)), 1), false);
+  }
+  assert.equal((await coord36.listPendingMetadata()).length, 0);
+  cleanStore.putIfNewer = origPut;
+  console.log("✓ CR29/CR36 (M-R3/M-R4/M-R5) runtime fallback, dispose stops retries & zero head growth on clean sessions");
+}
