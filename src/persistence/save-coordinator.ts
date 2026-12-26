@@ -35,6 +35,7 @@ export class BoardSaveCoordinator<File extends { path: string }> {
     inputActive(): boolean;
     mayCommit(): boolean;
     createId(): string;
+    onSerialized?(content: string): void;
   }): Promise<CoordinatedWriteResult> {
     if (isProtectedBackupBoardPath(request.file.path, this.storage.hasSiblingManifest)) {
       throw new Error("Cannot overwrite protected backup board");
@@ -68,6 +69,7 @@ export class BoardSaveCoordinator<File extends { path: string }> {
     const savedAt = new Date().toISOString();
     const revision = advanceBoardRevision(board.revision);
     const content = serializeBoard({ ...board, updatedAt: savedAt, revision });
+    request.onSerialized?.(content);
     this.state.beginWrite(content);
     const result = await writeBoardIfUnchanged(
       { process: update => this.storage.process(request.file, update) }, expected, content, request.mayCommit

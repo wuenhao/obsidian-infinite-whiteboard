@@ -33,7 +33,7 @@ __export(main_exports, {
 });
 module.exports = __toCommonJS(main_exports);
 var obsidian2 = __toESM(require("obsidian"));
-var import_obsidian28 = require("obsidian");
+var import_obsidian30 = require("obsidian");
 
 // src/i18n/en.ts
 var EN = {
@@ -480,12 +480,23 @@ var EN = {
   "modal.restoreFailed": "Restore failed; original files unchanged.",
   "modal.restoreRootOccupied": "Restore root path is occupied by a file.",
   "modal.restoreDone": "Restored to new board: {path}",
-  "modal.unsavedTitle": "Recover Unsaved Session Boards",
-  "modal.unsavedDesc": "The content below is held in plugin memory and not yet written to disk. Do not quit Obsidian or disable the plugin; free storage and save a copy.",
-  "modal.unsavedEmpty": "No unsaved session boards waiting for recovery.",
+  "modal.unsavedTitle": "Recover Unsaved Boards",
+  "modal.unsavedDesc": "These snapshots stay on this device (IndexedDB or memory) and have not modified the original board. Local recovery data is not synced or separately encrypted.",
+  "modal.unsavedEmpty": "No unsaved boards waiting for recovery.",
   "modal.unsavedSave": "Save Recovery Copy",
-  "modal.unsavedFailed": "Still unable to save; content remains in memory. Do not quit Obsidian.",
+  "modal.unsavedFailed": "Still unable to save; recovery content remains retained.",
   "modal.unsavedSaved": "Saved and verified: {path}",
+  "modal.recoverySavedMissingAssets": "Saved recovery copy: {path} ({count} image attachment(s) missing)",
+  "modal.recoveryFoundNotice": "Found {count} unsaved board snapshot(s) on this device.",
+  "modal.recoveryViewBtn": "Review",
+  "modal.recoveryLaterBtn": "Later",
+  "modal.recoveryDiscardBtn": "Discard",
+  "modal.recoveryDiscardConfirm": "Confirm Discard",
+  "modal.recoveryCopyDraftBtn": "Copy Draft",
+  "modal.recoveryDraftCopied": "Draft text copied.",
+  "modal.recoveryModePersistent": "Local storage",
+  "modal.recoveryModeMemory": "Memory only",
+  "modal.recoveryMissingDraft": "Draft text was preserved, but its target element changed. Copy the draft manually.",
   "modal.notePickerPlaceholder": "Search and select a Markdown note\u2026",
   "modal.notePickerEmpty": "No matching notes",
   "modal.folderPickerPlaceholder": "Search or select export folder\u2026",
@@ -584,7 +595,7 @@ var EN = {
   "command.recoverImages": "Inspect & recover board images",
   "command.backupBoard": "Create full board backup (with assets)",
   "command.restoreBackup": "Restore board from full backup",
-  "command.recoverUnsaved": "Recover unsaved board from session",
+  "command.recoverUnsaved": "Recover unsaved boards",
   "command.exportBoard": "Export board (PNG / PDF)",
   "command.cyclePaper": "Cycle paper background",
   "command.insertText": "Insert text box",
@@ -1133,12 +1144,23 @@ var ZH = {
   "modal.restoreFailed": "\u5907\u4EFD\u6062\u590D\u5931\u8D25\uFF0C\u539F\u6587\u4EF6\u4FDD\u6301\u4E0D\u53D8\u3002",
   "modal.restoreRootOccupied": "\u6062\u590D\u76EE\u5F55\u88AB\u540C\u540D\u6587\u4EF6\u5360\u7528\u3002",
   "modal.restoreDone": "\u5DF2\u6062\u590D\u5230\u65B0\u753B\u677F\uFF1A{path}",
-  "modal.unsavedTitle": "\u6062\u590D\u672C\u6B21\u4F1A\u8BDD\u672A\u4FDD\u5B58\u753B\u677F",
-  "modal.unsavedDesc": "\u4EE5\u4E0B\u5185\u5BB9\u6682\u5B58\u5728\u5F53\u524D\u63D2\u4EF6\u5185\u5B58\u4E2D\uFF0C\u5C1A\u672A\u843D\u76D8\u3002\u8BF7\u52FF\u9000\u51FA Obsidian \u6216\u505C\u7528\u63D2\u4EF6\uFF1B\u91CA\u653E\u5B58\u50A8\u7A7A\u95F4\u540E\u53E6\u5B58\u4E3A\u6062\u590D\u526F\u672C\u3002",
-  "modal.unsavedEmpty": "\u5F53\u524D\u6CA1\u6709\u5F85\u6062\u590D\u7684\u4F1A\u8BDD\u5185\u5BB9\u3002",
+  "modal.unsavedTitle": "\u6062\u590D\u672A\u4FDD\u5B58\u7684\u753B\u677F",
+  "modal.unsavedDesc": "\u4EE5\u4E0B\u5185\u5BB9\u4FDD\u5B58\u5728\u672C\u8BBE\u5907\u6062\u590D\u5B58\u50A8\u6216\u5185\u5B58\u4E2D\uFF0C\u5C1A\u672A\u5199\u5165\u539F\u753B\u677F\u3002\u53E6\u5B58\u4E3A\u6062\u590D\u526F\u672C\u4E0D\u4F1A\u8986\u76D6\u539F\u6587\u4EF6\uFF1B\u672C\u673A IndexedDB \u6062\u590D\u6570\u636E\u4E0D\u4F1A\u540C\u6B65\u5230\u5176\u4ED6\u8BBE\u5907\uFF0C\u4E5F\u4E0D\u4F1A\u989D\u5916\u52A0\u5BC6\u3002",
+  "modal.unsavedEmpty": "\u5F53\u524D\u6CA1\u6709\u5F85\u6062\u590D\u7684\u672A\u4FDD\u5B58\u753B\u677F\u3002",
   "modal.unsavedSave": "\u53E6\u5B58\u6062\u590D\u526F\u672C",
-  "modal.unsavedFailed": "\u4ECD\u65E0\u6CD5\u4FDD\u5B58\uFF0C\u4F1A\u8BDD\u6062\u590D\u5185\u5BB9\u7EE7\u7EED\u4FDD\u7559\u3002\u8BF7\u52FF\u9000\u51FA\u6216\u505C\u7528\u63D2\u4EF6\u3002",
-  "modal.unsavedSaved": "\u4F1A\u8BDD\u5185\u5BB9\u5DF2\u53E6\u5B58\u5E76\u9A8C\u8BC1\uFF1A{path}",
+  "modal.unsavedFailed": "\u4ECD\u65E0\u6CD5\u4FDD\u5B58\uFF0C\u6062\u590D\u5185\u5BB9\u7EE7\u7EED\u4FDD\u7559\u3002",
+  "modal.unsavedSaved": "\u6062\u590D\u5185\u5BB9\u5DF2\u53E6\u5B58\u5E76\u9A8C\u8BC1\uFF1A{path}",
+  "modal.recoverySavedMissingAssets": "\u6062\u590D\u526F\u672C\u5DF2\u4FDD\u5B58\uFF1A{path}\uFF08\u6709 {count} \u4E2A\u56FE\u7247\u9644\u4EF6\u7F3A\u5931\uFF09",
+  "modal.recoveryFoundNotice": "\u53D1\u73B0 {count} \u4EFD\u672A\u4FDD\u5B58\u7684\u753B\u677F\u5185\u5BB9\uFF08\u4EC5\u4FDD\u5B58\u5728\u672C\u8BBE\u5907\uFF09\u3002",
+  "modal.recoveryViewBtn": "\u67E5\u770B\u6062\u590D\u5185\u5BB9",
+  "modal.recoveryLaterBtn": "\u7A0D\u540E\u5904\u7406",
+  "modal.recoveryDiscardBtn": "\u4E22\u5F03",
+  "modal.recoveryDiscardConfirm": "\u786E\u8BA4\u4E22\u5F03",
+  "modal.recoveryCopyDraftBtn": "\u590D\u5236\u8349\u7A3F\u6587\u5B57",
+  "modal.recoveryDraftCopied": "\u8349\u7A3F\u6587\u5B57\u5DF2\u590D\u5236\u3002",
+  "modal.recoveryModePersistent": "\u672C\u673A\u6062\u590D\u5B58\u50A8",
+  "modal.recoveryModeMemory": "\u4EC5\u5F53\u524D\u5185\u5B58",
+  "modal.recoveryMissingDraft": "\u672A\u63D0\u4EA4\u6587\u5B57\u5DF2\u4FDD\u7559\uFF0C\u4F46\u76EE\u6807\u5143\u7D20\u5DF2\u53D8\u5316\uFF0C\u8BF7\u590D\u5236\u8349\u7A3F\u6587\u5B57\u3002",
   "modal.notePickerPlaceholder": "\u641C\u7D22\u5E76\u9009\u62E9\u8981\u63D2\u5165\u7684 Markdown \u7B14\u8BB0\u2026",
   "modal.notePickerEmpty": "\u6CA1\u6709\u5339\u914D\u7684\u7B14\u8BB0",
   "modal.folderPickerPlaceholder": "\u641C\u7D22\u6216\u9009\u62E9\u5BFC\u51FA\u76EE\u6807\u6587\u4EF6\u5939\u2026",
@@ -1237,7 +1259,7 @@ var ZH = {
   "command.recoverImages": "\u68C0\u67E5\u5E76\u6062\u590D\u5F53\u524D\u753B\u677F\u56FE\u7247",
   "command.backupBoard": "\u5B8C\u6574\u5907\u4EFD\u5F53\u524D\u753B\u677F\uFF08\u542B\u56FE\u7247\u9644\u4EF6\uFF09",
   "command.restoreBackup": "\u4ECE\u5B8C\u6574\u5907\u4EFD\u6062\u590D\u65B0\u753B\u677F",
-  "command.recoverUnsaved": "\u6062\u590D\u672C\u6B21\u4F1A\u8BDD\u672A\u4FDD\u5B58\u753B\u677F",
+  "command.recoverUnsaved": "\u6062\u590D\u672A\u4FDD\u5B58\u7684\u753B\u677F",
   "command.exportBoard": "\u5BFC\u51FA\u5F53\u524D\u753B\u677F\uFF08PNG / PDF\uFF09",
   "command.cyclePaper": "\u5207\u6362\u753B\u5E03\u7EB8\u5F20\u80CC\u666F",
   "command.insertText": "\u63D2\u5165\u6587\u5B57\u6846",
@@ -1965,6 +1987,9 @@ function deepClone(value) {
   return typeof globalThis.structuredClone === "function" ? globalThis.structuredClone(value) : JSON.parse(JSON.stringify(value));
 }
 
+// src/persistence/recovery-coordinator.ts
+var import_obsidian = require("obsidian");
+
 // src/model/element-visitor.ts
 function visitElement(element, handlers) {
   switch (element.type) {
@@ -1994,6 +2019,561 @@ function referencedAssetPaths(element) {
     shape: () => []
   });
 }
+
+// src/platform/recovery-scope.ts
+var VAULT_SCOPE_STORAGE_KEY = "infinite-board.recovery.vault-scope.v1";
+function generateOpaqueScopeId() {
+  var _a;
+  try {
+    if (typeof ((_a = globalThis.crypto) == null ? void 0 : _a.randomUUID) === "function") {
+      return globalThis.crypto.randomUUID();
+    }
+  } catch (e) {
+  }
+  return makeId("vscope");
+}
+function resolveVaultRecoveryScope(app) {
+  const host = app;
+  if (typeof host.loadLocalStorage !== "function" || typeof host.saveLocalStorage !== "function") {
+    return { vaultScope: null, persistentCapable: false, reason: "unsupported-host-storage" };
+  }
+  try {
+    const existing = host.loadLocalStorage(VAULT_SCOPE_STORAGE_KEY);
+    if (typeof existing === "string" && existing.trim().length > 0) {
+      return { vaultScope: existing.trim(), persistentCapable: true };
+    }
+    const candidate = generateOpaqueScopeId();
+    host.saveLocalStorage(VAULT_SCOPE_STORAGE_KEY, candidate);
+    const reread = host.loadLocalStorage(VAULT_SCOPE_STORAGE_KEY);
+    if (typeof reread === "string" && reread.trim().length > 0) {
+      return { vaultScope: reread.trim(), persistentCapable: true };
+    }
+    return { vaultScope: null, persistentCapable: false, reason: "scope-verify-failed" };
+  } catch (e) {
+    return { vaultScope: null, persistentCapable: false, reason: "scope-storage-error" };
+  }
+}
+function hasIndexedDbSupport() {
+  try {
+    return typeof globalThis.indexedDB !== "undefined" && typeof globalThis.indexedDB.open === "function";
+  } catch (e) {
+    return false;
+  }
+}
+
+// src/persistence/recovery-retention.ts
+var MIB = 1024 * 1024;
+var DAY_MS = 24 * 60 * 60 * 1e3;
+var MOBILE_RECOVERY_QUOTA = {
+  softBytes: 16 * MIB,
+  hardBytes: 32 * MIB,
+  totalBytes: 64 * MIB,
+  maxUnresolved: 10,
+  checkpointExpiryMs: 7 * DAY_MS,
+  reminderDays: 30
+};
+var DESKTOP_RECOVERY_QUOTA = {
+  softBytes: 32 * MIB,
+  hardBytes: 64 * MIB,
+  totalBytes: 128 * MIB,
+  maxUnresolved: 20,
+  checkpointExpiryMs: 7 * DAY_MS,
+  reminderDays: 30
+};
+function getRecoveryQuota(isMobile) {
+  return isMobile ? MOBILE_RECOVERY_QUOTA : DESKTOP_RECOVERY_QUOTA;
+}
+function selectEvictableSnapshotIds(records, heads, incomingBytes, now, quota) {
+  var _a;
+  const byScope = /* @__PURE__ */ new Map();
+  let totalBytes = 0;
+  for (const rec of records) {
+    totalBytes += rec.byteLength;
+    const list = byScope.get(rec.scopeKey);
+    if (list) list.push(rec);
+    else byScope.set(rec.scopeKey, [rec]);
+  }
+  for (const list of byScope.values()) {
+    list.sort((a, b) => b.sequence - a.sequence);
+  }
+  const acked = [];
+  const superseded = [];
+  const expiredSuperseded = [];
+  for (const [scopeKey, list] of byScope) {
+    const head = heads.get(scopeKey);
+    const ackedSeq = (_a = head == null ? void 0 : head.ackedSequence) != null ? _a : -1;
+    list.forEach((rec, index) => {
+      if (rec.sequence <= ackedSeq) {
+        acked.push(rec);
+      } else if (index > 0) {
+        if (now - rec.capturedAt > quota.checkpointExpiryMs) {
+          expiredSuperseded.push(rec);
+        } else {
+          superseded.push(rec);
+        }
+      }
+    });
+  }
+  const sortOldest = (a, b) => a.capturedAt - b.capturedAt;
+  acked.sort(sortOldest);
+  expiredSuperseded.sort(sortOldest);
+  superseded.sort(sortOldest);
+  const evictIds = [];
+  let projected = totalBytes + incomingBytes;
+  for (const group of [acked, expiredSuperseded, superseded]) {
+    for (const rec of group) {
+      if (projected <= quota.totalBytes) break;
+      evictIds.push(rec.snapshotId);
+      projected -= rec.byteLength;
+    }
+  }
+  return {
+    evictIds,
+    canFit: incomingBytes <= quota.hardBytes && projected <= quota.totalBytes
+  };
+}
+
+// src/persistence/recovery-types.ts
+function makeRecoveryScopeKey(vaultScope, channel, documentId, writerId, sessionId) {
+  return `${vaultScope}|${channel}|${documentId}|${writerId}|${sessionId}`;
+}
+function toRecoveryMetadata(snapshot) {
+  var _a;
+  return {
+    formatVersion: snapshot.formatVersion,
+    snapshotId: snapshot.snapshotId,
+    scopeKey: snapshot.scopeKey,
+    vaultScope: snapshot.vaultScope,
+    channel: snapshot.channel,
+    writerId: snapshot.writerId,
+    sessionId: snapshot.sessionId,
+    sequence: snapshot.sequence,
+    sourcePath: snapshot.sourcePath,
+    documentId: snapshot.documentId,
+    baseRevisionId: snapshot.baseRevisionId,
+    editRevision: snapshot.editRevision,
+    sourceSchemaVersion: snapshot.sourceSchemaVersion,
+    capturedAt: snapshot.capturedAt,
+    byteLength: snapshot.byteLength,
+    checksum: snapshot.checksum,
+    reason: snapshot.reason,
+    assetPaths: [...snapshot.assetPaths],
+    hasDraft: Boolean(snapshot.draft),
+    draftElementId: (_a = snapshot.draft) == null ? void 0 : _a.elementId
+  };
+}
+
+// src/persistence/recovery-validation.ts
+var textEncoder = new TextEncoder();
+function utf8ByteLength(text) {
+  return textEncoder.encode(text).byteLength;
+}
+function computeContentChecksum(raw) {
+  const bytes = textEncoder.encode(raw);
+  let h1 = 2166136261;
+  let h2 = 16777619;
+  for (let i = 0; i < bytes.length; i += 1) {
+    const b = bytes[i];
+    h1 ^= b;
+    h1 = Math.imul(h1, 16777619);
+    h2 ^= b ^ i & 255;
+    h2 = Math.imul(h2, 2246822507);
+  }
+  return `${(h1 >>> 0).toString(16).padStart(8, "0")}${(h2 >>> 0).toString(16).padStart(8, "0")}`;
+}
+function extractSnapshotAssetPaths(board) {
+  const set = /* @__PURE__ */ new Set();
+  for (const element of board.elements) {
+    for (const path of referencedAssetPaths(element)) set.add(path);
+  }
+  return [...set].sort();
+}
+function isValidRecoveryMetadata(record2) {
+  if (!record2 || typeof record2 !== "object") return false;
+  const r = record2;
+  return r.formatVersion === 1 && typeof r.snapshotId === "string" && r.snapshotId.length > 0 && typeof r.scopeKey === "string" && r.scopeKey.length > 0 && typeof r.vaultScope === "string" && r.vaultScope.length > 0 && typeof r.channel === "string" && r.channel.length > 0 && typeof r.writerId === "string" && r.writerId.length > 0 && typeof r.sessionId === "string" && r.sessionId.length > 0 && typeof r.sequence === "number" && Number.isSafeInteger(r.sequence) && r.sequence >= 0 && typeof r.sourcePath === "string" && r.sourcePath.length > 0 && typeof r.documentId === "string" && typeof r.capturedAt === "number" && Number.isFinite(r.capturedAt) && typeof r.byteLength === "number" && Number.isFinite(r.byteLength) && r.byteLength >= 0 && typeof r.checksum === "string" && r.checksum.length > 0 && Array.isArray(r.assetPaths) && r.assetPaths.every((p) => typeof p === "string");
+}
+function isValidDraft(draft) {
+  if (!draft || typeof draft !== "object") return false;
+  const d = draft;
+  return typeof d.elementId === "string" && d.elementId.length > 0 && (d.elementType === "text" || d.elementType === "shape") && typeof d.text === "string" && typeof d.composing === "boolean" && typeof d.draftRevision === "number" && Number.isFinite(d.draftRevision);
+}
+function validateRecoverySnapshot(record2, expectedVaultScope, expectedChannel, maxHardBytes) {
+  if (!isValidRecoveryMetadata(record2)) {
+    return { ok: false, reason: "invalid-format" };
+  }
+  const snap = record2;
+  if (snap.vaultScope !== expectedVaultScope || snap.channel !== expectedChannel) {
+    return { ok: false, reason: "scope-mismatch" };
+  }
+  if (typeof snap.raw !== "string") {
+    return { ok: false, reason: "missing-raw" };
+  }
+  const actualBytes = utf8ByteLength(snap.raw);
+  if (actualBytes > maxHardBytes) {
+    return { ok: false, reason: "oversized" };
+  }
+  if (computeContentChecksum(snap.raw) !== snap.checksum) {
+    return { ok: false, reason: "checksum-mismatch" };
+  }
+  let parsed;
+  try {
+    parsed = parseBoardWithSourceVersion(snap.raw);
+  } catch (e) {
+    return { ok: false, reason: "board-parse-failed" };
+  }
+  if (snap.draft !== void 0 && !isValidDraft(snap.draft)) {
+    return { ok: false, reason: "invalid-draft" };
+  }
+  return {
+    ok: true,
+    snapshot: snap,
+    board: parsed.board,
+    sourceSchemaVersion: parsed.sourceSchemaVersion
+  };
+}
+
+// src/persistence/indexeddb-recovery-store.ts
+var DB_NAME = "infinite-board-recovery-v1";
+var DB_VERSION = 1;
+var STORE_SNAPSHOTS = "snapshots";
+var STORE_METADATA = "metadata";
+var STORE_HEADS = "heads";
+function requestToPromise(request) {
+  return new Promise((resolve, reject) => {
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => {
+      var _a;
+      return reject((_a = request.error) != null ? _a : new Error("IndexedDB request failed"));
+    };
+  });
+}
+function transactionDone(tx) {
+  return new Promise((resolve, reject) => {
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => {
+      var _a;
+      return reject((_a = tx.error) != null ? _a : new Error("IndexedDB transaction failed"));
+    };
+    tx.onabort = () => {
+      var _a;
+      return reject((_a = tx.error) != null ? _a : new Error("IndexedDB transaction aborted"));
+    };
+  });
+}
+var IndexedDbRecoveryStore = class _IndexedDbRecoveryStore {
+  constructor(db) {
+    this.db = db;
+    this.mode = "indexeddb";
+  }
+  static async open(factory = globalThis.indexedDB) {
+    if (!factory || typeof factory.open !== "function") {
+      throw new Error("IndexedDB unavailable");
+    }
+    const db = await new Promise((resolve, reject) => {
+      const req = factory.open(DB_NAME, DB_VERSION);
+      req.onupgradeneeded = () => {
+        const database = req.result;
+        if (!database.objectStoreNames.contains(STORE_SNAPSHOTS)) {
+          database.createObjectStore(STORE_SNAPSHOTS, { keyPath: "snapshotId" });
+        }
+        if (!database.objectStoreNames.contains(STORE_METADATA)) {
+          const meta = database.createObjectStore(STORE_METADATA, { keyPath: "snapshotId" });
+          meta.createIndex("byVaultChannel", ["vaultScope", "channel"], { unique: false });
+          meta.createIndex("byScopeKey", "scopeKey", { unique: false });
+        }
+        if (!database.objectStoreNames.contains(STORE_HEADS)) {
+          database.createObjectStore(STORE_HEADS, { keyPath: "scopeKey" });
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => {
+        var _a;
+        return reject((_a = req.error) != null ? _a : new Error("Failed to open recovery IndexedDB"));
+      };
+      req.onblocked = () => reject(new Error("Recovery IndexedDB open blocked"));
+    });
+    try {
+      const probe = db.transaction([STORE_HEADS], "readwrite");
+      await transactionDone(probe);
+    } catch (error) {
+      db.close();
+      throw error;
+    }
+    return new _IndexedDbRecoveryStore(db);
+  }
+  async putIfNewer(snapshot, quota) {
+    var _a;
+    if (snapshot.byteLength > quota.hardBytes) {
+      return { stored: false, reason: "oversized" };
+    }
+    const tx = this.db.transaction([STORE_SNAPSHOTS, STORE_METADATA, STORE_HEADS], "readwrite");
+    const done = transactionDone(tx);
+    const snapStore = tx.objectStore(STORE_SNAPSHOTS);
+    const metaStore = tx.objectStore(STORE_METADATA);
+    const headStore = tx.objectStore(STORE_HEADS);
+    const existingHead = await requestToPromise(headStore.get(snapshot.scopeKey));
+    if (existingHead && (snapshot.sequence <= existingHead.ackedSequence || snapshot.sequence <= existingHead.latestSequence)) {
+      await done;
+      return { stored: false, reason: "stale" };
+    }
+    const scopeIndex = metaStore.index("byVaultChannel");
+    const rawMetas = await requestToPromise(scopeIndex.getAll([snapshot.vaultScope, snapshot.channel]));
+    const validMetas = rawMetas.filter(isValidRecoveryMetadata);
+    const allHeadsRaw = await requestToPromise(headStore.getAll());
+    const headMap = /* @__PURE__ */ new Map();
+    for (const h of allHeadsRaw) {
+      if (h && typeof h.scopeKey === "string") headMap.set(h.scopeKey, h);
+    }
+    const { evictIds, canFit } = selectEvictableSnapshotIds(validMetas, headMap, snapshot.byteLength, snapshot.capturedAt, quota);
+    for (const id of evictIds) {
+      snapStore.delete(id);
+      metaStore.delete(id);
+    }
+    if (!canFit) {
+      await done;
+      return { stored: false, reason: "quota", evictedCount: evictIds.length };
+    }
+    const meta = toRecoveryMetadata(snapshot);
+    snapStore.put(snapshot);
+    metaStore.put(meta);
+    headStore.put({
+      scopeKey: snapshot.scopeKey,
+      vaultScope: snapshot.vaultScope,
+      channel: snapshot.channel,
+      latestSnapshotId: snapshot.snapshotId,
+      latestSequence: snapshot.sequence,
+      ackedSequence: (_a = existingHead == null ? void 0 : existingHead.ackedSequence) != null ? _a : -1,
+      updatedAt: snapshot.capturedAt
+    });
+    const sameScope = validMetas.filter((m) => m.scopeKey === snapshot.scopeKey).sort((a, b) => b.sequence - a.sequence);
+    sameScope.unshift(meta);
+    for (let i = 2; i < sameScope.length; i += 1) {
+      snapStore.delete(sameScope[i].snapshotId);
+      metaStore.delete(sameScope[i].snapshotId);
+    }
+    await done;
+    return { stored: true, evictedCount: evictIds.length };
+  }
+  async acknowledge(scopeKey, sequence, snapshotId) {
+    var _a, _b, _c, _d, _e, _f, _g, _h;
+    const tx = this.db.transaction([STORE_SNAPSHOTS, STORE_METADATA, STORE_HEADS], "readwrite");
+    const done = transactionDone(tx);
+    const snapStore = tx.objectStore(STORE_SNAPSHOTS);
+    const metaStore = tx.objectStore(STORE_METADATA);
+    const headStore = tx.objectStore(STORE_HEADS);
+    const existingHead = await requestToPromise(headStore.get(scopeKey));
+    const nextAcked = Math.max((_a = existingHead == null ? void 0 : existingHead.ackedSequence) != null ? _a : -1, sequence);
+    const scopeMetasRaw = await requestToPromise(metaStore.index("byScopeKey").getAll(scopeKey));
+    const scopeMetas = scopeMetasRaw.filter(isValidRecoveryMetadata);
+    const sample = scopeMetas[0];
+    headStore.put({
+      scopeKey,
+      vaultScope: (_c = (_b = existingHead == null ? void 0 : existingHead.vaultScope) != null ? _b : sample == null ? void 0 : sample.vaultScope) != null ? _c : "",
+      channel: (_e = (_d = existingHead == null ? void 0 : existingHead.channel) != null ? _d : sample == null ? void 0 : sample.channel) != null ? _e : "",
+      latestSnapshotId: (_g = (_f = existingHead == null ? void 0 : existingHead.latestSnapshotId) != null ? _f : snapshotId) != null ? _g : "",
+      latestSequence: Math.max((_h = existingHead == null ? void 0 : existingHead.latestSequence) != null ? _h : -1, nextAcked),
+      ackedSequence: nextAcked,
+      updatedAt: Date.now()
+    });
+    let removed = false;
+    for (const meta of scopeMetas) {
+      if (meta.sequence <= nextAcked || snapshotId && meta.snapshotId === snapshotId && meta.sequence <= sequence) {
+        metaStore.delete(meta.snapshotId);
+        snapStore.delete(meta.snapshotId);
+        removed = true;
+      }
+    }
+    await done;
+    return removed;
+  }
+  async listPendingMetadata(vaultScope, channel) {
+    const tx = this.db.transaction([STORE_METADATA, STORE_HEADS], "readonly");
+    const done = transactionDone(tx);
+    const rawMetas = await requestToPromise(
+      tx.objectStore(STORE_METADATA).index("byVaultChannel").getAll([vaultScope, channel])
+    );
+    const rawHeads = await requestToPromise(tx.objectStore(STORE_HEADS).getAll());
+    await done;
+    const headMap = /* @__PURE__ */ new Map();
+    for (const h of rawHeads) {
+      if (h && typeof h.scopeKey === "string") headMap.set(h.scopeKey, h);
+    }
+    const out = [];
+    for (const raw of rawMetas) {
+      if (!isValidRecoveryMetadata(raw)) continue;
+      const head = headMap.get(raw.scopeKey);
+      if (head && raw.sequence <= head.ackedSequence) continue;
+      out.push(raw);
+    }
+    return out.sort((a, b) => b.capturedAt - a.capturedAt);
+  }
+  async readSnapshot(snapshotId) {
+    const tx = this.db.transaction([STORE_SNAPSHOTS], "readonly");
+    const done = transactionDone(tx);
+    const record2 = await requestToPromise(tx.objectStore(STORE_SNAPSHOTS).get(snapshotId));
+    await done;
+    return record2 != null ? record2 : null;
+  }
+  async deleteSnapshot(snapshotId) {
+    const tx = this.db.transaction([STORE_SNAPSHOTS, STORE_METADATA, STORE_HEADS], "readwrite");
+    const done = transactionDone(tx);
+    const snapStore = tx.objectStore(STORE_SNAPSHOTS);
+    const metaStore = tx.objectStore(STORE_METADATA);
+    const headStore = tx.objectStore(STORE_HEADS);
+    const meta = await requestToPromise(metaStore.get(snapshotId));
+    if (isValidRecoveryMetadata(meta)) {
+      const head = await requestToPromise(headStore.get(meta.scopeKey));
+      if (head) {
+        headStore.put({
+          ...head,
+          ackedSequence: Math.max(head.ackedSequence, meta.sequence),
+          updatedAt: Date.now()
+        });
+      }
+      metaStore.delete(snapshotId);
+      snapStore.delete(snapshotId);
+      await done;
+      return true;
+    }
+    snapStore.delete(snapshotId);
+    metaStore.delete(snapshotId);
+    await done;
+    return false;
+  }
+  async listProtectedAssetPaths(vaultScope, channel) {
+    const refs = /* @__PURE__ */ new Set();
+    const pending = await this.listPendingMetadata(vaultScope, channel);
+    for (const meta of pending) {
+      for (const path of meta.assetPaths) refs.add(path);
+    }
+    return refs;
+  }
+  close() {
+    try {
+      this.db.close();
+    } catch (e) {
+    }
+  }
+};
+
+// src/persistence/recovery-store.ts
+var MemoryRecoveryStore = class {
+  constructor() {
+    this.mode = "memory-fallback";
+    this.snapshots = /* @__PURE__ */ new Map();
+    this.metadata = /* @__PURE__ */ new Map();
+    this.heads = /* @__PURE__ */ new Map();
+  }
+  async putIfNewer(snapshot, quota) {
+    var _a;
+    if (snapshot.byteLength > quota.hardBytes) {
+      return { stored: false, reason: "oversized" };
+    }
+    const existingHead = this.heads.get(snapshot.scopeKey);
+    if (existingHead && (snapshot.sequence <= existingHead.ackedSequence || snapshot.sequence <= existingHead.latestSequence)) {
+      return { stored: false, reason: "stale" };
+    }
+    const scopeRecords = [...this.metadata.values()].filter(
+      (m) => m.vaultScope === snapshot.vaultScope && m.channel === snapshot.channel
+    );
+    const { evictIds, canFit } = selectEvictableSnapshotIds(scopeRecords, this.heads, snapshot.byteLength, snapshot.capturedAt, quota);
+    for (const id of evictIds) {
+      this.snapshots.delete(id);
+      this.metadata.delete(id);
+    }
+    if (!canFit) {
+      return { stored: false, reason: "quota", evictedCount: evictIds.length };
+    }
+    const meta = toRecoveryMetadata(snapshot);
+    this.snapshots.set(snapshot.snapshotId, snapshot);
+    this.metadata.set(snapshot.snapshotId, meta);
+    this.heads.set(snapshot.scopeKey, {
+      scopeKey: snapshot.scopeKey,
+      vaultScope: snapshot.vaultScope,
+      channel: snapshot.channel,
+      latestSnapshotId: snapshot.snapshotId,
+      latestSequence: snapshot.sequence,
+      ackedSequence: (_a = existingHead == null ? void 0 : existingHead.ackedSequence) != null ? _a : -1,
+      updatedAt: snapshot.capturedAt
+    });
+    const sameScope = [...this.metadata.values()].filter((m) => m.scopeKey === snapshot.scopeKey).sort((a, b) => b.sequence - a.sequence);
+    for (let i = 2; i < sameScope.length; i += 1) {
+      this.snapshots.delete(sameScope[i].snapshotId);
+      this.metadata.delete(sameScope[i].snapshotId);
+    }
+    return { stored: true, evictedCount: evictIds.length };
+  }
+  async acknowledge(scopeKey, sequence, snapshotId) {
+    var _a, _b, _c;
+    const existingHead = this.heads.get(scopeKey);
+    const nextAcked = Math.max((_a = existingHead == null ? void 0 : existingHead.ackedSequence) != null ? _a : -1, sequence);
+    if (existingHead) {
+      this.heads.set(scopeKey, { ...existingHead, ackedSequence: nextAcked, updatedAt: Date.now() });
+    } else {
+      const firstMeta = [...this.metadata.values()].find((m) => m.scopeKey === scopeKey);
+      this.heads.set(scopeKey, {
+        scopeKey,
+        vaultScope: (_b = firstMeta == null ? void 0 : firstMeta.vaultScope) != null ? _b : "",
+        channel: (_c = firstMeta == null ? void 0 : firstMeta.channel) != null ? _c : "",
+        latestSnapshotId: snapshotId != null ? snapshotId : "",
+        latestSequence: nextAcked,
+        ackedSequence: nextAcked,
+        updatedAt: Date.now()
+      });
+    }
+    let removed = false;
+    for (const [id, meta] of [...this.metadata.entries()]) {
+      if (meta.scopeKey !== scopeKey) continue;
+      if (meta.sequence <= nextAcked || snapshotId && id === snapshotId && meta.sequence <= sequence) {
+        this.metadata.delete(id);
+        this.snapshots.delete(id);
+        removed = true;
+      }
+    }
+    return removed;
+  }
+  async listPendingMetadata(vaultScope, channel) {
+    const out = [];
+    for (const meta of this.metadata.values()) {
+      if (meta.vaultScope !== vaultScope || meta.channel !== channel) continue;
+      const head = this.heads.get(meta.scopeKey);
+      if (head && meta.sequence <= head.ackedSequence) continue;
+      out.push(meta);
+    }
+    return out.sort((a, b) => b.capturedAt - a.capturedAt);
+  }
+  async readSnapshot(snapshotId) {
+    var _a;
+    return (_a = this.snapshots.get(snapshotId)) != null ? _a : null;
+  }
+  async deleteSnapshot(snapshotId) {
+    const meta = this.metadata.get(snapshotId);
+    if (meta) {
+      const head = this.heads.get(meta.scopeKey);
+      if (head) {
+        this.heads.set(meta.scopeKey, {
+          ...head,
+          ackedSequence: Math.max(head.ackedSequence, meta.sequence),
+          updatedAt: Date.now()
+        });
+      }
+    }
+    const hadMeta = this.metadata.delete(snapshotId);
+    const hadSnap = this.snapshots.delete(snapshotId);
+    return hadMeta || hadSnap;
+  }
+  async listProtectedAssetPaths(vaultScope, channel) {
+    const refs = /* @__PURE__ */ new Set();
+    const pending = await this.listPendingMetadata(vaultScope, channel);
+    for (const meta of pending) {
+      for (const path of meta.assetPaths) refs.add(path);
+    }
+    return refs;
+  }
+  close() {
+  }
+};
 
 // src/persistence/serialization.ts
 function sameNumber(a, b) {
@@ -2273,6 +2853,271 @@ function isExternalContent(current, lastSaved, pendingWrite) {
   return current !== lastSaved && (pendingWrite === null || current !== pendingWrite);
 }
 
+// src/persistence/recovery-coordinator.ts
+var BACKOFF_MS = [2e3, 5e3, 15e3, 6e4];
+var BoardRecoveryCoordinator = class {
+  constructor(sessionMemory) {
+    this.sessionMemory = sessionMemory;
+    this.store = new MemoryRecoveryStore();
+    this.vaultScope = null;
+    this.channel = "infinite-board";
+    this.quota = getRecoveryQuota(false);
+    this.degradedReason = null;
+    this.initialized = false;
+    this.pendingByScope = /* @__PURE__ */ new Map();
+    this.inFlightScopes = /* @__PURE__ */ new Set();
+    this.queuedByScope = /* @__PURE__ */ new Map();
+  }
+  get storageMode() {
+    return this.store.mode;
+  }
+  get scope() {
+    return this.vaultScope;
+  }
+  get degradationReason() {
+    return this.degradedReason;
+  }
+  get activeChannel() {
+    return this.channel;
+  }
+  get quotaConfig() {
+    return this.quota;
+  }
+  /** Allows deterministic store injection in Node tests. */
+  configureForTest(store, vaultScope, channel, quota = getRecoveryQuota(false)) {
+    this.store.close();
+    this.store = store;
+    this.vaultScope = vaultScope;
+    this.channel = channel;
+    this.quota = quota;
+    this.degradedReason = store.mode === "memory-fallback" ? "injected-memory" : null;
+    this.initialized = true;
+  }
+  async init(app, channel, isMobile) {
+    var _a;
+    if (this.initialized) return;
+    this.channel = channel || "infinite-board";
+    this.quota = getRecoveryQuota(isMobile);
+    const scopeInfo = resolveVaultRecoveryScope(app);
+    if (!scopeInfo.persistentCapable || !scopeInfo.vaultScope) {
+      this.vaultScope = `mem-${makeId("scope")}`;
+      this.degradedReason = (_a = scopeInfo.reason) != null ? _a : "unsupported-host-storage";
+      this.store = new MemoryRecoveryStore();
+      this.initialized = true;
+      return;
+    }
+    this.vaultScope = scopeInfo.vaultScope;
+    if (!hasIndexedDbSupport()) {
+      this.degradedReason = "indexeddb-unavailable";
+      this.store = new MemoryRecoveryStore();
+      this.initialized = true;
+      return;
+    }
+    try {
+      this.store = await IndexedDbRecoveryStore.open();
+      this.degradedReason = null;
+    } catch (e) {
+      this.degradedReason = "indexeddb-open-failed";
+      this.store = new MemoryRecoveryStore();
+    }
+    this.initialized = true;
+  }
+  scopeKeyFor(documentId, writerId, sessionId) {
+    var _a;
+    return makeRecoveryScopeKey((_a = this.vaultScope) != null ? _a : "mem", this.channel, documentId, writerId, sessionId);
+  }
+  scheduleCheckpoint(delayMs, getParams) {
+    var _a;
+    const initial = getParams();
+    if (!initial) return;
+    const scopeKey = this.scopeKeyFor(initial.documentId, initial.writerId, initial.sessionId);
+    const existing = this.pendingByScope.get(scopeKey);
+    if (existing == null ? void 0 : existing.timer) {
+      window.clearTimeout(existing.timer);
+    }
+    const timer = window.setTimeout(() => {
+      var _a2;
+      const entry = this.pendingByScope.get(scopeKey);
+      if (entry) entry.timer = 0;
+      const fresh = (_a2 = getParams()) != null ? _a2 : initial;
+      this.pendingByScope.delete(scopeKey);
+      void this.captureImmediate(fresh);
+    }, Math.max(200, delayMs));
+    this.pendingByScope.set(scopeKey, { timer, params: initial, retries: (_a = existing == null ? void 0 : existing.retries) != null ? _a : 0 });
+  }
+  cancelPendingCheckpoint(documentId, writerId, sessionId) {
+    const scopeKey = this.scopeKeyFor(documentId, writerId, sessionId);
+    const existing = this.pendingByScope.get(scopeKey);
+    if (existing == null ? void 0 : existing.timer) window.clearTimeout(existing.timer);
+    this.pendingByScope.delete(scopeKey);
+  }
+  async captureImmediate(params) {
+    var _a, _b;
+    const scopeKey = this.scopeKeyFor(params.documentId, params.writerId, params.sessionId);
+    const existingPending = this.pendingByScope.get(scopeKey);
+    if (existingPending == null ? void 0 : existingPending.timer) {
+      window.clearTimeout(existingPending.timer);
+      existingPending.timer = 0;
+    }
+    if (this.inFlightScopes.has(scopeKey)) {
+      this.queuedByScope.set(scopeKey, params);
+      return { stored: false, reason: "stale" };
+    }
+    this.inFlightScopes.add(scopeKey);
+    try {
+      const result = await this.writeSnapshot(scopeKey, params);
+      if (result.stored) {
+        this.pendingByScope.delete(scopeKey);
+      } else if (result.reason === "error" && ((_a = existingPending == null ? void 0 : existingPending.retries) != null ? _a : 0) < BACKOFF_MS.length) {
+        const retries = ((_b = existingPending == null ? void 0 : existingPending.retries) != null ? _b : 0) + 1;
+        const delay = BACKOFF_MS[Math.min(retries - 1, BACKOFF_MS.length - 1)];
+        const timer = window.setTimeout(() => {
+          this.pendingByScope.delete(scopeKey);
+          void this.captureImmediate(params);
+        }, delay);
+        this.pendingByScope.set(scopeKey, { timer, params, retries });
+      }
+      return result;
+    } finally {
+      this.inFlightScopes.delete(scopeKey);
+      const next = this.queuedByScope.get(scopeKey);
+      if (next) {
+        this.queuedByScope.delete(scopeKey);
+        void this.captureImmediate(next);
+      }
+    }
+  }
+  async writeSnapshot(scopeKey, params) {
+    var _a, _b, _c;
+    if (!this.vaultScope) return { stored: false, reason: "error" };
+    try {
+      const board = (_a = params.board) != null ? _a : params.raw ? parseBoard(params.raw) : null;
+      const raw = (_b = params.raw) != null ? _b : params.board ? serializeBoard(params.board) : "";
+      if (!raw) return { stored: false, reason: "error" };
+      const assetPaths = board ? extractSnapshotAssetPaths(board) : [];
+      const byteLength = utf8ByteLength(raw);
+      const snapshot = {
+        formatVersion: 1,
+        snapshotId: makeId("rec"),
+        scopeKey,
+        vaultScope: this.vaultScope,
+        channel: this.channel,
+        writerId: params.writerId,
+        sessionId: params.sessionId,
+        sequence: params.editRevision,
+        sourcePath: params.sourcePath,
+        documentId: params.documentId,
+        baseRevisionId: params.baseRevisionId,
+        editRevision: params.editRevision,
+        sourceSchemaVersion: params.sourceSchemaVersion,
+        capturedAt: Date.now(),
+        byteLength,
+        checksum: computeContentChecksum(raw),
+        reason: params.reason,
+        raw,
+        assetPaths,
+        hasDraft: Boolean(params.draft),
+        draftElementId: (_c = params.draft) == null ? void 0 : _c.elementId,
+        draft: params.draft
+      };
+      return await this.store.putIfNewer(snapshot, this.quota);
+    } catch (e) {
+      return { stored: false, reason: "error" };
+    }
+  }
+  async acknowledgeSaved(scopeKey, sequence, snapshotId) {
+    try {
+      return await this.store.acknowledge(scopeKey, sequence, snapshotId);
+    } catch (e) {
+      return false;
+    }
+  }
+  async listPendingMetadata() {
+    if (!this.vaultScope) return [];
+    try {
+      return await this.store.listPendingMetadata(this.vaultScope, this.channel);
+    } catch (e) {
+      return [];
+    }
+  }
+  async readSnapshot(snapshotId) {
+    try {
+      return await this.store.readSnapshot(snapshotId);
+    } catch (e) {
+      return null;
+    }
+  }
+  async discardSnapshot(snapshotId) {
+    try {
+      return await this.store.deleteSnapshot(snapshotId);
+    } catch (e) {
+      return false;
+    }
+  }
+  /**
+   * Startup reconciliation (CR23): if the target file on disk already matches a
+   * persisted snapshot byte-for-byte and has no draft, auto-acknowledge cleanly.
+   */
+  async scanUnresolvedOnStartup(app) {
+    const pending = await this.listPendingMetadata();
+    const unresolved = [];
+    for (const meta of pending) {
+      if (meta.hasDraft) {
+        unresolved.push(meta);
+        continue;
+      }
+      const entry = app.vault.getAbstractFileByPath(meta.sourcePath);
+      if (!(entry instanceof import_obsidian.TFile)) {
+        unresolved.push(meta);
+        continue;
+      }
+      try {
+        const snap = await this.readSnapshot(meta.snapshotId);
+        if (!snap) continue;
+        const diskRaw = await app.vault.read(entry);
+        if (diskRaw === snap.raw) {
+          await this.acknowledgeSaved(meta.scopeKey, meta.sequence, meta.snapshotId);
+          continue;
+        }
+      } catch (e) {
+      }
+      unresolved.push(meta);
+    }
+    return unresolved;
+  }
+  async listProtectedAssetPaths() {
+    const refs = /* @__PURE__ */ new Set();
+    if (this.vaultScope) {
+      try {
+        const persisted = await this.store.listProtectedAssetPaths(this.vaultScope, this.channel);
+        for (const p of persisted) refs.add(p);
+      } catch (e) {
+        throw new Error("Failed to read persisted recovery asset references");
+      }
+    }
+    for (const snapshot of this.sessionMemory.list()) {
+      try {
+        const parsed = parseBoard(snapshot.raw);
+        for (const el of parsed.elements) {
+          for (const p of referencedAssetPaths(el)) refs.add(p);
+        }
+      } catch (e) {
+        throw new Error("Unparseable in-memory recovery snapshot");
+      }
+    }
+    return refs;
+  }
+  dispose() {
+    for (const entry of this.pendingByScope.values()) {
+      if (entry.timer) window.clearTimeout(entry.timer);
+    }
+    this.pendingByScope.clear();
+    this.queuedByScope.clear();
+    this.inFlightScopes.clear();
+    this.store.close();
+  }
+};
+
 // src/persistence/unsaved-recovery.ts
 var UnsavedBoardRecovery = class {
   constructor() {
@@ -2302,7 +3147,7 @@ function runtimeMatchesManifest(manifestVersion) {
 }
 
 // src/plugin/board-embed.ts
-var import_obsidian = require("obsidian");
+var import_obsidian2 = require("obsidian");
 
 // src/assets/note-excerpt.ts
 var MAX_EXCERPT_LENGTH = 260;
@@ -5105,7 +5950,7 @@ function renderBoardPreviewToCanvas(canvas, board, settings, images = /* @__PURE
 }
 function loadEmbedImage(app, path) {
   const file = app.vault.getAbstractFileByPath(path);
-  if (!(file instanceof import_obsidian.TFile)) return Promise.resolve(null);
+  if (!(file instanceof import_obsidian2.TFile)) return Promise.resolve(null);
   return new Promise((resolve) => {
     const img = new Image();
     let done = false;
@@ -5145,7 +5990,7 @@ async function loadEmbedNotePreviews(app, paths, shouldContinue) {
   const unique = [...new Set(paths)].slice(0, EMBED_MAX_NOTES);
   await runBounded(unique, EMBED_CONCURRENCY, async (path) => {
     const entry = app.vault.getAbstractFileByPath(path);
-    if (!(entry instanceof import_obsidian.TFile)) {
+    if (!(entry instanceof import_obsidian2.TFile)) {
       result.set(path, { title: noteBaseTitle(path), excerpt: "", missing: true });
       return;
     }
@@ -5176,7 +6021,7 @@ function registerBoardEmbedProcessor(plugin, getSettings) {
       const src = embed.getAttribute("src");
       if (!src) continue;
       const target = plugin.app.metadataCache.getFirstLinkpathDest(src, ctx.sourcePath);
-      if (!(target instanceof import_obsidian.TFile) || target.extension !== "board") continue;
+      if (!(target instanceof import_obsidian2.TFile) || target.extension !== "board") continue;
       if (embed.dataset.infiniteBoardRendered === "true") continue;
       embed.dataset.infiniteBoardRendered = "true";
       const card = document.createElement("div");
@@ -5202,7 +6047,7 @@ function registerBoardEmbedProcessor(plugin, getSettings) {
       });
       embed.empty();
       embed.appendChild(card);
-      const child = new import_obsidian.MarkdownRenderChild(card);
+      const child = new import_obsidian2.MarkdownRenderChild(card);
       const targetFile = target;
       let decodedImages = /* @__PURE__ */ new Map();
       let notePreviews = /* @__PURE__ */ new Map();
@@ -5346,7 +6191,7 @@ function registerBoardEmbedProcessor(plugin, getSettings) {
 }
 
 // src/plugin/commands.ts
-var import_obsidian4 = require("obsidian");
+var import_obsidian5 = require("obsidian");
 
 // src/persistence/board-bundle.ts
 var encode = (text) => new TextEncoder().encode(text);
@@ -5454,7 +6299,7 @@ async function restoreBoardBundle(storage, folder, destination) {
 }
 
 // src/ui/board-modals.ts
-var import_obsidian2 = require("obsidian");
+var import_obsidian3 = require("obsidian");
 
 // src/export/board-exporter.ts
 var DEFAULT_EXPORT_FOLDER = "Infinite Board Exports";
@@ -5762,7 +6607,7 @@ async function openOrCreateWelcomeBoard(storage, boardPath = WELCOME_BOARD_PATH,
 }
 
 // src/ui/board-modals.ts
-var DiagnosticReportModal = class extends import_obsidian2.Modal {
+var DiagnosticReportModal = class extends import_obsidian3.Modal {
   constructor(app, report) {
     super(app);
     this.report = report;
@@ -5781,11 +6626,11 @@ var DiagnosticReportModal = class extends import_obsidian2.Modal {
     copy.addEventListener("click", () => {
       var _a;
       void ((_a = navigator.clipboard) == null ? void 0 : _a.writeText(this.report).then(
-        () => new import_obsidian2.Notice(t("modal.diagCopied"), 2400),
+        () => new import_obsidian3.Notice(t("modal.diagCopied"), 2400),
         () => {
           text.focus();
           text.select();
-          new import_obsidian2.Notice(t("modal.diagCopyManual"), 2800);
+          new import_obsidian3.Notice(t("modal.diagCopyManual"), 2800);
         }
       ));
     });
@@ -5796,7 +6641,7 @@ var DiagnosticReportModal = class extends import_obsidian2.Modal {
     });
   }
 };
-var RenameBoardModal = class extends import_obsidian2.Modal {
+var RenameBoardModal = class extends import_obsidian3.Modal {
   constructor(app, currentName, rename) {
     super(app);
     this.currentName = currentName;
@@ -5837,14 +6682,14 @@ var RenameBoardModal = class extends import_obsidian2.Modal {
       this.close();
     } catch (error) {
       console.error("Infinite Board: rename failed", error);
-      new import_obsidian2.Notice(error instanceof Error ? error.message : t("modal.renameFailed"), 5e3);
+      new import_obsidian3.Notice(error instanceof Error ? error.message : t("modal.renameFailed"), 5e3);
     }
   }
   onClose() {
     this.contentEl.empty();
   }
 };
-var SaveRecoveryModal = class extends import_obsidian2.Modal {
+var SaveRecoveryModal = class extends import_obsidian3.Modal {
   constructor(app, canRetry, retry, saveRecoveryCopy, createRepairCopy) {
     super(app);
     this.canRetry = canRetry;
@@ -5884,14 +6729,14 @@ var SaveRecoveryModal = class extends import_obsidian2.Modal {
     } catch (error) {
       console.error("Infinite Board: recovery action failed", error);
       button.disabled = false;
-      new import_obsidian2.Notice(t("modal.recoveryFailed"), 6e3);
+      new import_obsidian3.Notice(t("modal.recoveryFailed"), 6e3);
     }
   }
   onClose() {
     this.contentEl.empty();
   }
 };
-var ConflictRecoveryModal = class extends import_obsidian2.Modal {
+var ConflictRecoveryModal = class extends import_obsidian3.Modal {
   constructor(app, conflictPath, openConflictCopy) {
     super(app);
     this.conflictPath = conflictPath;
@@ -5915,14 +6760,14 @@ var ConflictRecoveryModal = class extends import_obsidian2.Modal {
     } catch (error) {
       console.error("Infinite Board: open conflict copy failed", error);
       button.disabled = false;
-      new import_obsidian2.Notice(t("modal.conflictOpenFailed"), 6e3);
+      new import_obsidian3.Notice(t("modal.conflictOpenFailed"), 6e3);
     }
   }
   onClose() {
     this.contentEl.empty();
   }
 };
-var ImageRecoveryModal = class extends import_obsidian2.Modal {
+var ImageRecoveryModal = class extends import_obsidian3.Modal {
   constructor(app, health, recover, trashUnlinked, elementCounts) {
     super(app);
     this.health = health;
@@ -5972,7 +6817,7 @@ var ImageRecoveryModal = class extends import_obsidian2.Modal {
         void this.trashUnlinked().then(() => this.close()).catch((error) => {
           console.error("Infinite Board: trash unlinked attachments failed", error);
           confirmTrashButton.disabled = false;
-          new import_obsidian2.Notice(t("modal.healthTrashFailed"), 5e3);
+          new import_obsidian3.Notice(t("modal.healthTrashFailed"), 5e3);
         });
       });
     }
@@ -5988,7 +6833,7 @@ var ImageRecoveryModal = class extends import_obsidian2.Modal {
     this.contentEl.empty();
   }
 };
-var RestoreBundleModal = class extends import_obsidian2.Modal {
+var RestoreBundleModal = class extends import_obsidian3.Modal {
   constructor(app, restore) {
     super(app);
     this.restore = restore;
@@ -6004,7 +6849,7 @@ var RestoreBundleModal = class extends import_obsidian2.Modal {
       submit.disabled = true;
       void this.restore(input.value.trim()).then(() => this.close()).catch((error) => {
         submit.disabled = false;
-        new import_obsidian2.Notice(error instanceof Error ? error.message : t("modal.restoreFailed"), 8e3);
+        new import_obsidian3.Notice(error instanceof Error ? error.message : t("modal.restoreFailed"), 8e3);
       });
     });
   }
@@ -6012,7 +6857,7 @@ var RestoreBundleModal = class extends import_obsidian2.Modal {
     this.contentEl.empty();
   }
 };
-var ExportFolderPickerModal = class extends import_obsidian2.FuzzySuggestModal {
+var ExportFolderPickerModal = class extends import_obsidian3.FuzzySuggestModal {
   constructor(app, currentBoardFolder, onSelect) {
     super(app);
     this.currentBoardFolder = currentBoardFolder;
@@ -6022,7 +6867,7 @@ var ExportFolderPickerModal = class extends import_obsidian2.FuzzySuggestModal {
   }
   getItems() {
     const allFiles = typeof this.app.vault.getAllLoadedFiles === "function" ? this.app.vault.getAllLoadedFiles() : [];
-    const vaultFolders = allFiles.filter((entry) => entry instanceof import_obsidian2.TFolder).map((folder) => folder.path === "/" ? "" : folder.path).sort((a, b) => a.localeCompare(b));
+    const vaultFolders = allFiles.filter((entry) => entry instanceof import_obsidian3.TFolder).map((folder) => folder.path === "/" ? "" : folder.path).sort((a, b) => a.localeCompare(b));
     const seen = /* @__PURE__ */ new Set();
     const ordered = [];
     const push = (value) => {
@@ -6046,7 +6891,7 @@ var ExportFolderPickerModal = class extends import_obsidian2.FuzzySuggestModal {
     this.onSelect(folder);
   }
 };
-var ExportBoardModal = class extends import_obsidian2.Modal {
+var ExportBoardModal = class extends import_obsidian3.Modal {
   constructor(app, hasSelection, defaultBackgroundColor, onExport, initialDestination = "vault", initialFolder = DEFAULT_EXPORT_FOLDER, currentBoardFolder = "", initialScope = "all") {
     var _a;
     super(app);
@@ -6064,10 +6909,10 @@ var ExportBoardModal = class extends import_obsidian2.Modal {
   }
   onOpen() {
     this.setTitle(t("modal.exportTitle"));
-    new import_obsidian2.Setting(this.contentEl).setName(t("modal.exportFormat")).setDesc(t("modal.exportFormatDesc")).addDropdown((dropdown) => dropdown.addOption("png", t("modal.exportFormatPng")).addOption("pdf", t("modal.exportFormatPdf")).setValue(this.format).onChange((value) => {
+    new import_obsidian3.Setting(this.contentEl).setName(t("modal.exportFormat")).setDesc(t("modal.exportFormatDesc")).addDropdown((dropdown) => dropdown.addOption("png", t("modal.exportFormatPng")).addOption("pdf", t("modal.exportFormatPdf")).setValue(this.format).onChange((value) => {
       this.format = value;
     }));
-    new import_obsidian2.Setting(this.contentEl).setName(t("modal.exportScope")).addDropdown((dropdown) => {
+    new import_obsidian3.Setting(this.contentEl).setName(t("modal.exportScope")).addDropdown((dropdown) => {
       dropdown.addOption("all", t("modal.exportScopeAll"));
       if (this.hasSelection) dropdown.addOption("selection", t("modal.exportScopeSelection"));
       dropdown.setValue(this.exportScope).onChange((value) => {
@@ -6075,11 +6920,11 @@ var ExportBoardModal = class extends import_obsidian2.Modal {
       });
     });
     let folderSetting = null;
-    new import_obsidian2.Setting(this.contentEl).setName(t("modal.exportDest")).setDesc(t("modal.exportDestDesc")).addDropdown((dropdown) => dropdown.addOption("vault", t("modal.exportDestVault")).addOption("system", import_obsidian2.Platform.isMobileApp ? t("modal.exportDestSystemMobile") : t("modal.exportDestSystemDesktop")).setValue(this.destination).onChange((value) => {
+    new import_obsidian3.Setting(this.contentEl).setName(t("modal.exportDest")).setDesc(t("modal.exportDestDesc")).addDropdown((dropdown) => dropdown.addOption("vault", t("modal.exportDestVault")).addOption("system", import_obsidian3.Platform.isMobileApp ? t("modal.exportDestSystemMobile") : t("modal.exportDestSystemDesktop")).setValue(this.destination).onChange((value) => {
       this.destination = value === "system" ? "system" : "vault";
       if (folderSetting) folderSetting.settingEl.hidden = this.destination !== "vault";
     }));
-    folderSetting = new import_obsidian2.Setting(this.contentEl).setClass("infinite-board-export-folder-setting").setName(t("modal.exportFolder")).setDesc(t("modal.exportFolderDesc"));
+    folderSetting = new import_obsidian3.Setting(this.contentEl).setClass("infinite-board-export-folder-setting").setName(t("modal.exportFolder")).setDesc(t("modal.exportFolderDesc"));
     folderSetting.addText((text) => {
       text.setPlaceholder(DEFAULT_EXPORT_FOLDER).setValue(this.folderPath || "/").onChange((value) => {
         this.folderPath = value;
@@ -6092,10 +6937,10 @@ var ExportBoardModal = class extends import_obsidian2.Modal {
       }));
     });
     folderSetting.settingEl.hidden = this.destination !== "vault";
-    new import_obsidian2.Setting(this.contentEl).setName(t("modal.exportScale")).setDesc(t("modal.exportScaleDesc")).addDropdown((dropdown) => dropdown.addOption("1", t("modal.exportScale1")).addOption("2", t("modal.exportScale2")).addOption("3", t("modal.exportScale3")).setValue(String(this.scale)).onChange((value) => {
+    new import_obsidian3.Setting(this.contentEl).setName(t("modal.exportScale")).setDesc(t("modal.exportScaleDesc")).addDropdown((dropdown) => dropdown.addOption("1", t("modal.exportScale1")).addOption("2", t("modal.exportScale2")).addOption("3", t("modal.exportScale3")).setValue(String(this.scale)).onChange((value) => {
       this.scale = Number(value);
     }));
-    new import_obsidian2.Setting(this.contentEl).setName(t("modal.exportBg")).setDesc(t("modal.exportBgDesc")).addToggle((toggle) => toggle.setValue(this.includeBackground).onChange((value) => {
+    new import_obsidian3.Setting(this.contentEl).setName(t("modal.exportBg")).setDesc(t("modal.exportBgDesc")).addToggle((toggle) => toggle.setValue(this.includeBackground).onChange((value) => {
       this.includeBackground = value;
     }));
     const actions = this.contentEl.createDiv({ cls: "infinite-board-crop-actions" });
@@ -6105,7 +6950,7 @@ var ExportBoardModal = class extends import_obsidian2.Modal {
     confirm.addEventListener("click", () => {
       const rawFolder = this.folderPath.trim() === "/" ? "" : this.folderPath;
       if (this.destination === "vault" && normalizeExportFolderPath(rawFolder) === null) {
-        new import_obsidian2.Notice(t("modal.exportInvalidFolder"), 4500);
+        new import_obsidian3.Notice(t("modal.exportInvalidFolder"), 4500);
         return;
       }
       confirm.disabled = true;
@@ -6120,7 +6965,7 @@ var ExportBoardModal = class extends import_obsidian2.Modal {
       }).then(() => this.close()).catch((error) => {
         console.error("Infinite Board: export failed", error);
         confirm.disabled = false;
-        new import_obsidian2.Notice(error instanceof Error ? error.message : t("modal.exportFailed"), 6e3);
+        new import_obsidian3.Notice(error instanceof Error ? error.message : t("modal.exportFailed"), 6e3);
       });
     });
   }
@@ -6128,7 +6973,7 @@ var ExportBoardModal = class extends import_obsidian2.Modal {
     this.contentEl.empty();
   }
 };
-var ClipboardFallbackModal = class extends import_obsidian2.Modal {
+var ClipboardFallbackModal = class extends import_obsidian3.Modal {
   constructor(app, onOpenExport) {
     super(app);
     this.onOpenExport = onOpenExport;
@@ -6152,7 +6997,7 @@ var ClipboardFallbackModal = class extends import_obsidian2.Modal {
 function bundleStorage(app) {
   const file = (path) => {
     const entry = app.vault.getAbstractFileByPath(path);
-    if (!(entry instanceof import_obsidian2.TFile)) throw new Error(t("modal.bundleFileMissing", { path }));
+    if (!(entry instanceof import_obsidian3.TFile)) throw new Error(t("modal.bundleFileMissing", { path }));
     return entry;
   };
   return {
@@ -6171,36 +7016,117 @@ function bundleStorage(app) {
 }
 
 // src/ui/unsaved-recovery-modal.ts
-var import_obsidian3 = require("obsidian");
-var UnsavedRecoveryModal = class extends import_obsidian3.Modal {
-  constructor(app, recovery, saveCopy) {
+var import_obsidian4 = require("obsidian");
+function formatBytes(bytes) {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KiB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MiB`;
+}
+var UnsavedRecoveryModal = class extends import_obsidian4.Modal {
+  constructor(app, recovery, saveCopy, coordinator, savePersistedCopy) {
     super(app);
     this.recovery = recovery;
     this.saveCopy = saveCopy;
+    this.coordinator = coordinator;
+    this.savePersistedCopy = savePersistedCopy;
   }
   onOpen() {
     this.setTitle(t("modal.unsavedTitle"));
-    this.contentEl.createDiv({ text: t("modal.unsavedDesc") });
-    if (!this.recovery.size) {
-      this.contentEl.createDiv({ text: t("modal.unsavedEmpty") });
+    this.contentEl.addClass("infinite-board-recovery-modal");
+    this.contentEl.createDiv({ cls: "infinite-board-recovery-desc", text: t("modal.unsavedDesc") });
+    const listEl = this.contentEl.createDiv({ cls: "infinite-board-recovery-list" });
+    void this.renderEntries(listEl);
+  }
+  async renderEntries(listEl) {
+    var _a;
+    listEl.empty();
+    const memoryItems = this.recovery.list();
+    const persistedItems = this.coordinator ? await this.coordinator.listPendingMetadata() : [];
+    if (!memoryItems.length && !persistedItems.length) {
+      listEl.createDiv({ cls: "infinite-board-recovery-empty", text: t("modal.unsavedEmpty") });
       return;
     }
-    for (const snapshot of this.recovery.list()) {
-      const row = this.contentEl.createDiv();
-      row.createDiv({ text: snapshot.sourcePath });
-      const save = row.createEl("button", { text: t("modal.unsavedSave"), attr: { type: "button" } });
+    const modeLabel = ((_a = this.coordinator) == null ? void 0 : _a.storageMode) === "indexeddb" ? t("modal.recoveryModePersistent") : t("modal.recoveryModeMemory");
+    for (const meta of persistedItems) {
+      const row = listEl.createDiv({ cls: "infinite-board-recovery-row" });
+      const info = row.createDiv({ cls: "infinite-board-recovery-info" });
+      info.createDiv({ cls: "infinite-board-recovery-path", text: meta.sourcePath });
+      const detail = `${modeLabel} \xB7 ${formatBytes(meta.byteLength)} \xB7 ${new Date(meta.capturedAt).toLocaleString()} \xB7 ${meta.reason}`;
+      info.createDiv({ cls: "infinite-board-recovery-meta", text: detail });
+      const actions = row.createDiv({ cls: "infinite-board-recovery-actions" });
+      const saveBtn = actions.createEl("button", { text: t("modal.unsavedSave"), attr: { type: "button" } });
+      saveBtn.addEventListener("click", () => {
+        if (!this.coordinator || !this.savePersistedCopy) return;
+        saveBtn.disabled = true;
+        void this.coordinator.readSnapshot(meta.snapshotId).then(async (snapshot) => {
+          if (!snapshot) throw new Error("Snapshot missing");
+          const result = await this.savePersistedCopy(snapshot);
+          if (result.unappliedDraft) {
+            new import_obsidian4.Notice(t("modal.recoveryMissingDraft"), 9e3);
+          }
+          row.remove();
+          if (!listEl.children.length) this.close();
+        }).catch((error) => {
+          saveBtn.disabled = false;
+          console.error("Infinite Board: persisted recovery failed", error);
+          new import_obsidian4.Notice(t("modal.unsavedFailed"), 1e4);
+        });
+      });
+      if (meta.hasDraft && this.coordinator) {
+        const draftBtn = actions.createEl("button", { text: t("modal.recoveryCopyDraftBtn"), attr: { type: "button" } });
+        draftBtn.addEventListener("click", () => {
+          void this.coordinator.readSnapshot(meta.snapshotId).then(async (snap) => {
+            var _a2;
+            if (!(snap == null ? void 0 : snap.draft)) return;
+            await ((_a2 = navigator.clipboard) == null ? void 0 : _a2.writeText(snap.draft.text));
+            new import_obsidian4.Notice(t("modal.recoveryDraftCopied"), 3e3);
+          }).catch(() => {
+          });
+        });
+      }
+      if (this.coordinator) {
+        let armed = false;
+        const discardBtn = actions.createEl("button", {
+          cls: "infinite-board-recovery-discard",
+          text: t("modal.recoveryDiscardBtn"),
+          attr: { type: "button" }
+        });
+        discardBtn.addEventListener("click", () => {
+          if (!armed) {
+            armed = true;
+            discardBtn.setText(t("modal.recoveryDiscardConfirm"));
+            return;
+          }
+          discardBtn.disabled = true;
+          void this.coordinator.discardSnapshot(meta.snapshotId).then(() => {
+            row.remove();
+            if (!listEl.children.length) this.close();
+          });
+        });
+      }
+    }
+    for (const snapshot of memoryItems) {
+      const row = listEl.createDiv({ cls: "infinite-board-recovery-row" });
+      const info = row.createDiv({ cls: "infinite-board-recovery-info" });
+      info.createDiv({ cls: "infinite-board-recovery-path", text: snapshot.sourcePath });
+      info.createDiv({ cls: "infinite-board-recovery-meta", text: t("modal.recoveryModeMemory") });
+      const actions = row.createDiv({ cls: "infinite-board-recovery-actions" });
+      const save = actions.createEl("button", { text: t("modal.unsavedSave"), attr: { type: "button" } });
       save.addEventListener("click", () => {
         save.disabled = true;
         void this.saveCopy(snapshot).then(() => {
           row.remove();
-          if (!this.recovery.size) this.close();
+          if (!listEl.children.length) this.close();
         }).catch((error) => {
           save.disabled = false;
           console.error("Infinite Board: emergency recovery failed", error);
-          new import_obsidian3.Notice(t("modal.unsavedFailed"), 1e4);
+          new import_obsidian4.Notice(t("modal.unsavedFailed"), 1e4);
         });
       });
     }
+    const footer = this.contentEl.createDiv({ cls: "infinite-board-recovery-footer" });
+    const laterBtn = footer.createEl("button", { text: t("modal.recoveryLaterBtn"), attr: { type: "button" } });
+    laterBtn.addEventListener("click", () => this.close());
   }
   onClose() {
     this.contentEl.empty();
@@ -6245,10 +7171,10 @@ function registerPluginCommands(plugin, getActiveView) {
     callback: () => new RestoreBundleModal(plugin.app, async (folder) => {
       const root = "Infinite Board Restores";
       const entry = plugin.app.vault.getAbstractFileByPath(root);
-      if (entry && !(entry instanceof import_obsidian4.TFolder)) throw new Error(t("modal.restoreRootOccupied"));
+      if (entry && !(entry instanceof import_obsidian5.TFolder)) throw new Error(t("modal.restoreRootOccupied"));
       if (!entry) await plugin.app.vault.createFolder(root);
       const path = await restoreBoardBundle(bundleStorage(plugin.app), folder, `${root}/${makeId("restored")}`);
-      new import_obsidian4.Notice(t("modal.restoreDone", { path }), 8e3);
+      new import_obsidian5.Notice(t("modal.restoreDone", { path }), 8e3);
     }).open()
   });
   plugin.addCommand({
@@ -6257,7 +7183,9 @@ function registerPluginCommands(plugin, getActiveView) {
     callback: () => new UnsavedRecoveryModal(
       plugin.app,
       plugin.unsavedRecovery,
-      (snapshot) => plugin.saveUnsavedSnapshot(snapshot)
+      (snapshot) => plugin.saveUnsavedSnapshot(snapshot),
+      plugin.recoveryCoordinator,
+      plugin.savePersistedRecoverySnapshot ? (snapshot) => plugin.savePersistedRecoverySnapshot(snapshot) : void 0
     ).open()
   });
   plugin.addCommand({
@@ -6278,7 +7206,7 @@ function registerPluginCommands(plugin, getActiveView) {
       plugin.settings.paper.pattern = next;
       void plugin.saveSettings();
       plugin.refreshOpenViews();
-      new import_obsidian4.Notice(t("paper.cycledNotice", { label: paperPatternLabel(next) }), 2200);
+      new import_obsidian5.Notice(t("paper.cycledNotice", { label: paperPatternLabel(next) }), 2200);
     }
   });
   plugin.addCommand({
@@ -6321,6 +7249,87 @@ function registerPluginCommands(plugin, getActiveView) {
       return true;
     }
   });
+}
+
+// src/plugin/recovery-copy-service.ts
+var import_obsidian6 = require("obsidian");
+var RECOVERY_ROOT = "Infinite Board Recoveries";
+async function ensureRecoveryFolder(app) {
+  const existing = app.vault.getAbstractFileByPath(RECOVERY_ROOT);
+  if (existing && !(existing instanceof import_obsidian6.TFolder)) throw new Error("Recovery root is not a directory");
+  if (!existing) await app.vault.createFolder(RECOVERY_ROOT);
+}
+function uniqueRecoveryPath(app, sourcePath, suffix) {
+  const slash = sourcePath.lastIndexOf("/");
+  const basename = sourcePath.slice(slash + 1).replace(/\.board$/i, "") || "board";
+  let candidate = (0, import_obsidian6.normalizePath)(`${RECOVERY_ROOT}/${basename} (${suffix}).board`);
+  if (!app.vault.getAbstractFileByPath(candidate)) return candidate;
+  let seq = 1;
+  while (app.vault.getAbstractFileByPath(candidate)) {
+    candidate = (0, import_obsidian6.normalizePath)(`${RECOVERY_ROOT}/${basename} (${suffix} ${makeId("copy")}-${seq}).board`);
+    seq += 1;
+  }
+  return candidate;
+}
+async function saveEmergencyUnsavedSnapshot(app, recovery, snapshot) {
+  const board = parseBoard(snapshot.raw);
+  board.revision = createBoardRevision();
+  const raw = serializeBoard(board);
+  await ensureRecoveryFolder(app);
+  const path = uniqueRecoveryPath(app, snapshot.sourcePath, `${t("welcome.sessionRecoverySuffix")} ${makeId("copy")}`);
+  const file = await app.vault.create(path, raw);
+  if (await app.vault.read(file) !== raw) throw new Error("Emergency recovery verification failed");
+  recovery.complete(snapshot);
+  new import_obsidian6.Notice(t("modal.unsavedSaved", { path }), 8e3);
+  return path;
+}
+async function saveRecoveredSnapshotCopy(app, coordinator, snapshot) {
+  const scope = coordinator.scope;
+  if (!scope) throw new Error("Recovery scope unavailable");
+  const validated = validateRecoverySnapshot(
+    snapshot,
+    scope,
+    coordinator.activeChannel,
+    coordinator.quotaConfig.hardBytes
+  );
+  if (!validated.ok) {
+    throw new Error(`Invalid recovery snapshot: ${validated.reason}`);
+  }
+  const board = validated.board;
+  let unappliedDraft = null;
+  if (snapshot.draft) {
+    const target = board.elements.find((el) => el.id === snapshot.draft.elementId);
+    if (target && !target.locked && target.type === snapshot.draft.elementType) {
+      const now = (/* @__PURE__ */ new Date()).toISOString();
+      if (target.type === "text") {
+        target.text = snapshot.draft.text;
+        target.updatedAt = now;
+      } else if (target.type === "shape") {
+        target.label = snapshot.draft.text.trim() || void 0;
+        target.updatedAt = now;
+      }
+    } else {
+      unappliedDraft = snapshot.draft;
+    }
+  }
+  board.revision = createBoardRevision();
+  const raw = serializeBoard(board);
+  const missingAssets = snapshot.assetPaths.filter(
+    (assetPath) => !(app.vault.getAbstractFileByPath(assetPath) instanceof import_obsidian6.TFile)
+  );
+  await ensureRecoveryFolder(app);
+  const path = uniqueRecoveryPath(app, snapshot.sourcePath, `${t("welcome.sessionRecoverySuffix")} ${makeId("copy")}`);
+  const file = await app.vault.create(path, raw);
+  if (await app.vault.read(file) !== raw) {
+    throw new Error("Recovery copy readback verification failed");
+  }
+  await coordinator.acknowledgeSaved(snapshot.scopeKey, snapshot.sequence, snapshot.snapshotId);
+  if (missingAssets.length > 0) {
+    new import_obsidian6.Notice(t("modal.recoverySavedMissingAssets", { path, count: missingAssets.length }), 1e4);
+  } else {
+    new import_obsidian6.Notice(t("modal.unsavedSaved", { path }), 8e3);
+  }
+  return { path, missingAssets, unappliedDraft };
 }
 
 // src/plugin/settings.ts
@@ -6466,8 +7475,8 @@ function mergeSettings(loaded) {
 }
 
 // src/plugin/settings-tab.ts
-var import_obsidian5 = require("obsidian");
-var InfiniteBoardSettingTab = class extends import_obsidian5.PluginSettingTab {
+var import_obsidian7 = require("obsidian");
+var InfiniteBoardSettingTab = class extends import_obsidian7.PluginSettingTab {
   constructor(app, plugin) {
     super(app, plugin);
     this.plugin = plugin;
@@ -6476,8 +7485,8 @@ var InfiniteBoardSettingTab = class extends import_obsidian5.PluginSettingTab {
     const { containerEl } = this;
     containerEl.empty();
     containerEl.createEl("h2", { text: t("settings.title") });
-    new import_obsidian5.Setting(containerEl).setName(t("settings.langSection")).setHeading();
-    new import_obsidian5.Setting(containerEl).setName(t("settings.langName")).setDesc(t("settings.langDesc")).addDropdown((dropdown) => {
+    new import_obsidian7.Setting(containerEl).setName(t("settings.langSection")).setHeading();
+    new import_obsidian7.Setting(containerEl).setName(t("settings.langName")).setDesc(t("settings.langDesc")).addDropdown((dropdown) => {
       var _a;
       return dropdown.addOption("auto", t("settings.langAuto")).addOption("zh", t("settings.langZh")).addOption("en", t("settings.langEn")).setValue((_a = this.plugin.settings.language) != null ? _a : "auto").onChange(async (value) => {
         var _a2, _b;
@@ -6493,13 +7502,13 @@ var InfiniteBoardSettingTab = class extends import_obsidian5.PluginSettingTab {
         this.display();
       });
     });
-    new import_obsidian5.Setting(containerEl).setName(t("settings.guideSection")).setHeading();
-    new import_obsidian5.Setting(containerEl).setName(t("settings.guideName")).setDesc(t("settings.guideDesc")).addButton((button) => button.setButtonText(t("settings.guideBtn")).setCta().onClick(() => this.plugin.openWelcomeGuide()));
-    new import_obsidian5.Setting(containerEl).setName(t("settings.guideFreshName")).setDesc(t("settings.guideFreshDesc")).addButton((button) => button.setButtonText(t("settings.guideFreshBtn")).onClick(() => {
+    new import_obsidian7.Setting(containerEl).setName(t("settings.guideSection")).setHeading();
+    new import_obsidian7.Setting(containerEl).setName(t("settings.guideName")).setDesc(t("settings.guideDesc")).addButton((button) => button.setButtonText(t("settings.guideBtn")).setCta().onClick(() => this.plugin.openWelcomeGuide()));
+    new import_obsidian7.Setting(containerEl).setName(t("settings.guideFreshName")).setDesc(t("settings.guideFreshDesc")).addButton((button) => button.setButtonText(t("settings.guideFreshBtn")).onClick(() => {
       void this.plugin.createFreshWelcomeGuide();
     }));
-    new import_obsidian5.Setting(containerEl).setName(t("settings.paperSection")).setHeading();
-    new import_obsidian5.Setting(containerEl).setName(t("settings.patternName")).setDesc(t("settings.patternDesc")).addDropdown((dropdown) => {
+    new import_obsidian7.Setting(containerEl).setName(t("settings.paperSection")).setHeading();
+    new import_obsidian7.Setting(containerEl).setName(t("settings.patternName")).setDesc(t("settings.patternDesc")).addDropdown((dropdown) => {
       for (const key of PAPER_PATTERN_ORDER) dropdown.addOption(key, paperPatternLabel(key));
       dropdown.setValue(this.plugin.settings.paper.pattern).onChange(async (value) => {
         this.plugin.settings.paper.pattern = value;
@@ -6507,7 +7516,7 @@ var InfiniteBoardSettingTab = class extends import_obsidian5.PluginSettingTab {
         this.plugin.refreshOpenViews();
       });
     });
-    new import_obsidian5.Setting(containerEl).setName(t("settings.densityName")).setDesc(t("settings.densityDesc")).addDropdown((dropdown) => {
+    new import_obsidian7.Setting(containerEl).setName(t("settings.densityName")).setDesc(t("settings.densityDesc")).addDropdown((dropdown) => {
       var _a;
       for (const key of PAPER_DENSITY_ORDER) dropdown.addOption(key, paperDensityLabel(key));
       dropdown.setValue((_a = this.plugin.settings.paper.density) != null ? _a : "standard").onChange(async (value) => {
@@ -6516,7 +7525,7 @@ var InfiniteBoardSettingTab = class extends import_obsidian5.PluginSettingTab {
         this.plugin.refreshOpenViews();
       });
     });
-    new import_obsidian5.Setting(containerEl).setName(t("settings.followDarkName")).setDesc(t("settings.followDarkDesc")).addToggle((toggle) => toggle.setValue(this.plugin.settings.paper.followObsidianTheme !== false).onChange(async (value) => {
+    new import_obsidian7.Setting(containerEl).setName(t("settings.followDarkName")).setDesc(t("settings.followDarkDesc")).addToggle((toggle) => toggle.setValue(this.plugin.settings.paper.followObsidianTheme !== false).onChange(async (value) => {
       var _a;
       this.plugin.settings.paper.followObsidianTheme = value;
       if (value && ((_a = PAPER_TONES[this.plugin.settings.paper.tone]) == null ? void 0 : _a.isDark)) {
@@ -6526,7 +7535,7 @@ var InfiniteBoardSettingTab = class extends import_obsidian5.PluginSettingTab {
       await this.plugin.saveSettings();
       this.plugin.refreshOpenViews();
     }));
-    new import_obsidian5.Setting(containerEl).setName(t("settings.toneName")).setDesc(t("settings.toneDesc")).addDropdown((dropdown) => {
+    new import_obsidian7.Setting(containerEl).setName(t("settings.toneName")).setDesc(t("settings.toneDesc")).addDropdown((dropdown) => {
       for (const key of Object.keys(PAPER_TONES)) dropdown.addOption(key, paperToneLabel(key));
       dropdown.setValue(this.plugin.settings.paper.tone).onChange(async (value) => {
         applyPaperToneSelection(this.plugin.settings.paper, value);
@@ -6534,17 +7543,17 @@ var InfiniteBoardSettingTab = class extends import_obsidian5.PluginSettingTab {
         this.plugin.refreshOpenViews();
       });
     });
-    new import_obsidian5.Setting(containerEl).setName(t("settings.assistSection")).setHeading();
-    new import_obsidian5.Setting(containerEl).setName(t("settings.holdName")).setDesc(t("settings.holdDesc")).addToggle((toggle) => toggle.setValue(this.plugin.settings.holdToShape).onChange(async (value) => {
+    new import_obsidian7.Setting(containerEl).setName(t("settings.assistSection")).setHeading();
+    new import_obsidian7.Setting(containerEl).setName(t("settings.holdName")).setDesc(t("settings.holdDesc")).addToggle((toggle) => toggle.setValue(this.plugin.settings.holdToShape).onChange(async (value) => {
       this.plugin.settings.holdToShape = value;
       await this.plugin.saveSettings();
     }));
-    new import_obsidian5.Setting(containerEl).setName(t("settings.feedbackSection")).setHeading();
-    new import_obsidian5.Setting(containerEl).setName(t("settings.feedbackName", { email: FEEDBACK_EMAIL })).setDesc(t("settings.feedbackDesc")).addButton((button) => button.setButtonText(t("settings.copyEmailBtn")).onClick(() => {
+    new import_obsidian7.Setting(containerEl).setName(t("settings.feedbackSection")).setHeading();
+    new import_obsidian7.Setting(containerEl).setName(t("settings.feedbackName", { email: FEEDBACK_EMAIL })).setDesc(t("settings.feedbackDesc")).addButton((button) => button.setButtonText(t("settings.copyEmailBtn")).onClick(() => {
       var _a;
       void ((_a = navigator.clipboard) == null ? void 0 : _a.writeText(FEEDBACK_EMAIL).then(
-        () => new import_obsidian5.Notice(t("settings.emailCopied", { email: FEEDBACK_EMAIL }), 2800),
-        () => new import_obsidian5.Notice(t("settings.emailManual", { email: FEEDBACK_EMAIL }), 4e3)
+        () => new import_obsidian7.Notice(t("settings.emailCopied", { email: FEEDBACK_EMAIL }), 2800),
+        () => new import_obsidian7.Notice(t("settings.emailManual", { email: FEEDBACK_EMAIL }), 4e3)
       ));
     })).addButton((button) => button.setButtonText(t("settings.sendEmailBtn")).onClick(() => {
       const subject = encodeURIComponent(t("settings.emailSubject"));
@@ -6554,7 +7563,7 @@ var InfiniteBoardSettingTab = class extends import_obsidian5.PluginSettingTab {
 };
 
 // src/plugin/welcome-service.ts
-var import_obsidian6 = require("obsidian");
+var import_obsidian8 = require("obsidian");
 var WelcomeGuideService = class {
   constructor(app, viewType, getSettings, saveSettings) {
     this.app = app;
@@ -6591,17 +7600,17 @@ var WelcomeGuideService = class {
         this.open();
       });
       fragment.append(link, t("welcome.feedbackSuffix", { email: FEEDBACK_EMAIL }));
-      new import_obsidian6.Notice(fragment, 12e3);
+      new import_obsidian8.Notice(fragment, 12e3);
     } catch (error) {
       console.error("Infinite Board: automatic welcome guide creation failed", error);
-      if (!this.unloading) new import_obsidian6.Notice(t("welcome.autoCreateFailed"), 7e3);
+      if (!this.unloading) new import_obsidian8.Notice(t("welcome.autoCreateFailed"), 7e3);
     }
   }
   open() {
     if (this.openingWelcome) return;
     this.openingWelcome = this.showWelcomeBoard().catch((error) => {
       console.error("Infinite Board: welcome guide failed", error);
-      if (!this.unloading) new import_obsidian6.Notice(t("welcome.openFailed"), 7e3);
+      if (!this.unloading) new import_obsidian8.Notice(t("welcome.openFailed"), 7e3);
     }).finally(() => {
       this.openingWelcome = null;
     });
@@ -6613,28 +7622,28 @@ var WelcomeGuideService = class {
       let targetPath = welcomeBoardLatestPathForLocale(locale);
       if (this.app.vault.getAbstractFileByPath(targetPath)) {
         const stamp = window.moment().format("YYYY-MM-DD HH-mm-ss");
-        targetPath = (0, import_obsidian6.normalizePath)(`${WELCOME_FOLDER}/${baseName} (v${WELCOME_GUIDE_VERSION} ${stamp}).board`);
+        targetPath = (0, import_obsidian8.normalizePath)(`${WELCOME_FOLDER}/${baseName} (v${WELCOME_GUIDE_VERSION} ${stamp}).board`);
         if (this.app.vault.getAbstractFileByPath(targetPath)) {
-          targetPath = (0, import_obsidian6.normalizePath)(`${WELCOME_FOLDER}/${baseName} (v${WELCOME_GUIDE_VERSION} ${stamp} ${makeId("guide")}).board`);
+          targetPath = (0, import_obsidian8.normalizePath)(`${WELCOME_FOLDER}/${baseName} (v${WELCOME_GUIDE_VERSION} ${stamp} ${makeId("guide")}).board`);
         }
       }
       const { file } = await this.createWelcomeGuide(targetPath, locale);
       if (this.unloading) return;
       const workspace = this.app.workspace;
-      const existing = workspace.getLeavesOfType(this.viewType).find((leaf) => leaf.view instanceof import_obsidian6.FileView && leaf.view.file === file);
+      const existing = workspace.getLeavesOfType(this.viewType).find((leaf) => leaf.view instanceof import_obsidian8.FileView && leaf.view.file === file);
       if (existing) await workspace.revealLeaf(existing);
       else await workspace.getLeaf("tab").openFile(file);
-      new import_obsidian6.Notice(t("welcome.freshCreated", { path: file.path }), 5e3);
+      new import_obsidian8.Notice(t("welcome.freshCreated", { path: file.path }), 5e3);
     } catch (error) {
       console.error("Infinite Board: fresh welcome guide creation failed", error);
-      new import_obsidian6.Notice(t("welcome.freshFailed"), 6e3);
+      new import_obsidian8.Notice(t("welcome.freshFailed"), 6e3);
     }
   }
   async resolveLatestGuidePath(locale) {
     const primary = welcomeBoardPathForLocale(locale);
     const existing = this.app.vault.getAbstractFileByPath(primary);
     if (!existing) return primary;
-    if (existing instanceof import_obsidian6.TFile) {
+    if (existing instanceof import_obsidian8.TFile) {
       try {
         const raw = await this.app.vault.read(existing);
         if (isCurrentWelcomeGuideContent(raw)) return primary;
@@ -6665,18 +7674,18 @@ var WelcomeGuideService = class {
     return openOrCreateWelcomeBoard({
       findBoard: (path) => {
         const entry = vault.getAbstractFileByPath(path);
-        if (entry && !(entry instanceof import_obsidian6.TFile)) throw new Error(`Guide path is occupied: ${path}`);
-        return entry instanceof import_obsidian6.TFile ? entry : null;
+        if (entry && !(entry instanceof import_obsidian8.TFile)) throw new Error(`Guide path is occupied: ${path}`);
+        return entry instanceof import_obsidian8.TFile ? entry : null;
       },
       ensureFolder: async (path) => {
         checkActive();
         const entry = vault.getAbstractFileByPath(path);
-        if (entry instanceof import_obsidian6.TFolder) return;
+        if (entry instanceof import_obsidian8.TFolder) return;
         if (entry) throw new Error(`Guide folder path is occupied: ${path}`);
         try {
           await vault.createFolder(path);
         } catch (error) {
-          if (!(vault.getAbstractFileByPath(path) instanceof import_obsidian6.TFolder)) throw error;
+          if (!(vault.getAbstractFileByPath(path) instanceof import_obsidian8.TFolder)) throw error;
         }
       },
       createBoard: (path, raw) => {
@@ -6689,31 +7698,15 @@ var WelcomeGuideService = class {
     const { file } = await this.ensureWelcomeGuide();
     if (this.unloading) return;
     const workspace = this.app.workspace;
-    const existing = workspace.getLeavesOfType(this.viewType).find((leaf) => leaf.view instanceof import_obsidian6.FileView && leaf.view.file === file);
+    const existing = workspace.getLeavesOfType(this.viewType).find((leaf) => leaf.view instanceof import_obsidian8.FileView && leaf.view.file === file);
     if (existing) await workspace.revealLeaf(existing);
     else await workspace.getLeaf("tab").openFile(file);
   }
 };
-async function saveEmergencyUnsavedSnapshot(app, recovery, snapshot) {
-  const slash = snapshot.sourcePath.lastIndexOf("/");
-  const basename = snapshot.sourcePath.slice(slash + 1).replace(/\.board$/i, "");
-  const root = "Infinite Board Recoveries";
-  const existing = app.vault.getAbstractFileByPath(root);
-  if (existing && !(existing instanceof import_obsidian6.TFolder)) throw new Error("Recovery root is not a directory");
-  if (!existing) await app.vault.createFolder(root);
-  const path = (0, import_obsidian6.normalizePath)(`${root}/${basename} (${t("welcome.sessionRecoverySuffix")} ${makeId("copy")}).board`);
-  const board = parseBoard(snapshot.raw);
-  board.revision = createBoardRevision();
-  const raw = serializeBoard(board);
-  const file = await app.vault.create(path, raw);
-  if (await app.vault.read(file) !== raw) throw new Error("Emergency recovery verification failed");
-  recovery.complete(snapshot);
-  new import_obsidian6.Notice(t("modal.unsavedSaved", { path }), 8e3);
-}
 
 // src/view/infinite-board-view.ts
 var obsidian = __toESM(require("obsidian"));
-var import_obsidian26 = require("obsidian");
+var import_obsidian28 = require("obsidian");
 
 // src/rendering/render-metrics.ts
 var RenderMetrics = class {
@@ -7366,10 +8359,10 @@ function shouldStartStylusTouchFallback(usesPointerInput, hasActivePointer, isSt
 }
 
 // src/platform/input-host-setup.ts
-var import_obsidian8 = require("obsidian");
+var import_obsidian10 = require("obsidian");
 
 // src/ui/diagnostics-panel.ts
-var import_obsidian7 = require("obsidian");
+var import_obsidian9 = require("obsidian");
 
 // src/platform/diagnostic-snapshot.ts
 function diagnosticCounterSnapshot(counters) {
@@ -7407,10 +8400,10 @@ function formatTouchDetails(event) {
   return `touches=[${describe(event.touches)}] changed=[${describe(event.changedTouches)}] target=${formatTraceTarget(event.target)} ts=${formatTraceNumber(event.timeStamp, 1)}`;
 }
 function diagnosticPlatformSummary() {
-  const mode = import_obsidian7.Platform.isDesktopApp ? "desktop-app" : import_obsidian7.Platform.isMobileApp ? "mobile-app" : import_obsidian7.Platform.isDesktop ? "desktop" : "mobile";
-  const os = import_obsidian7.Platform.isIosApp ? "ios" : import_obsidian7.Platform.isAndroidApp ? "android" : import_obsidian7.Platform.isMacOS ? "macos" : import_obsidian7.Platform.isWin ? "windows" : import_obsidian7.Platform.isLinux ? "linux" : "unknown";
-  const screen2 = import_obsidian7.Platform.isTablet ? "tablet" : import_obsidian7.Platform.isPhone ? "phone" : "screen";
-  return `${mode}/${os}/${screen2}${import_obsidian7.Platform.isSafari ? "/safari" : ""}`;
+  const mode = import_obsidian9.Platform.isDesktopApp ? "desktop-app" : import_obsidian9.Platform.isMobileApp ? "mobile-app" : import_obsidian9.Platform.isDesktop ? "desktop" : "mobile";
+  const os = import_obsidian9.Platform.isIosApp ? "ios" : import_obsidian9.Platform.isAndroidApp ? "android" : import_obsidian9.Platform.isMacOS ? "macos" : import_obsidian9.Platform.isWin ? "windows" : import_obsidian9.Platform.isLinux ? "linux" : "unknown";
+  const screen2 = import_obsidian9.Platform.isTablet ? "tablet" : import_obsidian9.Platform.isPhone ? "phone" : "screen";
+  return `${mode}/${os}/${screen2}${import_obsidian9.Platform.isSafari ? "/safari" : ""}`;
 }
 var DIAGNOSTIC_GROUPS = [
   {
@@ -7442,7 +8435,7 @@ var BoardDiagnosticsPanel = class {
       cls: "infinite-board-panel-close infinite-board-freeform-close infinite-board-diagnostics-close",
       attr: { type: "button", "aria-label": t("diag.closeAria"), title: t("common.close") }
     });
-    (0, import_obsidian7.setIcon)(close, "x");
+    (0, import_obsidian9.setIcon)(close, "x");
     uiEvents.registerDomEvent(close, "click", () => this.callbacks.hide());
     this.bodyEl = this.el.createDiv({ cls: "infinite-board-diagnostics-body" });
     for (const group of DIAGNOSTIC_GROUPS) {
@@ -7607,11 +8600,11 @@ var BoardDiagnosticsPanel = class {
     });
     try {
       await navigator.clipboard.writeText(report);
-      new import_obsidian7.Notice(t("diag.copiedNotice"), 3500);
+      new import_obsidian9.Notice(t("diag.copiedNotice"), 3500);
     } catch (error) {
       console.error("Infinite Board: diagnostic copy failed", error);
       new DiagnosticReportModal(this.app, report).open();
-      new import_obsidian7.Notice(t("diag.copyFailedNotice"), 4500);
+      new import_obsidian9.Notice(t("diag.copyFailedNotice"), 4500);
     }
   }
 };
@@ -7630,7 +8623,7 @@ function createIsolatedDrawingCanvas(app, contentEl, pluginId, useIosTouchEvents
   });
   const frameDocument = frame.contentDocument;
   if (!frameDocument) throw new Error("iPad input document is unavailable");
-  const stylesheetPath = (0, import_obsidian8.normalizePath)(`${app.vault.configDir}/plugins/${pluginId}/styles.css`);
+  const stylesheetPath = (0, import_obsidian10.normalizePath)(`${app.vault.configDir}/plugins/${pluginId}/styles.css`);
   const inputMarkup = new DOMParser().parseFromString(
     [
       "<!doctype html>",
@@ -9982,7 +10975,7 @@ var BoardAssetCoordinator = class {
 };
 
 // src/assets/board-io-controller.ts
-var import_obsidian9 = require("obsidian");
+var import_obsidian11 = require("obsidian");
 
 // src/model/board-repair.ts
 function isRecord3(value) {
@@ -10583,13 +11576,13 @@ var BoardIoController = class {
     var _a, _b;
     const file = this.host.getFile();
     if (!file) return null;
-    const folderPath = (0, import_obsidian9.normalizePath)(`${(_b = (_a = file.parent) == null ? void 0 : _a.path) != null ? _b : ""}/${file.basename}.assets`);
+    const folderPath = (0, import_obsidian11.normalizePath)(`${(_b = (_a = file.parent) == null ? void 0 : _a.path) != null ? _b : ""}/${file.basename}.assets`);
     const folder = this.host.app.vault.getAbstractFileByPath(folderPath);
-    const candidates = folder instanceof import_obsidian9.TFolder ? folder.children.filter((child) => child instanceof import_obsidian9.TFile && looksLikeImage(child.name)).map((child) => child.path) : [];
+    const candidates = folder instanceof import_obsidian11.TFolder ? folder.children.filter((child) => child instanceof import_obsidian11.TFile && looksLikeImage(child.name)).map((child) => child.path) : [];
     const health = this.host.boardAssets.inspect(
       this.host.getData().elements,
       candidates,
-      (path) => this.host.app.vault.getAbstractFileByPath(path) instanceof import_obsidian9.TFile
+      (path) => this.host.app.vault.getAbstractFileByPath(path) instanceof import_obsidian11.TFile
     );
     return boardHealthSnapshot(file.stat.size, health);
   }
@@ -10607,7 +11600,7 @@ var BoardIoController = class {
     }
     if (!session) return;
     const parent = (_b = (_a = file.parent) == null ? void 0 : _a.path) != null ? _b : "";
-    const folder = (0, import_obsidian9.normalizePath)(`${parent}/${file.basename}.assets`);
+    const folder = (0, import_obsidian11.normalizePath)(`${parent}/${file.basename}.assets`);
     const importer = new ImageImportService({
       ensureFolder: async (path) => {
         if (!this.host.app.vault.getAbstractFileByPath(path)) await this.host.app.vault.createFolder(path);
@@ -10638,7 +11631,7 @@ var BoardIoController = class {
         return;
       }
       console.error("Infinite Board: failed to create attachment folder", error);
-      new import_obsidian9.Notice(t("io.folderCreateFailed"), 5e3);
+      new import_obsidian11.Notice(t("io.folderCreateFailed"), 5e3);
       return;
     } finally {
       this.host.imageImportTasks.delete(task);
@@ -10647,7 +11640,7 @@ var BoardIoController = class {
       this.notifyInterruptedImport(task, result.writtenPaths.length);
       return;
     }
-    if (files.length > 1) new import_obsidian9.Notice(t("io.importing", { count: files.length }), 2500);
+    if (files.length > 1) new import_obsidian11.Notice(t("io.importing", { count: files.length }), 2500);
     for (const failure of result.failures) console.error("Infinite Board: image import failed", failure.file.name, failure.error);
     if (result.images.length > 0) {
       this.host.settleInputForCommand();
@@ -10663,9 +11656,9 @@ var BoardIoController = class {
       this.host.scheduleSave();
       this.host.scheduleRender();
       const failed = result.failures.length ? t("io.importedFailedSuffix", { count: result.failures.length }) : "";
-      new import_obsidian9.Notice(t("io.imported", { count: result.images.length, failed }), 4e3);
+      new import_obsidian11.Notice(t("io.imported", { count: result.images.length, failed }), 4e3);
     } else {
-      new import_obsidian9.Notice(t("io.importFailed"), 5e3);
+      new import_obsidian11.Notice(t("io.importFailed"), 5e3);
     }
   }
   cancelImports(session) {
@@ -10676,12 +11669,12 @@ var BoardIoController = class {
   notifyInterruptedImport(task, writtenCount) {
     var _a, _b;
     if (writtenCount === 0) {
-      new import_obsidian9.Notice(t("io.importStoppedNone", { path: task.file.path }), 6e3);
+      new import_obsidian11.Notice(t("io.importStoppedNone", { path: task.file.path }), 6e3);
       return;
     }
-    const currentFolder = (0, import_obsidian9.normalizePath)(`${(_b = (_a = task.file.parent) == null ? void 0 : _a.path) != null ? _b : ""}/${task.file.basename}.assets`);
+    const currentFolder = (0, import_obsidian11.normalizePath)(`${(_b = (_a = task.file.parent) == null ? void 0 : _a.path) != null ? _b : ""}/${task.file.basename}.assets`);
     const hint = currentFolder === task.folderPath ? t("io.importHintRecover") : t("io.importHintRenamed");
-    new import_obsidian9.Notice(t("io.importStoppedSome", { path: task.file.path, count: writtenCount, folder: task.folderPath, hint }), 1e4);
+    new import_obsidian11.Notice(t("io.importStoppedSome", { path: task.file.path, count: writtenCount, folder: task.folderPath, hint }), 1e4);
   }
   canTrashUnlinkedAttachments(session) {
     var _a, _b, _c, _d, _e, _f, _g, _h;
@@ -10696,7 +11689,7 @@ var BoardIoController = class {
     const session = file ? this.host.boardSession.currentForFile(file) : null;
     if (!session) return;
     if (((_b = (_a = this.host).isReadFailed) == null ? void 0 : _b.call(_a)) || this.host.getDamagedRawContent() !== null) {
-      new import_obsidian9.Notice(t("io.healthUnavailableDamaged"), 6e3);
+      new import_obsidian11.Notice(t("io.healthUnavailableDamaged"), 6e3);
       return;
     }
     const health = this.currentBoardHealth();
@@ -10720,7 +11713,7 @@ var BoardIoController = class {
   }
   async trashUnlinkedAttachments(paths, session) {
     if (!this.canTrashUnlinkedAttachments(session) || this.trashingSessions.has(session)) {
-      new import_obsidian9.Notice(t("io.trashBlockedReadOnly"), 6e3);
+      new import_obsidian11.Notice(t("io.trashBlockedReadOnly"), 6e3);
       return;
     }
     this.trashingSessions.add(session);
@@ -10738,11 +11731,11 @@ var BoardIoController = class {
       startDiskRaw = await this.host.app.vault.read(file);
     } catch (error) {
       console.error("Infinite Board: aborted attachment cleanup due to unreadable current board", error);
-      new import_obsidian9.Notice(t("io.trashBlockedReadOnly"), 6e3);
+      new import_obsidian11.Notice(t("io.trashBlockedReadOnly"), 6e3);
       return;
     }
     if (!this.canTrashUnlinkedAttachments(session) || startDiskRaw !== this.host.getLastSavedContent()) {
-      new import_obsidian9.Notice(t("io.trashBlockedReadOnly"), 6e3);
+      new import_obsidian11.Notice(t("io.trashBlockedReadOnly"), 6e3);
       return;
     }
     let diskBoard;
@@ -10750,11 +11743,11 @@ var BoardIoController = class {
       diskBoard = parseBoard(startDiskRaw);
     } catch (error) {
       console.error("Infinite Board: aborted attachment cleanup due to unparseable current board", error);
-      new import_obsidian9.Notice(t("io.trashBlockedReadOnly"), 6e3);
+      new import_obsidian11.Notice(t("io.trashBlockedReadOnly"), 6e3);
       return;
     }
     const startRevision = this.host.getData().revision.revisionId;
-    const folderPath = (0, import_obsidian9.normalizePath)(`${(_b = (_a = file.parent) == null ? void 0 : _a.path) != null ? _b : ""}/${file.basename}.assets`);
+    const folderPath = (0, import_obsidian11.normalizePath)(`${(_b = (_a = file.parent) == null ? void 0 : _a.path) != null ? _b : ""}/${file.basename}.assets`);
     const folderPrefix = `${folderPath}/`;
     const currentRefs = () => new Set(this.host.getData().elements.flatMap(referencedAssetPaths));
     const diskRefs = new Set(diskBoard.elements.flatMap(referencedAssetPaths));
@@ -10763,7 +11756,7 @@ var BoardIoController = class {
     const viewType = (_c = this.host.viewType) != null ? _c : "infinite-board-view";
     const initialRecoveryRefs = collectRecoverySnapshotAssetRefs(this.host.unsavedRecovery);
     if (!initialRecoveryRefs.ok) {
-      new import_obsidian9.Notice(t("io.trashSkippedCrossCheck"), 7e3);
+      new import_obsidian11.Notice(t("io.trashSkippedCrossCheck"), 7e3);
       return;
     }
     let extraProtectedRefs = /* @__PURE__ */ new Set();
@@ -10772,11 +11765,11 @@ var BoardIoController = class {
         extraProtectedRefs = await this.host.getAdditionalProtectedRefs();
       } catch (error) {
         console.error("Infinite Board: aborted attachment cleanup due to extra reference check failure", error);
-        new import_obsidian9.Notice(t("io.trashSkippedCrossCheck"), 7e3);
+        new import_obsidian11.Notice(t("io.trashSkippedCrossCheck"), 7e3);
         return;
       }
       if (!this.canTrashUnlinkedAttachments(session) || this.host.getData().revision.revisionId !== startRevision) {
-        new import_obsidian9.Notice(t("io.trashBlockedReadOnly"), 6e3);
+        new import_obsidian11.Notice(t("io.trashBlockedReadOnly"), 6e3);
         return;
       }
     }
@@ -10809,7 +11802,7 @@ var BoardIoController = class {
           raw = typeof this.host.app.vault.cachedRead === "function" ? await this.host.app.vault.cachedRead(other) : await this.host.app.vault.read(other);
         } catch (error) {
           console.error("Infinite Board: aborted attachment cleanup due to unreadable board", other.path, error);
-          new import_obsidian9.Notice(t("io.trashSkippedCrossCheck"), 7e3);
+          new import_obsidian11.Notice(t("io.trashSkippedCrossCheck"), 7e3);
           return;
         }
         let parsedOther;
@@ -10817,11 +11810,11 @@ var BoardIoController = class {
           parsedOther = parseBoard(raw);
         } catch (error) {
           console.error("Infinite Board: aborted attachment cleanup due to unparseable board", other.path, error);
-          new import_obsidian9.Notice(t("io.trashSkippedCrossCheck"), 7e3);
+          new import_obsidian11.Notice(t("io.trashSkippedCrossCheck"), 7e3);
           return;
         }
         if (!this.canTrashUnlinkedAttachments(session) || this.host.getData().revision.revisionId !== startRevision) {
-          new import_obsidian9.Notice(t("io.trashBlockedReadOnly"), 6e3);
+          new import_obsidian11.Notice(t("io.trashBlockedReadOnly"), 6e3);
           return;
         }
         for (const element of parsedOther.elements) {
@@ -10862,7 +11855,7 @@ var BoardIoController = class {
       return verifySyncInvariants(targetPath);
     };
     if (safeCandidates.length > 0 && !await verifyUnchanged()) {
-      new import_obsidian9.Notice(t("io.trashBlockedReadOnly"), 6e3);
+      new import_obsidian11.Notice(t("io.trashBlockedReadOnly"), 6e3);
       return;
     }
     let trashed = 0;
@@ -10870,7 +11863,7 @@ var BoardIoController = class {
     for (let index = 0; index < safeCandidates.length; index += 1) {
       const path = safeCandidates[index];
       const initialEntry = this.host.app.vault.getAbstractFileByPath(path);
-      if (!(initialEntry instanceof import_obsidian9.TFile)) {
+      if (!(initialEntry instanceof import_obsidian11.TFile)) {
         skipped += 1;
         continue;
       }
@@ -10880,7 +11873,7 @@ var BoardIoController = class {
         break;
       }
       const entry = this.host.app.vault.getAbstractFileByPath(path);
-      if (!(entry instanceof import_obsidian9.TFile) || !fileIdentityMatches(entry, expectedIdentity)) {
+      if (!(entry instanceof import_obsidian11.TFile) || !fileIdentityMatches(entry, expectedIdentity)) {
         skipped += 1;
         continue;
       }
@@ -10893,13 +11886,13 @@ var BoardIoController = class {
       }
     }
     if (failed > 0) {
-      new import_obsidian9.Notice(t("io.trashedPartial", { trashed, failed, skipped }), 7e3);
+      new import_obsidian11.Notice(t("io.trashedPartial", { trashed, failed, skipped }), 7e3);
     } else if (trashed === 0 && skipped > 0) {
-      new import_obsidian9.Notice(t("io.trashSkippedInUse", { count: skipped }), 6e3);
+      new import_obsidian11.Notice(t("io.trashSkippedInUse", { count: skipped }), 6e3);
     } else if (skipped > 0) {
-      new import_obsidian9.Notice(t("io.trashedWithSkipped", { count: trashed, skipped }), 6e3);
+      new import_obsidian11.Notice(t("io.trashedWithSkipped", { count: trashed, skipped }), 6e3);
     } else {
-      new import_obsidian9.Notice(t("io.trashed", { count: trashed }), 5e3);
+      new import_obsidian11.Notice(t("io.trashed", { count: trashed }), 5e3);
     }
   }
   async recoverImagePaths(paths, expectedSession) {
@@ -10911,7 +11904,7 @@ var BoardIoController = class {
       await this.recoverImagesInSession(paths, session);
     } catch (error) {
       console.error("Infinite Board: image recovery failed", error);
-      if (this.host.boardSession.isCurrent(session)) new import_obsidian9.Notice(t("io.recoveryFailed"), 5e3);
+      if (this.host.boardSession.isCurrent(session)) new import_obsidian11.Notice(t("io.recoveryFailed"), 5e3);
     } finally {
       this.host.imageRecoverySessions.delete(session);
     }
@@ -10928,16 +11921,16 @@ var BoardIoController = class {
       referenced: (path) => this.host.getData().elements.some((element) => element.type === "image" && element.path === path),
       dimensions: async (path) => {
         const file = this.host.app.vault.getAbstractFileByPath(path);
-        return file instanceof import_obsidian9.TFile ? readImageUrlDimensions(this.host.app.vault.getResourcePath(file)) : null;
+        return file instanceof import_obsidian11.TFile ? readImageUrlDimensions(this.host.app.vault.getResourcePath(file)) : null;
       },
       createId: () => makeId("image"),
       now: () => (/* @__PURE__ */ new Date()).toISOString()
     });
     if (prepared.cancelled || !active()) return;
     const recovered = prepared.images;
-    if (prepared.failedPaths.length) new import_obsidian9.Notice(t("io.recoveryPartial", { count: prepared.failedPaths.length }), 5e3);
+    if (prepared.failedPaths.length) new import_obsidian11.Notice(t("io.recoveryPartial", { count: prepared.failedPaths.length }), 5e3);
     if (!recovered.length) {
-      new import_obsidian9.Notice(t("io.recoveryEmpty"), 3500);
+      new import_obsidian11.Notice(t("io.recoveryEmpty"), 3500);
       return;
     }
     if (!active()) return;
@@ -10952,7 +11945,7 @@ var BoardIoController = class {
     const saved = await this.host.saveNow();
     if (!this.host.boardSession.isCurrent(session)) return;
     this.host.scheduleRender();
-    new import_obsidian9.Notice(
+    new import_obsidian11.Notice(
       saved === "saved" || saved === "clean" ? t("io.recoveryDoneSaved", { count: recovered.length }) : t("io.recoveryDoneUnsaved", { count: recovered.length }),
       5e3
     );
@@ -10984,7 +11977,7 @@ var BoardIoController = class {
     for (const segment of segments) {
       prefix = prefix ? `${prefix}/${segment}` : segment;
       const existing = this.host.app.vault.getAbstractFileByPath(prefix);
-      if (existing && !(existing instanceof import_obsidian9.TFolder)) {
+      if (existing && !(existing instanceof import_obsidian11.TFolder)) {
         throw new Error(t("io.exportDirOccupied", { path: prefix }));
       }
       if (!existing) await this.host.app.vault.createFolder(prefix);
@@ -10998,7 +11991,7 @@ var BoardIoController = class {
       scale,
       void 0,
       void 0,
-      import_obsidian9.Platform.isMobileApp ? MAX_EXPORT_PIXELS_MOBILE : MAX_EXPORT_PIXELS_DESKTOP
+      import_obsidian11.Platform.isMobileApp ? MAX_EXPORT_PIXELS_MOBILE : MAX_EXPORT_PIXELS_DESKTOP
     );
     if (!plan) return null;
     const orthoSource = (allBoardElements != null ? allBoardElements : this.host.getData().elements).map((el) => deepClone(el));
@@ -11031,7 +12024,7 @@ var BoardIoController = class {
       }
       if (element.type !== "image") continue;
       const entry = this.host.app.vault.getAbstractFileByPath(element.path);
-      if (!(entry instanceof import_obsidian9.TFile)) {
+      if (!(entry instanceof import_obsidian11.TFile)) {
         if (!missingImageSet.has(element.path)) {
           missingImageSet.add(element.path);
           missingImages.push(element.path);
@@ -11048,7 +12041,7 @@ var BoardIoController = class {
         while (nextIdx < queue.length) {
           const path = queue[nextIdx++];
           const entry = this.host.app.vault.getAbstractFileByPath(path);
-          if (!(entry instanceof import_obsidian9.TFile)) {
+          if (!(entry instanceof import_obsidian11.TFile)) {
             missingNotes.push(path);
             continue;
           }
@@ -11074,10 +12067,10 @@ var BoardIoController = class {
     }
     try {
       const obsidianDark = isObsidianDarkTheme();
-      const darkCanvas = drawBackground && (import_obsidian9.Platform.isPhone ? obsidianDark : isDarkPaper(settingsSnapshot.paper, obsidianDark));
+      const darkCanvas = drawBackground && (import_obsidian11.Platform.isPhone ? obsidianDark : isDarkPaper(settingsSnapshot.paper, obsidianDark));
       ctx.save();
       if (drawBackground) {
-        if (import_obsidian9.Platform.isPhone) {
+        if (import_obsidian11.Platform.isPhone) {
           const cssBg = typeof document !== "undefined" ? getComputedStyle(document.body).getPropertyValue("--background-primary").trim() : "";
           ctx.fillStyle = cssBg || (obsidianDark ? "#1e1e1e" : "#ffffff");
           ctx.fillRect(0, 0, plan.pixelWidth, plan.pixelHeight);
@@ -11099,7 +12092,7 @@ var BoardIoController = class {
           let img = tempImages.get(element.path);
           if (!img) {
             const entry = this.host.app.vault.getAbstractFileByPath(element.path);
-            if (!(entry instanceof import_obsidian9.TFile)) {
+            if (!(entry instanceof import_obsidian11.TFile)) {
               throw new Error(t("io.exportIncompleteResources", { images: 1, notes: 0 }));
             }
             const loaded = await loadTemporaryImage(this.host.app.vault.getResourcePath(entry), 5e3);
@@ -11155,7 +12148,7 @@ var BoardIoController = class {
     if (!file) return;
     const selected = this.host.getSelectedElements();
     if (scope === "selection" && selected.length === 0) {
-      new import_obsidian9.Notice(t("io.copyEmpty"), 3e3);
+      new import_obsidian11.Notice(t("io.copyEmpty"), 3e3);
       return;
     }
     const allElements = this.host.getData().elements;
@@ -11164,18 +12157,18 @@ var BoardIoController = class {
     try {
       rendered = await this.renderElementsToBlob(sourceElements, 2, "image/png", true, allElements);
     } catch (error) {
-      new import_obsidian9.Notice(error instanceof Error ? error.message : t("modal.exportFailed"), 6e3);
+      new import_obsidian11.Notice(error instanceof Error ? error.message : t("modal.exportFailed"), 6e3);
       return;
     }
     if (!rendered) {
-      new import_obsidian9.Notice(t("io.copyEmpty"), 3e3);
+      new import_obsidian11.Notice(t("io.copyEmpty"), 3e3);
       return;
     }
     const clipboard = navigator.clipboard;
     if (typeof ClipboardItem !== "undefined" && typeof (clipboard == null ? void 0 : clipboard.write) === "function") {
       try {
         await clipboard.write([new ClipboardItem({ "image/png": rendered.blob })]);
-        new import_obsidian9.Notice(t("io.copyDone", { width: rendered.pixelWidth, height: rendered.pixelHeight }), 3500);
+        new import_obsidian11.Notice(t("io.copyDone", { width: rendered.pixelWidth, height: rendered.pixelHeight }), 3500);
         return;
       } catch (error) {
         console.error("Infinite Board: clipboard image write failed", error);
@@ -11209,7 +12202,7 @@ var BoardIoController = class {
       allElements
     );
     if (!rendered) {
-      new import_obsidian9.Notice(t("io.exportEmpty"), 3500);
+      new import_obsidian11.Notice(t("io.exportEmpty"), 3500);
       return;
     }
     const settings = this.host.getSettings();
@@ -11239,24 +12232,24 @@ var BoardIoController = class {
       const exportBlob = options.format === "png" ? rendered.blob : new Blob([bytes], { type: mime });
       const outcome = await saveBlobToSystem(exportBlob, fileName, options.format);
       if (outcome === "cancelled") {
-        new import_obsidian9.Notice(t("io.exportCancelled"), 2400);
+        new import_obsidian11.Notice(t("io.exportCancelled"), 2400);
       } else if (outcome === "saved") {
-        new import_obsidian9.Notice(t("io.exportSavedSystem", { file: fileName, width: rendered.pixelWidth, height: rendered.pixelHeight }), 5e3);
+        new import_obsidian11.Notice(t("io.exportSavedSystem", { file: fileName, width: rendered.pixelWidth, height: rendered.pixelHeight }), 5e3);
       } else if (outcome === "shared") {
-        new import_obsidian9.Notice(t("io.exportShared", { file: fileName }), 5e3);
+        new import_obsidian11.Notice(t("io.exportShared", { file: fileName }), 5e3);
       } else {
-        new import_obsidian9.Notice(t("io.exportDownloaded", { file: fileName, width: rendered.pixelWidth, height: rendered.pixelHeight }), 5e3);
+        new import_obsidian11.Notice(t("io.exportDownloaded", { file: fileName, width: rendered.pixelWidth, height: rendered.pixelHeight }), 5e3);
       }
       return;
     }
     await this.ensureVaultFolder(normalizedFolder);
-    let targetPath = (0, import_obsidian9.normalizePath)(buildExportTargetPath(normalizedFolder, fileName));
+    let targetPath = (0, import_obsidian11.normalizePath)(buildExportTargetPath(normalizedFolder, fileName));
     if (this.host.app.vault.getAbstractFileByPath(targetPath)) {
       const uniqueName = `${fileBasename}-${stamp}-${makeId("exp").slice(-4)}.${ext}`;
-      targetPath = (0, import_obsidian9.normalizePath)(buildExportTargetPath(normalizedFolder, uniqueName));
+      targetPath = (0, import_obsidian11.normalizePath)(buildExportTargetPath(normalizedFolder, uniqueName));
     }
     await this.host.app.vault.createBinary(targetPath, bytes);
-    new import_obsidian9.Notice(t("io.exportSavedVault", { path: targetPath, width: rendered.pixelWidth, height: rendered.pixelHeight }), 6e3);
+    new import_obsidian11.Notice(t("io.exportSavedVault", { path: targetPath, width: rendered.pixelWidth, height: rendered.pixelHeight }), 6e3);
   }
   async createRepairCopyFromDamaged() {
     var _a, _b;
@@ -11269,17 +12262,17 @@ var BoardIoController = class {
     }
     const isBackup = isProtectedBackupBoardPath(
       file.path,
-      (manifestPath) => this.host.app.vault.getAbstractFileByPath(manifestPath) instanceof import_obsidian9.TFile
+      (manifestPath) => this.host.app.vault.getAbstractFileByPath(manifestPath) instanceof import_obsidian11.TFile
     );
     const parent = isBackup ? restoreCopyParentFolder(file.path) : (_b = (_a = file.parent) == null ? void 0 : _a.path) != null ? _b : "";
     const stamp = window.moment().format("YYYY-MM-DD HH-mm-ss");
     const prefix = parent ? `${parent}/` : "";
-    const path = (0, import_obsidian9.normalizePath)(`${prefix}${file.basename} (${t("io.safeRepairSuffix")} ${stamp} ${makeId("fix")}).${BOARD_EXTENSION}`);
+    const path = (0, import_obsidian11.normalizePath)(`${prefix}${file.basename} (${t("io.safeRepairSuffix")} ${stamp} ${makeId("fix")}).${BOARD_EXTENSION}`);
     const raw = serializeBoard(repaired.board);
     const created = await this.host.app.vault.create(path, raw);
     if (await this.host.app.vault.read(created) !== raw) throw new Error(t("io.repairVerifyFailed"));
     const warnings = repaired.warnings.length ? t("io.repairWarnings", { count: repaired.warnings.length }) : "";
-    new import_obsidian9.Notice(t("io.repairDone", { warnings, path }), 9e3);
+    new import_obsidian11.Notice(t("io.repairDone", { warnings, path }), 9e3);
     await this.host.app.workspace.getLeaf("tab").openFile(created);
   }
   async createCompleteBackup() {
@@ -11292,29 +12285,29 @@ var BoardIoController = class {
     this.host.finishActiveInput(false);
     const raw = this.host.isCanSave() || this.host.isConflictDetected() ? serializeBoard(this.host.getData()) : this.host.getLastSavedContent();
     if (!raw) {
-      new import_obsidian9.Notice(t("io.backupNoSource"), 6e3);
+      new import_obsidian11.Notice(t("io.backupNoSource"), 6e3);
       return;
     }
     try {
       const root = "Infinite Board Backups";
       const entry = this.host.app.vault.getAbstractFileByPath(root);
-      if (entry && !(entry instanceof import_obsidian9.TFolder)) throw new Error(t("io.backupDirOccupied"));
+      if (entry && !(entry instanceof import_obsidian11.TFolder)) throw new Error(t("io.backupDirOccupied"));
       if (!entry) await this.host.app.vault.createFolder(root);
       const folder = `${root}/${makeId("backup")}`;
       const result = await createBoardBundle(bundleStorage(this.host.app), { folder, sourcePath, raw });
-      new import_obsidian9.Notice(
+      new import_obsidian11.Notice(
         result.complete ? t("io.backupDone", { folder }) : t("io.backupPartial", { count: result.missingPaths.length, folder }),
         1e4
       );
     } catch (error) {
       console.error("Infinite Board: complete backup failed", error);
-      new import_obsidian9.Notice(t("io.backupFailed"), 8e3);
+      new import_obsidian11.Notice(t("io.backupFailed"), 8e3);
     }
   }
 };
 async function saveBlobToSystem(blob, fileName, format) {
   const mime = format === "pdf" ? "application/pdf" : "image/png";
-  if (import_obsidian9.Platform.isMobileApp && typeof navigator.share === "function" && typeof File !== "undefined") {
+  if (import_obsidian11.Platform.isMobileApp && typeof navigator.share === "function" && typeof File !== "undefined") {
     try {
       const shareFile = new File([blob], fileName, { type: mime });
       const nav = navigator;
@@ -11328,7 +12321,7 @@ async function saveBlobToSystem(blob, fileName, format) {
     }
   }
   const picker = window.showSaveFilePicker;
-  if (!import_obsidian9.Platform.isMobileApp && typeof picker === "function") {
+  if (!import_obsidian11.Platform.isMobileApp && typeof picker === "function") {
     try {
       const handle = await picker({
         suggestedName: fileName,
@@ -11383,7 +12376,7 @@ function loadTemporaryImage(url, timeoutMs) {
 }
 
 // src/assets/note-preview-cache.ts
-var import_obsidian10 = require("obsidian");
+var import_obsidian12 = require("obsidian");
 var MAX_CACHE_ENTRIES = 64;
 var NotePreviewCache = class {
   constructor(app, onLoaded) {
@@ -11403,7 +12396,7 @@ var NotePreviewCache = class {
     if (cached) return cached;
     if (this.pendingTokens.has(path)) return void 0;
     const entry = this.app.vault.getAbstractFileByPath(path);
-    if (!(entry instanceof import_obsidian10.TFile)) {
+    if (!(entry instanceof import_obsidian12.TFile)) {
       const missing = { title: noteBaseTitle(path), excerpt: "", missing: true };
       this.set(path, missing);
       return missing;
@@ -11518,7 +12511,7 @@ function inferredColorSource(color2) {
 }
 
 // src/ui/brush-settings-panel.ts
-var import_obsidian11 = require("obsidian");
+var import_obsidian13 = require("obsidian");
 function isConfigurableTool(tool) {
   return tool === "ballpoint" || tool === "pen" || tool === "highlighter" || tool === "laser" || tool === "eraser" || tool === "select";
 }
@@ -11621,7 +12614,7 @@ var BrushSettingsPanel = class {
       cls: "infinite-board-panel-close",
       attr: { type: "button", "aria-label": t("brush.closeAria"), title: t("brush.closeAria") }
     });
-    (0, import_obsidian11.setIcon)(close, "x");
+    (0, import_obsidian13.setIcon)(close, "x");
     close.addEventListener("click", this.actions.close, { signal });
     let refreshPreview = () => {
     };
@@ -11784,7 +12777,7 @@ var BrushSettingsPanel = class {
         cls: "infinite-board-preset-remove",
         attr: { role: "button", "aria-label": t("brush.presetRemoveAria"), title: t("common.remove") }
       });
-      (0, import_obsidian11.setIcon)(remove, "x");
+      (0, import_obsidian13.setIcon)(remove, "x");
       remove.addEventListener("click", (event) => {
         event.stopPropagation();
         this.settings.favoriteBrushes = this.settings.favoriteBrushes.filter((item) => item.id !== preset.id);
@@ -11852,8 +12845,8 @@ var BrushSettingsPanel = class {
 };
 
 // src/ui/note-picker-modal.ts
-var import_obsidian12 = require("obsidian");
-var InsertNoteCardModal = class extends import_obsidian12.FuzzySuggestModal {
+var import_obsidian14 = require("obsidian");
+var InsertNoteCardModal = class extends import_obsidian14.FuzzySuggestModal {
   constructor(app, onSelect) {
     super(app);
     this.onSelect = onSelect;
@@ -11872,7 +12865,7 @@ var InsertNoteCardModal = class extends import_obsidian12.FuzzySuggestModal {
 };
 
 // src/ui/text-editor-overlay.ts
-var import_obsidian13 = require("obsidian");
+var import_obsidian15 = require("obsidian");
 function clampEditorRectToVisualViewport(x, y, w, h, parentRect, viewport) {
   if (!viewport || parentRect.width <= 0 || parentRect.height <= 0 || viewport.height <= 0) {
     return { x, y, w, h };
@@ -12058,7 +13051,7 @@ var TextEditorOverlay = class {
     const isContainer = el.type === "shape" && el.kind === "container";
     const isLineLike = el.type === "shape" && (el.kind === "line" || el.kind === "arrow");
     const isCylinder = el.type === "shape" && el.kind === "cylinder";
-    const isTouch = Boolean(import_obsidian13.Platform.isMobile || import_obsidian13.Platform.isTablet);
+    const isTouch = Boolean(import_obsidian15.Platform.isMobile || import_obsidian15.Platform.isTablet);
     const minFs = isTouch ? 16 : 12;
     if (isContainer) {
       const baseFs2 = (_a = el.labelFontSize) != null ? _a : 13;
@@ -12066,7 +13059,7 @@ var TextEditorOverlay = class {
       let h2 = Math.max(32, Math.round(baseFs2 * camera.zoom * 1.75));
       let sx = camera.x + (el.x + 12) * camera.zoom;
       let sy = camera.y + (el.y + 12) * camera.zoom;
-      if (import_obsidian13.Platform.isMobile) {
+      if (import_obsidian15.Platform.isMobile) {
         const clamped = clampEditorRectToVisualViewport(
           sx,
           sy,
@@ -12106,7 +13099,7 @@ var TextEditorOverlay = class {
     let editorY = cy - h / 2;
     let editorW = w;
     let editorH = h;
-    if (import_obsidian13.Platform.isMobile) {
+    if (import_obsidian15.Platform.isMobile) {
       const clamped = clampEditorRectToVisualViewport(
         editorX,
         editorY,
@@ -12211,7 +13204,7 @@ var TextEditorOverlay = class {
     if (this.wrapper) {
       const wrapper = this.wrapper;
       this.wrapper = null;
-      if (deferIosRemoval && import_obsidian13.Platform.isIosApp) {
+      if (deferIosRemoval && import_obsidian15.Platform.isIosApp) {
         wrapper.classList.add("is-closing");
         window.requestAnimationFrame(() => wrapper.remove());
       } else {
@@ -12222,7 +13215,7 @@ var TextEditorOverlay = class {
 };
 
 // src/ui/board-minimap.ts
-var import_obsidian14 = require("obsidian");
+var import_obsidian16 = require("obsidian");
 
 // src/ui/board-minimap-bounds.ts
 var MINIMAP_WIDTH = 176;
@@ -12310,7 +13303,7 @@ var BoardMinimapView = class {
       cls: "infinite-board-minimap-close",
       attr: { type: "button", "aria-label": t("minimap.closeAria"), title: t("common.close") }
     });
-    (0, import_obsidian14.setIcon)(closeBtn, "x");
+    (0, import_obsidian16.setIcon)(closeBtn, "x");
     uiEvents.registerDomEvent(addBtn, "click", () => this.addBookmark());
     uiEvents.registerDomEvent(closeBtn, "click", onClose);
     const canvas = this.container.createEl("canvas", {
@@ -12432,7 +13425,7 @@ var BoardMinimapView = class {
   addBookmark() {
     const existing = this.host.getBookmarks();
     if (existing.length >= 12) {
-      new import_obsidian14.Notice(t("minimap.limitNotice"), 2600);
+      new import_obsidian16.Notice(t("minimap.limitNotice"), 2600);
       return;
     }
     const camera = this.host.getData().camera;
@@ -12445,7 +13438,7 @@ var BoardMinimapView = class {
     this.host.saveSettings();
     this.renderBookmarks();
     this.drawNow();
-    new import_obsidian14.Notice(t("minimap.savedNotice", { name: next.name }), 2e3);
+    new import_obsidian16.Notice(t("minimap.savedNotice", { name: next.name }), 2e3);
   }
   refreshLanguage() {
     var _a;
@@ -12483,7 +13476,7 @@ var BoardMinimapView = class {
       chip.createSpan({ cls: "infinite-board-bookmark-dot", attr: { "aria-hidden": "true" } });
       chip.createSpan({ text: bm.name });
       const remove = chip.createSpan({ cls: "infinite-board-bookmark-remove", attr: { role: "button", "aria-label": t("minimap.removeAria") } });
-      (0, import_obsidian14.setIcon)(remove, "x");
+      (0, import_obsidian16.setIcon)(remove, "x");
       remove.addEventListener("click", (event) => {
         event.stopPropagation();
         this.host.setBookmarks(this.host.getBookmarks().filter((item) => item.id !== bm.id));
@@ -12678,7 +13671,7 @@ var BoardMinimapView = class {
 };
 
 // src/ui/canvas-paste-controller.ts
-var import_obsidian15 = require("obsidian");
+var import_obsidian17 = require("obsidian");
 
 // src/ui/canvas-paste-position.ts
 function pasteMenuPointFromClient(client, viewOrigin, frameOrigin) {
@@ -12721,7 +13714,7 @@ var CanvasPasteController = class {
       cls: "infinite-board-canvas-paste-action",
       attr: { type: "button" }
     });
-    (0, import_obsidian15.setIcon)(paste.createSpan({ cls: "infinite-board-canvas-paste-icon" }), "clipboard-paste");
+    (0, import_obsidian17.setIcon)(paste.createSpan({ cls: "infinite-board-canvas-paste-icon" }), "clipboard-paste");
     paste.createSpan({ cls: "infinite-board-canvas-paste-label", text: t("paste.action") });
     this.target = this.actions.createDiv({
       cls: "infinite-board-canvas-paste-target",
@@ -12732,17 +13725,17 @@ var CanvasPasteController = class {
       cls: "infinite-board-canvas-paste-dismiss",
       attr: { type: "button", "aria-label": t("paste.closeAria"), title: t("common.close") }
     });
-    (0, import_obsidian15.setIcon)(cancel, "x");
+    (0, import_obsidian17.setIcon)(cancel, "x");
     uiEvents.registerDomEvent(this.target, "paste", (event) => void this.onPaste(event));
     uiEvents.registerDomEvent(this.target, "input", () => {
       if (this.target.textContent) this.target.setText("");
     });
     uiEvents.registerDomEvent(this.target, "click", () => {
-      if (useSystemPasteTarget(import_obsidian15.Platform.isIosApp, import_obsidian15.Platform.isTablet)) this.requestSystemPasteFromToolbarGesture();
+      if (useSystemPasteTarget(import_obsidian17.Platform.isIosApp, import_obsidian17.Platform.isTablet)) this.requestSystemPasteFromToolbarGesture();
     });
     uiEvents.registerDomEvent(this.menu, "touchstart", (event) => event.stopPropagation(), { passive: true });
     uiEvents.registerDomEvent(paste, "click", () => {
-      if (useSystemPasteTarget(import_obsidian15.Platform.isIosApp, import_obsidian15.Platform.isTablet)) {
+      if (useSystemPasteTarget(import_obsidian17.Platform.isIosApp, import_obsidian17.Platform.isTablet)) {
         this.requestSystemPasteFromToolbarGesture();
         return;
       }
@@ -12756,13 +13749,13 @@ var CanvasPasteController = class {
   }
   beginLongPress(event) {
     if (event.pointerType !== "touch" || isStylusPointer(event) || this.host.isPenActive()) return;
-    if (useSystemPasteTarget(import_obsidian15.Platform.isIosApp, import_obsidian15.Platform.isTablet) && this.host.getTouchCount() > 0) {
+    if (useSystemPasteTarget(import_obsidian17.Platform.isIosApp, import_obsidian17.Platform.isTablet) && this.host.getTouchCount() > 0) {
       this.cancelLongPress();
       return;
     }
     this.cancelLongPress();
     const point = this.host.eventPoint(event);
-    const directSystemPaste = useSystemPasteTarget(import_obsidian15.Platform.isIosApp, import_obsidian15.Platform.isTablet);
+    const directSystemPaste = useSystemPasteTarget(import_obsidian17.Platform.isIosApp, import_obsidian17.Platform.isTablet);
     const timer = window.setTimeout(() => {
       const press = this.longPress;
       if (!press || press.pointerId !== event.pointerId) return;
@@ -12794,7 +13787,7 @@ var CanvasPasteController = class {
   finishLongPress(event) {
     const press = this.longPress;
     if (!press || press.pointerId !== event.pointerId) return;
-    const requestSystemPaste = press.ready && useSystemPasteTarget(import_obsidian15.Platform.isIosApp, import_obsidian15.Platform.isTablet);
+    const requestSystemPaste = press.ready && useSystemPasteTarget(import_obsidian17.Platform.isIosApp, import_obsidian17.Platform.isTablet);
     this.cancelLongPress(event.pointerId);
     if (!requestSystemPaste) return;
     this.requestSystemPaste(press.clientX, press.clientY);
@@ -12880,7 +13873,7 @@ var CanvasPasteController = class {
   handleContextMenu(event) {
     event.preventDefault();
     if (event.pointerType === "pen") return;
-    if (useSystemPasteTarget(import_obsidian15.Platform.isIosApp, import_obsidian15.Platform.isTablet)) {
+    if (useSystemPasteTarget(import_obsidian17.Platform.isIosApp, import_obsidian17.Platform.isTablet)) {
       const press = this.longPress;
       if (press) {
         if (this.host.getTouchCount() > 1) {
@@ -12894,7 +13887,7 @@ var CanvasPasteController = class {
       if (performance.now() < this.ignoreContextMenuUntil) return;
     }
     this.cancelLongPress();
-    if (import_obsidian15.Platform.isIosApp && !this.menu.hidden) return;
+    if (import_obsidian17.Platform.isIosApp && !this.menu.hidden) return;
     this.showMenu(event.clientX, event.clientY);
   }
   refreshLabels() {
@@ -12956,7 +13949,7 @@ var CanvasPasteController = class {
       }
       if (!this.host.isCurrentSession(session) || !this.host.isEditingAllowed()) return;
       if (!files.length) {
-        new import_obsidian15.Notice(t("paste.emptyClipboard"), 3500);
+        new import_obsidian17.Notice(t("paste.emptyClipboard"), 3500);
         return;
       }
       await this.host.importImages(files, session);
@@ -12993,7 +13986,7 @@ var CanvasPasteController = class {
     if (!files.length) {
       if (pastedIntoToolbar || event.target === this.proxy) {
         event.preventDefault();
-        new import_obsidian15.Notice(t("paste.noPasteImage"), 3500);
+        new import_obsidian17.Notice(t("paste.noPasteImage"), 3500);
       }
       if (event.target === this.proxy) this.releaseProxy();
       return;
@@ -13006,7 +13999,7 @@ var CanvasPasteController = class {
 };
 
 // src/ui/selection-toolbar-view.ts
-var import_obsidian16 = require("obsidian");
+var import_obsidian18 = require("obsidian");
 
 // src/selection/stroke-style.ts
 var FONT_SIZE_PRESETS = [12, 14, 18, 24, 32];
@@ -13326,7 +14319,7 @@ var SelectionToolbarView = class {
         cls: `infinite-board-selection-action${isDanger ? " is-danger" : ""}`,
         attr: { type: "button", "aria-label": label, title: label, "data-action": key }
       });
-      (0, import_obsidian16.setIcon)(button, icon);
+      (0, import_obsidian18.setIcon)(button, icon);
       uiEvents.registerDomEvent(button, "click", action);
       this.buttons.set(key, button);
     }
@@ -13456,7 +14449,7 @@ var SelectionToolbarView = class {
           cls: "infinite-board-arrange-btn",
           attr: { type: "button", "aria-label": title, title, "data-action": key }
         });
-        (0, import_obsidian16.setIcon)(btn, icon);
+        (0, import_obsidian18.setIcon)(btn, icon);
         uiEvents.registerDomEvent(btn, "click", action);
         this.arrangeButtons.set(key, btn);
       }
@@ -13504,7 +14497,7 @@ var SelectionToolbarView = class {
         attr: { type: "button", role: "menuitem", "aria-label": label, "data-action": key }
       });
       const iconSlot = row.createSpan({ cls: "infinite-board-more-icon", attr: { "aria-hidden": "true" } });
-      (0, import_obsidian16.setIcon)(iconSlot, icon);
+      (0, import_obsidian18.setIcon)(iconSlot, icon);
       row.createSpan({ cls: "infinite-board-more-label", text: label });
       uiEvents.registerDomEvent(row, "click", () => {
         this.closePopovers();
@@ -13647,7 +14640,7 @@ var SelectionToolbarView = class {
     const screenY = camera.y + bounds.minY * camera.zoom;
     const halfWidth = Math.max(24, this.cachedToolbarW / 2);
     const toolbarLeft = Math.round(Math.max(halfWidth + 8, Math.min(canvasSize.width - halfWidth - 8, screenX)) * 2) / 2;
-    const bottomReserve = import_obsidian16.Platform.isMobile && window.matchMedia("(max-width: 700px)").matches ? 124 : 76;
+    const bottomReserve = import_obsidian18.Platform.isMobile && window.matchMedia("(max-width: 700px)").matches ? 124 : 76;
     const toolbarHeight = this.cachedToolbarH;
     const hasQuickAddAbove = singleBox && !selected[0].locked && supportsQuickAddHandles(selected[0]) && !this.callbacks.getEditMode();
     const selectionToolbarOffset = toolbarHeight + (hasQuickAddAbove ? 54 : 18);
@@ -13748,7 +14741,7 @@ var SelectionToolbarView = class {
           row.setAttribute("aria-label", label);
           if (labelEl) labelEl.textContent = label;
           const iconSlot = row.querySelector(".infinite-board-more-icon");
-          if (iconSlot) (0, import_obsidian16.setIcon)(iconSlot, allLocked ? "lock-open" : "lock-keyhole");
+          if (iconSlot) (0, import_obsidian18.setIcon)(iconSlot, allLocked ? "lock-open" : "lock-keyhole");
         } else if (key === "copy-image") visible = true;
         row.hidden = !visible;
       }
@@ -13902,7 +14895,7 @@ var QuickAddHandlesView = class {
 };
 
 // src/view/infinite-board-view.ts
-var import_obsidian27 = require("obsidian");
+var import_obsidian29 = require("obsidian");
 
 // src/view/board-keyboard-shortcuts.ts
 var TOOL_KEY_MAP = {
@@ -13987,7 +14980,7 @@ function handleBoardKeyDown(event, actions) {
 }
 
 // src/view/board-sync-controller.ts
-var import_obsidian17 = require("obsidian");
+var import_obsidian19 = require("obsidian");
 
 // src/model/board-file-name.ts
 function normalizedBoardName(value) {
@@ -14002,8 +14995,13 @@ async function preserveConflictCopies(request) {
   const snapshot = cloneBoard(request.board);
   snapshot.updatedAt = (/* @__PURE__ */ new Date()).toISOString();
   snapshot.revision = createBoardRevision();
+  const localRaw = serializeBoard(snapshot);
   try {
-    await request.create(request.localPath, serializeBoard(snapshot));
+    await request.create(request.localPath, localRaw);
+    if (request.read) {
+      const readback = await request.read(request.localPath);
+      if (readback !== localRaw) throw new Error("Local conflict copy readback verification failed");
+    }
     result.localPath = request.localPath;
   } catch (error) {
     result.failures.push(error);
@@ -14011,6 +15009,10 @@ async function preserveConflictCopies(request) {
   if (request.externalContent !== void 0) {
     try {
       await request.create(request.externalPath, request.externalContent);
+      if (request.read) {
+        const readback = await request.read(request.externalPath);
+        if (readback !== request.externalContent) throw new Error("External conflict copy readback verification failed");
+      }
       result.externalPath = request.externalPath;
     } catch (error) {
       result.failures.push(error);
@@ -14164,6 +15166,7 @@ var BoardSaveCoordinator = class {
     this.sourceSchemaVersion = SCHEMA_VERSION;
   }
   async write(request) {
+    var _a;
     if (isProtectedBackupBoardPath(request.file.path, this.storage.hasSiblingManifest)) {
       throw new Error("Cannot overwrite protected backup board");
     }
@@ -14200,6 +15203,7 @@ var BoardSaveCoordinator = class {
     const savedAt = (/* @__PURE__ */ new Date()).toISOString();
     const revision = advanceBoardRevision(board.revision);
     const content = serializeBoard({ ...board, updatedAt: savedAt, revision });
+    (_a = request.onSerialized) == null ? void 0 : _a.call(request, content);
     this.state.beginWrite(content);
     const result = await writeBoardIfUnchanged(
       { process: (update) => this.storage.process(request.file, update) },
@@ -14249,7 +15253,7 @@ var BoardSyncController = class {
     this.savedSessionRevisions = /* @__PURE__ */ new Map();
     this.visibleSaveState = "saved";
     this.boardTitleEl = null;
-    const hasFileAt = (path) => this.host.app.vault.getAbstractFileByPath(path) instanceof import_obsidian17.TFile;
+    const hasFileAt = (path) => this.host.app.vault.getAbstractFileByPath(path) instanceof import_obsidian19.TFile;
     this.saveCoordinator = new BoardSaveCoordinator({
       read: (file) => this.host.app.vault.read(file),
       readBinary: typeof this.host.app.vault.readBinary === "function" ? (file) => this.host.app.vault.readBinary(file) : void 0,
@@ -14259,19 +15263,19 @@ var BoardSyncController = class {
       backup: {
         ensureFolder: async (path) => {
           const existing = this.host.app.vault.getAbstractFileByPath(path);
-          if (existing && !(existing instanceof import_obsidian17.TFolder)) throw new Error("Migration backup folder is not a directory");
+          if (existing && !(existing instanceof import_obsidian19.TFolder)) throw new Error("Migration backup folder is not a directory");
           if (!existing) await this.host.app.vault.createFolder(path);
         },
         read: async (path) => {
           const backup = this.host.app.vault.getAbstractFileByPath(path);
-          return backup instanceof import_obsidian17.TFile ? this.host.app.vault.read(backup) : null;
+          return backup instanceof import_obsidian19.TFile ? this.host.app.vault.read(backup) : null;
         },
         create: async (path, raw) => {
           await this.host.app.vault.create(path, raw);
         },
         readBinary: typeof this.host.app.vault.readBinary === "function" ? async (path) => {
           const backup = this.host.app.vault.getAbstractFileByPath(path);
-          return backup instanceof import_obsidian17.TFile ? this.host.app.vault.readBinary(backup) : null;
+          return backup instanceof import_obsidian19.TFile ? this.host.app.vault.readBinary(backup) : null;
         } : void 0,
         createBinary: typeof this.host.app.vault.createBinary === "function" ? async (path, rawBytes) => {
           await this.host.app.vault.createBinary(path, rawBytes);
@@ -14312,7 +15316,7 @@ var BoardSyncController = class {
   async loadDataFromFile(file, session) {
     const isBackup = isProtectedBackupBoardPath(
       file.path,
-      (manifestPath) => this.host.app.vault.getAbstractFileByPath(manifestPath) instanceof import_obsidian17.TFile
+      (manifestPath) => this.host.app.vault.getAbstractFileByPath(manifestPath) instanceof import_obsidian19.TFile
     );
     this.protectedBackupPath = isBackup ? file.path : null;
     let raw = "";
@@ -14331,7 +15335,7 @@ var BoardSyncController = class {
       if (isBackup) {
         this.canSave = false;
         this.host.onSetSaveState("error", t("save.backupReadOnlyDetail"));
-        new import_obsidian17.Notice(t("save.backupReadOnlyNotice"), 7e3);
+        new import_obsidian19.Notice(t("save.backupReadOnlyNotice"), 7e3);
       } else {
         this.canSave = true;
         this.host.onSetSaveState("saved");
@@ -14346,7 +15350,7 @@ var BoardSyncController = class {
       this.host.invalidateSceneCache();
       this.canSave = false;
       this.host.onSetSaveState("error", t("save.readFailedDetail"));
-      new import_obsidian17.Notice(t("save.readFailedNotice"), 8e3);
+      new import_obsidian19.Notice(t("save.readFailedNotice"), 8e3);
     }
   }
   setSaveState(state, detail) {
@@ -14370,7 +15374,7 @@ var BoardSyncController = class {
   openSaveRecovery() {
     if (this.visibleSaveState === "conflict") {
       if (!this.conflictRecovery.currentPath) {
-        new import_obsidian17.Notice(t("save.conflictFindManual"), 5e3);
+        new import_obsidian19.Notice(t("save.conflictFindManual"), 5e3);
         return;
       }
       const path = this.conflictRecovery.currentPath;
@@ -14403,7 +15407,7 @@ var BoardSyncController = class {
   }
   async openConflictCopy(path) {
     const file = this.host.app.vault.getAbstractFileByPath(path);
-    if (!(file instanceof import_obsidian17.TFile)) throw new Error(`Conflict copy is unavailable: ${path}`);
+    if (!(file instanceof import_obsidian19.TFile)) throw new Error(`Conflict copy is unavailable: ${path}`);
     await this.host.app.workspace.getLeaf("tab").openFile(file);
   }
   handleSaveStatusClick() {
@@ -14441,7 +15445,7 @@ var BoardSyncController = class {
     const currentFile = this.host.getFile();
     if (!currentFile) return;
     if (this.protectedBackupPath) {
-      new import_obsidian17.Notice(t("save.backupReadOnlyNotice"), 5e3);
+      new import_obsidian19.Notice(t("save.backupReadOnlyNotice"), 5e3);
       return;
     }
     new RenameBoardModal(this.host.app, currentFile.basename, async (rawName) => {
@@ -14451,12 +15455,12 @@ var BoardSyncController = class {
       const file = this.host.getFile();
       if (!file) throw new Error(t("save.renameClosed"));
       const parent = (_b = (_a = file.parent) == null ? void 0 : _a.path) != null ? _b : "";
-      const path = (0, import_obsidian17.normalizePath)(`${parent}/${name}.${this.boardExtension}`);
+      const path = (0, import_obsidian19.normalizePath)(`${parent}/${name}.${this.boardExtension}`);
       if (path === file.path) return;
       const existing = this.host.app.vault.getAbstractFileByPath(path);
       if (existing && existing !== file) throw new Error(t("save.renameExists"));
       await this.host.app.fileManager.renameFile(file, path);
-      new import_obsidian17.Notice(t("save.renameDone"), 2e3);
+      new import_obsidian19.Notice(t("save.renameDone"), 2e3);
     }).open();
   }
   queueSave() {
@@ -14491,8 +15495,9 @@ var BoardSyncController = class {
     this.host.traceInput("save-start", `revision=${this.revision} elements=${this.host.getData().elements.length}`);
     this.host.onSetSaveState("saving");
     const revisionAtStart = this.revision;
+    let lastSerialized = "";
     const operation = (async () => {
-      var _a;
+      var _a, _b, _c;
       try {
         const result = await this.saveCoordinator.write({
           file,
@@ -14500,7 +15505,10 @@ var BoardSyncController = class {
           isCurrent: () => this.host.boardSession.isCurrent(session),
           inputActive: () => this.host.isInputActive(),
           mayCommit: () => !this.host.boardSession.isCurrent(session) || this.canSave && !this.conflictDetected && !this.host.isInputActive(),
-          createId: () => makeId("original")
+          createId: () => makeId("original"),
+          onSerialized: (content) => {
+            lastSerialized = content;
+          }
         });
         if (result.kind === "stale") return "stale";
         if (result.kind !== "saved") {
@@ -14523,6 +15531,11 @@ var BoardSyncController = class {
           if (oldest !== void 0) this.savedSessionRevisions.delete(oldest);
         }
         this.saveRetry.reset();
+        const recovery = this.host.recoveryCoordinator;
+        if (recovery) {
+          const scopeKey = recovery.scopeKeyFor(data.revision.documentId, this.host.recoveryOwnerId, String(session.id));
+          void recovery.acknowledgeSaved(scopeKey, revisionAtStart);
+        }
         if (!this.dirty) {
           const retained = this.host.unsavedRecovery.list().find((snapshot) => snapshot.key === `${this.host.recoveryOwnerId}:${session.id}`);
           if (retained) this.host.unsavedRecovery.complete(retained);
@@ -14532,9 +15545,26 @@ var BoardSyncController = class {
       } catch (error) {
         if (!this.host.boardSession.isCurrent(session)) return "stale";
         console.error("Infinite Board: save failed", error);
+        const recovery = this.host.recoveryCoordinator;
+        if (recovery) {
+          const data = this.host.getData();
+          void recovery.captureImmediate({
+            writerId: this.host.recoveryOwnerId,
+            sessionId: String(session.id),
+            sourcePath: file.path,
+            documentId: data.revision.documentId,
+            baseRevisionId: data.revision.revisionId,
+            editRevision: this.revision,
+            sourceSchemaVersion: this.sourceSchemaVersion,
+            reason: "save-failed",
+            raw: lastSerialized || void 0,
+            board: lastSerialized ? void 0 : data,
+            draft: (_c = (_b = this.host).getPendingDraftForRecovery) == null ? void 0 : _c.call(_b)
+          });
+        }
         this.state.failWrite();
         this.host.onSetSaveState("error");
-        if (this.saveRetry.fail()) new import_obsidian17.Notice(t("save.failedNotice"), 7e3);
+        if (this.saveRetry.fail()) new import_obsidian19.Notice(t("save.failedNotice"), 7e3);
         return "error";
       } finally {
         if (this.host.boardSession.isCurrent(session)) {
@@ -14637,7 +15667,7 @@ var BoardSyncController = class {
     }
   }
   async protectConflict(reason, session, externalContent) {
-    var _a, _b, _c, _d;
+    var _a, _b, _c, _d, _e, _f;
     const file = this.host.getFile();
     if (!this.host.boardSession.isCurrent(session) || !file || this.conflictDetected) return;
     (_b = (_a = this.host).flushPendingTextDraft) == null ? void 0 : _b.call(_a);
@@ -14649,8 +15679,8 @@ var BoardSyncController = class {
     window.clearTimeout(this.saveTimer);
     const parent = (_d = (_c = file.parent) == null ? void 0 : _c.path) != null ? _d : "";
     const stamp = window.moment().format("YYYY-MM-DD HH-mm-ss");
-    const conflictPath = (0, import_obsidian17.normalizePath)(`${parent}/${file.basename} (${t("sync.localConflictSuffix")} ${stamp} ${makeId("copy")}).${this.boardExtension}`);
-    const externalPath = (0, import_obsidian17.normalizePath)(`${parent}/${file.basename} (${t("sync.syncVersionSuffix")} ${stamp} ${makeId("copy")}).${this.boardExtension}`);
+    const conflictPath = (0, import_obsidian19.normalizePath)(`${parent}/${file.basename} (${t("sync.localConflictSuffix")} ${stamp} ${makeId("copy")}).${this.boardExtension}`);
+    const externalPath = (0, import_obsidian19.normalizePath)(`${parent}/${file.basename} (${t("sync.syncVersionSuffix")} ${stamp} ${makeId("copy")}).${this.boardExtension}`);
     const copies = await preserveConflictCopies({
       board: this.host.getData(),
       localPath: conflictPath,
@@ -14658,18 +15688,38 @@ var BoardSyncController = class {
       externalContent,
       create: async (path, raw) => {
         await this.host.app.vault.create(path, raw);
+      },
+      read: async (path) => {
+        const entry = this.host.app.vault.getAbstractFileByPath(path);
+        if (!(entry instanceof import_obsidian19.TFile)) throw new Error("Conflict copy missing on readback");
+        return this.host.app.vault.read(entry);
       }
     });
     if (!this.host.boardSession.isCurrent(session)) return;
+    if (!copies.localPath && this.host.recoveryCoordinator) {
+      const data = this.host.getData();
+      void this.host.recoveryCoordinator.captureImmediate({
+        writerId: this.host.recoveryOwnerId,
+        sessionId: String(session.id),
+        sourcePath: file.path,
+        documentId: data.revision.documentId,
+        baseRevisionId: data.revision.revisionId,
+        editRevision: this.revision,
+        sourceSchemaVersion: this.sourceSchemaVersion,
+        reason: "conflict-failed",
+        board: data,
+        draft: (_f = (_e = this.host).getPendingDraftForRecovery) == null ? void 0 : _f.call(_e)
+      });
+    }
     if (copies.localPath) this.conflictRecovery.record(copies.localPath);
     else this.conflictRecovery.clear();
     if (copies.failures.length === 0) {
       this.host.onSetSaveState("conflict", t("save.conflictLocalSaved"));
-      new import_obsidian17.Notice(t("save.conflictSavedNotice", { reason, path: conflictPath }), 9e3);
+      new import_obsidian19.Notice(t("save.conflictSavedNotice", { reason, path: conflictPath }), 9e3);
     } else {
       console.error("Infinite Board: conflict backup failed", copies.failures);
       this.host.onSetSaveState("error", copies.localPath ? t("save.conflictExternalFailed") : t("save.conflictBackupFailed"));
-      new import_obsidian17.Notice(
+      new import_obsidian19.Notice(
         copies.localPath ? t("save.conflictPartialNotice", { path: conflictPath }) : t("save.conflictTotalFailNotice"),
         9e3
       );
@@ -14681,14 +15731,14 @@ var BoardSyncController = class {
     if (!file) throw new Error(t("save.recoveryClosedError"));
     const isBackup = isProtectedBackupBoardPath(
       file.path,
-      (manifestPath) => this.host.app.vault.getAbstractFileByPath(manifestPath) instanceof import_obsidian17.TFile
+      (manifestPath) => this.host.app.vault.getAbstractFileByPath(manifestPath) instanceof import_obsidian19.TFile
     );
     const parent = isBackup ? restoreCopyParentFolder(file.path) : (_c = (_b = file.parent) == null ? void 0 : _b.path) != null ? _c : "";
     const stamp = window.moment().format("YYYY-MM-DD HH-mm-ss");
     const prefix = parent ? `${parent}/` : "";
-    let path = (0, import_obsidian17.normalizePath)(`${prefix}${file.basename} (${label} ${stamp}).${this.boardExtension}`);
+    let path = (0, import_obsidian19.normalizePath)(`${prefix}${file.basename} (${label} ${stamp}).${this.boardExtension}`);
     if (this.host.app.vault.getAbstractFileByPath(path)) {
-      path = (0, import_obsidian17.normalizePath)(`${prefix}${file.basename} (${label} ${stamp} ${makeId("copy")}).${this.boardExtension}`);
+      path = (0, import_obsidian19.normalizePath)(`${prefix}${file.basename} (${label} ${stamp} ${makeId("copy")}).${this.boardExtension}`);
     }
     const snapshot = cloneBoard((_d = captured == null ? void 0 : captured.snapshot) != null ? _d : this.host.getData());
     const session = captured ? captured.session : this.host.boardSession.currentForFile(file);
@@ -14698,7 +15748,7 @@ var BoardSyncController = class {
     const created = await this.host.app.vault.create(path, raw);
     if (await this.host.app.vault.read(created) !== raw) throw new Error("Recovery copy verification failed");
     if (retained) this.host.unsavedRecovery.complete(retained);
-    new import_obsidian17.Notice(t("save.recoverySaved", { path }), 7e3);
+    new import_obsidian19.Notice(t("save.recoverySaved", { path }), 7e3);
     return path;
   }
   clearTimers() {
@@ -14726,10 +15776,10 @@ var BoardSyncController = class {
 };
 
 // src/view/board-ui-builder.ts
-var import_obsidian24 = require("obsidian");
+var import_obsidian26 = require("obsidian");
 
 // src/ui/creative-toolbar-view.ts
-var import_obsidian18 = require("obsidian");
+var import_obsidian20 = require("obsidian");
 
 // src/ui/phone-rail-swipe.ts
 var PhoneRailSwipe = class {
@@ -14837,7 +15887,7 @@ function createCreativeToolbar(parent, actions) {
   toolbar.createDiv({ cls: "infinite-board-toolbar-divider", attr: { role: "separator" } });
   const rail = toolbar.createDiv({ cls: "infinite-board-instrument-rail", attr: { "aria-label": t("toolbar.railAria") } });
   for (const tool of ["ballpoint", "pen", "highlighter", "laser", "eraser"]) addToolButton(rail, tool);
-  if (import_obsidian18.Platform.isPhone) bindPhoneToolbarSwipe(toolbar, rail, signal);
+  if (import_obsidian20.Platform.isPhone) bindPhoneToolbarSwipe(toolbar, rail, signal);
   const palette = toolbar.createDiv({ cls: "infinite-board-toolbar-palette", attr: { "aria-label": t("toolbar.paletteAria") } });
   for (const color2 of TOOLBAR_PRESET_COLORS) {
     const button = palette.createEl("button", {
@@ -14903,10 +15953,10 @@ function createCreativeToolbar(parent, actions) {
     cls: "infinite-board-tool infinite-board-action infinite-board-toolbar-toggle",
     attr: { type: "button", "aria-label": t("toolbar.collapse"), title: t("toolbar.collapse"), "aria-expanded": "true" }
   });
-  (0, import_obsidian18.setIcon)(toggle, "chevron-down");
+  (0, import_obsidian20.setIcon)(toggle, "chevron-down");
   toggle.addEventListener("click", () => {
     const collapsed = toolbar.classList.toggle("is-collapsed");
-    (0, import_obsidian18.setIcon)(toggle, collapsed ? "pen-line" : "chevron-down");
+    (0, import_obsidian20.setIcon)(toggle, collapsed ? "pen-line" : "chevron-down");
     const label = collapsed ? t("toolbar.expand") : t("toolbar.collapse");
     toggle.setAttribute("aria-label", label);
     toggle.setAttribute("title", label);
@@ -14957,7 +16007,7 @@ function createCreativeToolbar(parent, actions) {
       attr: { type: "button", "aria-label": label, title: isConfigurableTool(tool) ? t("toolbar.reclickHint", { label }) : label, "data-tool": tool }
     });
     if (stationery) buildStationery(button, tool);
-    else (0, import_obsidian18.setIcon)(button, definition.icon);
+    else (0, import_obsidian20.setIcon)(button, definition.icon);
     button.createSpan({ cls: "infinite-board-tool-label", text: label });
     button.addEventListener("click", () => actions.selectTool(tool), { signal });
   }
@@ -14987,7 +16037,7 @@ function buildStationery(button, tool) {
 }
 
 // src/ui/board-menu-panel.ts
-var import_obsidian19 = require("obsidian");
+var import_obsidian21 = require("obsidian");
 var BoardMenuPanel = class {
   constructor(container, settings, actions) {
     this.container = container;
@@ -15016,7 +16066,7 @@ var BoardMenuPanel = class {
       cls: "infinite-board-panel-close infinite-board-freeform-close",
       attr: { type: "button", "aria-label": t("boardMenu.closeAria"), title: t("common.close") }
     });
-    (0, import_obsidian19.setIcon)(close, "x");
+    (0, import_obsidian21.setIcon)(close, "x");
     close.addEventListener("click", () => this.actions.close(), { signal });
     this.container.createDiv({ cls: "infinite-board-freeform-section-label", text: t("boardMenu.assistSection") });
     const assistCard = this.container.createDiv({ cls: "infinite-board-freeform-card" });
@@ -15031,7 +16081,7 @@ var BoardMenuPanel = class {
       }
     });
     const toggleIcon = toggle.createSpan({ cls: "infinite-board-freeform-icon", attr: { "aria-hidden": "true" } });
-    (0, import_obsidian19.setIcon)(toggleIcon, "sparkles");
+    (0, import_obsidian21.setIcon)(toggleIcon, "sparkles");
     const toggleCopy = toggle.createSpan({ cls: "infinite-board-freeform-copy" });
     toggleCopy.createSpan({ cls: "infinite-board-freeform-row-title", text: t("boardMenu.holdToShape") });
     toggleCopy.createSpan({ cls: "infinite-board-freeform-row-desc", text: t("boardMenu.holdToShapeDesc") });
@@ -15110,10 +16160,10 @@ var BoardMenuPanel = class {
         attr: { type: "button", "aria-label": item.label }
       });
       const iconEl = button.createSpan({ cls: "infinite-board-freeform-icon", attr: { "aria-hidden": "true" } });
-      (0, import_obsidian19.setIcon)(iconEl, item.icon);
+      (0, import_obsidian21.setIcon)(iconEl, item.icon);
       button.createSpan({ cls: "infinite-board-freeform-row-title infinite-board-freeform-grow", text: item.label });
       const chevron = button.createSpan({ cls: "infinite-board-freeform-chevron", attr: { "aria-hidden": "true" } });
-      (0, import_obsidian19.setIcon)(chevron, "chevron-right");
+      (0, import_obsidian21.setIcon)(chevron, "chevron-right");
       button.addEventListener("click", item.action, { signal });
     });
     const feedbackCard = this.container.createDiv({ cls: "infinite-board-freeform-card infinite-board-freeform-feedback-card" });
@@ -15122,10 +16172,10 @@ var BoardMenuPanel = class {
       attr: { type: "button", "aria-label": t("boardMenu.diagnosticsAria"), "data-action": "open-diagnostics" }
     });
     const diagIcon = diagBtn.createSpan({ cls: "infinite-board-freeform-icon", attr: { "aria-hidden": "true" } });
-    (0, import_obsidian19.setIcon)(diagIcon, "activity");
+    (0, import_obsidian21.setIcon)(diagIcon, "activity");
     diagBtn.createSpan({ cls: "infinite-board-freeform-row-title infinite-board-freeform-grow", text: t("boardMenu.diagnostics") });
     const diagChevron = diagBtn.createSpan({ cls: "infinite-board-freeform-chevron", attr: { "aria-hidden": "true" } });
-    (0, import_obsidian19.setIcon)(diagChevron, "chevron-right");
+    (0, import_obsidian21.setIcon)(diagChevron, "chevron-right");
     diagBtn.addEventListener("click", () => this.actions.openDiagnostics(), { signal });
     feedbackCard.createDiv({ cls: "infinite-board-freeform-inset-sep", attr: { role: "separator" } });
     const footer = feedbackCard.createEl("button", {
@@ -15133,7 +16183,7 @@ var BoardMenuPanel = class {
       attr: { type: "button", "aria-label": t("boardMenu.feedbackAria", { email: FEEDBACK_EMAIL }) }
     });
     const mailIcon = footer.createSpan({ cls: "infinite-board-freeform-icon", attr: { "aria-hidden": "true" } });
-    (0, import_obsidian19.setIcon)(mailIcon, "mail");
+    (0, import_obsidian21.setIcon)(mailIcon, "mail");
     footer.createSpan({ cls: "infinite-board-freeform-row-title infinite-board-freeform-grow", text: t("boardMenu.feedback") });
     footer.createSpan({ cls: "infinite-board-freeform-value", text: FEEDBACK_EMAIL });
     footer.addEventListener("click", () => this.actions.copyFeedbackEmail(), { signal });
@@ -15141,7 +16191,7 @@ var BoardMenuPanel = class {
 };
 
 // src/ui/paper-menu-panel.ts
-var import_obsidian20 = require("obsidian");
+var import_obsidian22 = require("obsidian");
 var PaperMenuPanel = class {
   constructor(container, settings, actions) {
     this.container = container;
@@ -15175,7 +16225,7 @@ var PaperMenuPanel = class {
       cls: "infinite-board-panel-close infinite-board-freeform-close",
       attr: { type: "button", "aria-label": t("paper.closeAria"), title: t("common.close") }
     });
-    (0, import_obsidian20.setIcon)(close, "x");
+    (0, import_obsidian22.setIcon)(close, "x");
     close.addEventListener("click", () => this.actions.close(), { signal });
     this.container.createDiv({ cls: "infinite-board-freeform-section-label", text: t("paper.patternSection") });
     const patternCard = this.container.createDiv({ cls: "infinite-board-freeform-card infinite-board-freeform-paper-card" });
@@ -15264,7 +16314,7 @@ var PaperMenuPanel = class {
       }
     });
     const toggleIcon = toggle.createSpan({ cls: "infinite-board-freeform-icon", attr: { "aria-hidden": "true" } });
-    (0, import_obsidian20.setIcon)(toggleIcon, "moon");
+    (0, import_obsidian22.setIcon)(toggleIcon, "moon");
     const toggleCopy = toggle.createSpan({ cls: "infinite-board-freeform-copy" });
     toggleCopy.createSpan({ cls: "infinite-board-freeform-row-title", text: t("paper.followDark") });
     const desc = followTheme ? obsidianDark ? t("paper.followDescDarkOn") : t("paper.followDescLightOn") : t("paper.followDescOff");
@@ -15305,7 +16355,7 @@ var PaperMenuPanel = class {
 };
 
 // src/ui/insert-menu-panel.ts
-var import_obsidian21 = require("obsidian");
+var import_obsidian23 = require("obsidian");
 var InsertMenuPanel = class {
   constructor(container, actions) {
     this.container = container;
@@ -15332,7 +16382,7 @@ var InsertMenuPanel = class {
       cls: "infinite-board-panel-close infinite-board-freeform-close",
       attr: { type: "button", "aria-label": t("insert.closeAria"), title: t("common.close") }
     });
-    (0, import_obsidian21.setIcon)(close, "x");
+    (0, import_obsidian23.setIcon)(close, "x");
     close.addEventListener("click", () => this.actions.close(), { signal });
     const bento = this.container.createDiv({ cls: "infinite-board-insert-bento", attr: { role: "group", "aria-label": t("insert.groupAria") } });
     const stickyBtn = bento.createEl("button", {
@@ -15372,7 +16422,7 @@ var InsertMenuPanel = class {
     });
     const imgArt = imgBtn.createSpan({ cls: "infinite-board-bento-art", attr: { "aria-hidden": "true" } });
     const miniPhoto = imgArt.createSpan({ cls: "infinite-board-mini-photo" });
-    (0, import_obsidian21.setIcon)(miniPhoto, "image-plus");
+    (0, import_obsidian23.setIcon)(miniPhoto, "image-plus");
     imgBtn.createSpan({ cls: "infinite-board-bento-label", text: t("insert.image") });
     imgBtn.addEventListener("click", () => this.actions.insertImage(), { signal });
     if (this.actions.openShapes) {
@@ -15383,17 +16433,17 @@ var InsertMenuPanel = class {
         attr: { type: "button", "aria-label": t("shapes.barAria"), "data-insert": "shapes" }
       });
       const shapesIcon = shapesBtn.createSpan({ cls: "infinite-board-freeform-icon", attr: { "aria-hidden": "true" } });
-      (0, import_obsidian21.setIcon)(shapesIcon, "shapes");
+      (0, import_obsidian23.setIcon)(shapesIcon, "shapes");
       shapesBtn.createSpan({ cls: "infinite-board-freeform-row-title infinite-board-freeform-grow", text: t("shapes.barAria") });
       const shapesChevron = shapesBtn.createSpan({ cls: "infinite-board-freeform-chevron", attr: { "aria-hidden": "true" } });
-      (0, import_obsidian21.setIcon)(shapesChevron, "chevron-right");
+      (0, import_obsidian23.setIcon)(shapesChevron, "chevron-right");
       shapesBtn.addEventListener("click", () => openShapes(), { signal });
     }
   }
 };
 
 // src/ui/phone-annotate-bar.ts
-var import_obsidian22 = require("obsidian");
+var import_obsidian24 = require("obsidian");
 var PHONE_QUICK_COLORS = ["#1c1c1e", "#ff3b30", "#007aff", "#ffcc00"];
 var PHONE_COLOR_LABEL_KEYS = {
   "#1c1c1e": "phone.colorBlack",
@@ -15438,7 +16488,7 @@ var PhoneAnnotateBar = class {
           title: item.label
         }
       });
-      (0, import_obsidian22.setIcon)(btn, item.icon);
+      (0, import_obsidian24.setIcon)(btn, item.icon);
       btn.addEventListener("click", () => this.actions.selectTool(item.tool), { signal });
       this.toolButtons.set(item.tool, btn);
     }
@@ -15477,7 +16527,7 @@ var PhoneAnnotateBar = class {
         title: t("phone.closeAnnotate")
       }
     });
-    (0, import_obsidian22.setIcon)(closeBtn, "x");
+    (0, import_obsidian24.setIcon)(closeBtn, "x");
     closeBtn.addEventListener("click", () => this.actions.close(), { signal });
     this.closeButton = closeBtn;
   }
@@ -15533,7 +16583,7 @@ var PhoneAnnotateBar = class {
 };
 
 // src/ui/shape-palette-bar.ts
-var import_obsidian23 = require("obsidian");
+var import_obsidian25 = require("obsidian");
 var SVG_NS2 = "http://www.w3.org/2000/svg";
 var SHAPE_ITEMS = [
   { kind: "rectangle", group: "flow" },
@@ -15817,7 +16867,7 @@ var ShapePaletteBar = class {
         "data-shape-bar-dock": ""
       }
     });
-    (0, import_obsidian23.setIcon)(dockButton, "panel-left");
+    (0, import_obsidian25.setIcon)(dockButton, "panel-left");
     dockButton.addEventListener("click", () => this.actions.cycleDock(), { signal });
     this.dockButton = dockButton;
     const collapseButton = head.createEl("button", {
@@ -15830,7 +16880,7 @@ var ShapePaletteBar = class {
         "data-shape-bar-collapse": ""
       }
     });
-    (0, import_obsidian23.setIcon)(collapseButton, "chevron-up");
+    (0, import_obsidian25.setIcon)(collapseButton, "chevron-up");
     collapseButton.addEventListener("click", () => this.actions.toggleCollapsed(), { signal });
     this.collapseButton = collapseButton;
     const closeButton = head.createEl("button", {
@@ -15842,7 +16892,7 @@ var ShapePaletteBar = class {
         "data-shape-bar-close": ""
       }
     });
-    (0, import_obsidian23.setIcon)(closeButton, "x");
+    (0, import_obsidian25.setIcon)(closeButton, "x");
     closeButton.addEventListener("click", () => this.actions.close(), { signal });
     const body = this.container.createDiv({ cls: "infinite-board-shape-bar-body" });
     const groups = ["flow", "architecture", "connector"];
@@ -15999,13 +17049,13 @@ var ShapePaletteBar = class {
         right: { icon: "panel-right", label: t("shapes.dockRight") }
       };
       const meta = dockMeta[this.dock];
-      (0, import_obsidian23.setIcon)(this.dockButton, meta.icon);
+      (0, import_obsidian25.setIcon)(this.dockButton, meta.icon);
       this.dockButton.setAttribute("aria-label", meta.label);
       this.dockButton.setAttribute("title", meta.label);
     }
     if (this.collapseButton) {
       const label = this.collapsed ? t("shapes.expand") : t("shapes.collapse");
-      (0, import_obsidian23.setIcon)(this.collapseButton, this.collapsed ? "shapes" : "minimize-2");
+      (0, import_obsidian25.setIcon)(this.collapseButton, this.collapsed ? "shapes" : "minimize-2");
       this.collapseButton.setAttribute("aria-label", label);
       this.collapseButton.setAttribute("title", label);
       this.collapseButton.setAttribute("aria-expanded", this.collapsed ? "false" : "true");
@@ -16027,15 +17077,15 @@ function buildBoardUi(host) {
   host.disposePreviousUi();
   host.contentEl.empty();
   host.contentEl.addClass("infinite-board-view");
-  host.contentEl.toggleClass("is-desktop", import_obsidian24.Platform.isDesktop);
-  host.contentEl.toggleClass("is-phone", import_obsidian24.Platform.isPhone);
-  host.contentEl.toggleClass("is-tablet", import_obsidian24.Platform.isTablet);
-  host.contentEl.toggleClass("is-win", Boolean(import_obsidian24.Platform.isWin));
-  host.contentEl.toggleClass("is-macos", Boolean(import_obsidian24.Platform.isMacOS));
+  host.contentEl.toggleClass("is-desktop", import_obsidian26.Platform.isDesktop);
+  host.contentEl.toggleClass("is-phone", import_obsidian26.Platform.isPhone);
+  host.contentEl.toggleClass("is-tablet", import_obsidian26.Platform.isTablet);
+  host.contentEl.toggleClass("is-win", Boolean(import_obsidian26.Platform.isWin));
+  host.contentEl.toggleClass("is-macos", Boolean(import_obsidian26.Platform.isMacOS));
   const activeScale = (_a = host.settings.uiScale) != null ? _a : "auto";
   host.contentEl.toggleClass("is-ui-compact", activeScale === "compact");
   host.contentEl.toggleClass("is-ui-standard", activeScale === "standard");
-  if (import_obsidian24.Platform.isPhone) {
+  if (import_obsidian26.Platform.isPhone) {
     host.addHeaderAction("pencil", t("phone.annotate"), () => host.setPhoneAnnotateMode(!host.isPhoneAnnotateMode()), "annotate");
   } else {
     host.addHeaderAction("settings", t("header.settings"), () => host.toggleBoardMenu(), "settings");
@@ -16082,7 +17132,7 @@ function buildBoardUi(host) {
     cls: "infinite-board-zoom-btn infinite-board-zoom-out",
     attr: { type: "button", "aria-label": t("zoom.out"), title: t("zoom.out") }
   });
-  (0, import_obsidian24.setIcon)(zoomOutBtn, "minus");
+  (0, import_obsidian26.setIcon)(zoomOutBtn, "minus");
   host.uiEvents.registerDomEvent(zoomOutBtn, "click", () => host.zoomByStep(-1));
   const zoomLabelEl = zoomPillEl.createEl("button", {
     cls: "infinite-board-zoom-btn infinite-board-zoom-value",
@@ -16094,14 +17144,14 @@ function buildBoardUi(host) {
     cls: "infinite-board-zoom-btn infinite-board-zoom-in",
     attr: { type: "button", "aria-label": t("zoom.in"), title: t("zoom.in") }
   });
-  (0, import_obsidian24.setIcon)(zoomInBtn, "plus");
+  (0, import_obsidian26.setIcon)(zoomInBtn, "plus");
   host.uiEvents.registerDomEvent(zoomInBtn, "click", () => host.zoomByStep(1));
   zoomPillEl.createSpan({ cls: "infinite-board-zoom-divider", attr: { role: "separator", "aria-hidden": "true" } });
   const fitBtn = zoomPillEl.createEl("button", {
     cls: "infinite-board-zoom-btn infinite-board-zoom-fit",
     attr: { type: "button", "aria-label": t("zoom.fit"), title: t("zoom.fitTooltip"), "data-fit-content": "true" }
   });
-  (0, import_obsidian24.setIcon)(fitBtn, "maximize");
+  (0, import_obsidian26.setIcon)(fitBtn, "maximize");
   host.uiEvents.registerDomEvent(fitBtn, "click", () => host.fitContent());
   let phoneTitleEl = null;
   let phoneReaderDockEl = null;
@@ -16109,7 +17159,7 @@ function buildBoardUi(host) {
   let phoneAnnotateBarEl = null;
   let phoneAnnotateBarView = null;
   let minimapBtn;
-  if (import_obsidian24.Platform.isPhone) {
+  if (import_obsidian26.Platform.isPhone) {
     phoneTitleEl = host.contentEl.createDiv({
       cls: "infinite-board-phone-title",
       text: host.getDisplayTitle()
@@ -16124,14 +17174,14 @@ function buildBoardUi(host) {
       cls: "infinite-board-phone-dock-btn infinite-board-phone-fit",
       attr: { type: "button", "aria-label": t("zoom.fit"), title: t("zoom.fitTooltip"), "data-fit-content": "true", "data-phone-fit": "true" }
     });
-    (0, import_obsidian24.setIcon)(phoneFitBtn, "maximize");
+    (0, import_obsidian26.setIcon)(phoneFitBtn, "maximize");
     host.uiEvents.registerDomEvent(phoneFitBtn, "click", () => host.fitContent());
     phoneReaderDockEl.createSpan({ cls: "infinite-board-zoom-divider", attr: { role: "separator", "aria-hidden": "true" } });
     minimapBtn = phoneReaderDockEl.createEl("button", {
       cls: "infinite-board-minimap-toggle",
       attr: { type: "button", "aria-label": t("minimap.toggleAria"), "aria-pressed": "false", title: t("minimap.toggleTitle") }
     });
-    (0, import_obsidian24.setIcon)(minimapBtn, "map");
+    (0, import_obsidian26.setIcon)(minimapBtn, "map");
     host.uiEvents.registerDomEvent(minimapBtn, "pointerdown", (event) => event.stopPropagation());
     host.uiEvents.registerDomEvent(minimapBtn, "touchstart", (event) => event.stopPropagation(), { passive: true });
     host.uiEvents.registerDomEvent(minimapBtn, "click", () => host.toggleMinimap());
@@ -16155,7 +17205,7 @@ function buildBoardUi(host) {
       cls: "infinite-board-minimap-toggle",
       attr: { type: "button", "aria-label": t("minimap.toggleAria"), "aria-pressed": "false", title: t("minimap.toggleTitle") }
     });
-    (0, import_obsidian24.setIcon)(minimapBtn, "map");
+    (0, import_obsidian26.setIcon)(minimapBtn, "map");
     host.uiEvents.registerDomEvent(minimapBtn, "pointerdown", (event) => event.stopPropagation());
     host.uiEvents.registerDomEvent(minimapBtn, "touchstart", (event) => event.stopPropagation(), { passive: true });
     host.uiEvents.registerDomEvent(minimapBtn, "click", () => host.toggleMinimap());
@@ -16240,8 +17290,8 @@ function buildBoardUi(host) {
     copyFeedbackEmail: () => {
       var _a2;
       void ((_a2 = navigator.clipboard) == null ? void 0 : _a2.writeText(FEEDBACK_EMAIL).then(
-        () => new import_obsidian24.Notice(t("boardMenu.emailCopied", { email: FEEDBACK_EMAIL }), 2800),
-        () => new import_obsidian24.Notice(t("boardMenu.emailManual", { email: FEEDBACK_EMAIL }), 4e3)
+        () => new import_obsidian26.Notice(t("boardMenu.emailCopied", { email: FEEDBACK_EMAIL }), 2800),
+        () => new import_obsidian26.Notice(t("boardMenu.emailManual", { email: FEEDBACK_EMAIL }), 4e3)
       ));
     }
   });
@@ -16356,7 +17406,7 @@ function buildBoardUi(host) {
   };
   host.uiEvents.registerDomEvent(canvas, "pointerdown", dismissSettings, { capture: true, passive: true });
   host.uiEvents.registerDomEvent(canvas, "touchstart", dismissSettings, { passive: true });
-  if (import_obsidian24.Platform.isPhone) {
+  if (import_obsidian26.Platform.isPhone) {
     let readerTap = null;
     let lastReaderTap = null;
     host.uiEvents.register(bindPhoneGestures(canvas, (points, moving) => {
@@ -16434,7 +17484,7 @@ function buildBoardUi(host) {
   };
   host.uiEvents.registerDomEvent(canvas, "pointerdown", (event) => {
     if (!host.isEditingAllowed()) return;
-    if (import_obsidian24.Platform.isTablet && !import_obsidian24.Platform.isPhone && event.pointerType === "touch" && !host.isPenActive() && host.getTool() === "select") {
+    if (import_obsidian26.Platform.isTablet && !import_obsidian26.Platform.isPhone && event.pointerType === "touch" && !host.isPenActive() && host.getTool() === "select") {
       if (host.getTouchPointers().size > 0 || tabletFingerTap) {
         tabletFingerTap = null;
       } else {
@@ -16447,7 +17497,7 @@ function buildBoardUi(host) {
       handTap = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, time: performance.now(), moved: false };
     }
     if (host.hasCanvasPasteProxy()) host.releaseCanvasPasteProxy();
-    if (!(import_obsidian24.Platform.isPhone && !host.isPhoneAnnotateMode())) host.beginCanvasLongPress(event);
+    if (!(import_obsidian26.Platform.isPhone && !host.isPhoneAnnotateMode())) host.beginCanvasLongPress(event);
     if (host.usesCanvasPointerInput()) host.onCanvasPointerDown(event);
   }, { passive: false });
   host.uiEvents.registerDomEvent(canvas, "pointermove", (event) => {
@@ -17340,7 +18390,7 @@ var InputDiagnosticsTracker = class {
 };
 
 // src/view/selection-actions.ts
-var import_obsidian25 = require("obsidian");
+var import_obsidian27 = require("obsidian");
 
 // src/selection/alignment-guides.ts
 var EPSILON = 0.01;
@@ -17777,7 +18827,7 @@ var SelectionActionsController = class {
       maxX: world.x + tolerance,
       maxY: world.y + tolerance
     });
-    const touchFriendly = Boolean(import_obsidian25.Platform.isMobile || import_obsidian25.Platform.isTablet);
+    const touchFriendly = Boolean(import_obsidian27.Platform.isMobile || import_obsidian27.Platform.isTablet);
     this.host.selection.start(data.elements, candidates, pointerId, world, data.camera.zoom, additive, this.host.getSelectionMode(), touchFriendly);
     const editMode = this.host.selection.editMode;
     const groups = this.host.getBoardGroups();
@@ -17896,7 +18946,7 @@ var SelectionActionsController = class {
           if (box && isBoxElement(box) && !box.locked && Math.abs(box.rotation) > 0.01) {
             const after = { ...deepClone(box), rotation: 0, updatedAt: (/* @__PURE__ */ new Date()).toISOString() };
             this.recordSelectionUpdate([box], [after], t("cmd.resetRotation"));
-            new import_obsidian25.Notice(t("selection.resetRotationNotice"), 1400);
+            new import_obsidian27.Notice(t("selection.resetRotationNotice"), 1400);
           }
         } else if (tapStart.elementId && prev.elementId === tapStart.elementId) {
           const tapped = data.elements.find((el) => el.id === tapStart.elementId);
@@ -17988,12 +19038,12 @@ var SelectionActionsController = class {
     if (!selected.length) return;
     this.elementClipboard = selected.map((element) => deepClone(element));
     this.pasteSequence = 0;
-    new import_obsidian25.Notice(t("selection.copiedNotice", { count: selected.length }), 1800);
+    new import_obsidian27.Notice(t("selection.copiedNotice", { count: selected.length }), 1800);
   }
   pasteCopiedElements() {
     if (!this.host.isEditingAllowed()) return;
     if (!this.elementClipboard.length) {
-      new import_obsidian25.Notice(t("selection.pasteEmptyNotice"), 2200);
+      new import_obsidian27.Notice(t("selection.pasteEmptyNotice"), 2200);
       return;
     }
     this.host.settleInputForCommand();
@@ -18110,8 +19160,8 @@ var SelectionActionsController = class {
     const selected = this.selectedElements();
     if (selected.length !== 1 || selected[0].type !== "image") return;
     const file = this.host.app.vault.getAbstractFileByPath(selected[0].path);
-    if (!(file instanceof import_obsidian25.TFile)) {
-      new import_obsidian25.Notice(t("selection.imageMissingNotice"), 2400);
+    if (!(file instanceof import_obsidian27.TFile)) {
+      new import_obsidian27.Notice(t("selection.imageMissingNotice"), 2400);
       return;
     }
     await this.host.app.workspace.getLeaf("tab").openFile(file);
@@ -18310,7 +19360,7 @@ var SelectionActionsController = class {
     this.host.setToolSelect();
     (_b = (_a = this.host).onConnectModeChanged) == null ? void 0 : _b.call(_a, true);
     this.host.scheduleRender();
-    new import_obsidian25.Notice(t("selection.connectStart"), 2600);
+    new import_obsidian27.Notice(t("selection.connectStart"), 2600);
   }
   cancelConnectMode() {
     var _a, _b;
@@ -18343,18 +19393,18 @@ var SelectionActionsController = class {
       }
     }
     if (!hit) {
-      new import_obsidian25.Notice(t("selection.connectPickNode"), 2e3);
+      new import_obsidian27.Notice(t("selection.connectPickNode"), 2e3);
       return;
     }
     if (!this.connectModeStartId) {
       this.connectModeStartId = hit.id;
       this.host.selection.setSelected([hit.id]);
       this.host.scheduleRender();
-      new import_obsidian25.Notice(t("selection.connectPickEnd"), 2e3);
+      new import_obsidian27.Notice(t("selection.connectPickEnd"), 2e3);
       return;
     }
     if (this.connectModeStartId === hit.id) {
-      new import_obsidian25.Notice(t("selection.connectSameNode"), 1800);
+      new import_obsidian27.Notice(t("selection.connectSameNode"), 1800);
       return;
     }
     const startId = this.connectModeStartId;
@@ -18363,7 +19413,7 @@ var SelectionActionsController = class {
     if (created) {
       this.connectModeActive = false;
       (_b = (_a = this.host).onConnectModeChanged) == null ? void 0 : _b.call(_a, false);
-      new import_obsidian25.Notice(t("selection.connectCreated"), 1800);
+      new import_obsidian27.Notice(t("selection.connectCreated"), 1800);
     }
   }
   setSelectedRouting(routing) {
@@ -18522,8 +19572,8 @@ var SelectionActionsController = class {
     const selected = this.selectedElements();
     if (selected.length !== 1 || selected[0].type !== "note") return;
     const entry = this.host.app.vault.getAbstractFileByPath(selected[0].path);
-    if (!(entry instanceof import_obsidian25.TFile)) {
-      new import_obsidian25.Notice(t("selection.noteMissingNotice", { path: selected[0].path }), 3200);
+    if (!(entry instanceof import_obsidian27.TFile)) {
+      new import_obsidian27.Notice(t("selection.noteMissingNotice", { path: selected[0].path }), 3200);
       return;
     }
     await this.host.app.workspace.getLeaf("tab").openFile(entry);
@@ -18552,7 +19602,7 @@ var SelectionActionsController = class {
     ));
     if (!submitted) return;
     this.host.scheduleRender();
-    new import_obsidian25.Notice(t("selection.groupedNotice", { count: result.memberIds.length }), 2200);
+    new import_obsidian27.Notice(t("selection.groupedNotice", { count: result.memberIds.length }), 2200);
   }
   ungroupSelection() {
     if (!this.host.isEditingAllowed()) return;
@@ -18573,7 +19623,7 @@ var SelectionActionsController = class {
     ));
     if (!submitted) return;
     this.host.scheduleRender();
-    new import_obsidian25.Notice(t("selection.ungroupedNotice"), 2200);
+    new import_obsidian27.Notice(t("selection.ungroupedNotice"), 2200);
   }
   async copySelectionAsImage() {
     await this.host.copySelectionAsImage();
@@ -18615,11 +19665,11 @@ var SelectionActionsController = class {
 // src/view/infinite-board-view.ts
 var VIEW_TYPE = "infinite-board-view";
 var BOARD_EXTENSION2 = "board";
-var InfiniteBoardView = class extends import_obsidian26.FileView {
+var InfiniteBoardView = class extends import_obsidian28.FileView {
   constructor(leaf, plugin) {
     super(leaf);
     this.recoveryOwnerId = makeId("view");
-    this.uiEvents = new import_obsidian27.Component();
+    this.uiEvents = new import_obsidian29.Component();
     this.data = {
       schemaVersion: SCHEMA_VERSION,
       updatedAt: (/* @__PURE__ */ new Date()).toISOString(),
@@ -18660,7 +19710,7 @@ var InfiniteBoardView = class extends import_obsidian26.FileView {
     this.presentationFrame = 0;
     this.presentationUntil = 0;
     this.currentStroke = null;
-    this.useIosTouchEvents = import_obsidian26.Platform.isIosApp;
+    this.useIosTouchEvents = import_obsidian28.Platform.isIosApp;
     this.iosInputMode = "pointer-capture";
     this.iosStylusTouchConfirmed = false;
     this.activeInputSource = null;
@@ -18693,7 +19743,7 @@ var InfiniteBoardView = class extends import_obsidian26.FileView {
     this.boardAssets = new BoardAssetCoordinator({
       resourceUrl: (path) => {
         const file = this.app.vault.getAbstractFileByPath(path);
-        return file instanceof import_obsidian26.TFile ? this.app.vault.getResourcePath(file) : null;
+        return file instanceof import_obsidian28.TFile ? this.app.vault.getResourcePath(file) : null;
       },
       onImageReady: () => {
         this.invalidateSceneCache();
@@ -18751,6 +19801,7 @@ var InfiniteBoardView = class extends import_obsidian26.FileView {
       app: this.app,
       boardSession: this.boardSession,
       unsavedRecovery: this.plugin.unsavedRecovery,
+      recoveryCoordinator: this.plugin.recoveryCoordinator,
       recoveryOwnerId: this.recoveryOwnerId,
       statusTaps: this.diagnostics.statusTaps,
       getFile: () => this.file,
@@ -18767,6 +19818,7 @@ var InfiniteBoardView = class extends import_obsidian26.FileView {
         var _a;
         return Boolean(((_a = this.textEditorOverlay) == null ? void 0 : _a.hasUnsavedDraft()) || this.preservedUncommittedDraft);
       },
+      getPendingDraftForRecovery: () => this.buildRecoveryDraft(),
       capturePendingTextDraft: () => this.capturePendingTextDraft(),
       flushPendingTextDraft: () => {
         var _a;
@@ -18805,7 +19857,7 @@ var InfiniteBoardView = class extends import_obsidian26.FileView {
       getCanvas: () => this.canvas,
       getData: () => this.data,
       isEditingAllowed: () => this.editingAllowed,
-      isReadOnlyNavigation: () => import_obsidian26.Platform.isPhone && !this.phoneAnnotateMode,
+      isReadOnlyNavigation: () => import_obsidian28.Platform.isPhone && !this.phoneAnnotateMode,
       canPersistCameraChange: () => this.canPersistCameraChange(),
       onZoomChanged: (percent) => this.flashPhoneZoomToast(percent),
       markDirty: (inv) => this.markDirty(inv),
@@ -19021,6 +20073,10 @@ var InfiniteBoardView = class extends import_obsidian26.FileView {
       imageRecoverySessions: this.imageRecoverySessions,
       strokePathCache: this.strokePathCache,
       unsavedRecovery: this.plugin.unsavedRecovery,
+      getAdditionalProtectedRefs: () => {
+        var _a, _b;
+        return (_b = (_a = this.plugin.recoveryCoordinator) == null ? void 0 : _a.listProtectedAssetPaths()) != null ? _b : Promise.resolve(/* @__PURE__ */ new Set());
+      },
       viewType: VIEW_TYPE,
       ownerView: this,
       getNotePreview: (path) => this.notePreviews.get(path),
@@ -19192,13 +20248,17 @@ var InfiniteBoardView = class extends import_obsidian26.FileView {
     this.registerDomEvent(document, "visibilitychange", () => {
       this.traceInput("visibility", document.visibilityState);
       if (document.visibilityState === "hidden") {
+        this.capturePendingTextDraft();
         this.finishInputForBackground();
+        this.captureBackgroundRecovery("background");
         void this.saveNow();
       }
     });
     this.registerDomEvent(window, "pagehide", () => {
       this.traceInput("pagehide", "window");
+      this.capturePendingTextDraft();
       this.finishInputForBackground();
+      this.captureBackgroundRecovery("background");
       void this.saveNow();
     });
     this.registerDomEvent(window, "resize", () => this.resizeCanvas());
@@ -19206,7 +20266,7 @@ var InfiniteBoardView = class extends import_obsidian26.FileView {
       window.setTimeout(() => this.resizeCanvas(), 120);
     });
     this.registerEvent(this.app.vault.on("modify", (file) => {
-      if (file instanceof import_obsidian26.TFile) {
+      if (file instanceof import_obsidian28.TFile) {
         void this.syncController.onExternalModify(file);
         this.boardAssets.onVaultFile(file.path, this.data.elements);
         if (file.extension === "md") {
@@ -19219,7 +20279,7 @@ var InfiniteBoardView = class extends import_obsidian26.FileView {
       }
     }));
     this.registerEvent(this.app.vault.on("create", (file) => {
-      if (file instanceof import_obsidian26.TFile) {
+      if (file instanceof import_obsidian28.TFile) {
         this.boardAssets.onVaultFile(file.path, this.data.elements);
         if (file.extension === "md") {
           this.notePreviews.invalidate(file.path);
@@ -19231,7 +20291,7 @@ var InfiniteBoardView = class extends import_obsidian26.FileView {
       }
     }));
     this.registerEvent(this.app.vault.on("delete", (file) => {
-      if (file instanceof import_obsidian26.TFile && file.extension === "md") {
+      if (file instanceof import_obsidian28.TFile && file.extension === "md") {
         this.notePreviews.invalidate(file.path);
         if (this.data.elements.some((el) => el.type === "note" && el.path === file.path)) {
           this.invalidateSceneCache();
@@ -19240,7 +20300,7 @@ var InfiniteBoardView = class extends import_obsidian26.FileView {
       }
     }));
     this.registerEvent(this.app.vault.on("rename", (file, oldPath) => {
-      if (file instanceof import_obsidian26.TFile) {
+      if (file instanceof import_obsidian28.TFile) {
         this.boardAssets.onVaultFile(file.path, this.data.elements);
         if (file.extension === "md") {
           this.notePreviews.invalidate(oldPath);
@@ -19416,6 +20476,20 @@ var InfiniteBoardView = class extends import_obsidian26.FileView {
       const detachedSnapshot = this.applyDraftToBoardSnapshot(this.data, draftAtUnload);
       const detachedRaw = serializeBoard(detachedSnapshot);
       const recoveryKey = `${this.recoveryOwnerId}:${session.id}`;
+      if (unloadDirty && this.plugin.recoveryCoordinator) {
+        void this.plugin.recoveryCoordinator.captureImmediate({
+          writerId: this.recoveryOwnerId,
+          sessionId: String(session.id),
+          sourcePath: file.path,
+          documentId: detachedSnapshot.revision.documentId,
+          baseRevisionId: detachedSnapshot.revision.revisionId,
+          editRevision: editRevisionAtUnload,
+          sourceSchemaVersion: this.syncController.sourceSchemaVersion,
+          reason: "unload",
+          raw: detachedRaw,
+          draft: this.buildRecoveryDraft()
+        });
+      }
       try {
         await this.saveFlights.wait(session);
         if (this.boardSession.isCurrent(session)) {
@@ -19447,7 +20521,7 @@ var InfiniteBoardView = class extends import_obsidian26.FileView {
         if (this.boardSession.isCurrent(session)) {
           this.setSaveState("error", t("save.closeBackupFailed"));
         }
-        new import_obsidian26.Notice(t("save.closeUnsavedNotice"), 15e3);
+        new import_obsidian28.Notice(t("save.closeUnsavedNotice"), 15e3);
         if (this.boardSession.isCurrent(session)) throw error;
       }
     }
@@ -19675,7 +20749,7 @@ var InfiniteBoardView = class extends import_obsidian26.FileView {
     this.viewport.attachZoomPill(refs.zoomPillEl, refs.zoomLabelEl);
     this.minimapView = new BoardMinimapView(refs.minimapEl, {
       getData: () => this.data,
-      getPaper: () => import_obsidian26.Platform.isPhone ? { ...this.plugin.settings.paper, pattern: "plain", followObsidianTheme: true, tone: "pure", darkTone: "dark" } : this.plugin.settings.paper,
+      getPaper: () => import_obsidian28.Platform.isPhone ? { ...this.plugin.settings.paper, pattern: "plain", followObsidianTheme: true, tone: "pure", darkTone: "dark" } : this.plugin.settings.paper,
       getCanvasSize: () => {
         var _a2, _b, _c, _d;
         return { width: (_b = (_a2 = this.canvas) == null ? void 0 : _a2.clientWidth) != null ? _b : 0, height: (_d = (_c = this.canvas) == null ? void 0 : _c.clientHeight) != null ? _d : 0 };
@@ -19789,7 +20863,7 @@ var InfiniteBoardView = class extends import_obsidian26.FileView {
     this.setSaveState(this.canSave ? this.dirty ? "unsaved" : "saved" : "error");
     this.updateDiagnostics();
     this.syncHeaderActionStates();
-    if (import_obsidian26.Platform.isPhone) {
+    if (import_obsidian28.Platform.isPhone) {
       this.phoneAnnotateMode = false;
       this.contentEl.toggleClass("is-phone-reader", true);
       this.contentEl.toggleClass("is-phone-annotate", false);
@@ -20090,7 +21164,7 @@ var InfiniteBoardView = class extends import_obsidian26.FileView {
     this.iosInputMode = this.iosInputMode === "pointer-capture" ? "native-touch" : "pointer-capture";
     this.traceInput("input-mode", this.iosInputMode);
     this.updateDiagnostics();
-    new import_obsidian26.Notice(t("diag.inputSwitched", { mode: this.iosInputMode === "pointer-capture" ? "Canvas Pointer Capture" : t("diag.channelNativeTouch") }), 3e3);
+    new import_obsidian28.Notice(t("diag.inputSwitched", { mode: this.iosInputMode === "pointer-capture" ? "Canvas Pointer Capture" : t("diag.channelNativeTouch") }), 3e3);
   }
   isCanvasInputEvent(event) {
     var _a;
@@ -20133,11 +21207,11 @@ var InfiniteBoardView = class extends import_obsidian26.FileView {
     }
   }
   effectiveDarkCanvas() {
-    return import_obsidian26.Platform.isPhone ? isObsidianDarkTheme() : isDarkPaper(this.plugin.settings.paper);
+    return import_obsidian28.Platform.isPhone ? isObsidianDarkTheme() : isDarkPaper(this.plugin.settings.paper);
   }
   effectiveCanvasBackground() {
     var _a;
-    if (!import_obsidian26.Platform.isPhone) return paperBackgroundColor(this.plugin.settings.paper);
+    if (!import_obsidian28.Platform.isPhone) return paperBackgroundColor(this.plugin.settings.paper);
     const target = (_a = this.contentEl) != null ? _a : document.body;
     const cssBg = target ? getComputedStyle(target).getPropertyValue("--background-primary").trim() : "";
     if (cssBg) return cssBg;
@@ -20186,7 +21260,7 @@ var InfiniteBoardView = class extends import_obsidian26.FileView {
     (_c = this.phoneAnnotateBarView) == null ? void 0 : _c.sync(this.tool, (_b = colorConfig == null ? void 0 : colorConfig.color) != null ? _b : null, darkCanvas);
   }
   flashPhoneZoomToast(percent) {
-    if (!import_obsidian26.Platform.isPhone || !this.phoneZoomToastEl) return;
+    if (!import_obsidian28.Platform.isPhone || !this.phoneZoomToastEl) return;
     this.phoneZoomToastEl.textContent = `${percent}%`;
     this.phoneZoomToastEl.classList.add("is-visible");
     if (this.phoneZoomToastTimer) window.clearTimeout(this.phoneZoomToastTimer);
@@ -20198,7 +21272,7 @@ var InfiniteBoardView = class extends import_obsidian26.FileView {
   }
   setPhoneAnnotateMode(active) {
     var _a, _b, _c, _d, _e;
-    if (!import_obsidian26.Platform.isPhone) return;
+    if (!import_obsidian28.Platform.isPhone) return;
     this.phoneAnnotateMode = active;
     (_a = this.contentEl) == null ? void 0 : _a.toggleClass("is-phone-reader", !active);
     (_b = this.contentEl) == null ? void 0 : _b.toggleClass("is-phone-annotate", active);
@@ -20497,7 +21571,7 @@ var InfiniteBoardView = class extends import_obsidian26.FileView {
       paper: Boolean(this.paperMenuEl && !this.paperMenuEl.hidden),
       insert: Boolean(this.insertMenuEl && !this.insertMenuEl.hidden),
       settings: Boolean(this.boardMenuEl && !this.boardMenuEl.hidden),
-      annotate: import_obsidian26.Platform.isPhone && this.phoneAnnotateMode
+      annotate: import_obsidian28.Platform.isPhone && this.phoneAnnotateMode
     };
     for (const button of this.headerActionEls) {
       const key = (_a = button.dataset.actionKey) != null ? _a : "";
@@ -20609,7 +21683,7 @@ var InfiniteBoardView = class extends import_obsidian26.FileView {
       isCameraInteracting: this.viewport.cameraInteracting,
       paperColor,
       drawBackground: (context, width, height) => {
-        if (import_obsidian26.Platform.isPhone) {
+        if (import_obsidian28.Platform.isPhone) {
           context.fillStyle = paperColor;
           context.fillRect(0, 0, width, height);
         } else {
@@ -21508,7 +22582,7 @@ var InfiniteBoardView = class extends import_obsidian26.FileView {
     event.preventDefault();
     const files = imageFilesFromTransfer(event.dataTransfer);
     if (!files.length) {
-      new import_obsidian26.Notice(t("paste.dropFallback"), 5e3);
+      new import_obsidian28.Notice(t("paste.dropFallback"), 5e3);
       return;
     }
     void this.importImages(files, this.screenToWorld(this.eventPoint(event)));
@@ -21539,7 +22613,7 @@ var InfiniteBoardView = class extends import_obsidian26.FileView {
   }
   canPersistCameraChange() {
     if (!this.editingAllowed) return false;
-    if (import_obsidian26.Platform.isPhone && !this.phoneAnnotateMode) return false;
+    if (import_obsidian28.Platform.isPhone && !this.phoneAnnotateMode) return false;
     if (this.syncController.sourceSchemaVersion < this.data.schemaVersion && !this.dirty) return false;
     return true;
   }
@@ -21552,6 +22626,65 @@ var InfiniteBoardView = class extends import_obsidian26.FileView {
   scheduleSave(delay = 1200) {
     this.syncController.scheduleSave(delay);
   }
+  buildRecoveryDraft() {
+    var _a, _b, _c;
+    const active = ((_a = this.textEditorOverlay) == null ? void 0 : _a.hasUnsavedDraft()) ? (_c = (_b = this.textEditorOverlay).peekTypedDraft) == null ? void 0 : _c.call(_b) : null;
+    const draft = active != null ? active : this.preservedUncommittedDraft;
+    if (!draft) return void 0;
+    return {
+      elementId: draft.elementId,
+      elementType: draft.elementType,
+      text: draft.text,
+      composing: false,
+      draftRevision: this.syncController.revision
+    };
+  }
+  captureBackgroundRecovery(reason) {
+    var _a;
+    const recovery = this.plugin.recoveryCoordinator;
+    const file = this.file;
+    const session = file ? this.boardSession.currentForFile(file) : null;
+    const hasDraft = Boolean(this.preservedUncommittedDraft || ((_a = this.textEditorOverlay) == null ? void 0 : _a.hasUnsavedDraft()));
+    if (!recovery || !file || !session) return;
+    if (!hasDraft && (!this.dirty || !this.canSave || this.conflictDetected)) return;
+    void recovery.captureImmediate({
+      writerId: this.recoveryOwnerId,
+      sessionId: String(session.id),
+      sourcePath: file.path,
+      documentId: this.data.revision.documentId,
+      baseRevisionId: this.data.revision.revisionId,
+      editRevision: this.syncController.revision,
+      sourceSchemaVersion: this.syncController.sourceSchemaVersion,
+      reason,
+      board: this.data,
+      draft: this.buildRecoveryDraft()
+    });
+  }
+  scheduleRecoveryCheckpoint() {
+    const recovery = this.plugin.recoveryCoordinator;
+    const file = this.file;
+    const session = file ? this.boardSession.currentForFile(file) : null;
+    if (!recovery || !file || !session || !this.canSave || this.conflictDetected) return;
+    if (this.syncController.protectedBackupPath || this.syncController.loadFailed || this.syncController.damagedRawContent) return;
+    const delay = import_obsidian28.Platform.isPhone ? 1500 : import_obsidian28.Platform.isTablet ? 3e3 : 900;
+    const expectedSession = session;
+    const expectedFile = file;
+    recovery.scheduleCheckpoint(delay, () => {
+      if (!this.boardSession.isCurrent(expectedSession) || this.file !== expectedFile || !this.dirty) return null;
+      return {
+        writerId: this.recoveryOwnerId,
+        sessionId: String(expectedSession.id),
+        sourcePath: expectedFile.path,
+        documentId: this.data.revision.documentId,
+        baseRevisionId: this.data.revision.revisionId,
+        editRevision: this.syncController.revision,
+        sourceSchemaVersion: this.syncController.sourceSchemaVersion,
+        reason: "checkpoint",
+        board: this.data,
+        draft: this.buildRecoveryDraft()
+      };
+    });
+  }
   markDirty(invalidateScene = true) {
     if (this.isActiveHandPan()) {
       this.viewport.markCameraInteracting();
@@ -21560,6 +22693,7 @@ var InfiniteBoardView = class extends import_obsidian26.FileView {
       return;
     }
     this.syncController.markDirty(invalidateScene);
+    if (invalidateScene) this.scheduleRecoveryCheckpoint();
   }
   saveNow() {
     return this.syncController.saveNow();
@@ -21587,11 +22721,12 @@ var InfiniteBoardView = class extends import_obsidian26.FileView {
 };
 
 // main.ts
-var InfiniteBoardPlugin = class extends import_obsidian28.Plugin {
+var InfiniteBoardPlugin = class extends import_obsidian30.Plugin {
   constructor() {
     super(...arguments);
     this.settings = deepClone(DEFAULT_SETTINGS);
     this.unsavedRecovery = new UnsavedBoardRecovery();
+    this.recoveryCoordinator = new BoardRecoveryCoordinator(this.unsavedRecovery);
     this.saveSettingsTimer = 0;
     this.ribbonIconEl = null;
     this.pendingSettingsSave = null;
@@ -21612,17 +22747,17 @@ var InfiniteBoardPlugin = class extends import_obsidian28.Plugin {
     });
     await this.loadSettings();
     if (!runtimeMatchesManifest(this.manifest.version)) {
-      new import_obsidian28.Notice(t("app.syncIncomplete", { runtime: RUNTIME_VERSION, manifest: this.manifest.version }), 12e3);
+      new import_obsidian30.Notice(t("app.syncIncomplete", { runtime: RUNTIME_VERSION, manifest: this.manifest.version }), 12e3);
     }
     this.registerView(VIEW_TYPE, (leaf) => new InfiniteBoardView(leaf, this));
     this.registerExtensions([BOARD_EXTENSION2], VIEW_TYPE);
     this.registerEvent(this.app.workspace.on("css-change", () => this.refreshOpenViews()));
     this.registerEvent(this.app.workspace.on("file-menu", (menu, file) => {
-      if (file instanceof import_obsidian28.TFolder) {
+      if (file instanceof import_obsidian30.TFolder) {
         menu.addItem((item) => {
           item.setTitle(t("app.menuNewBoard")).setIcon("pen-tool").onClick(() => void this.createBoard(file.path));
         });
-      } else if (file instanceof import_obsidian28.TFile) {
+      } else if (file instanceof import_obsidian30.TFile) {
         menu.addItem((item) => {
           item.setTitle(t("app.menuNewBoardHere")).setIcon("pen-tool").onClick(() => {
             var _a, _b;
@@ -21635,10 +22770,33 @@ var InfiniteBoardPlugin = class extends import_obsidian28.Plugin {
     registerPluginCommands(this, () => this.app.workspace.getActiveViewOfType(InfiniteBoardView));
     registerBoardEmbedProcessor(this, () => this.settings);
     this.addSettingTab(new InfiniteBoardSettingTab(this.app, this));
-    this.app.workspace.onLayoutReady(() => void this.provisionWelcomeGuide());
+    this.app.workspace.onLayoutReady(() => {
+      void this.provisionWelcomeGuide();
+      void this.initCrashRecovery();
+    });
+  }
+  async initCrashRecovery() {
+    await this.recoveryCoordinator.init(this.app, this.manifest.id, Boolean(import_obsidian30.Platform.isMobile));
+    const unresolved = await this.recoveryCoordinator.scanUnresolvedOnStartup(this.app);
+    if (!unresolved.length || this.welcomeService.unloading) return;
+    const frag = document.createDocumentFragment();
+    frag.createSpan({ text: `${t("modal.recoveryFoundNotice", { count: unresolved.length })} ` });
+    const btn = frag.createEl("button", { text: t("modal.recoveryViewBtn"), attr: { type: "button" } });
+    const notice = new import_obsidian30.Notice(frag, 0);
+    btn.addEventListener("click", () => {
+      notice.hide();
+      new UnsavedRecoveryModal(
+        this.app,
+        this.unsavedRecovery,
+        (snapshot) => this.saveUnsavedSnapshot(snapshot),
+        this.recoveryCoordinator,
+        (snapshot) => this.savePersistedRecoverySnapshot(snapshot)
+      ).open();
+    });
   }
   onunload() {
     this.welcomeService.unloading = true;
+    this.recoveryCoordinator.dispose();
     if (this.saveSettingsTimer) {
       window.clearTimeout(this.saveSettingsTimer);
       this.saveSettingsTimer = 0;
@@ -21656,11 +22814,15 @@ var InfiniteBoardPlugin = class extends import_obsidian28.Plugin {
       );
     }
     if (this.unsavedRecovery.size) {
-      new import_obsidian28.Notice(t("app.unloadUnsaved"), 15e3);
+      new import_obsidian30.Notice(t("app.unloadUnsaved"), 15e3);
     }
   }
   async saveUnsavedSnapshot(snapshot) {
     await saveEmergencyUnsavedSnapshot(this.app, this.unsavedRecovery, snapshot);
+  }
+  async savePersistedRecoverySnapshot(snapshot) {
+    const result = await saveRecoveredSnapshotCopy(this.app, this.recoveryCoordinator, snapshot);
+    return { unappliedDraft: result.unappliedDraft };
   }
   enqueueSettingsWrite() {
     const snapshot = deepClone(this.settings);
@@ -21709,17 +22871,17 @@ var InfiniteBoardPlugin = class extends import_obsidian28.Plugin {
     }
   }
   async createBoard(targetFolderPath) {
-    const folder = targetFolderPath === void 0 ? "Infinite Boards" : targetFolderPath ? (0, import_obsidian28.normalizePath)(targetFolderPath) : "";
+    const folder = targetFolderPath === void 0 ? "Infinite Boards" : targetFolderPath ? (0, import_obsidian30.normalizePath)(targetFolderPath) : "";
     if (folder && !this.app.vault.getAbstractFileByPath(folder)) {
       await this.app.vault.createFolder(folder);
     }
     const stamp = window.moment().format("YYYY-MM-DD HH-mm-ss");
     const prefix = folder ? `${folder}/` : "";
     const baseName = t("common.newBoardName");
-    let candidate = (0, import_obsidian28.normalizePath)(`${prefix}${baseName} ${stamp}.${BOARD_EXTENSION2}`);
+    let candidate = (0, import_obsidian30.normalizePath)(`${prefix}${baseName} ${stamp}.${BOARD_EXTENSION2}`);
     let suffix = 2;
     while (this.app.vault.getAbstractFileByPath(candidate)) {
-      candidate = (0, import_obsidian28.normalizePath)(`${prefix}${baseName} ${stamp} ${suffix}.${BOARD_EXTENSION2}`);
+      candidate = (0, import_obsidian30.normalizePath)(`${prefix}${baseName} ${stamp} ${suffix}.${BOARD_EXTENSION2}`);
       suffix += 1;
     }
     const file = await this.app.vault.create(candidate, serializeBoard(emptyBoard()));

@@ -55,6 +55,8 @@ import { TrackedInputTool } from "../platform/input-tool-metrics";
 import { serializeBoard } from "../persistence/serialization";
 import { BoardSession, BoardSessionToken } from "../persistence/board-session";
 import { UnsavedBoardRecovery } from "../persistence/unsaved-recovery";
+import { BoardRecoveryCoordinator } from "../persistence/recovery-coordinator";
+import { RecoveryTextDraftV1 } from "../persistence/recovery-types";
 import { SelectionController } from "../selection/controller";
 import { Bounds, computeOrthogonalConnectorPoints, elementBounds, hitTestElement, isLineLikeShape, orthogonalConnectorPolylines, polylineMidpoint, supportsQuickAddHandles, unionBounds } from "../selection/geometry";
 import { planToolTransition, ToolControllerRegistry, ToolInput } from "../tools/registry";
@@ -98,6 +100,7 @@ export interface InfiniteBoardPluginHost {
   readonly manifest: { readonly id: string; readonly version: string };
   settings: PluginSettings;
   readonly unsavedRecovery: UnsavedBoardRecovery;
+  readonly recoveryCoordinator?: BoardRecoveryCoordinator;
   saveSettings(): Promise<void>;
   refreshOpenViews(): void;
   refreshOpenViewsLanguage?(): void;
@@ -325,6 +328,7 @@ export class InfiniteBoardView extends FileView {
       app: this.app,
       boardSession: this.boardSession,
       unsavedRecovery: this.plugin.unsavedRecovery,
+      recoveryCoordinator: this.plugin.recoveryCoordinator,
       recoveryOwnerId: this.recoveryOwnerId,
       statusTaps: this.diagnostics.statusTaps,
       getFile: () => this.file,
@@ -333,6 +337,7 @@ export class InfiniteBoardView extends FileView {
       isEditingAllowed: () => this.editingAllowed,
       isInputActive: () => this.drawingPointer !== null || this.penPointer !== null || Boolean(this.textEditorOverlay?.isActive()),
       hasPendingTextDraft: () => Boolean(this.textEditorOverlay?.hasUnsavedDraft() || this.preservedUncommittedDraft),
+      getPendingDraftForRecovery: () => this.buildRecoveryDraft(),
       capturePendingTextDraft: () => this.capturePendingTextDraft(),
       flushPendingTextDraft: () => {
         this.capturePendingTextDraft();
@@ -554,6 +559,7 @@ export class InfiniteBoardView extends FileView {
       imageRecoverySessions: this.imageRecoverySessions,
       strokePathCache: this.strokePathCache,
       unsavedRecovery: this.plugin.unsavedRecovery,
+      getAdditionalProtectedRefs: () => this.plugin.recoveryCoordinator?.listProtectedAssetPaths() ?? Promise.resolve(new Set()),
       viewType: VIEW_TYPE,
       ownerView: this,
       getNotePreview: (path) => this.notePreviews.get(path),
@@ -593,13 +599,17 @@ export class InfiniteBoardView extends FileView {
     this.registerDomEvent(document, "visibilitychange", () => {
       this.traceInput("visibility", document.visibilityState);
       if (document.visibilityState === "hidden") {
+        this.capturePendingTextDraft();
         this.finishInputForBackground();
+        this.captureBackgroundRecovery("background");
         void this.saveNow();
       }
     });
     this.registerDomEvent(window, "pagehide", () => {
       this.traceInput("pagehide", "window");
+      this.capturePendingTextDraft();
       this.finishInputForBackground();
+      this.captureBackgroundRecovery("background");
       void this.saveNow();
     });
     this.registerDomEvent(window, "resize", () => this.resizeCanvas());
@@ -822,6 +832,20 @@ export class InfiniteBoardView extends FileView {
       const detachedSnapshot = this.applyDraftToBoardSnapshot(this.data, draftAtUnload);
       const detachedRaw = serializeBoard(detachedSnapshot);
       const recoveryKey = `${this.recoveryOwnerId}:${session.id}`;
+      if (unloadDirty && this.plugin.recoveryCoordinator) {
+        void this.plugin.recoveryCoordinator.captureImmediate({
+          writerId: this.recoveryOwnerId,
+          sessionId: String(session.id),
+          sourcePath: file.path,
+          documentId: detachedSnapshot.revision.documentId,
+          baseRevisionId: detachedSnapshot.revision.revisionId,
+          editRevision: editRevisionAtUnload,
+          sourceSchemaVersion: this.syncController.sourceSchemaVersion,
+          reason: "unload",
+          raw: detachedRaw,
+          draft: this.buildRecoveryDraft()
+        });
+      }
       try {
         await this.saveFlights.wait(session);
         if (this.boardSession.isCurrent(session)) {
@@ -2922,6 +2946,66 @@ export class InfiniteBoardView extends FileView {
 
   private queueSave(): void { this.syncController.queueSave(); }
   private scheduleSave(delay = 1200): void { this.syncController.scheduleSave(delay); }
+  private buildRecoveryDraft(): RecoveryTextDraftV1 | undefined {
+    const active = this.textEditorOverlay?.hasUnsavedDraft() ? this.textEditorOverlay.peekTypedDraft?.() : null;
+    const draft = active ?? this.preservedUncommittedDraft;
+    if (!draft) return undefined;
+    return {
+      elementId: draft.elementId,
+      elementType: draft.elementType,
+      text: draft.text,
+      composing: false,
+      draftRevision: this.syncController.revision
+    };
+  }
+
+  private captureBackgroundRecovery(reason: "background" | "unload"): void {
+    const recovery = this.plugin.recoveryCoordinator;
+    const file = this.file;
+    const session = file ? this.boardSession.currentForFile(file) : null;
+    const hasDraft = Boolean(this.preservedUncommittedDraft || this.textEditorOverlay?.hasUnsavedDraft());
+    if (!recovery || !file || !session) return;
+    if (!hasDraft && (!this.dirty || !this.canSave || this.conflictDetected)) return;
+    void recovery.captureImmediate({
+      writerId: this.recoveryOwnerId,
+      sessionId: String(session.id),
+      sourcePath: file.path,
+      documentId: this.data.revision.documentId,
+      baseRevisionId: this.data.revision.revisionId,
+      editRevision: this.syncController.revision,
+      sourceSchemaVersion: this.syncController.sourceSchemaVersion,
+      reason,
+      board: this.data,
+      draft: this.buildRecoveryDraft()
+    });
+  }
+
+  private scheduleRecoveryCheckpoint(): void {
+    const recovery = this.plugin.recoveryCoordinator;
+    const file = this.file;
+    const session = file ? this.boardSession.currentForFile(file) : null;
+    if (!recovery || !file || !session || !this.canSave || this.conflictDetected) return;
+    if (this.syncController.protectedBackupPath || this.syncController.loadFailed || this.syncController.damagedRawContent) return;
+    const delay = Platform.isPhone ? 1500 : Platform.isTablet ? 3000 : 900;
+    const expectedSession = session;
+    const expectedFile = file;
+    recovery.scheduleCheckpoint(delay, () => {
+      if (!this.boardSession.isCurrent(expectedSession) || this.file !== expectedFile || !this.dirty) return null;
+      return {
+        writerId: this.recoveryOwnerId,
+        sessionId: String(expectedSession.id),
+        sourcePath: expectedFile.path,
+        documentId: this.data.revision.documentId,
+        baseRevisionId: this.data.revision.revisionId,
+        editRevision: this.syncController.revision,
+        sourceSchemaVersion: this.syncController.sourceSchemaVersion,
+        reason: "checkpoint",
+        board: this.data,
+        draft: this.buildRecoveryDraft()
+      };
+    });
+  }
+
   private markDirty(invalidateScene = true): void {
     if (this.isActiveHandPan()) {
       this.viewport.markCameraInteracting();
@@ -2930,6 +3014,7 @@ export class InfiniteBoardView extends FileView {
       return;
     }
     this.syncController.markDirty(invalidateScene);
+    if (invalidateScene) this.scheduleRecoveryCheckpoint();
   }
   private saveNow() { return this.syncController.saveNow(); }
   checkExternalModify(file: TFile, session: BoardSessionToken) { return this.syncController.checkExternalModify(file, session); }

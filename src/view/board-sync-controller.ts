@@ -11,6 +11,8 @@ import { externalBoardUpdateDecision } from "../persistence/external-update";
 import { isProtectedBackupBoardPath, restoreCopyParentFolder } from "../persistence/migration-backup";
 import { BoardSaveCoordinator } from "../persistence/save-coordinator";
 import { SaveRetryPolicy } from "../persistence/save-retry";
+import { BoardRecoveryCoordinator } from "../persistence/recovery-coordinator";
+import { RecoveryTextDraftV1 } from "../persistence/recovery-types";
 import { serializeBoard } from "../persistence/serialization";
 import { UnsavedBoardRecovery } from "../persistence/unsaved-recovery";
 import { ConflictRecoveryModal, RenameBoardModal, SaveRecoveryModal } from "../ui/board-modals";
@@ -23,6 +25,7 @@ export interface BoardSyncHost {
   readonly app: App;
   readonly boardSession: BoardSession;
   readonly unsavedRecovery: UnsavedBoardRecovery;
+  readonly recoveryCoordinator?: BoardRecoveryCoordinator;
   readonly recoveryOwnerId: string;
   readonly statusTaps: RapidTapSequence;
   getFile(): TFile | null;
@@ -31,6 +34,7 @@ export interface BoardSyncHost {
   isEditingAllowed(): boolean;
   isInputActive(): boolean;
   hasPendingTextDraft?(): boolean;
+  getPendingDraftForRecovery?(): RecoveryTextDraftV1 | undefined;
   capturePendingTextDraft?(): void;
   flushPendingTextDraft?(): void;
   cancelPendingTextDraft?(): void;
@@ -303,6 +307,7 @@ export class BoardSyncController {
     this.host.traceInput("save-start", `revision=${this.revision} elements=${this.host.getData().elements.length}`);
     this.host.onSetSaveState("saving");
     const revisionAtStart = this.revision;
+    let lastSerialized = "";
     const operation = (async (): Promise<SaveResult> => {
       try {
         const result = await this.saveCoordinator.write({
@@ -311,7 +316,8 @@ export class BoardSyncController {
           isCurrent: () => this.host.boardSession.isCurrent(session),
           inputActive: () => this.host.isInputActive(),
           mayCommit: () => !this.host.boardSession.isCurrent(session) || (this.canSave && !this.conflictDetected && !this.host.isInputActive()),
-          createId: () => makeId("original")
+          createId: () => makeId("original"),
+          onSerialized: (content) => { lastSerialized = content; }
         });
         if (result.kind === "stale") return "stale";
         if (result.kind !== "saved") {
@@ -334,6 +340,11 @@ export class BoardSyncController {
           if (oldest !== undefined) this.savedSessionRevisions.delete(oldest);
         }
         this.saveRetry.reset();
+        const recovery = this.host.recoveryCoordinator;
+        if (recovery) {
+          const scopeKey = recovery.scopeKeyFor(data.revision.documentId, this.host.recoveryOwnerId, String(session.id));
+          void recovery.acknowledgeSaved(scopeKey, revisionAtStart);
+        }
         if (!this.dirty) {
           const retained = this.host.unsavedRecovery.list().find((snapshot) => snapshot.key === `${this.host.recoveryOwnerId}:${session.id}`);
           if (retained) this.host.unsavedRecovery.complete(retained);
@@ -343,6 +354,23 @@ export class BoardSyncController {
       } catch (error) {
         if (!this.host.boardSession.isCurrent(session)) return "stale";
         console.error("Infinite Board: save failed", error);
+        const recovery = this.host.recoveryCoordinator;
+        if (recovery) {
+          const data = this.host.getData();
+          void recovery.captureImmediate({
+            writerId: this.host.recoveryOwnerId,
+            sessionId: String(session.id),
+            sourcePath: file.path,
+            documentId: data.revision.documentId,
+            baseRevisionId: data.revision.revisionId,
+            editRevision: this.revision,
+            sourceSchemaVersion: this.sourceSchemaVersion,
+            reason: "save-failed",
+            raw: lastSerialized || undefined,
+            board: lastSerialized ? undefined : data,
+            draft: this.host.getPendingDraftForRecovery?.()
+          });
+        }
         this.state.failWrite();
         this.host.onSetSaveState("error");
         if (this.saveRetry.fail()) new Notice(t("save.failedNotice"), 7000);
@@ -469,9 +497,29 @@ export class BoardSyncController {
       localPath: conflictPath,
       externalPath,
       externalContent,
-      create: async (path, raw) => { await this.host.app.vault.create(path, raw); }
+      create: async (path, raw) => { await this.host.app.vault.create(path, raw); },
+      read: async (path) => {
+        const entry = this.host.app.vault.getAbstractFileByPath(path);
+        if (!(entry instanceof TFile)) throw new Error("Conflict copy missing on readback");
+        return this.host.app.vault.read(entry);
+      }
     });
     if (!this.host.boardSession.isCurrent(session)) return;
+    if (!copies.localPath && this.host.recoveryCoordinator) {
+      const data = this.host.getData();
+      void this.host.recoveryCoordinator.captureImmediate({
+        writerId: this.host.recoveryOwnerId,
+        sessionId: String(session.id),
+        sourcePath: file.path,
+        documentId: data.revision.documentId,
+        baseRevisionId: data.revision.revisionId,
+        editRevision: this.revision,
+        sourceSchemaVersion: this.sourceSchemaVersion,
+        reason: "conflict-failed",
+        board: data,
+        draft: this.host.getPendingDraftForRecovery?.()
+      });
+    }
     if (copies.localPath) this.conflictRecovery.record(copies.localPath);
     else this.conflictRecovery.clear();
     if (copies.failures.length === 0) {

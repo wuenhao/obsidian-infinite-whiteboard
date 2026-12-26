@@ -130,6 +130,12 @@ if (hasWebKit) {
 } else {
   recordSkip("Gate 4", "Feature & Light/Dark HMI acceptance (WebKit)", "run 'npx playwright install webkit' once to enable Safari/iPadOS WebKit check");
 }
+runStep("Gate 4", "IndexedDB crash recovery E2E (Chrome)", "node", ["scripts/check-indexeddb-recovery.mjs"]);
+if (hasWebKit) {
+  runStep("Gate 4", "IndexedDB crash recovery E2E (WebKit)", "node", ["scripts/check-indexeddb-recovery.mjs"], { UI_BROWSER: "webkit" });
+} else {
+  recordSkip("Gate 4", "IndexedDB crash recovery E2E (WebKit)", "run 'npx playwright install webkit' once to enable Safari/iPadOS WebKit check");
+}
 
 // Gate 5: Performance & Bundle Budget Gate
 runStep("Gate 5", "Performance & bundle budget gate (100k pts / 7.24 MB)", "node", ["scripts/check-perf-budget.mjs"]);

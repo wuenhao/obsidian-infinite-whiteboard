@@ -4870,6 +4870,51 @@ body .infinite-board-view.is-phone button.infinite-board-phone-swatch.is-active 
   box-shadow: 0 0 0 2px var(--freeform-pill-solid), 0 0 0 3.8px var(--freeform-blue);
 }
 
+.infinite-board-recovery-desc {
+  margin-bottom: 12px;
+  color: var(--text-muted);
+  font-size: 13px;
+}
+
+.infinite-board-recovery-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.infinite-board-recovery-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--background-modifier-border);
+  background: var(--background-secondary);
+}
+
+.infinite-board-recovery-path {
+  font-weight: 600;
+  word-break: break-all;
+}
+
+.infinite-board-recovery-meta {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.infinite-board-recovery-actions,
+.infinite-board-recovery-footer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.infinite-board-recovery-footer {
+  justify-content: flex-end;
+  margin-top: 12px;
+}
+
 .infinite-board-view.is-phone .infinite-board-brush-panel,
 .infinite-board-view.is-phone .infinite-board-diagnostics {
   bottom: calc(var(--infinite-board-bottom-edge) + 58px);

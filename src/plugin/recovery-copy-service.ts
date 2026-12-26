@@ -1,0 +1,106 @@
+import { App, Notice, TFile, TFolder, normalizePath } from "obsidian";
+import { t } from "../i18n";
+import { makeId, parseBoard } from "../model/board";
+import { createBoardRevision } from "../model/revision";
+import { BoardRecoveryCoordinator } from "../persistence/recovery-coordinator";
+import { RecoverySnapshotV1, RecoveryTextDraftV1 } from "../persistence/recovery-types";
+import { validateRecoverySnapshot } from "../persistence/recovery-validation";
+import { serializeBoard } from "../persistence/serialization";
+import { UnsavedBoardRecovery, UnsavedBoardSnapshot } from "../persistence/unsaved-recovery";
+
+const RECOVERY_ROOT = "Infinite Board Recoveries";
+
+export interface SaveRecoveredSnapshotResult {
+  readonly path: string;
+  readonly missingAssets: string[];
+  readonly unappliedDraft: RecoveryTextDraftV1 | null;
+}
+
+async function ensureRecoveryFolder(app: App): Promise<void> {
+  const existing = app.vault.getAbstractFileByPath(RECOVERY_ROOT);
+  if (existing && !(existing instanceof TFolder)) throw new Error("Recovery root is not a directory");
+  if (!existing) await app.vault.createFolder(RECOVERY_ROOT);
+}
+
+function uniqueRecoveryPath(app: App, sourcePath: string, suffix: string): string {
+  const slash = sourcePath.lastIndexOf("/");
+  const basename = sourcePath.slice(slash + 1).replace(/\.board$/i, "") || "board";
+  let candidate = normalizePath(`${RECOVERY_ROOT}/${basename} (${suffix}).board`);
+  if (!app.vault.getAbstractFileByPath(candidate)) return candidate;
+  let seq = 1;
+  while (app.vault.getAbstractFileByPath(candidate)) {
+    candidate = normalizePath(`${RECOVERY_ROOT}/${basename} (${suffix} ${makeId("copy")}-${seq}).board`);
+    seq += 1;
+  }
+  return candidate;
+}
+
+export async function saveEmergencyUnsavedSnapshot(
+  app: App,
+  recovery: UnsavedBoardRecovery,
+  snapshot: UnsavedBoardSnapshot
+): Promise<string> {
+  const board = parseBoard(snapshot.raw);
+  board.revision = createBoardRevision();
+  const raw = serializeBoard(board);
+  await ensureRecoveryFolder(app);
+  const path = uniqueRecoveryPath(app, snapshot.sourcePath, `${t("welcome.sessionRecoverySuffix")} ${makeId("copy")}`);
+  const file = await app.vault.create(path, raw);
+  if (await app.vault.read(file) !== raw) throw new Error("Emergency recovery verification failed");
+  recovery.complete(snapshot);
+  new Notice(t("modal.unsavedSaved", { path }), 8000);
+  return path;
+}
+
+export async function saveRecoveredSnapshotCopy(
+  app: App,
+  coordinator: BoardRecoveryCoordinator,
+  snapshot: RecoverySnapshotV1
+): Promise<SaveRecoveredSnapshotResult> {
+  const scope = coordinator.scope;
+  if (!scope) throw new Error("Recovery scope unavailable");
+  const validated = validateRecoverySnapshot(
+    snapshot,
+    scope,
+    coordinator.activeChannel,
+    coordinator.quotaConfig.hardBytes
+  );
+  if (!validated.ok) {
+    throw new Error(`Invalid recovery snapshot: ${validated.reason}`);
+  }
+  const board = validated.board;
+  let unappliedDraft: RecoveryTextDraftV1 | null = null;
+  if (snapshot.draft) {
+    const target = board.elements.find((el) => el.id === snapshot.draft!.elementId);
+    if (target && !target.locked && target.type === snapshot.draft.elementType) {
+      const now = new Date().toISOString();
+      if (target.type === "text") {
+        target.text = snapshot.draft.text;
+        target.updatedAt = now;
+      } else if (target.type === "shape") {
+        target.label = snapshot.draft.text.trim() || undefined;
+        target.updatedAt = now;
+      }
+    } else {
+      unappliedDraft = snapshot.draft;
+    }
+  }
+  board.revision = createBoardRevision();
+  const raw = serializeBoard(board);
+  const missingAssets = snapshot.assetPaths.filter(
+    (assetPath) => !(app.vault.getAbstractFileByPath(assetPath) instanceof TFile)
+  );
+  await ensureRecoveryFolder(app);
+  const path = uniqueRecoveryPath(app, snapshot.sourcePath, `${t("welcome.sessionRecoverySuffix")} ${makeId("copy")}`);
+  const file = await app.vault.create(path, raw);
+  if (await app.vault.read(file) !== raw) {
+    throw new Error("Recovery copy readback verification failed");
+  }
+  await coordinator.acknowledgeSaved(snapshot.scopeKey, snapshot.sequence, snapshot.snapshotId);
+  if (missingAssets.length > 0) {
+    new Notice(t("modal.recoverySavedMissingAssets", { path, count: missingAssets.length }), 10000);
+  } else {
+    new Notice(t("modal.unsavedSaved", { path }), 8000);
+  }
+  return { path, missingAssets, unappliedDraft };
+}

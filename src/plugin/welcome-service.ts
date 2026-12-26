@@ -1,10 +1,7 @@
 import { App, FileView, Notice, TFile, TFolder, normalizePath } from "obsidian";
 import { getLocale, t } from "../i18n";
-import { makeId, parseBoard } from "../model/board";
-import { createBoardRevision } from "../model/revision";
+import { makeId } from "../model/board";
 import { PluginSettings } from "../model/types";
-import { serializeBoard } from "../persistence/serialization";
-import { UnsavedBoardRecovery, UnsavedBoardSnapshot } from "../persistence/unsaved-recovery";
 import {
   FEEDBACK_EMAIL,
   isCurrentWelcomeGuideContent,
@@ -161,23 +158,4 @@ export class WelcomeGuideService {
   }
 }
 
-export async function saveEmergencyUnsavedSnapshot(
-  app: App,
-  recovery: UnsavedBoardRecovery,
-  snapshot: UnsavedBoardSnapshot
-): Promise<void> {
-  const slash = snapshot.sourcePath.lastIndexOf("/");
-  const basename = snapshot.sourcePath.slice(slash + 1).replace(/\.board$/i, "");
-  const root = "Infinite Board Recoveries";
-  const existing = app.vault.getAbstractFileByPath(root);
-  if (existing && !(existing instanceof TFolder)) throw new Error("Recovery root is not a directory");
-  if (!existing) await app.vault.createFolder(root);
-  const path = normalizePath(`${root}/${basename} (${t("welcome.sessionRecoverySuffix")} ${makeId("copy")}).board`);
-  const board = parseBoard(snapshot.raw);
-  board.revision = createBoardRevision();
-  const raw = serializeBoard(board);
-  const file = await app.vault.create(path, raw);
-  if (await app.vault.read(file) !== raw) throw new Error("Emergency recovery verification failed");
-  recovery.complete(snapshot);
-  new Notice(t("modal.unsavedSaved", { path }), 8000);
-}
+export { saveEmergencyUnsavedSnapshot } from "./recovery-copy-service";

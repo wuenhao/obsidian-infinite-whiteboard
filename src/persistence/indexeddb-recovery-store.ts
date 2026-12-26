@@ -1,0 +1,249 @@
+import { RecoveryQuotaConfig, selectEvictableSnapshotIds } from "./recovery-retention";
+import { RecoveryStore } from "./recovery-store";
+import {
+  RecoveryHeadRecord,
+  RecoveryMetadata,
+  RecoveryPutResult,
+  RecoverySnapshotV1,
+  RecoveryStorageMode,
+  toRecoveryMetadata
+} from "./recovery-types";
+import { isValidRecoveryMetadata } from "./recovery-validation";
+
+const DB_NAME = "infinite-board-recovery-v1";
+const DB_VERSION = 1;
+const STORE_SNAPSHOTS = "snapshots";
+const STORE_METADATA = "metadata";
+const STORE_HEADS = "heads";
+
+function requestToPromise<T>(request: IDBRequest<T>): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error ?? new Error("IndexedDB request failed"));
+  });
+}
+
+function transactionDone(tx: IDBTransaction): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error ?? new Error("IndexedDB transaction failed"));
+    tx.onabort = () => reject(tx.error ?? new Error("IndexedDB transaction aborted"));
+  });
+}
+
+export class IndexedDbRecoveryStore implements RecoveryStore {
+  readonly mode: RecoveryStorageMode = "indexeddb";
+
+  private constructor(private readonly db: IDBDatabase) {}
+
+  static async open(factory: IDBFactory = globalThis.indexedDB): Promise<IndexedDbRecoveryStore> {
+    if (!factory || typeof factory.open !== "function") {
+      throw new Error("IndexedDB unavailable");
+    }
+    const db = await new Promise<IDBDatabase>((resolve, reject) => {
+      const req = factory.open(DB_NAME, DB_VERSION);
+      req.onupgradeneeded = () => {
+        const database = req.result;
+        if (!database.objectStoreNames.contains(STORE_SNAPSHOTS)) {
+          database.createObjectStore(STORE_SNAPSHOTS, { keyPath: "snapshotId" });
+        }
+        if (!database.objectStoreNames.contains(STORE_METADATA)) {
+          const meta = database.createObjectStore(STORE_METADATA, { keyPath: "snapshotId" });
+          meta.createIndex("byVaultChannel", ["vaultScope", "channel"], { unique: false });
+          meta.createIndex("byScopeKey", "scopeKey", { unique: false });
+        }
+        if (!database.objectStoreNames.contains(STORE_HEADS)) {
+          database.createObjectStore(STORE_HEADS, { keyPath: "scopeKey" });
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error ?? new Error("Failed to open recovery IndexedDB"));
+      req.onblocked = () => reject(new Error("Recovery IndexedDB open blocked"));
+    });
+
+    // Verify readwrite capability immediately so restricted WebViews degrade cleanly.
+    try {
+      const probe = db.transaction([STORE_HEADS], "readwrite");
+      await transactionDone(probe);
+    } catch (error) {
+      db.close();
+      throw error;
+    }
+
+    return new IndexedDbRecoveryStore(db);
+  }
+
+  async putIfNewer(snapshot: RecoverySnapshotV1, quota: RecoveryQuotaConfig): Promise<RecoveryPutResult> {
+    if (snapshot.byteLength > quota.hardBytes) {
+      return { stored: false, reason: "oversized" };
+    }
+    const tx = this.db.transaction([STORE_SNAPSHOTS, STORE_METADATA, STORE_HEADS], "readwrite");
+    const done = transactionDone(tx);
+    const snapStore = tx.objectStore(STORE_SNAPSHOTS);
+    const metaStore = tx.objectStore(STORE_METADATA);
+    const headStore = tx.objectStore(STORE_HEADS);
+
+    const existingHead = (await requestToPromise(headStore.get(snapshot.scopeKey))) as RecoveryHeadRecord | undefined;
+    if (existingHead && (snapshot.sequence <= existingHead.ackedSequence || snapshot.sequence <= existingHead.latestSequence)) {
+      await done;
+      return { stored: false, reason: "stale" };
+    }
+
+    const scopeIndex = metaStore.index("byVaultChannel");
+    const rawMetas = (await requestToPromise(scopeIndex.getAll([snapshot.vaultScope, snapshot.channel]))) as unknown[];
+    const validMetas = rawMetas.filter(isValidRecoveryMetadata);
+    const allHeadsRaw = (await requestToPromise(headStore.getAll())) as RecoveryHeadRecord[];
+    const headMap = new Map<string, RecoveryHeadRecord>();
+    for (const h of allHeadsRaw) {
+      if (h && typeof h.scopeKey === "string") headMap.set(h.scopeKey, h);
+    }
+
+    const { evictIds, canFit } = selectEvictableSnapshotIds(validMetas, headMap, snapshot.byteLength, snapshot.capturedAt, quota);
+    for (const id of evictIds) {
+      snapStore.delete(id);
+      metaStore.delete(id);
+    }
+    if (!canFit) {
+      await done;
+      return { stored: false, reason: "quota", evictedCount: evictIds.length };
+    }
+
+    const meta = toRecoveryMetadata(snapshot);
+    snapStore.put(snapshot);
+    metaStore.put(meta);
+    headStore.put({
+      scopeKey: snapshot.scopeKey,
+      vaultScope: snapshot.vaultScope,
+      channel: snapshot.channel,
+      latestSnapshotId: snapshot.snapshotId,
+      latestSequence: snapshot.sequence,
+      ackedSequence: existingHead?.ackedSequence ?? -1,
+      updatedAt: snapshot.capturedAt
+    });
+
+    // Retain at most 2 latest snapshots for this scope inside the same transaction.
+    const sameScope = validMetas
+      .filter((m) => m.scopeKey === snapshot.scopeKey)
+      .sort((a, b) => b.sequence - a.sequence);
+    sameScope.unshift(meta);
+    for (let i = 2; i < sameScope.length; i += 1) {
+      snapStore.delete(sameScope[i].snapshotId);
+      metaStore.delete(sameScope[i].snapshotId);
+    }
+
+    await done;
+    return { stored: true, evictedCount: evictIds.length };
+  }
+
+  async acknowledge(scopeKey: string, sequence: number, snapshotId?: string): Promise<boolean> {
+    const tx = this.db.transaction([STORE_SNAPSHOTS, STORE_METADATA, STORE_HEADS], "readwrite");
+    const done = transactionDone(tx);
+    const snapStore = tx.objectStore(STORE_SNAPSHOTS);
+    const metaStore = tx.objectStore(STORE_METADATA);
+    const headStore = tx.objectStore(STORE_HEADS);
+
+    const existingHead = (await requestToPromise(headStore.get(scopeKey))) as RecoveryHeadRecord | undefined;
+    const nextAcked = Math.max(existingHead?.ackedSequence ?? -1, sequence);
+    const scopeMetasRaw = (await requestToPromise(metaStore.index("byScopeKey").getAll(scopeKey))) as unknown[];
+    const scopeMetas = scopeMetasRaw.filter(isValidRecoveryMetadata);
+
+    const sample = scopeMetas[0];
+    headStore.put({
+      scopeKey,
+      vaultScope: existingHead?.vaultScope ?? sample?.vaultScope ?? "",
+      channel: existingHead?.channel ?? sample?.channel ?? "",
+      latestSnapshotId: existingHead?.latestSnapshotId ?? snapshotId ?? "",
+      latestSequence: Math.max(existingHead?.latestSequence ?? -1, nextAcked),
+      ackedSequence: nextAcked,
+      updatedAt: Date.now()
+    });
+
+    let removed = false;
+    for (const meta of scopeMetas) {
+      if (meta.sequence <= nextAcked || (snapshotId && meta.snapshotId === snapshotId && meta.sequence <= sequence)) {
+        metaStore.delete(meta.snapshotId);
+        snapStore.delete(meta.snapshotId);
+        removed = true;
+      }
+    }
+    await done;
+    return removed;
+  }
+
+  async listPendingMetadata(vaultScope: string, channel: string): Promise<RecoveryMetadata[]> {
+    const tx = this.db.transaction([STORE_METADATA, STORE_HEADS], "readonly");
+    const done = transactionDone(tx);
+    const rawMetas = (await requestToPromise(
+      tx.objectStore(STORE_METADATA).index("byVaultChannel").getAll([vaultScope, channel])
+    )) as unknown[];
+    const rawHeads = (await requestToPromise(tx.objectStore(STORE_HEADS).getAll())) as RecoveryHeadRecord[];
+    await done;
+
+    const headMap = new Map<string, RecoveryHeadRecord>();
+    for (const h of rawHeads) {
+      if (h && typeof h.scopeKey === "string") headMap.set(h.scopeKey, h);
+    }
+
+    const out: RecoveryMetadata[] = [];
+    for (const raw of rawMetas) {
+      if (!isValidRecoveryMetadata(raw)) continue; // CR19: skip corrupt metadata without hiding valid entries.
+      const head = headMap.get(raw.scopeKey);
+      if (head && raw.sequence <= head.ackedSequence) continue;
+      out.push(raw);
+    }
+    return out.sort((a, b) => b.capturedAt - a.capturedAt);
+  }
+
+  async readSnapshot(snapshotId: string): Promise<RecoverySnapshotV1 | null> {
+    const tx = this.db.transaction([STORE_SNAPSHOTS], "readonly");
+    const done = transactionDone(tx);
+    const record = (await requestToPromise(tx.objectStore(STORE_SNAPSHOTS).get(snapshotId))) as RecoverySnapshotV1 | undefined;
+    await done;
+    return record ?? null;
+  }
+
+  async deleteSnapshot(snapshotId: string): Promise<boolean> {
+    const tx = this.db.transaction([STORE_SNAPSHOTS, STORE_METADATA, STORE_HEADS], "readwrite");
+    const done = transactionDone(tx);
+    const snapStore = tx.objectStore(STORE_SNAPSHOTS);
+    const metaStore = tx.objectStore(STORE_METADATA);
+    const headStore = tx.objectStore(STORE_HEADS);
+
+    const meta = (await requestToPromise(metaStore.get(snapshotId))) as unknown;
+    if (isValidRecoveryMetadata(meta)) {
+      const head = (await requestToPromise(headStore.get(meta.scopeKey))) as RecoveryHeadRecord | undefined;
+      if (head) {
+        headStore.put({
+          ...head,
+          ackedSequence: Math.max(head.ackedSequence, meta.sequence),
+          updatedAt: Date.now()
+        });
+      }
+      metaStore.delete(snapshotId);
+      snapStore.delete(snapshotId);
+      await done;
+      return true;
+    }
+    snapStore.delete(snapshotId);
+    metaStore.delete(snapshotId);
+    await done;
+    return false;
+  }
+
+  async listProtectedAssetPaths(vaultScope: string, channel: string): Promise<Set<string>> {
+    const refs = new Set<string>();
+    const pending = await this.listPendingMetadata(vaultScope, channel);
+    for (const meta of pending) {
+      for (const path of meta.assetPaths) refs.add(path);
+    }
+    return refs;
+  }
+
+  close(): void {
+    try {
+      this.db.close();
+    } catch {
+      // Ignore already-closed DB errors during plugin teardown.
+    }
+  }
+}

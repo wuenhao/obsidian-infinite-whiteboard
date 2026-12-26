@@ -1,22 +1,27 @@
 import * as obsidian from "obsidian";
-import { Notice, Plugin, TFile, TFolder, normalizePath } from "obsidian";
+import { Notice, Platform, Plugin, TFile, TFolder, normalizePath } from "obsidian";
 import { setActiveLanguage, setHostLocaleReader, t } from "./src/i18n";
 import { emptyBoard } from "./src/model/board";
 import { deepClone } from "./src/model/clone";
 import { DEFAULT_SETTINGS, LanguageSetting, PluginSettings } from "./src/model/types";
+import { BoardRecoveryCoordinator } from "./src/persistence/recovery-coordinator";
+import { RecoverySnapshotV1 } from "./src/persistence/recovery-types";
 import { serializeBoard } from "./src/persistence/serialization";
 import { UnsavedBoardRecovery, UnsavedBoardSnapshot } from "./src/persistence/unsaved-recovery";
 import { RUNTIME_VERSION, runtimeMatchesManifest } from "./src/platform/runtime-integrity";
 import { registerBoardEmbedProcessor } from "./src/plugin/board-embed";
 import { registerPluginCommands } from "./src/plugin/commands";
+import { saveEmergencyUnsavedSnapshot, saveRecoveredSnapshotCopy } from "./src/plugin/recovery-copy-service";
 import { mergeSettings } from "./src/plugin/settings";
 import { InfiniteBoardSettingTab } from "./src/plugin/settings-tab";
-import { saveEmergencyUnsavedSnapshot, WelcomeGuideService } from "./src/plugin/welcome-service";
+import { WelcomeGuideService } from "./src/plugin/welcome-service";
+import { UnsavedRecoveryModal } from "./src/ui/unsaved-recovery-modal";
 import { BOARD_EXTENSION, InfiniteBoardView, VIEW_TYPE } from "./src/view/infinite-board-view";
 
 export default class InfiniteBoardPlugin extends Plugin {
   settings: PluginSettings = deepClone(DEFAULT_SETTINGS);
   readonly unsavedRecovery = new UnsavedBoardRecovery();
+  readonly recoveryCoordinator = new BoardRecoveryCoordinator(this.unsavedRecovery);
   private saveSettingsTimer = 0;
   private ribbonIconEl: HTMLElement | null = null;
   private pendingSettingsSave: Promise<void> | null = null;
@@ -60,11 +65,35 @@ export default class InfiniteBoardPlugin extends Plugin {
     registerPluginCommands(this, () => this.app.workspace.getActiveViewOfType(InfiniteBoardView));
     registerBoardEmbedProcessor(this, () => this.settings);
     this.addSettingTab(new InfiniteBoardSettingTab(this.app, this));
-    this.app.workspace.onLayoutReady(() => void this.provisionWelcomeGuide());
+    this.app.workspace.onLayoutReady(() => {
+      void this.provisionWelcomeGuide();
+      void this.initCrashRecovery();
+    });
+  }
+
+  private async initCrashRecovery(): Promise<void> {
+    await this.recoveryCoordinator.init(this.app, this.manifest.id, Boolean(Platform.isMobile));
+    const unresolved = await this.recoveryCoordinator.scanUnresolvedOnStartup(this.app);
+    if (!unresolved.length || this.welcomeService.unloading) return;
+    const frag = document.createDocumentFragment();
+    frag.createSpan({ text: `${t("modal.recoveryFoundNotice", { count: unresolved.length })} ` });
+    const btn = frag.createEl("button", { text: t("modal.recoveryViewBtn"), attr: { type: "button" } });
+    const notice = new Notice(frag, 0);
+    btn.addEventListener("click", () => {
+      notice.hide();
+      new UnsavedRecoveryModal(
+        this.app,
+        this.unsavedRecovery,
+        (snapshot) => this.saveUnsavedSnapshot(snapshot),
+        this.recoveryCoordinator,
+        (snapshot) => this.savePersistedRecoverySnapshot(snapshot)
+      ).open();
+    });
   }
 
   onunload(): void {
     this.welcomeService.unloading = true;
+    this.recoveryCoordinator.dispose();
     if (this.saveSettingsTimer) {
       window.clearTimeout(this.saveSettingsTimer);
       this.saveSettingsTimer = 0;
@@ -88,6 +117,11 @@ export default class InfiniteBoardPlugin extends Plugin {
 
   async saveUnsavedSnapshot(snapshot: UnsavedBoardSnapshot): Promise<void> {
     await saveEmergencyUnsavedSnapshot(this.app, this.unsavedRecovery, snapshot);
+  }
+
+  async savePersistedRecoverySnapshot(snapshot: RecoverySnapshotV1): Promise<{ unappliedDraft: { text: string } | null }> {
+    const result = await saveRecoveredSnapshotCopy(this.app, this.recoveryCoordinator, snapshot);
+    return { unappliedDraft: result.unappliedDraft };
   }
 
   private enqueueSettingsWrite(): Promise<void> {

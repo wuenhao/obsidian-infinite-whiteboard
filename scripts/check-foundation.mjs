@@ -5,7 +5,7 @@ const checks = [
   "run-tests.mjs", "check-session-race.mjs", "check-save-boundaries.mjs",
   "check-document-isolation.mjs", "check-readonly-boundaries.mjs", "check-format-migrations.mjs",
   "check-migration-backup.mjs", "check-board-bundle.mjs", "check-extension-contract.mjs", "check-edit-history.mjs", "check-welcome-guide.mjs",
-  "check-large-geometry.mjs", "check-display-reference.mjs", "check-install-safety.mjs"
+  "check-large-geometry.mjs", "check-display-reference.mjs", "check-install-safety.mjs", "check-crash-recovery.mjs"
 ];
 for (const script of checks) {
   const result = spawnSync(process.execPath, [`scripts/${script}`], { stdio: "inherit" });

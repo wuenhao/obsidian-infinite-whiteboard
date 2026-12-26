@@ -1,0 +1,262 @@
+import assert from "node:assert/strict";
+import vm from "node:vm";
+import esbuild from "esbuild";
+import { TestFile, TestFolder, harness } from "../tests/helpers/view-harness.mjs";
+
+const bundled = await esbuild.build({
+  stdin: {
+    contents: `
+      export { BoardRecoveryCoordinator } from "./src/persistence/recovery-coordinator";
+      export { MemoryRecoveryStore } from "./src/persistence/recovery-store";
+      export { getRecoveryQuota, selectEvictableSnapshotIds } from "./src/persistence/recovery-retention";
+      export { computeContentChecksum, utf8ByteLength, validateRecoverySnapshot } from "./src/persistence/recovery-validation";
+      export { makeRecoveryScopeKey } from "./src/persistence/recovery-types";
+      export { UnsavedBoardRecovery } from "./src/persistence/unsaved-recovery";
+      export { resolveVaultRecoveryScope } from "./src/platform/recovery-scope";
+      export { preserveConflictCopies } from "./src/persistence/conflict-copies";
+      export { saveRecoveredSnapshotCopy } from "./src/plugin/recovery-copy-service";
+      export { emptyBoard, parseBoard } from "./src/model/board";
+      export { serializeBoard } from "./src/persistence/serialization";
+    `,
+    resolveDir: process.cwd(),
+    loader: "ts"
+  },
+  bundle: true,
+  platform: "node",
+  format: "cjs",
+  target: "node20",
+  external: ["obsidian"],
+  write: false,
+  logLevel: "silent"
+});
+
+const ctx = {
+  module: { exports: {} },
+  require: () => ({
+    TFile: TestFile,
+    TFolder: TestFolder,
+    Notice: class {},
+    normalizePath: (p) => p
+  }),
+  window: { setTimeout, clearTimeout },
+  crypto: globalThis.crypto,
+  TextEncoder,
+  TextDecoder,
+  console
+};
+vm.runInNewContext(bundled.outputFiles[0].text, ctx);
+const M = ctx.module.exports;
+
+function makeMockApp(initialFiles = new Map(), localStorageMap = new Map(), hasLocalStorageApi = true) {
+  const files = new Map();
+  const contents = new Map(initialFiles);
+  for (const p of contents.keys()) {
+    const f = Object.assign(new TestFile(), { path: p, basename: p.split("/").pop().replace(/\.board$/i, ""), extension: "board", stat: { mtime: 1000, size: contents.get(p).length } });
+    files.set(p, f);
+  }
+  const app = {
+    vault: {
+      getAbstractFileByPath: (p) => files.get(p) ?? null,
+      createFolder: async (p) => { files.set(p, Object.assign(new TestFolder(), { path: p })); },
+      create: async (p, raw) => {
+        const f = Object.assign(new TestFile(), { path: p, basename: p.split("/").pop().replace(/\.board$/i, ""), extension: "board", stat: { mtime: Date.now(), size: raw.length } });
+        files.set(p, f);
+        contents.set(p, raw);
+        return f;
+      },
+      read: async (f) => {
+        if (!contents.has(f.path)) throw new Error(`missing: ${f.path}`);
+        return contents.get(f.path);
+      }
+    }
+  };
+  if (hasLocalStorageApi) {
+    app.loadLocalStorage = (k) => localStorageMap.get(k) ?? null;
+    app.saveLocalStorage = (k, v) => { localStorageMap.set(k, v); };
+  }
+  return { app, files, contents };
+}
+
+function makeBoardJson(docId, markerId, imagePath) {
+  const b = M.emptyBoard();
+  b.revision.documentId = docId;
+  const now = "2026-12-26T00:00:00.000Z";
+  if (markerId) {
+    b.elements.push({
+      id: markerId, type: "stroke", tool: "pen", color: "#111", size: 3,
+      createdAt: now, updatedAt: now,
+      points: [{ x: 1, y: 2, pressure: 0.5, time: 0 }]
+    });
+  }
+  if (imagePath) {
+    b.elements.push({
+      id: "img-rec", type: "image", createdAt: now, updatedAt: now,
+      path: imagePath, x: 0, y: 0, width: 100, height: 100, rotation: 0,
+      crop: { x: 0, y: 0, width: 1, height: 1 }
+    });
+  }
+  return M.serializeBoard(b);
+}
+
+// CR03, CR04, CR07, CR08: checkpoint write, exact sequence ack (S10 ack keeps S11), late S10 rejected
+{
+  const store = new M.MemoryRecoveryStore();
+  const coord = new M.BoardRecoveryCoordinator(new M.UnsavedBoardRecovery());
+  coord.configureForTest(store, "vault-A", "infinite-board-dev");
+  const r10 = makeBoardJson("doc-1", "s10");
+  const r11 = makeBoardJson("doc-1", "s11");
+  const res10 = await coord.captureImmediate({
+    writerId: "w1", sessionId: "1", sourcePath: "Boards/a.board", documentId: "doc-1",
+    baseRevisionId: "rev0", editRevision: 10, sourceSchemaVersion: 6, reason: "checkpoint", raw: r10
+  });
+  assert.equal(res10.stored, true);
+  const res11 = await coord.captureImmediate({
+    writerId: "w1", sessionId: "1", sourcePath: "Boards/a.board", documentId: "doc-1",
+    baseRevisionId: "rev0", editRevision: 11, sourceSchemaVersion: 6, reason: "checkpoint", raw: r11
+  });
+  assert.equal(res11.stored, true);
+
+  // CR07: acknowledging S10 must keep S11
+  const scopeKey = coord.scopeKeyFor("doc-1", "w1", "1");
+  await coord.acknowledgeSaved(scopeKey, 10);
+  let pending = await coord.listPendingMetadata();
+  assert.equal(pending.length, 1);
+  assert.equal(pending[0].sequence, 11);
+
+  // CR08: late S10 write must be rejected
+  const late10 = await coord.captureImmediate({
+    writerId: "w1", sessionId: "1", sourcePath: "Boards/a.board", documentId: "doc-1",
+    baseRevisionId: "rev0", editRevision: 10, sourceSchemaVersion: 6, reason: "checkpoint", raw: r10
+  });
+  assert.equal(late10.stored, false);
+  assert.equal(late10.reason, "stale");
+  console.log("✓ CR03/CR04/CR07/CR08 checkpoint, sequence-exact ack, and stale-write rejection");
+}
+
+// CR10, CR15, CR16: dual views independent; same-name Vaults & dev/release channels strictly isolated
+{
+  const store = new M.MemoryRecoveryStore();
+  const cA = new M.BoardRecoveryCoordinator(new M.UnsavedBoardRecovery());
+  const cB = new M.BoardRecoveryCoordinator(new M.UnsavedBoardRecovery());
+  const cDev = new M.BoardRecoveryCoordinator(new M.UnsavedBoardRecovery());
+  cA.configureForTest(store, "vault-scope-1", "infinite-board");
+  cB.configureForTest(store, "vault-scope-2", "infinite-board");
+  cDev.configureForTest(store, "vault-scope-1", "infinite-board-dev");
+
+  await cA.captureImmediate({ writerId: "view-1", sessionId: "1", sourcePath: "Boards/same.board", documentId: "doc-same", baseRevisionId: "r0", editRevision: 1, sourceSchemaVersion: 6, reason: "checkpoint", raw: makeBoardJson("doc-same", "v1") });
+  await cA.captureImmediate({ writerId: "view-2", sessionId: "2", sourcePath: "Boards/same.board", documentId: "doc-same", baseRevisionId: "r0", editRevision: 1, sourceSchemaVersion: 6, reason: "checkpoint", raw: makeBoardJson("doc-same", "v2") });
+  await cB.captureImmediate({ writerId: "view-1", sessionId: "1", sourcePath: "Boards/same.board", documentId: "doc-same", baseRevisionId: "r0", editRevision: 1, sourceSchemaVersion: 6, reason: "checkpoint", raw: makeBoardJson("doc-same", "other-vault") });
+  await cDev.captureImmediate({ writerId: "view-1", sessionId: "1", sourcePath: "Boards/same.board", documentId: "doc-same", baseRevisionId: "r0", editRevision: 1, sourceSchemaVersion: 6, reason: "checkpoint", raw: makeBoardJson("doc-same", "dev-chan") });
+
+  assert.equal((await cA.listPendingMetadata()).length, 2, "CR10: dual views must stay independent");
+  assert.equal((await cB.listPendingMetadata()).length, 1, "CR15: vault scopes must isolate");
+  assert.equal((await cDev.listPendingMetadata()).length, 1, "CR16: dev/release channels must isolate");
+  console.log("✓ CR10/CR15/CR16 dual-view, multi-Vault, and dev/release isolation");
+}
+
+// CR12: conflict copy readback verification failure leaves localPath null and records failure
+{
+  const b = M.emptyBoard();
+  const res = await M.preserveConflictCopies({
+    board: b,
+    localPath: "local.board",
+    externalPath: "ext.board",
+    externalContent: "external",
+    create: async () => {},
+    read: async () => "corrupted-readback"
+  });
+  assert.equal(res.localPath, null, "CR12: failed local readback must clear localPath");
+  assert.equal(res.externalPath, null, "CR12: failed external readback must clear externalPath");
+  assert.equal(res.failures.length, 2);
+  console.log("✓ CR12 conflict copy readback mismatch fails closed");
+}
+
+// CR13/CR14, CR21, CR22, CR23: draft preserved even if target deleted; unique recovery path; verified copy acks; clean restart zero notices
+{
+  const store = new M.MemoryRecoveryStore();
+  const coord = new M.BoardRecoveryCoordinator(new M.UnsavedBoardRecovery());
+  coord.configureForTest(store, "vault-x", "infinite-board-dev");
+  const baseRaw = makeBoardJson("doc-r", "s1");
+  const { app, contents } = makeMockApp(new Map([["Boards/r.board", baseRaw]]));
+
+  await coord.captureImmediate({
+    writerId: "w1", sessionId: "1", sourcePath: "Boards/r.board", documentId: "doc-r",
+    baseRevisionId: "r0", editRevision: 5, sourceSchemaVersion: 6, reason: "unload",
+    raw: baseRaw,
+    draft: { elementId: "deleted-el", elementType: "text", text: "孤立草稿", composing: true, draftRevision: 5 }
+  });
+  const pending = await coord.listPendingMetadata();
+  assert.equal(pending.length, 1);
+  const snap = await coord.readSnapshot(pending[0].snapshotId);
+  const saved = await M.saveRecoveredSnapshotCopy(app, coord, snap);
+  assert.equal(saved.unappliedDraft?.text, "孤立草稿", "CR13/14: deleted target element must return unappliedDraft instead of silently dropping");
+  assert.equal((await coord.listPendingMetadata()).length, 0, "CR22: verified recovery copy must acknowledge snapshot");
+
+  // CR23: snapshot identical to disk without draft auto-acknowledges cleanly on startup
+  await coord.captureImmediate({
+    writerId: "w2", sessionId: "2", sourcePath: "Boards/r.board", documentId: "doc-r",
+    baseRevisionId: "r0", editRevision: 6, sourceSchemaVersion: 6, reason: "checkpoint", raw: baseRaw
+  });
+  const unresolved = await coord.scanUnresolvedOnStartup(app);
+  assert.equal(unresolved.length, 0, "CR23: clean restart matching disk must produce zero false notices");
+  assert.equal((await coord.listPendingMetadata()).length, 0);
+  console.log("✓ CR13/CR14/CR21/CR22/CR23 draft preservation, verified copy ack & clean startup reconciliation");
+}
+
+// CR17, CR18, CR19: unsupported host storage degrades to memory; quota never evicts sole unresolved snapshot; checksum catches corruption
+{
+  const { app: oldApp } = makeMockApp(new Map(), new Map(), false);
+  const scopeRes = M.resolveVaultRecoveryScope(oldApp);
+  assert.equal(scopeRes.persistentCapable, false, "CR17: missing loadLocalStorage must degrade cleanly");
+
+  const tinyQuota = { softBytes: 200, hardBytes: 500, totalBytes: 600, maxUnresolved: 5, checkpointExpiryMs: 1000, reminderDays: 30 };
+  const store = new M.MemoryRecoveryStore();
+  const coord = new M.BoardRecoveryCoordinator(new M.UnsavedBoardRecovery());
+  coord.configureForTest(store, "v-q", "infinite-board-dev", tinyQuota);
+  const small1 = makeBoardJson("doc-q1", "a");
+  const small2 = makeBoardJson("doc-q2", "b");
+  assert.equal((await coord.captureImmediate({ writerId: "w1", sessionId: "1", sourcePath: "a.board", documentId: "doc-q1", baseRevisionId: "r", editRevision: 1, sourceSchemaVersion: 6, reason: "save-failed", raw: small1 })).stored, true);
+  const over = await coord.captureImmediate({ writerId: "w2", sessionId: "2", sourcePath: "b.board", documentId: "doc-q2", baseRevisionId: "r", editRevision: 1, sourceSchemaVersion: 6, reason: "save-failed", raw: small2 });
+  assert.equal(over.stored, false, "CR18: exceeding quota must refuse new snapshot");
+  assert.equal((await coord.listPendingMetadata()).length, 1, "CR18: sole unresolved snapshot must NEVER be evicted");
+
+  const validSnap = await coord.readSnapshot((await coord.listPendingMetadata())[0].snapshotId);
+  assert.equal(M.validateRecoverySnapshot({ ...validSnap, raw: validSnap.raw + " " }, "v-q", "infinite-board-dev", 1024).ok, false, "CR19: checksum mismatch must be rejected");
+  console.log("✓ CR17/CR18/CR19 graceful fallback, quota protection & corruption checksum");
+}
+
+// CR20: unresolved persisted recovery snapshot blocks trashUnlinkedAttachments from removing referenced orphan image
+{
+  const h = harness();
+  const imgPath = "Boards/a.assets/cr20-protected.png";
+  h.contents.set(imgPath, "png");
+  const store = new M.MemoryRecoveryStore();
+  const coord = new M.BoardRecoveryCoordinator(h.view.plugin.unsavedRecovery);
+  coord.configureForTest(store, "v-cr20", "infinite-board-dev");
+  h.view.plugin.recoveryCoordinator = coord;
+  await coord.captureImmediate({
+    writerId: "other-crash", sessionId: "99", sourcePath: "Boards/a.board", documentId: "a",
+    baseRevisionId: "r0", editRevision: 9, sourceSchemaVersion: 6, reason: "save-failed",
+    raw: makeBoardJson("a", "s99", imgPath)
+  });
+  await h.view.onLoadFile(h.files.a);
+  const session = h.view.boardSession.currentForFile(h.files.a);
+  await h.view.ioController.trashUnlinkedAttachments([imgPath], session);
+  assert.equal(h.trashed.length, 0, "CR20: image referenced by unresolved recovery snapshot must NOT be trashed");
+  console.log("✓ CR20 unresolved persisted recovery snapshot protects orphan assets from cleanup");
+}
+
+// CR01/CR02: legacy board browse, zoom/pan, and laser produce zero recovery snapshots
+{
+  const h = harness();
+  const store = new M.MemoryRecoveryStore();
+  const coord = new M.BoardRecoveryCoordinator(h.view.plugin.unsavedRecovery);
+  coord.configureForTest(store, "v-cr01", "infinite-board-dev");
+  h.view.plugin.recoveryCoordinator = coord;
+  await h.view.onLoadFile(h.files.a);
+  h.view.syncController.sourceSchemaVersion = 4;
+  h.view.data.camera.x = 123;
+  h.view.markDirty(false);
+  assert.equal((await coord.listPendingMetadata()).length, 0, "CR01/CR02: camera/legacy browse must produce zero recovery snapshots");
+  console.log("✓ CR01/CR02 legacy browse & camera changes produce zero recovery snapshots");
+}

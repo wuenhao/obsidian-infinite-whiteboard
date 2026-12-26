@@ -3,6 +3,8 @@ import { t } from "../i18n";
 import { makeId } from "../model/board";
 import { PluginSettings } from "../model/types";
 import { restoreBoardBundle } from "../persistence/board-bundle";
+import { BoardRecoveryCoordinator } from "../persistence/recovery-coordinator";
+import { RecoverySnapshotV1 } from "../persistence/recovery-types";
 import { UnsavedBoardRecovery, UnsavedBoardSnapshot } from "../persistence/unsaved-recovery";
 import { nextPaperPattern, paperPatternLabel } from "../rendering/paper-background";
 import { bundleStorage, RestoreBundleModal } from "../ui/board-modals";
@@ -21,11 +23,13 @@ export interface BoardCommandView {
 export interface CommandPluginHost extends Plugin {
   settings: PluginSettings;
   readonly unsavedRecovery: UnsavedBoardRecovery;
+  readonly recoveryCoordinator?: BoardRecoveryCoordinator;
   saveSettings(): Promise<void>;
   refreshOpenViews(): void;
   createBoard(): Promise<void>;
   openWelcomeGuide(): void;
   saveUnsavedSnapshot(snapshot: UnsavedBoardSnapshot): Promise<void>;
+  savePersistedRecoverySnapshot?(snapshot: RecoverySnapshotV1): Promise<{ unappliedDraft: { text: string } | null }>;
 }
 
 export function registerPluginCommands(
@@ -80,7 +84,11 @@ export function registerPluginCommands(
     callback: () => new UnsavedRecoveryModal(
       plugin.app,
       plugin.unsavedRecovery,
-      (snapshot) => plugin.saveUnsavedSnapshot(snapshot)
+      (snapshot) => plugin.saveUnsavedSnapshot(snapshot),
+      plugin.recoveryCoordinator,
+      plugin.savePersistedRecoverySnapshot
+        ? (snapshot) => plugin.savePersistedRecoverySnapshot!(snapshot)
+        : undefined
     ).open()
   });
   plugin.addCommand({
