@@ -3103,6 +3103,10 @@ function isExternalContent(current, lastSaved, pendingWrite) {
 
 // src/persistence/recovery-coordinator.ts
 var BACKOFF_MS = [2e3, 5e3, 15e3, 6e4];
+function compareVersions(aSeq, aDraft, bSeq, bDraft) {
+  if (aSeq !== bSeq) return aSeq - bSeq;
+  return aDraft - bDraft;
+}
 var BoardRecoveryCoordinator = class {
   constructor(sessionMemory) {
     this.sessionMemory = sessionMemory;
@@ -3110,12 +3114,15 @@ var BoardRecoveryCoordinator = class {
     this.vaultScope = null;
     this.channel = "infinite-board";
     this.quota = getRecoveryQuota(false);
+    this.backoffMs = BACKOFF_MS;
     this.degradedReason = null;
     this.initialized = false;
+    this.nextToken = 1;
     this.pendingByScope = /* @__PURE__ */ new Map();
     this.inFlightScopes = /* @__PURE__ */ new Set();
     this.queuedByScope = /* @__PURE__ */ new Map();
     this.retryTimersByScope = /* @__PURE__ */ new Map();
+    this.latestVersionByScope = /* @__PURE__ */ new Map();
     this.mutationVersion = 0;
     this.disposed = false;
     this.lastWarningAt = 0;
@@ -3139,14 +3146,16 @@ var BoardRecoveryCoordinator = class {
     return this.quota;
   }
   /** Allows deterministic store injection in Node tests. */
-  configureForTest(store, vaultScope, channel, quota = getRecoveryQuota(false)) {
+  configureForTest(store, vaultScope, channel, quota = getRecoveryQuota(false), backoffMs = BACKOFF_MS) {
     this.store.close();
     this.store = store;
     this.vaultScope = vaultScope;
     this.channel = channel;
     this.quota = quota;
+    this.backoffMs = backoffMs;
     this.degradedReason = store.mode === "memory-fallback" ? "injected-memory" : null;
     this.initialized = true;
+    this.disposed = false;
   }
   async init(app, channel, isMobile) {
     var _a;
@@ -3187,15 +3196,16 @@ var BoardRecoveryCoordinator = class {
     if (existing == null ? void 0 : existing.timer) {
       window.clearTimeout(existing.timer);
     }
+    const token = this.nextToken++;
     const safeDelay = Math.max(200, delayMs);
     this.mutationVersion += 1;
     const arm = () => {
-      var _a;
       if (this.disposed) return;
       const timer = window.setTimeout(() => {
+        var _a, _b;
         if (this.disposed) return;
         const entry = this.pendingByScope.get(scopeKey);
-        if (!entry) return;
+        if (!entry || entry.token !== token) return;
         entry.timer = 0;
         if (isBlocked == null ? void 0 : isBlocked()) {
           arm();
@@ -3203,13 +3213,17 @@ var BoardRecoveryCoordinator = class {
         }
         const fresh = getParams();
         if (!fresh) {
-          this.pendingByScope.delete(scopeKey);
+          if (((_a = this.pendingByScope.get(scopeKey)) == null ? void 0 : _a.token) === token) {
+            this.pendingByScope.delete(scopeKey);
+          }
           return;
         }
-        this.pendingByScope.delete(scopeKey);
-        void this.captureImmediate(fresh);
+        if (((_b = this.pendingByScope.get(scopeKey)) == null ? void 0 : _b.token) === token) {
+          this.pendingByScope.delete(scopeKey);
+        }
+        void this.captureImmediate(fresh, 0, token);
       }, safeDelay);
-      this.pendingByScope.set(scopeKey, { timer, params: existing == null ? void 0 : existing.params, retries: (_a = existing == null ? void 0 : existing.retries) != null ? _a : 0 });
+      this.pendingByScope.set(scopeKey, { timer, token });
     };
     arm();
   }
@@ -3218,26 +3232,45 @@ var BoardRecoveryCoordinator = class {
     const existing = this.pendingByScope.get(scopeKey);
     if (existing == null ? void 0 : existing.timer) window.clearTimeout(existing.timer);
     this.pendingByScope.delete(scopeKey);
-    const retryTimer = this.retryTimersByScope.get(scopeKey);
-    if (retryTimer) window.clearTimeout(retryTimer);
+    const retryEntry = this.retryTimersByScope.get(scopeKey);
+    if (retryEntry == null ? void 0 : retryEntry.timer) window.clearTimeout(retryEntry.timer);
     this.retryTimersByScope.delete(scopeKey);
   }
-  async captureImmediate(params, retryAttempt = 0) {
-    var _a;
+  async captureImmediate(params, retryAttempt = 0, sourceToken) {
+    var _a, _b, _c, _d, _e, _f, _g;
     if (this.disposed) return { stored: false, reason: "error" };
     const scopeKey = this.scopeKeyFor(params.documentId, params.writerId, params.sessionId);
-    const existingPending = this.pendingByScope.get(scopeKey);
-    if (existingPending == null ? void 0 : existingPending.timer) {
-      window.clearTimeout(existingPending.timer);
-      existingPending.timer = 0;
-    }
-    const existingRetry = this.retryTimersByScope.get(scopeKey);
-    if (existingRetry && retryAttempt === 0) {
-      window.clearTimeout(existingRetry);
-      this.retryTimersByScope.delete(scopeKey);
+    const myToken = sourceToken != null ? sourceToken : this.nextToken++;
+    const incomingSeq = params.editRevision;
+    const incomingDraftRev = (_b = (_a = params.draft) == null ? void 0 : _a.draftRevision) != null ? _b : 0;
+    const latest = this.latestVersionByScope.get(scopeKey);
+    if (retryAttempt > 0) {
+      if (latest && compareVersions(incomingSeq, incomingDraftRev, latest.sequence, latest.draftRevision) < 0) {
+        return { stored: false, reason: "stale" };
+      }
+      if (latest && compareVersions(incomingSeq, incomingDraftRev, latest.sequence, latest.draftRevision) === 0 && myToken < latest.token) {
+        return { stored: false, reason: "stale" };
+      }
+    } else {
+      if (!latest || compareVersions(incomingSeq, incomingDraftRev, latest.sequence, latest.draftRevision) >= 0) {
+        this.latestVersionByScope.set(scopeKey, { sequence: incomingSeq, draftRevision: incomingDraftRev, token: myToken });
+      }
+      const existingPending = this.pendingByScope.get(scopeKey);
+      if (existingPending && existingPending.token < myToken) {
+        if (existingPending.timer) window.clearTimeout(existingPending.timer);
+        this.pendingByScope.delete(scopeKey);
+      }
+      const existingRetry = this.retryTimersByScope.get(scopeKey);
+      if (existingRetry == null ? void 0 : existingRetry.timer) {
+        window.clearTimeout(existingRetry.timer);
+        this.retryTimersByScope.delete(scopeKey);
+      }
     }
     if (this.inFlightScopes.has(scopeKey)) {
-      this.queuedByScope.set(scopeKey, params);
+      const prev = this.queuedByScope.get(scopeKey);
+      if (!prev || compareVersions(incomingSeq, incomingDraftRev, prev.params.editRevision, (_d = (_c = prev.params.draft) == null ? void 0 : _c.draftRevision) != null ? _d : 0) >= 0) {
+        this.queuedByScope.set(scopeKey, { params, token: myToken });
+      }
       return { stored: false, reason: "stale" };
     }
     this.inFlightScopes.add(scopeKey);
@@ -3246,10 +3279,18 @@ var BoardRecoveryCoordinator = class {
       const result = await this.writeSnapshot(scopeKey, params);
       if (this.disposed) return result;
       if (result.stored) {
-        this.pendingByScope.delete(scopeKey);
-        this.retryTimersByScope.delete(scopeKey);
+        const pendingNow = this.pendingByScope.get(scopeKey);
+        if (pendingNow && pendingNow.token === myToken) {
+          if (pendingNow.timer) window.clearTimeout(pendingNow.timer);
+          this.pendingByScope.delete(scopeKey);
+        }
+        const retryNow = this.retryTimersByScope.get(scopeKey);
+        if (retryNow && retryNow.token <= myToken) {
+          if (retryNow.timer) window.clearTimeout(retryNow.timer);
+          this.retryTimersByScope.delete(scopeKey);
+        }
       } else if (result.reason !== "stale") {
-        const raw = (_a = params.raw) != null ? _a : params.board ? serializeBoard(params.board) : "";
+        const raw = (_e = params.raw) != null ? _e : params.board ? serializeBoard(params.board) : "";
         if (raw) {
           this.sessionMemory.capture(`${params.writerId}:${params.sessionId}`, params.sourcePath, raw);
         }
@@ -3258,13 +3299,26 @@ var BoardRecoveryCoordinator = class {
           this.lastWarningAt = now;
           new import_obsidian.Notice(t("modal.unsavedFailed"), 7e3);
         }
-        if (result.reason === "error" && retryAttempt < BACKOFF_MS.length) {
-          const delay = BACKOFF_MS[retryAttempt];
+        const latestAfter = this.latestVersionByScope.get(scopeKey);
+        const superseded = Boolean(
+          this.queuedByScope.has(scopeKey) || ((_g = (_f = this.pendingByScope.get(scopeKey)) == null ? void 0 : _f.token) != null ? _g : -1) > myToken || latestAfter && compareVersions(incomingSeq, incomingDraftRev, latestAfter.sequence, latestAfter.draftRevision) < 0
+        );
+        if (!superseded && result.reason === "error" && retryAttempt < this.backoffMs.length) {
+          const delay = this.backoffMs[retryAttempt];
+          const retryToken = this.nextToken++;
+          this.latestVersionByScope.set(scopeKey, { sequence: incomingSeq, draftRevision: incomingDraftRev, token: retryToken });
           const timer = window.setTimeout(() => {
+            const currentRetry = this.retryTimersByScope.get(scopeKey);
+            if (!currentRetry || currentRetry.token !== retryToken) return;
             this.retryTimersByScope.delete(scopeKey);
-            if (!this.disposed) void this.captureImmediate(params, retryAttempt + 1);
+            if (this.disposed) return;
+            const latestAtFire = this.latestVersionByScope.get(scopeKey);
+            if (latestAtFire && compareVersions(incomingSeq, incomingDraftRev, latestAtFire.sequence, latestAtFire.draftRevision) < 0) {
+              return;
+            }
+            void this.captureImmediate(params, retryAttempt + 1, retryToken);
           }, delay);
-          this.retryTimersByScope.set(scopeKey, timer);
+          this.retryTimersByScope.set(scopeKey, { timer, token: retryToken, sequence: incomingSeq, draftRevision: incomingDraftRev });
         }
       }
       return result;
@@ -3273,7 +3327,7 @@ var BoardRecoveryCoordinator = class {
       const next = this.queuedByScope.get(scopeKey);
       if (next && !this.disposed) {
         this.queuedByScope.delete(scopeKey);
-        void this.captureImmediate(next, 0);
+        void this.captureImmediate(next.params, 0, next.token);
       }
     }
   }
@@ -3400,7 +3454,7 @@ var BoardRecoveryCoordinator = class {
       }
     }
     for (const queued of this.queuedByScope.values()) {
-      const board = (_a = queued.board) != null ? _a : queued.raw ? parseBoard(queued.raw) : null;
+      const board = (_a = queued.params.board) != null ? _a : queued.params.raw ? parseBoard(queued.params.raw) : null;
       if (board) {
         for (const el of board.elements) {
           for (const p of referencedAssetPaths(el)) refs.add(p);
@@ -3424,13 +3478,14 @@ var BoardRecoveryCoordinator = class {
     for (const entry of this.pendingByScope.values()) {
       if (entry.timer) window.clearTimeout(entry.timer);
     }
-    for (const timer of this.retryTimersByScope.values()) {
-      if (timer) window.clearTimeout(timer);
+    for (const retryEntry of this.retryTimersByScope.values()) {
+      if (retryEntry.timer) window.clearTimeout(retryEntry.timer);
     }
     this.pendingByScope.clear();
     this.retryTimersByScope.clear();
     this.queuedByScope.clear();
     this.inFlightScopes.clear();
+    this.latestVersionByScope.clear();
     this.store.close();
   }
 };
@@ -15943,7 +15998,7 @@ var BoardSyncController = class {
     const committedDraftRevAtStart = (_c = (_b = (_a = this.host).getCommittedDraftRevision) == null ? void 0 : _b.call(_a)) != null ? _c : 0;
     let serializedSnapshot = null;
     const operation = (async () => {
-      var _a2, _b2, _c2;
+      var _a2, _b2, _c2, _d, _e, _f, _g;
       try {
         const result = await this.saveCoordinator.write({
           file,
@@ -15982,6 +16037,7 @@ var BoardSyncController = class {
           if (oldest !== void 0) this.savedSessionRevisions.delete(oldest);
         }
         this.saveRetry.reset();
+        (_c2 = (_b2 = this.host).onSaveCompleted) == null ? void 0 : _c2.call(_b2, revisionAtStart);
         const recovery = this.host.recoveryCoordinator;
         if (recovery) {
           const scopeKey = recovery.scopeKeyFor(data.revision.documentId, this.host.recoveryOwnerId, String(session.id));
@@ -16000,7 +16056,7 @@ var BoardSyncController = class {
         if (recovery) {
           const data = this.host.getData();
           const currentRev = this.revision;
-          const draft = (_c2 = (_b2 = this.host).getPendingDraftForRecovery) == null ? void 0 : _c2.call(_b2);
+          const draft = (_e = (_d = this.host).getPendingDraftForRecovery) == null ? void 0 : _e.call(_d);
           const frozen = serializedSnapshot;
           if (frozen && currentRev === frozen.editRevision) {
             void recovery.captureImmediate({
@@ -16029,19 +16085,24 @@ var BoardSyncController = class {
                 raw: frozen.raw
               });
             }
-            const freshRaw = serializeBoard(data);
-            void recovery.captureImmediate({
-              writerId: this.host.recoveryOwnerId,
-              sessionId: String(session.id),
-              sourcePath: file.path,
-              documentId: data.revision.documentId,
-              baseRevisionId: data.revision.revisionId,
-              editRevision: currentRev,
-              sourceSchemaVersion: this.sourceSchemaVersion,
-              reason: "save-failed",
-              raw: freshRaw,
-              draft
-            });
+            const activeInput = this.host.isInputOrPreviewActive ? this.host.isInputOrPreviewActive() : this.host.isInputActive();
+            if (activeInput) {
+              (_g = (_f = this.host).onDeferRecoveryCaptureAfterInput) == null ? void 0 : _g.call(_f);
+            } else {
+              const freshRaw = serializeBoard(data);
+              void recovery.captureImmediate({
+                writerId: this.host.recoveryOwnerId,
+                sessionId: String(session.id),
+                sourcePath: file.path,
+                documentId: data.revision.documentId,
+                baseRevisionId: data.revision.revisionId,
+                editRevision: currentRev,
+                sourceSchemaVersion: this.sourceSchemaVersion,
+                reason: "save-failed",
+                raw: freshRaw,
+                draft
+              });
+            }
           }
         }
         this.state.failWrite();
@@ -20227,6 +20288,8 @@ var InfiniteBoardView = class extends import_obsidian28.FileView {
     this.edits = new BoardEditCoordinator(() => this.editingAllowed, this.history);
     this.preservedUncommittedDraft = null;
     this.hasPersistentContentDirty = false;
+    this.persistentContentRevision = 0;
+    this.pendingPostInputRecovery = false;
     this.draftRevisionCounter = 0;
     this.committedDraftRevision = 0;
     this.strokePathCache = /* @__PURE__ */ new Map();
@@ -20319,6 +20382,16 @@ var InfiniteBoardView = class extends import_obsidian28.FileView {
       isInputActive: () => {
         var _a;
         return this.drawingPointer !== null || this.penPointer !== null || Boolean((_a = this.textEditorOverlay) == null ? void 0 : _a.isActive());
+      },
+      isInputOrPreviewActive: () => this.isInputOrPreviewActive(),
+      onDeferRecoveryCaptureAfterInput: () => {
+        this.pendingPostInputRecovery = true;
+        this.scheduleRecoveryCheckpoint();
+      },
+      onSaveCompleted: (savedRevision) => {
+        if (savedRevision >= this.persistentContentRevision && !this.dirty) {
+          this.hasPersistentContentDirty = false;
+        }
       },
       hasPendingTextDraft: () => {
         var _a;
@@ -20541,7 +20614,7 @@ var InfiniteBoardView = class extends import_obsidian28.FileView {
       },
       pushHistory: () => this.pushHistory(),
       commitHistory: () => this.history.commit(this.data),
-      markDirty: (inv) => this.markDirty(inv),
+      markDirty: () => this.markCameraDirty(),
       invalidateSceneCache: () => this.invalidateSceneCache(),
       scheduleRender: () => this.scheduleRender(),
       eventPoint: (e) => this.eventPoint(e),
@@ -20892,6 +20965,8 @@ var InfiniteBoardView = class extends import_obsidian28.FileView {
     this.textEditorOverlay = null;
     this.preservedUncommittedDraft = null;
     this.hasPersistentContentDirty = false;
+    this.persistentContentRevision = 0;
+    this.pendingPostInputRecovery = false;
     this.draftRevisionCounter = 0;
     this.committedDraftRevision = 0;
     (_b = this.insertMenuView) == null ? void 0 : _b.dispose();
@@ -21075,6 +21150,8 @@ var InfiniteBoardView = class extends import_obsidian28.FileView {
     this.textEditorOverlay = null;
     this.preservedUncommittedDraft = null;
     this.hasPersistentContentDirty = false;
+    this.persistentContentRevision = 0;
+    this.pendingPostInputRecovery = false;
     this.draftRevisionCounter = 0;
     this.committedDraftRevision = 0;
     this.notePreviews.clear();
@@ -21304,7 +21381,7 @@ var InfiniteBoardView = class extends import_obsidian28.FileView {
         this.invalidateSceneCache();
         this.scheduleRender();
         if (this.canPersistCameraChange()) {
-          this.markDirty(false);
+          this.markCameraDirty();
           this.scheduleSave(2500);
         }
       },
@@ -21315,7 +21392,7 @@ var InfiniteBoardView = class extends import_obsidian28.FileView {
         this.viewport.markCameraInteracting();
         this.scheduleRender();
         if (this.canPersistCameraChange()) {
-          this.markDirty(false);
+          this.markCameraDirty();
           this.scheduleSave(2500);
         }
       }
@@ -23208,7 +23285,8 @@ var InfiniteBoardView = class extends import_obsidian28.FileView {
           raw: serializeBoard(this.data),
           draft
         };
-      }
+      },
+      () => this.isInputOrPreviewActive()
     );
   }
   captureBackgroundRecovery(reason) {
@@ -23232,13 +23310,13 @@ var InfiniteBoardView = class extends import_obsidian28.FileView {
       draft: this.buildRecoveryDraft()
     });
   }
-  scheduleRecoveryCheckpoint() {
+  scheduleRecoveryCheckpoint(overrideDelayMs) {
     const recovery = this.plugin.recoveryCoordinator;
     const file = this.file;
     const session = file ? this.boardSession.currentForFile(file) : null;
     if (!recovery || !file || !session || !this.canSave || this.conflictDetected) return;
     if (this.syncController.protectedBackupPath || this.syncController.loadFailed || this.syncController.damagedRawContent) return;
-    const delay = import_obsidian28.Platform.isPhone ? 1500 : import_obsidian28.Platform.isTablet ? 3e3 : 900;
+    const delay = overrideDelayMs != null ? overrideDelayMs : import_obsidian28.Platform.isPhone ? 1500 : import_obsidian28.Platform.isTablet ? 3e3 : 900;
     const expectedSession = session;
     const expectedFile = file;
     const scopeKey = recovery.scopeKeyFor(this.data.revision.documentId, this.recoveryOwnerId, String(expectedSession.id));
@@ -23265,18 +23343,27 @@ var InfiniteBoardView = class extends import_obsidian28.FileView {
   }
   scheduleSave(delay = 1200) {
     this.syncController.scheduleSave(delay);
-    if (this.hasPersistentContentDirty) this.scheduleRecoveryCheckpoint();
+    if (this.pendingPostInputRecovery && !this.isInputOrPreviewActive()) {
+      this.pendingPostInputRecovery = false;
+      this.scheduleRecoveryCheckpoint(200);
+    } else if (this.hasPersistentContentDirty) {
+      this.scheduleRecoveryCheckpoint();
+    }
+  }
+  markCameraDirty() {
+    if (!this.canPersistCameraChange()) return;
+    this.syncController.markDirty(false);
   }
   markDirty(invalidateScene = true) {
     if (this.isActiveHandPan()) {
       this.viewport.markCameraInteracting();
-      if (!this.canPersistCameraChange()) return;
-      this.syncController.markDirty(false);
+      this.markCameraDirty();
       return;
     }
     this.syncController.markDirty(invalidateScene);
     if (this.canSave && !this.conflictDetected) {
       this.hasPersistentContentDirty = true;
+      this.persistentContentRevision = this.syncController.revision;
       if (invalidateScene) this.scheduleRecoveryCheckpoint();
     }
   }

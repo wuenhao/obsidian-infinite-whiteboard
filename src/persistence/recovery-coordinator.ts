@@ -38,8 +38,25 @@ export interface CaptureRecoveryParams {
 
 interface PendingSessionWrite {
   timer: number;
-  params: CaptureRecoveryParams;
-  retries: number;
+  token: number;
+}
+
+interface RetryTimerEntry {
+  timer: number;
+  token: number;
+  sequence: number;
+  draftRevision: number;
+}
+
+interface VersionCursor {
+  sequence: number;
+  draftRevision: number;
+  token: number;
+}
+
+function compareVersions(aSeq: number, aDraft: number, bSeq: number, bDraft: number): number {
+  if (aSeq !== bSeq) return aSeq - bSeq;
+  return aDraft - bDraft;
 }
 
 /**
@@ -52,12 +69,15 @@ export class BoardRecoveryCoordinator {
   private vaultScope: string | null = null;
   private channel = "infinite-board";
   private quota: RecoveryQuotaConfig = getRecoveryQuota(false);
+  private backoffMs: readonly number[] = BACKOFF_MS;
   private degradedReason: string | null = null;
   private initialized = false;
+  private nextToken = 1;
   private readonly pendingByScope = new Map<string, PendingSessionWrite>();
   private readonly inFlightScopes = new Set<string>();
-  private readonly queuedByScope = new Map<string, CaptureRecoveryParams>();
-  private readonly retryTimersByScope = new Map<string, number>();
+  private readonly queuedByScope = new Map<string, { params: CaptureRecoveryParams; token: number }>();
+  private readonly retryTimersByScope = new Map<string, RetryTimerEntry>();
+  private readonly latestVersionByScope = new Map<string, VersionCursor>();
   private mutationVersion = 0;
   private disposed = false;
   private lastWarningAt = 0;
@@ -89,14 +109,22 @@ export class BoardRecoveryCoordinator {
   }
 
   /** Allows deterministic store injection in Node tests. */
-  configureForTest(store: RecoveryStore, vaultScope: string, channel: string, quota = getRecoveryQuota(false)): void {
+  configureForTest(
+    store: RecoveryStore,
+    vaultScope: string,
+    channel: string,
+    quota = getRecoveryQuota(false),
+    backoffMs: readonly number[] = BACKOFF_MS
+  ): void {
     this.store.close();
     this.store = store;
     this.vaultScope = vaultScope;
     this.channel = channel;
     this.quota = quota;
+    this.backoffMs = backoffMs;
     this.degradedReason = store.mode === "memory-fallback" ? "injected-memory" : null;
     this.initialized = true;
+    this.disposed = false;
   }
 
   async init(app: App, channel: string, isMobile: boolean): Promise<void> {
@@ -143,6 +171,7 @@ export class BoardRecoveryCoordinator {
     if (existing?.timer) {
       window.clearTimeout(existing.timer);
     }
+    const token = this.nextToken++;
     const safeDelay = Math.max(200, delayMs);
     this.mutationVersion += 1;
     const arm = (): void => {
@@ -150,7 +179,7 @@ export class BoardRecoveryCoordinator {
       const timer = window.setTimeout(() => {
         if (this.disposed) return;
         const entry = this.pendingByScope.get(scopeKey);
-        if (!entry) return;
+        if (!entry || entry.token !== token) return;
         entry.timer = 0;
         if (isBlocked?.()) {
           // M-R2: never serialize mid-stroke or during active drag/preview.
@@ -159,13 +188,17 @@ export class BoardRecoveryCoordinator {
         }
         const fresh = getParams();
         if (!fresh) {
-          this.pendingByScope.delete(scopeKey);
+          if (this.pendingByScope.get(scopeKey)?.token === token) {
+            this.pendingByScope.delete(scopeKey);
+          }
           return;
         }
-        this.pendingByScope.delete(scopeKey);
-        void this.captureImmediate(fresh);
+        if (this.pendingByScope.get(scopeKey)?.token === token) {
+          this.pendingByScope.delete(scopeKey);
+        }
+        void this.captureImmediate(fresh, 0, token);
       }, safeDelay);
-      this.pendingByScope.set(scopeKey, { timer, params: existing?.params as CaptureRecoveryParams, retries: existing?.retries ?? 0 });
+      this.pendingByScope.set(scopeKey, { timer, token });
     };
     arm();
   }
@@ -175,26 +208,52 @@ export class BoardRecoveryCoordinator {
     const existing = this.pendingByScope.get(scopeKey);
     if (existing?.timer) window.clearTimeout(existing.timer);
     this.pendingByScope.delete(scopeKey);
-    const retryTimer = this.retryTimersByScope.get(scopeKey);
-    if (retryTimer) window.clearTimeout(retryTimer);
+    const retryEntry = this.retryTimersByScope.get(scopeKey);
+    if (retryEntry?.timer) window.clearTimeout(retryEntry.timer);
     this.retryTimersByScope.delete(scopeKey);
   }
 
-  async captureImmediate(params: CaptureRecoveryParams, retryAttempt = 0): Promise<RecoveryPutResult> {
+  async captureImmediate(
+    params: CaptureRecoveryParams,
+    retryAttempt = 0,
+    sourceToken?: number
+  ): Promise<RecoveryPutResult> {
     if (this.disposed) return { stored: false, reason: "error" };
     const scopeKey = this.scopeKeyFor(params.documentId, params.writerId, params.sessionId);
-    const existingPending = this.pendingByScope.get(scopeKey);
-    if (existingPending?.timer) {
-      window.clearTimeout(existingPending.timer);
-      existingPending.timer = 0;
+    const myToken = sourceToken ?? this.nextToken++;
+    const incomingSeq = params.editRevision;
+    const incomingDraftRev = params.draft?.draftRevision ?? 0;
+    const latest = this.latestVersionByScope.get(scopeKey);
+
+    if (retryAttempt > 0) {
+      // B3-03: stale retry must never cancel or overwrite a newer scheduled/stored checkpoint.
+      if (latest && compareVersions(incomingSeq, incomingDraftRev, latest.sequence, latest.draftRevision) < 0) {
+        return { stored: false, reason: "stale" };
+      }
+      if (latest && compareVersions(incomingSeq, incomingDraftRev, latest.sequence, latest.draftRevision) === 0 && myToken < latest.token) {
+        return { stored: false, reason: "stale" };
+      }
+    } else {
+      if (!latest || compareVersions(incomingSeq, incomingDraftRev, latest.sequence, latest.draftRevision) >= 0) {
+        this.latestVersionByScope.set(scopeKey, { sequence: incomingSeq, draftRevision: incomingDraftRev, token: myToken });
+      }
+      const existingPending = this.pendingByScope.get(scopeKey);
+      if (existingPending && existingPending.token < myToken) {
+        if (existingPending.timer) window.clearTimeout(existingPending.timer);
+        this.pendingByScope.delete(scopeKey);
+      }
+      const existingRetry = this.retryTimersByScope.get(scopeKey);
+      if (existingRetry?.timer) {
+        window.clearTimeout(existingRetry.timer);
+        this.retryTimersByScope.delete(scopeKey);
+      }
     }
-    const existingRetry = this.retryTimersByScope.get(scopeKey);
-    if (existingRetry && retryAttempt === 0) {
-      window.clearTimeout(existingRetry);
-      this.retryTimersByScope.delete(scopeKey);
-    }
+
     if (this.inFlightScopes.has(scopeKey)) {
-      this.queuedByScope.set(scopeKey, params);
+      const prev = this.queuedByScope.get(scopeKey);
+      if (!prev || compareVersions(incomingSeq, incomingDraftRev, prev.params.editRevision, prev.params.draft?.draftRevision ?? 0) >= 0) {
+        this.queuedByScope.set(scopeKey, { params, token: myToken });
+      }
       return { stored: false, reason: "stale" };
     }
     this.inFlightScopes.add(scopeKey);
@@ -203,8 +262,17 @@ export class BoardRecoveryCoordinator {
       const result = await this.writeSnapshot(scopeKey, params);
       if (this.disposed) return result;
       if (result.stored) {
-        this.pendingByScope.delete(scopeKey);
-        this.retryTimersByScope.delete(scopeKey);
+        // B3-03: only clear pending/retry entries owned by this write (never cancel a newer D2).
+        const pendingNow = this.pendingByScope.get(scopeKey);
+        if (pendingNow && pendingNow.token === myToken) {
+          if (pendingNow.timer) window.clearTimeout(pendingNow.timer);
+          this.pendingByScope.delete(scopeKey);
+        }
+        const retryNow = this.retryTimersByScope.get(scopeKey);
+        if (retryNow && retryNow.token <= myToken) {
+          if (retryNow.timer) window.clearTimeout(retryNow.timer);
+          this.retryTimersByScope.delete(scopeKey);
+        }
       } else if (result.reason !== "stale") {
         // M-R4: runtime fallback into emergency session memory + rate-limited notice
         const raw = params.raw ?? (params.board ? serializeBoard(params.board) : "");
@@ -216,14 +284,29 @@ export class BoardRecoveryCoordinator {
           this.lastWarningAt = now;
           new Notice(t("modal.unsavedFailed"), 7000);
         }
-        // M-R3: bounded retry backoff using explicit retryAttempt parameter (never resets to 0).
-        if (result.reason === "error" && retryAttempt < BACKOFF_MS.length) {
-          const delay = BACKOFF_MS[retryAttempt];
+        const latestAfter = this.latestVersionByScope.get(scopeKey);
+        const superseded = Boolean(
+          this.queuedByScope.has(scopeKey) ||
+          (this.pendingByScope.get(scopeKey)?.token ?? -1) > myToken ||
+          (latestAfter && compareVersions(incomingSeq, incomingDraftRev, latestAfter.sequence, latestAfter.draftRevision) < 0)
+        );
+        // M-R3 + B3-03: bounded retry backoff only while this version remains newest.
+        if (!superseded && result.reason === "error" && retryAttempt < this.backoffMs.length) {
+          const delay = this.backoffMs[retryAttempt];
+          const retryToken = this.nextToken++;
+          this.latestVersionByScope.set(scopeKey, { sequence: incomingSeq, draftRevision: incomingDraftRev, token: retryToken });
           const timer = window.setTimeout(() => {
+            const currentRetry = this.retryTimersByScope.get(scopeKey);
+            if (!currentRetry || currentRetry.token !== retryToken) return;
             this.retryTimersByScope.delete(scopeKey);
-            if (!this.disposed) void this.captureImmediate(params, retryAttempt + 1);
+            if (this.disposed) return;
+            const latestAtFire = this.latestVersionByScope.get(scopeKey);
+            if (latestAtFire && compareVersions(incomingSeq, incomingDraftRev, latestAtFire.sequence, latestAtFire.draftRevision) < 0) {
+              return;
+            }
+            void this.captureImmediate(params, retryAttempt + 1, retryToken);
           }, delay);
-          this.retryTimersByScope.set(scopeKey, timer);
+          this.retryTimersByScope.set(scopeKey, { timer, token: retryToken, sequence: incomingSeq, draftRevision: incomingDraftRev });
         }
       }
       return result;
@@ -232,7 +315,7 @@ export class BoardRecoveryCoordinator {
       const next = this.queuedByScope.get(scopeKey);
       if (next && !this.disposed) {
         this.queuedByScope.delete(scopeKey);
-        void this.captureImmediate(next, 0);
+        void this.captureImmediate(next.params, 0, next.token);
       }
     }
   }
@@ -367,7 +450,7 @@ export class BoardRecoveryCoordinator {
       }
     }
     for (const queued of this.queuedByScope.values()) {
-      const board = queued.board ?? (queued.raw ? parseBoard(queued.raw) : null);
+      const board = queued.params.board ?? (queued.params.raw ? parseBoard(queued.params.raw) : null);
       if (board) {
         for (const el of board.elements) {
           for (const p of referencedAssetPaths(el)) refs.add(p);
@@ -392,13 +475,14 @@ export class BoardRecoveryCoordinator {
     for (const entry of this.pendingByScope.values()) {
       if (entry.timer) window.clearTimeout(entry.timer);
     }
-    for (const timer of this.retryTimersByScope.values()) {
-      if (timer) window.clearTimeout(timer);
+    for (const retryEntry of this.retryTimersByScope.values()) {
+      if (retryEntry.timer) window.clearTimeout(retryEntry.timer);
     }
     this.pendingByScope.clear();
     this.retryTimersByScope.clear();
     this.queuedByScope.clear();
     this.inFlightScopes.clear();
+    this.latestVersionByScope.clear();
     this.store.close();
   }
 }

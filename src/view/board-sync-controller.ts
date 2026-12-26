@@ -33,6 +33,9 @@ export interface BoardSyncHost {
   setData(data: BoardData): void;
   isEditingAllowed(): boolean;
   isInputActive(): boolean;
+  isInputOrPreviewActive?(): boolean;
+  onDeferRecoveryCaptureAfterInput?(): void;
+  onSaveCompleted?(savedRevision: number): void;
   hasPendingTextDraft?(): boolean;
   getPendingDraftForRecovery?(): RecoveryTextDraftV1 | undefined;
   getCommittedDraftRevision?(): number;
@@ -349,6 +352,7 @@ export class BoardSyncController {
           if (oldest !== undefined) this.savedSessionRevisions.delete(oldest);
         }
         this.saveRetry.reset();
+        this.host.onSaveCompleted?.(revisionAtStart);
         const recovery = this.host.recoveryCoordinator;
         if (recovery) {
           const scopeKey = recovery.scopeKeyFor(data.revision.documentId, this.host.recoveryOwnerId, String(session.id));
@@ -397,20 +401,28 @@ export class BoardSyncController {
                 raw: frozen.raw
               });
             }
-            // Capture the latest in-memory edit synchronously under the current revision (never queueing mutable BoardData).
-            const freshRaw = serializeBoard(data);
-            void recovery.captureImmediate({
-              writerId: this.host.recoveryOwnerId,
-              sessionId: String(session.id),
-              sourcePath: file.path,
-              documentId: data.revision.documentId,
-              baseRevisionId: data.revision.revisionId,
-              editRevision: currentRev,
-              sourceSchemaVersion: this.sourceSchemaVersion,
-              reason: "save-failed",
-              raw: freshRaw,
-              draft
-            });
+            const activeInput = this.host.isInputOrPreviewActive
+              ? this.host.isInputOrPreviewActive()
+              : this.host.isInputActive();
+            if (activeInput) {
+              // B3-02: never serialize a half-drawn stroke or active preview under the new revision.
+              this.host.onDeferRecoveryCaptureAfterInput?.();
+            } else {
+              // Capture the latest in-memory edit synchronously under the current revision (never queueing mutable BoardData).
+              const freshRaw = serializeBoard(data);
+              void recovery.captureImmediate({
+                writerId: this.host.recoveryOwnerId,
+                sessionId: String(session.id),
+                sourcePath: file.path,
+                documentId: data.revision.documentId,
+                baseRevisionId: data.revision.revisionId,
+                editRevision: currentRev,
+                sourceSchemaVersion: this.sourceSchemaVersion,
+                reason: "save-failed",
+                raw: freshRaw,
+                draft
+              });
+            }
           }
         }
         this.state.failWrite();

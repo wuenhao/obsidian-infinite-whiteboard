@@ -189,6 +189,8 @@ export class InfiniteBoardView extends FileView {
   private readonly boardAssets: BoardAssetCoordinator;
   private preservedUncommittedDraft: RejectedTextDraft | null = null;
   private hasPersistentContentDirty = false;
+  private persistentContentRevision = 0;
+  private pendingPostInputRecovery = false;
   private draftRevisionCounter = 0;
   private committedDraftRevision = 0;
   private strokePathCache = new Map<string, { pointCount: number; path: Path2D }>();
@@ -339,6 +341,16 @@ export class InfiniteBoardView extends FileView {
       setData: (next) => { this.data = next; },
       isEditingAllowed: () => this.editingAllowed,
       isInputActive: () => this.drawingPointer !== null || this.penPointer !== null || Boolean(this.textEditorOverlay?.isActive()),
+      isInputOrPreviewActive: () => this.isInputOrPreviewActive(),
+      onDeferRecoveryCaptureAfterInput: () => {
+        this.pendingPostInputRecovery = true;
+        this.scheduleRecoveryCheckpoint();
+      },
+      onSaveCompleted: (savedRevision) => {
+        if (savedRevision >= this.persistentContentRevision && !this.dirty) {
+          this.hasPersistentContentDirty = false;
+        }
+      },
       hasPendingTextDraft: () => Boolean(this.textEditorOverlay?.hasUnsavedDraft() || this.preservedUncommittedDraft),
       getPendingDraftForRecovery: () => this.buildRecoveryDraft(),
       getCommittedDraftRevision: () => this.committedDraftRevision,
@@ -527,7 +539,7 @@ export class InfiniteBoardView extends FileView {
       },
       pushHistory: () => this.pushHistory(),
       commitHistory: () => this.history.commit(this.data),
-      markDirty: (inv) => this.markDirty(inv),
+      markDirty: () => this.markCameraDirty(),
       invalidateSceneCache: () => this.invalidateSceneCache(),
       scheduleRender: () => this.scheduleRender(),
       eventPoint: (e) => this.eventPoint(e),
@@ -741,6 +753,8 @@ export class InfiniteBoardView extends FileView {
     this.textEditorOverlay = null;
     this.preservedUncommittedDraft = null;
     this.hasPersistentContentDirty = false;
+    this.persistentContentRevision = 0;
+    this.pendingPostInputRecovery = false;
     this.draftRevisionCounter = 0;
     this.committedDraftRevision = 0;
     this.insertMenuView?.dispose();
@@ -928,6 +942,8 @@ export class InfiniteBoardView extends FileView {
     this.textEditorOverlay = null;
     this.preservedUncommittedDraft = null;
     this.hasPersistentContentDirty = false;
+    this.persistentContentRevision = 0;
+    this.pendingPostInputRecovery = false;
     this.draftRevisionCounter = 0;
     this.committedDraftRevision = 0;
     this.notePreviews.clear();
@@ -1130,7 +1146,7 @@ export class InfiniteBoardView extends FileView {
         this.invalidateSceneCache();
         this.scheduleRender();
         if (this.canPersistCameraChange()) {
-          this.markDirty(false);
+          this.markCameraDirty();
           this.scheduleSave(2500);
         }
       },
@@ -1141,7 +1157,7 @@ export class InfiniteBoardView extends FileView {
         this.viewport.markCameraInteracting();
         this.scheduleRender();
         if (this.canPersistCameraChange()) {
-          this.markDirty(false);
+          this.markCameraDirty();
           this.scheduleSave(2500);
         }
       }
@@ -3030,7 +3046,8 @@ export class InfiniteBoardView extends FileView {
           raw: serializeBoard(this.data),
           draft
         };
-      }
+      },
+      () => this.isInputOrPreviewActive()
     );
   }
 
@@ -3055,13 +3072,13 @@ export class InfiniteBoardView extends FileView {
     });
   }
 
-  private scheduleRecoveryCheckpoint(): void {
+  private scheduleRecoveryCheckpoint(overrideDelayMs?: number): void {
     const recovery = this.plugin.recoveryCoordinator;
     const file = this.file;
     const session = file ? this.boardSession.currentForFile(file) : null;
     if (!recovery || !file || !session || !this.canSave || this.conflictDetected) return;
     if (this.syncController.protectedBackupPath || this.syncController.loadFailed || this.syncController.damagedRawContent) return;
-    const delay = Platform.isPhone ? 1500 : Platform.isTablet ? 3000 : 900;
+    const delay = overrideDelayMs ?? (Platform.isPhone ? 1500 : Platform.isTablet ? 3000 : 900);
     const expectedSession = session;
     const expectedFile = file;
     const scopeKey = recovery.scopeKeyFor(this.data.revision.documentId, this.recoveryOwnerId, String(expectedSession.id));
@@ -3089,19 +3106,29 @@ export class InfiniteBoardView extends FileView {
 
   private scheduleSave(delay = 1200): void {
     this.syncController.scheduleSave(delay);
-    if (this.hasPersistentContentDirty) this.scheduleRecoveryCheckpoint();
+    if (this.pendingPostInputRecovery && !this.isInputOrPreviewActive()) {
+      this.pendingPostInputRecovery = false;
+      this.scheduleRecoveryCheckpoint(200);
+    } else if (this.hasPersistentContentDirty) {
+      this.scheduleRecoveryCheckpoint();
+    }
+  }
+
+  private markCameraDirty(): void {
+    if (!this.canPersistCameraChange()) return;
+    this.syncController.markDirty(false);
   }
 
   private markDirty(invalidateScene = true): void {
     if (this.isActiveHandPan()) {
       this.viewport.markCameraInteracting();
-      if (!this.canPersistCameraChange()) return;
-      this.syncController.markDirty(false);
+      this.markCameraDirty();
       return;
     }
     this.syncController.markDirty(invalidateScene);
     if (this.canSave && !this.conflictDetected) {
       this.hasPersistentContentDirty = true;
+      this.persistentContentRevision = this.syncController.revision;
       if (invalidateScene) this.scheduleRecoveryCheckpoint();
     }
   }
