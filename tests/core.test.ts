@@ -3435,3 +3435,45 @@ test("N15 InputToolMetrics.compactSummary localizes short labels for zh and en",
     setActiveLanguage("auto");
   }
 });
+
+test("BLOCKER-05 classic resampleCenterline covers full trajectory & tail loop at 200k, 250k, 1M and 150k tiny segments", () => {
+  const buildWithTailLoop = (count: number, step: number) => {
+    const pts = new Array(count);
+    const loopStart = Math.floor(count * 0.9);
+    for (let i = 0; i < count; i++) {
+      if (i < loopStart) {
+        pts[i] = { x: i * step, y: Math.sin(i * 0.01) * 5, pressure: 0.4 + (i % 5) * 0.05, time: i };
+      } else {
+        const u = (i - loopStart) / Math.max(1, count - 1 - loopStart);
+        pts[i] = { x: loopStart * step + u * 200, y: Math.sin(u * Math.PI * 2) * 250, pressure: 0.85, time: i };
+      }
+    }
+    pts[0].pressure = 0.23;
+    pts[count - 1].pressure = 0.91;
+    return pts;
+  };
+
+  for (const [count, step] of [[150_000, 1.5], [200_000, 0.5], [250_000, 0.5], [1_000_000, 0.5]] as const) {
+    const pts = buildWithTailLoop(count, step);
+    const origFirst = { ...pts[0] };
+    const origLast = { ...pts[pts.length - 1] };
+    const resampled = resampleCenterline(pts, 0.9);
+    assert.ok(resampled.length <= 200_000, `count=${count} exceeded cap: ${resampled.length}`);
+    assert.deepEqual(pts[0], origFirst, "input start point must stay unmutated");
+    assert.deepEqual(pts[pts.length - 1], origLast, "input end point must stay unmutated");
+    assert.equal(resampled[0].x, origFirst.x);
+    assert.equal(resampled[0].pressure, origFirst.pressure);
+    assert.equal(resampled[resampled.length - 1].x, origLast.x);
+    assert.equal(resampled[resampled.length - 1].pressure, origLast.pressure);
+
+    // Final 15% of output must contain the distinct +/-250 tail loop (zero premature truncation!)
+    const tail = resampled.slice(Math.floor(resampled.length * 0.85));
+    let minY = Infinity;
+    let maxY = -Infinity;
+    for (const p of tail) {
+      if (p.y < minY) minY = p.y;
+      if (p.y > maxY) maxY = p.y;
+    }
+    assert.ok(maxY > 200 && minY < -200, `count=${count} tail loop missing: minY=${minY} maxY=${maxY}`);
+  }
+});

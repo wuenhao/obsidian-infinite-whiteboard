@@ -2928,27 +2928,50 @@ function resampleCenterline(points, spacing) {
   }
   const finalPoint = points[points.length - 1];
   if (finalPoint && filtered[filtered.length - 1] !== finalPoint) filtered.push(finalPoint);
-  const base = smoothCenterline(filtered);
+  if (filtered.length < 2) return smoothCenterline(filtered);
+  const budget = MAX_CLASSIC_RESAMPLE_SAMPLES - 1;
+  const safeSpacing = Math.max(0.01, spacing);
+  let sourcePoints = filtered;
+  let reduced = false;
+  if (filtered.length - 1 > budget) {
+    reduced = true;
+    const strided = new Array(budget + 1);
+    const stride = (filtered.length - 1) / budget;
+    for (let i = 0; i < budget; i++) {
+      strided[i] = filtered[Math.min(filtered.length - 1, Math.round(i * stride))];
+    }
+    strided[budget] = filtered[filtered.length - 1];
+    sourcePoints = strided;
+  }
+  const base = smoothCenterline(sourcePoints);
   if (base.length < 2) return base;
   let totalLen = 0;
+  let estimatedSteps = 0;
   for (let index = 0; index < base.length - 1; index++) {
     const segLen = Math.hypot(base[index + 1].x - base[index].x, base[index + 1].y - base[index].y);
     totalLen += segLen;
     if (!Number.isFinite(totalLen)) break;
+    estimatedSteps += Math.max(1, Math.ceil(segLen / safeSpacing));
   }
-  const effectiveSpacing = !Number.isFinite(totalLen) ? Infinity : totalLen / Math.max(0.01, spacing) > MAX_CLASSIC_RESAMPLE_SAMPLES ? Math.max(spacing, totalLen / MAX_CLASSIC_RESAMPLE_SAMPLES) : spacing;
+  const reserveRemaining = reduced || !Number.isFinite(totalLen) || estimatedSteps > budget;
+  const effectiveSpacing = !Number.isFinite(totalLen) ? Infinity : reserveRemaining ? Math.max(safeSpacing, totalLen / Math.max(1, budget - (base.length - 1))) : spacing;
   const result = [];
   for (let index = 0; index < base.length - 1; index++) {
-    if (result.length >= MAX_CLASSIC_RESAMPLE_SAMPLES) break;
     const p0 = base[Math.max(0, index - 1)];
     const p1 = base[index];
     const p2 = base[index + 1];
     const p3 = base[Math.min(base.length - 1, index + 2)];
     const segLen = Math.hypot(p2.x - p1.x, p2.y - p1.y);
-    const rawSteps = Number.isFinite(segLen) && Number.isFinite(effectiveSpacing) ? Math.ceil(segLen / effectiveSpacing) : 1;
-    const steps = Math.max(1, Math.min(MAX_CLASSIC_RESAMPLE_SAMPLES, rawSteps));
+    const rawSteps = Number.isFinite(segLen) && Number.isFinite(effectiveSpacing) ? Math.max(1, Math.ceil(segLen / effectiveSpacing)) : 1;
+    let steps;
+    if (reserveRemaining) {
+      const remainingSegs = base.length - 1 - index;
+      const remainingBudget = budget - result.length;
+      steps = Math.max(1, Math.min(rawSteps, Math.max(1, remainingBudget - (remainingSegs - 1))));
+    } else {
+      steps = Math.max(1, Math.min(MAX_CLASSIC_RESAMPLE_SAMPLES, rawSteps));
+    }
     for (let step = 0; step < steps; step++) {
-      if (result.length >= MAX_CLASSIC_RESAMPLE_SAMPLES) break;
       const t2 = step / steps;
       const t22 = t2 * t2;
       const t3 = t22 * t2;
