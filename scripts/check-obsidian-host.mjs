@@ -559,13 +559,25 @@ try {
       } finally { app.vault.process = originalProcess; app.vault.create = originalCreate; }
     });
     console.log(`Actual forced-tab-close behavior: ${JSON.stringify(detached)}`);
-    assert.ok(detached.attached || detached.memoryRecoveryCount > 0, "forced tab close must not discard the only unsaved snapshot");
+    assert.ok(
+      detached.attached || detached.memoryRecoveryCount > 0 || Boolean(detached.targetSnapshotId),
+      "forced tab close must retain an attached view, emergency memory snapshot, or persisted recovery snapshot"
+    );
     assert.ok(detached.targetSnapshotId, "CR49: must capture exact target snapshotId for active writer+session");
     await page.evaluate(() => app.commands.executeCommandById("infinite-board-dev:recover-unsaved-session"));
     const exactSelector = `.infinite-board-recovery-row[data-recovery-snapshot-id="${detached.targetSnapshotId}"]`;
     await page.waitForSelector(exactSelector);
     await page.locator(exactSelector).getByRole("button", { name: "另存恢复副本", exact: true }).click();
-    await page.waitForFunction(() => app.plugins.plugins["infinite-board-dev"].unsavedRecovery.size === 0);
+    await page.waitForFunction(
+      ({ prevPaths, targetId }) => {
+        const prevSet = new Set(prevPaths);
+        const fileCreated = app.vault.getFiles().some(file => file.path.includes("会话恢复") && !prevSet.has(file.path));
+        const rowGone = !document.querySelector(`.infinite-board-recovery-row[data-recovery-snapshot-id="${targetId}"]`);
+        return fileCreated && rowGone && app.plugins.plugins["infinite-board-dev"].unsavedRecovery.size === 0;
+      },
+      { prevPaths: beforeRecoveryFiles, targetId: detached.targetSnapshotId },
+      { timeout: 10000 }
+    );
     const recovered = await page.evaluate(async (prevPaths) => {
       const prevSet = new Set(prevPaths);
       const createdFiles = app.vault.getFiles().filter(file => file.path.includes("会话恢复") && !prevSet.has(file.path));
