@@ -2435,8 +2435,8 @@ var MemoryRecoveryStore = class {
     this.metadata.set(snapshotId, { ...meta, boardCopyVerified: true });
     return true;
   }
-  async deleteSnapshot(snapshotId) {
-    var _a, _b;
+  async deleteSnapshot(snapshotId, pruneOptions) {
+    var _a, _b, _c;
     const meta = this.metadata.get(snapshotId);
     const hadMeta = this.metadata.delete(snapshotId);
     const hadSnap = this.snapshots.delete(snapshotId);
@@ -2448,8 +2448,9 @@ var MemoryRecoveryStore = class {
           ...head,
           ackedSequence: Math.max(head.ackedSequence, meta.sequence),
           ackedDraftRevision: Math.max((_a = head.ackedDraftRevision) != null ? _a : 0, (_b = meta.draftRevision) != null ? _b : 0),
-          updatedAt: Date.now()
+          updatedAt: (_c = pruneOptions == null ? void 0 : pruneOptions.now) != null ? _c : Date.now()
         });
+        this.pruneIdleHeads(head.vaultScope, head.channel, meta.scopeKey, pruneOptions);
       }
     }
     return hadMeta || hadSnap;
@@ -2903,9 +2904,9 @@ var IndexedDbRecoveryStore = class _IndexedDbRecoveryStore {
       return true;
     });
   }
-  async deleteSnapshot(snapshotId) {
+  async deleteSnapshot(snapshotId, pruneOptions) {
     return this.runTx([STORE_SNAPSHOTS, STORE_METADATA, STORE_HEADS], "readwrite", async (tx) => {
-      var _a, _b;
+      var _a, _b, _c;
       const snapStore = tx.objectStore(STORE_SNAPSHOTS);
       const metaStore = tx.objectStore(STORE_METADATA);
       const headStore = tx.objectStore(STORE_HEADS);
@@ -2921,8 +2922,9 @@ var IndexedDbRecoveryStore = class _IndexedDbRecoveryStore {
             ...head,
             ackedSequence: Math.max(head.ackedSequence, meta.sequence),
             ackedDraftRevision: Math.max((_a = head.ackedDraftRevision) != null ? _a : 0, (_b = meta.draftRevision) != null ? _b : 0),
-            updatedAt: Date.now()
+            updatedAt: (_c = pruneOptions == null ? void 0 : pruneOptions.now) != null ? _c : Date.now()
           });
+          await this.pruneIdleHeadsInTx(metaStore, headStore, head.vaultScope, head.channel, meta.scopeKey, pruneOptions);
         }
         return true;
       }
@@ -3266,6 +3268,7 @@ function isExternalContent(current, lastSaved, pendingWrite) {
 
 // src/persistence/recovery-coordinator.ts
 var BACKOFF_MS = [2e3, 5e3, 15e3, 6e4];
+var MAX_VERSION_CURSORS = 128;
 function compareVersions(aSeq, aDraft, bSeq, bDraft) {
   if (aSeq !== bSeq) return aSeq - bSeq;
   return aDraft - bDraft;
@@ -3460,6 +3463,23 @@ var BoardRecoveryCoordinator = class {
     const retryEntry = this.retryTimersByScope.get(scopeKey);
     if (retryEntry == null ? void 0 : retryEntry.timer) window.clearTimeout(retryEntry.timer);
     this.retryTimersByScope.delete(scopeKey);
+    this.pruneVersionCursorIfIdle(scopeKey);
+  }
+  pruneVersionCursorIfIdle(scopeKey) {
+    if (this.pendingByScope.has(scopeKey) || this.inFlightScopes.has(scopeKey) || this.queuedByScope.has(scopeKey) || this.retryTimersByScope.has(scopeKey)) {
+      return;
+    }
+    this.latestVersionByScope.delete(scopeKey);
+  }
+  enforceVersionCursorBound() {
+    if (this.latestVersionByScope.size <= MAX_VERSION_CURSORS) return;
+    for (const key of this.latestVersionByScope.keys()) {
+      if (this.latestVersionByScope.size <= MAX_VERSION_CURSORS) break;
+      if (this.pendingByScope.has(key) || this.inFlightScopes.has(key) || this.queuedByScope.has(key) || this.retryTimersByScope.has(key)) {
+        continue;
+      }
+      this.latestVersionByScope.delete(key);
+    }
   }
   async captureImmediate(params, retryAttempt = 0, sourceToken) {
     var _a, _b, _c, _d, _e, _f, _g, _h;
@@ -3478,7 +3498,9 @@ var BoardRecoveryCoordinator = class {
       }
     } else {
       if (!latest || compareVersions(incomingSeq, incomingDraftRev, latest.sequence, latest.draftRevision) >= 0) {
+        this.latestVersionByScope.delete(scopeKey);
         this.latestVersionByScope.set(scopeKey, { sequence: incomingSeq, draftRevision: incomingDraftRev, token: myToken });
+        this.enforceVersionCursorBound();
       }
       const existingPending = this.pendingByScope.get(scopeKey);
       if (existingPending && existingPending.token < myToken) {
@@ -3612,7 +3634,9 @@ var BoardRecoveryCoordinator = class {
   async acknowledgeSaved(scopeKey, sequence, snapshotId, ackedDraftRevision) {
     this.mutationVersion += 1;
     try {
-      return await this.store.acknowledge(scopeKey, sequence, snapshotId, ackedDraftRevision);
+      const ok = await this.store.acknowledge(scopeKey, sequence, snapshotId, ackedDraftRevision);
+      this.pruneVersionCursorIfIdle(scopeKey);
+      return ok;
     } catch (e) {
       return false;
     }
@@ -21000,9 +21024,9 @@ var InfiniteBoardView = class extends import_obsidian29.FileView {
       isReadOnlyNavigation: () => import_obsidian29.Platform.isPhone && !this.phoneAnnotateMode,
       canPersistCameraChange: () => this.canPersistCameraChange(),
       onZoomChanged: (percent) => this.flashPhoneZoomToast(percent),
-      markDirty: (inv) => this.markDirty(inv),
+      markDirty: () => this.markCameraDirty(),
       queueSave: () => this.queueSave(),
-      scheduleSave: (delay) => this.scheduleSave(delay),
+      scheduleSave: (delay) => this.syncController.scheduleSave(delay),
       invalidateSceneCache: () => this.invalidateSceneCache(),
       scheduleRender: () => this.scheduleRender(),
       scheduleDiagnostics: () => this.scheduleDiagnostics()
@@ -21174,7 +21198,7 @@ var InfiniteBoardView = class extends import_obsidian29.FileView {
       },
       pushHistory: () => this.pushHistory(),
       commitHistory: () => this.history.commit(this.data),
-      markDirty: () => this.markCameraDirty(),
+      markDirty: (inv) => this.markDirty(inv),
       invalidateSceneCache: () => this.invalidateSceneCache(),
       scheduleRender: () => this.scheduleRender(),
       eventPoint: (e) => this.eventPoint(e),
@@ -21964,7 +21988,7 @@ var InfiniteBoardView = class extends import_obsidian29.FileView {
         this.scheduleRender();
         if (this.canPersistCameraChange()) {
           this.markCameraDirty();
-          this.scheduleSave(2500);
+          this.syncController.scheduleSave(2500);
         }
       },
       panCameraCenterTo: (worldX, worldY) => {
@@ -21975,7 +21999,7 @@ var InfiniteBoardView = class extends import_obsidian29.FileView {
         this.scheduleRender();
         if (this.canPersistCameraChange()) {
           this.markCameraDirty();
-          this.scheduleSave(2500);
+          this.syncController.scheduleSave(2500);
         }
       }
     });

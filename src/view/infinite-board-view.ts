@@ -396,9 +396,9 @@ export class InfiniteBoardView extends FileView {
       isReadOnlyNavigation: () => Platform.isPhone && !this.phoneAnnotateMode,
       canPersistCameraChange: () => this.canPersistCameraChange(),
       onZoomChanged: (percent) => this.flashPhoneZoomToast(percent),
-      markDirty: (inv) => this.markDirty(inv),
+      markDirty: () => this.markCameraDirty(),
       queueSave: () => this.queueSave(),
-      scheduleSave: (delay) => this.scheduleSave(delay),
+      scheduleSave: (delay) => this.syncController.scheduleSave(delay),
       invalidateSceneCache: () => this.invalidateSceneCache(),
       scheduleRender: () => this.scheduleRender(),
       scheduleDiagnostics: () => this.scheduleDiagnostics()
@@ -541,7 +541,7 @@ export class InfiniteBoardView extends FileView {
       },
       pushHistory: () => this.pushHistory(),
       commitHistory: () => this.history.commit(this.data),
-      markDirty: () => this.markCameraDirty(),
+      markDirty: (inv) => this.markDirty(inv),
       invalidateSceneCache: () => this.invalidateSceneCache(),
       scheduleRender: () => this.scheduleRender(),
       eventPoint: (e) => this.eventPoint(e),
@@ -1173,7 +1173,7 @@ export class InfiniteBoardView extends FileView {
         this.scheduleRender();
         if (this.canPersistCameraChange()) {
           this.markCameraDirty();
-          this.scheduleSave(2500);
+          this.syncController.scheduleSave(2500);
         }
       },
       panCameraCenterTo: (worldX, worldY) => {
@@ -1184,7 +1184,7 @@ export class InfiniteBoardView extends FileView {
         this.scheduleRender();
         if (this.canPersistCameraChange()) {
           this.markCameraDirty();
-          this.scheduleSave(2500);
+          this.syncController.scheduleSave(2500);
         }
       }
     });

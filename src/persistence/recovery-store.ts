@@ -48,7 +48,7 @@ export interface RecoveryStore {
   listPendingMetadata(vaultScope: string, channel: string): Promise<RecoveryMetadata[]>;
   readSnapshot(snapshotId: string): Promise<RecoverySnapshotV1 | null>;
   markBoardRecoveredKeepDraft(snapshotId: string): Promise<boolean>;
-  deleteSnapshot(snapshotId: string): Promise<boolean>;
+  deleteSnapshot(snapshotId: string, pruneOptions?: RecoveryHeadPruneOptions): Promise<boolean>;
   listProtectedAssetPaths(vaultScope: string, channel: string): Promise<Set<string>>;
   listProtectedAssetPathsForVault(vaultScope: string): Promise<Set<string>>;
   readVaultReferenceState?(vaultScope: string): Promise<VaultReferenceState>;
@@ -251,7 +251,7 @@ export class MemoryRecoveryStore implements RecoveryStore {
     return true;
   }
 
-  async deleteSnapshot(snapshotId: string): Promise<boolean> {
+  async deleteSnapshot(snapshotId: string, pruneOptions?: RecoveryHeadPruneOptions): Promise<boolean> {
     const meta = this.metadata.get(snapshotId);
     const hadMeta = this.metadata.delete(snapshotId);
     const hadSnap = this.snapshots.delete(snapshotId);
@@ -264,8 +264,9 @@ export class MemoryRecoveryStore implements RecoveryStore {
           ...head,
           ackedSequence: Math.max(head.ackedSequence, meta.sequence),
           ackedDraftRevision: Math.max(head.ackedDraftRevision ?? 0, meta.draftRevision ?? 0),
-          updatedAt: Date.now()
+          updatedAt: pruneOptions?.now ?? Date.now()
         });
+        this.pruneIdleHeads(head.vaultScope, head.channel, meta.scopeKey, pruneOptions);
       }
     }
     return hadMeta || hadSnap;

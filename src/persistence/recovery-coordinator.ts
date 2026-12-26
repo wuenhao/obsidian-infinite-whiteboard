@@ -21,6 +21,7 @@ import { serializeBoard } from "./serialization";
 import { UnsavedBoardRecovery } from "./unsaved-recovery";
 
 const BACKOFF_MS = [2000, 5000, 15000, 60000] as const;
+const MAX_VERSION_CURSORS = 128;
 
 export interface CaptureRecoveryParams {
   writerId: string;
@@ -280,6 +281,35 @@ export class BoardRecoveryCoordinator {
     const retryEntry = this.retryTimersByScope.get(scopeKey);
     if (retryEntry?.timer) window.clearTimeout(retryEntry.timer);
     this.retryTimersByScope.delete(scopeKey);
+    this.pruneVersionCursorIfIdle(scopeKey);
+  }
+
+  private pruneVersionCursorIfIdle(scopeKey: string): void {
+    if (
+      this.pendingByScope.has(scopeKey) ||
+      this.inFlightScopes.has(scopeKey) ||
+      this.queuedByScope.has(scopeKey) ||
+      this.retryTimersByScope.has(scopeKey)
+    ) {
+      return;
+    }
+    this.latestVersionByScope.delete(scopeKey);
+  }
+
+  private enforceVersionCursorBound(): void {
+    if (this.latestVersionByScope.size <= MAX_VERSION_CURSORS) return;
+    for (const key of this.latestVersionByScope.keys()) {
+      if (this.latestVersionByScope.size <= MAX_VERSION_CURSORS) break;
+      if (
+        this.pendingByScope.has(key) ||
+        this.inFlightScopes.has(key) ||
+        this.queuedByScope.has(key) ||
+        this.retryTimersByScope.has(key)
+      ) {
+        continue;
+      }
+      this.latestVersionByScope.delete(key);
+    }
   }
 
   async captureImmediate(
@@ -304,7 +334,9 @@ export class BoardRecoveryCoordinator {
       }
     } else {
       if (!latest || compareVersions(incomingSeq, incomingDraftRev, latest.sequence, latest.draftRevision) >= 0) {
+        this.latestVersionByScope.delete(scopeKey);
         this.latestVersionByScope.set(scopeKey, { sequence: incomingSeq, draftRevision: incomingDraftRev, token: myToken });
+        this.enforceVersionCursorBound();
       }
       const existingPending = this.pendingByScope.get(scopeKey);
       if (existingPending && existingPending.token < myToken) {
@@ -448,7 +480,9 @@ export class BoardRecoveryCoordinator {
   async acknowledgeSaved(scopeKey: string, sequence: number, snapshotId?: string, ackedDraftRevision?: number): Promise<boolean> {
     this.mutationVersion += 1;
     try {
-      return await this.store.acknowledge(scopeKey, sequence, snapshotId, ackedDraftRevision);
+      const ok = await this.store.acknowledge(scopeKey, sequence, snapshotId, ackedDraftRevision);
+      this.pruneVersionCursorIfIdle(scopeKey);
+      return ok;
     } catch {
       return false;
     }

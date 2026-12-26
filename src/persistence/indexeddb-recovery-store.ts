@@ -399,7 +399,7 @@ export class IndexedDbRecoveryStore implements RecoveryStore {
     });
   }
 
-  async deleteSnapshot(snapshotId: string): Promise<boolean> {
+  async deleteSnapshot(snapshotId: string, pruneOptions?: RecoveryHeadPruneOptions): Promise<boolean> {
     return this.runTx([STORE_SNAPSHOTS, STORE_METADATA, STORE_HEADS], "readwrite", async (tx) => {
       const snapStore = tx.objectStore(STORE_SNAPSHOTS);
       const metaStore = tx.objectStore(STORE_METADATA);
@@ -418,8 +418,9 @@ export class IndexedDbRecoveryStore implements RecoveryStore {
             ...head,
             ackedSequence: Math.max(head.ackedSequence, meta.sequence),
             ackedDraftRevision: Math.max(head.ackedDraftRevision ?? 0, meta.draftRevision ?? 0),
-            updatedAt: Date.now()
+            updatedAt: pruneOptions?.now ?? Date.now()
           });
+          await this.pruneIdleHeadsInTx(metaStore, headStore, head.vaultScope, head.channel, meta.scopeKey, pruneOptions);
         }
         return true;
       }
