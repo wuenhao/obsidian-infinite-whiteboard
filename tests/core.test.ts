@@ -15,7 +15,9 @@ import { SCHEMA_VERSION } from "../src/model/types";
 import { mergeSettings } from "../src/plugin/settings";
 import { buildCalligraphyGeometry, geometryToPaths } from "../src/rendering/ink-engine";
 import { getFoldedCapsuleGeometry, pressureOutline, pressureScale, smoothCenterline, stabilizePressure } from "../src/rendering/stroke-geometry";
-import { HoldToShapeScheduler } from "../src/tools/board-edit-helpers";
+import { outlineToPath } from "../src/rendering/active-stroke-cache";
+import { resolveBrushForStroke } from "../src/rendering/canvas-painter";
+import { buildSnappedStroke, HoldToShapeScheduler } from "../src/tools/board-edit-helpers";
 import { strokeCompositeOperation } from "../src/rendering/stroke-paint";
 import { appendLaserPoint, createLaserStroke, isLaserExpired, laserAlpha } from "../src/tools/laser-state";
 import { SnapshotHistory } from "../src/history/snapshot-history";
@@ -2616,6 +2618,45 @@ test("pressureOutline attaches capsule geometry only for self-folding thick stro
   assert.ok(capsule !== undefined);
   assert.equal(capsule.samples.length, capsule.radii.length);
   assert.ok(capsule.samples.length > 20);
+
+  // Verify legacy quadratic path vs opt-in folded capsule path isolation (B06)
+  const prevPath2D = (globalThis as { Path2D?: unknown }).Path2D;
+  const recordOps = (run: () => void): string[] => {
+    const ops: string[] = [];
+    (globalThis as { Path2D: unknown }).Path2D = class FakePath2D {
+      moveTo() { ops.push("moveTo"); }
+      lineTo() { ops.push("lineTo"); }
+      quadraticCurveTo() { ops.push("quadraticCurveTo"); }
+      arc() { ops.push("arc"); }
+      closePath() { ops.push("closePath"); }
+      addPath() { ops.push("addPath"); }
+    };
+    run();
+    return ops;
+  };
+  try {
+    const legacyOps = recordOps(() => { outlineToPath(foldedOutline); });
+    assert.ok(legacyOps.includes("quadraticCurveTo"));
+    assert.ok(!legacyOps.includes("arc"));
+
+    const classicOps = recordOps(() => { outlineToPath(foldedOutline, true); });
+    assert.ok(classicOps.includes("arc"));
+  } finally {
+    (globalThis as { Path2D?: unknown }).Path2D = prevPath2D;
+  }
+
+  // Verify resolveBrushForStroke never leaks calligraphy defaults onto brush-less legacy strokes (B06)
+  const settings = mergeSettings(null);
+  assert.equal(settings.brushes.pen.inkEngine, "calligraphy");
+  const legacyNoBrush: Stroke = {
+    id: "legacy-no-brush", type: "stroke", tool: "pen", color: "#123456", size: 4, opacity: 1,
+    createdAt: "2026-12-25T00:00:00.000Z", updatedAt: "2026-12-25T00:00:00.000Z",
+    points: [{ x: 0, y: 0, pressure: 0.5, time: 0 }]
+  };
+  const resolved = resolveBrushForStroke(legacyNoBrush, settings);
+  assert.equal(resolved.inkEngine, undefined);
+  assert.equal(resolved.stabilization, undefined);
+  assert.equal(resolved.taper, undefined);
 });
 
 test("HoldToShapeScheduler throttles timer churn during rapid 240Hz samples", () => {
@@ -2740,7 +2781,7 @@ test("recognizeHoldShape accepts slightly bowed natural freehand lines while rej
   assert.equal(recognizeHoldShape(arc), null);
 });
 
-test("HoldToShapeScheduler snaps reliably after rapid moves within 80ms and locks snapped stroke", async () => {
+test("HoldToShapeScheduler stores non-destructive preview after rapid moves and cancels when drawing continues", async () => {
   const prevWindow = (globalThis as { window?: unknown }).window;
   (globalThis as { window?: unknown }).window = {
     setTimeout: globalThis.setTimeout.bind(globalThis),
@@ -2760,12 +2801,30 @@ test("HoldToShapeScheduler snaps reliably after rapid moves within 80ms and lock
       stroke.points.push({ x: i * 20, y: Math.sin(i * 0.6) * 2, pressure: 0.5, time: i * 5 });
       scheduler.schedule(stroke, 1, () => true, () => true, () => { snappedCount += 1; });
     }
+    const rawSnapshot = structuredClone(stroke.points);
     assert.equal(scheduler.isSnapped(stroke.id), false);
     await new Promise((r) => setTimeout(r, 560));
     assert.equal(snappedCount, 1);
     assert.equal(scheduler.isSnapped(stroke.id), true);
-    assert.equal(stroke.brush?.taper, 0);
-    assert.equal(stroke.brush?.stabilization, 0);
+    const preview = scheduler.getPreview(stroke.id);
+    assert.ok(preview !== null && preview.kind === "line");
+    // Original raw stroke samples and brush settings must remain untouched
+    assert.deepEqual(stroke.points, rawSnapshot);
+    assert.equal(stroke.brush?.taper, 0.6);
+    assert.equal(stroke.brush?.stabilization, 0.4);
+    // buildSnappedStroke produces snapped geometry with zeroed taper/stabilization without mutating raw stroke
+    const snapped = buildSnappedStroke(stroke, preview);
+    assert.deepEqual(snapped.points, preview.points);
+    assert.equal(snapped.brush?.taper, 0);
+    assert.equal(snapped.brush?.stabilization, 0);
+    assert.equal(stroke.brush?.taper, 0.6);
+    assert.equal(stroke.brush?.stabilization, 0.4);
+    // Continuing to draw past cancel threshold cancels preview cleanly
+    assert.equal(scheduler.shouldCancelPreview(stroke.id, { x: 205, y: 0 }, 1), false);
+    assert.equal(scheduler.shouldCancelPreview(stroke.id, { x: 250, y: 40 }, 1), true);
+    assert.equal(scheduler.cancelPreview(stroke.id, { x: 250, y: 40 }), true);
+    assert.equal(scheduler.isSnapped(stroke.id), false);
+    assert.equal(scheduler.getPreview(stroke.id), null);
     scheduler.clear();
   } finally {
     (globalThis as { window?: unknown }).window = prevWindow;

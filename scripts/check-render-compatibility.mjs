@@ -37,6 +37,14 @@ try {
           opacity: column === 2 ? .32 : 1, brush: { kind: tool, color: column === 2 ? "#ffd60a" : "#123456", size: column === 2 ? 12 : 3.6, opacity: column === 2 ? .32 : 1, pressure: column === 2 ? "off" : "strong" }, points: samples[index].points });
         context.restore();
       }
+      const zigzag = Array.from({ length: 40 }, (_, i) => ({ x: i * 2.2, y: i % 6 < 3 ? -6 : 6, pressure: 0.5, time: i * 4 }));
+      context.save(); context.translate(40, 520);
+      view.drawStroke(context, { id: "legacy-thick-zigzag", type: "stroke", tool: "pen", color: "#123456", size: 14, opacity: 1,
+        brush: { kind: "pen", color: "#123456", size: 14, opacity: 1, pressure: "strong" }, points: zigzag });
+      context.restore();
+      context.save(); context.translate(320, 520); context.scale(2, 2);
+      view.drawStroke(context, { id: "legacy-no-brush", type: "stroke", tool: "pen", color: "#123456", size: 4, opacity: 1, points: samples[0].points });
+      context.restore();
       const source = document.createElement("canvas"); source.width = 80; source.height = 60;
       const drawing = source.getContext("2d"); drawing.fillStyle = "#38a"; drawing.fillRect(0, 0, 80, 60); drawing.fillStyle = "#fa2"; drawing.fillRect(20, 10, 30, 35);
       const image = new Image(); image.src = source.toDataURL(); await image.decode();

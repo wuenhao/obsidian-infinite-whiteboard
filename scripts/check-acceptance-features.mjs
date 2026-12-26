@@ -536,13 +536,16 @@ try {
       previewChangedOnTaper: Boolean(previewBefore && previewAfter && previewBefore !== previewAfter)
     };
 
-    // 2. Hold-to-Shape E2E (line snap via real scheduler + 1-step undo)
+    // 2. Hold-to-Shape E2E (non-destructive preview + 2-step undo: restore raw -> delete)
     plugin.settings.holdToShape = true;
     const beforeShapeCount = view.data.elements.length;
     const linePoints = Array.from({ length: 12 }, (_, i) => ({ x: 100 + i * 18, y: 400 + Math.sin(i) * 1.2, pressure: 0.5, time: i * 16 }));
     const snappedLine = window.Helpers.recognizeHoldShape(linePoints);
     const shapeStroke = view.createPersistentStroke(linePoints[0]);
-    shapeStroke.points = [...linePoints];
+    shapeStroke.points = linePoints.map((p) => ({ ...p }));
+    const rawBrushTaper = shapeStroke.brush?.taper;
+    const rawBrushStab = shapeStroke.brush?.stabilization;
+    const rawPointsJson = JSON.stringify(linePoints.map((p) => [p.x, p.y]));
     view.data.elements.push(shapeStroke);
     view.currentStroke = shapeStroke;
     view.drawingPointer = 42;
@@ -551,11 +554,28 @@ try {
       () => { view.activeStrokeCache.invalidate(shapeStroke.id); }
     );
     await new Promise((r) => setTimeout(r, 620));
-    const heldPointCount = shapeStroke.points.length;
-    const heldMatchesSnapped = snappedLine !== null && JSON.stringify(shapeStroke.points.map((p) => [p.x, p.y])) === JSON.stringify(snappedLine.points.map((p) => [p.x, p.y]));
-    const heldTaperZero = shapeStroke.brush?.taper === 0 && shapeStroke.brush?.stabilization === 0;
+    const snapPreview = view.holdShapeScheduler.getPreview(shapeStroke.id);
+    const rawUntouchedBeforeUp = JSON.stringify(shapeStroke.points.map((p) => [p.x, p.y])) === rawPointsJson
+      && shapeStroke.brush?.taper === rawBrushTaper
+      && shapeStroke.brush?.stabilization === rawBrushStab;
+    const previewMatchesSnapped = snappedLine !== null && snapPreview !== null
+      && JSON.stringify(snapPreview.points.map((p) => [p.x, p.y])) === JSON.stringify(snappedLine.points.map((p) => [p.x, p.y]));
     view.finishActiveInput(false);
     const afterShapePush = view.data.elements.length;
+    const finalizedShape = view.data.elements.find((e) => e.id === shapeStroke.id);
+    const heldPointCount = finalizedShape?.points.length ?? 0;
+    const heldMatchesSnapped = snappedLine !== null && finalizedShape
+      && JSON.stringify(finalizedShape.points.map((p) => [p.x, p.y])) === JSON.stringify(snappedLine.points.map((p) => [p.x, p.y]));
+    const heldTaperZero = finalizedShape?.brush?.taper === 0 && finalizedShape?.brush?.stabilization === 0;
+    view.undo();
+    const afterFirstShapeUndo = view.data.elements.length;
+    const restoredRawStroke = view.data.elements.find((e) => e.id === shapeStroke.id);
+    const firstUndoRestoredRaw = Boolean(
+      restoredRawStroke
+      && JSON.stringify(restoredRawStroke.points.map((p) => [p.x, p.y])) === rawPointsJson
+      && restoredRawStroke.brush?.taper === rawBrushTaper
+      && restoredRawStroke.brush?.stabilization === rawBrushStab
+    );
     view.undo();
     const afterShapeUndo = view.data.elements.length;
 
@@ -943,7 +963,7 @@ try {
     const imgAfterReset = view.data.elements.find((e) => e.id === cropImg.id);
     const cropResetOk = Boolean(imgAfterReset && imgAfterReset.crop.x === 0 && imgAfterReset.crop.y === 0 && imgAfterReset.crop.width === 1 && imgAfterReset.crop.height === 1 && Math.abs(imgAfterReset.width - 200) < 0.1);
 
-    // 8h. Regression #4: Hold-to-Shape end-to-end via fast pointermoves + pause + pointerup (no tail spike!)
+    // 8h. Regression #4: Hold-to-Shape end-to-end via fast pointermoves + pause + pointerup (no tail spike!) + continued drawing cancels preview
     view.setTool("pen");
     view.selection.clear();
     const elemCountBeforeHold = view.data.elements.length;
@@ -954,11 +974,26 @@ try {
     await new Promise((r) => setTimeout(r, 580));
     const heldStroke = view.currentStroke;
     const heldSnappedBeforeUp = Boolean(heldStroke && view.holdShapeScheduler.isSnapped(heldStroke.id));
-    const heldLenBeforeUp = heldStroke?.points.length ?? 0;
+    const heldPreviewLenBeforeUp = heldStroke ? (view.holdShapeScheduler.getPreview(heldStroke.id)?.points.length ?? 0) : 0;
     // Slight pen lift wobble must NOT append a spike point after snap
     firePtr("pointerup", cRect.left + 320, cRect.top + 560, 401);
     const finalizedStroke = view.data.elements.at(-1);
-    const noTailSpikeAfterSnap = view.data.elements.length === elemCountBeforeHold + 1 && finalizedStroke?.points.length === heldLenBeforeUp;
+    const noTailSpikeAfterSnap = view.data.elements.length === elemCountBeforeHold + 1 && finalizedStroke?.points.length === heldPreviewLenBeforeUp;
+    // Continued drawing past cancel threshold cancels preview and preserves raw samples
+    firePtr("pointerdown", cRect.left + 80, cRect.top + 560, 402);
+    for (let i = 1; i <= 10; i++) {
+      firePtr("pointermove", cRect.left + 80 + i * 22, cRect.top + 560 + Math.sin(i * 0.7) * 3, 402);
+    }
+    await new Promise((r) => setTimeout(r, 580));
+    const contStroke = view.currentStroke;
+    const contSnappedBeforeMove = Boolean(contStroke && view.holdShapeScheduler.isSnapped(contStroke.id));
+    const contRawCountBeforeMove = contStroke?.points.length ?? 0;
+    firePtr("pointermove", cRect.left + 80 + 260, cRect.top + 600, 402);
+    const contCanceledAfterMove = Boolean(contStroke && !view.holdShapeScheduler.isSnapped(contStroke.id));
+    const contRawAppended = Boolean(contStroke && contStroke.points.length > contRawCountBeforeMove);
+    firePtr("pointerup", cRect.left + 80 + 260, cRect.top + 600, 402);
+    const contFinalizedStroke = view.data.elements.at(-1);
+    const contCommittedRaw = Boolean(contFinalizedStroke && contFinalizedStroke.points.length >= contRawCountBeforeMove + 1);
     view.setTool("select");
 
     // 8i. Verify all 7 new polish/spec requirements:
@@ -1097,11 +1132,15 @@ try {
       darkInkCheck: { darkActive, rawStrokeColor, dkBg, brightPixels, exportIsDark },
       inkQualityCheck,
       snappedLineKind: snappedLine?.kind ?? null,
+      rawUntouchedBeforeUp,
+      previewMatchesSnapped,
       heldPointCount,
       heldMatchesSnapped,
       heldTaperZero,
       beforeShapeCount,
       afterShapePush,
+      afterFirstShapeUndo,
+      firstUndoRestoredRaw,
       afterShapeUndo,
       rectRecognized,
       ellipseRecognized,
@@ -1165,6 +1204,10 @@ try {
       cropResetOk,
       heldSnappedBeforeUp,
       noTailSpikeAfterSnap,
+      contSnappedBeforeMove,
+      contCanceledAfterMove,
+      contRawAppended,
+      contCommittedRaw,
       paperActionIcon,
       settingsActionIcon,
       popoverCardsOk,
@@ -1242,10 +1285,14 @@ try {
   assert.equal(iq.hasLivePreviewCanvas, true, "pen brush panel must render real-engine live preview canvas");
   assert.equal(iq.previewChangedOnTaper, true, "adjusting taper slider must redraw live preview canvas pixels");
   assert.equal(featureResult.snappedLineKind, "line");
-  assert.ok(featureResult.heldPointCount >= 2 && featureResult.heldMatchesSnapped, "Hold-to-Shape must snap stroke to recognized collinear line after 520ms");
-  assert.equal(featureResult.heldTaperZero, true, "Hold-to-Shape must zero taper & stabilization on snapped calligraphy geometry");
+  assert.equal(featureResult.rawUntouchedBeforeUp, true, "Hold-to-Shape preview must NOT mutate raw stroke points or brush before pen-up");
+  assert.equal(featureResult.previewMatchesSnapped, true, "Hold-to-Shape preview must match recognized collinear line after 520ms");
+  assert.ok(featureResult.heldPointCount >= 2 && featureResult.heldMatchesSnapped, "Hold-to-Shape must commit recognized collinear line on pen-up");
+  assert.equal(featureResult.heldTaperZero, true, "Hold-to-Shape must zero taper & stabilization on committed snapped calligraphy geometry");
   assert.equal(featureResult.afterShapePush, featureResult.beforeShapeCount + 1);
-  assert.equal(featureResult.afterShapeUndo, featureResult.beforeShapeCount);
+  assert.equal(featureResult.afterFirstShapeUndo, featureResult.beforeShapeCount + 1, "1st undo after Hold-to-Shape must keep the stroke and restore raw samples");
+  assert.equal(featureResult.firstUndoRestoredRaw, true, "1st undo after Hold-to-Shape must restore exact raw points and original brush snapshot");
+  assert.equal(featureResult.afterShapeUndo, featureResult.beforeShapeCount, "2nd undo after Hold-to-Shape must delete the stroke");
   assert.equal(featureResult.rectRecognized, "rectangle");
   assert.equal(featureResult.ellipseRecognized, "ellipse");
   assert.equal(featureResult.exportedCount, 3);
@@ -1309,6 +1356,10 @@ try {
   assert.equal(featureResult.cropResetOk, true, "Clicking 还原裁剪 must restore full image bounds and crop {0,0,1,1}");
   assert.equal(featureResult.heldSnappedBeforeUp, true, "Rapid pointermoves + hold pause must snap Hold-to-Shape before pointerup");
   assert.equal(featureResult.noTailSpikeAfterSnap, true, "Lifting pointer after snap must not append a stray tail spike");
+  assert.equal(featureResult.contSnappedBeforeMove, true, "Second Hold-to-Shape stroke must enter snap preview before continued move");
+  assert.equal(featureResult.contCanceledAfterMove, true, "Continuing to draw past cancel threshold must cancel Hold-to-Shape preview");
+  assert.equal(featureResult.contRawAppended, true, "Continued move after canceling preview must append raw stroke sample");
+  assert.equal(featureResult.contCommittedRaw, true, "Pen-up after canceling preview must commit full raw stroke without losing samples");
   assert.equal(featureResult.paperActionIcon, "sticky-note", "Paper header button must use sticky-note paper icon");
   assert.equal(featureResult.settingsActionIcon, "settings", "Settings header button must use settings gear icon");
   assert.equal(featureResult.popoverCardsOk, true, "Style, arrange, and more popovers must wrap rows in unified .infinite-board-freeform-card");

@@ -634,6 +634,7 @@ export const EN: Record<MessageKey, string> = {
   "history.rotate90": "Rotate 90°",
   "history.editText": "Edit text",
   "history.editShapeLabel": "Edit shape label",
+  "history.holdToShape": "Hold to shape",
 
   // File suffixes, repair warnings & input host labels
   "io.selectionSuffix": "selection",

@@ -45,7 +45,7 @@ import { ElementSpatialIndex } from "../rendering/spatial-index";
 import { BoardHistory } from "../history/board-history";
 import { BoardEditCoordinator } from "../history/edit-coordinator";
 import { Command } from "../history/command-history";
-import { InsertElementsCommand } from "../history/element-commands";
+import { InsertElementsCommand, UpdateElementsCommand } from "../history/element-commands";
 import { findStylusTouch, findTouch, IosInputMode, isStylusPointer, shouldRecoverMissingStylus, shouldRecoverPenPointerMove, usesCanvasPointerCapture, usesNativeStylusTouch } from "../platform/stylus";
 import { createIsolatedDrawingCanvas, InputHostSetupCallbacks, registerHostScribbleAndPenButtons, registerInputWindowEvents } from "../platform/input-host-setup";
 import { IosViewportResyncController } from "../platform/ios-viewport-resync";
@@ -58,7 +58,7 @@ import { SelectionController } from "../selection/controller";
 import { Bounds, computeOrthogonalConnectorPoints, elementBounds, hitTestElement, isLineLikeShape, orthogonalConnectorPolylines, polylineMidpoint, supportsQuickAddHandles, unionBounds } from "../selection/geometry";
 import { planToolTransition, ToolControllerRegistry, ToolInput } from "../tools/registry";
 import { LaserController } from "../tools/laser-controller";
-import { applyIncrementalIndexAndCacheDiff, eraseStrokeSamplesBatch, HoldToShapeScheduler } from "../tools/board-edit-helpers";
+import { applyIncrementalIndexAndCacheDiff, buildSnappedStroke, eraseStrokeSamplesBatch, HoldToShapeScheduler } from "../tools/board-edit-helpers";
 import { sampleEraserPath } from "../tools/stroke-eraser";
 import { acceptsFileTransfer, imageFilesFromTransfer } from "../assets/image-assets";
 import { BoardAssetCoordinator } from "../assets/board-asset-coordinator";
@@ -1725,7 +1725,27 @@ export class InfiniteBoardView extends FileView {
     this.invalidateSceneCache();
     this.scheduleRender();
   }
+  private commitPendingHoldShapeSnap(): void {
+    if (this.currentStroke) return;
+    const preview = this.holdShapeScheduler.consumeActivePreview();
+    if (!preview) {
+      this.holdShapeScheduler.clear();
+      return;
+    }
+    const index = this.data.elements.findIndex((element) => element.id === preview.strokeId);
+    if (index < 0) return;
+    const rawStroke = this.data.elements[index];
+    if (!rawStroke || rawStroke.type !== "stroke") return;
+    const snappedStroke = buildSnappedStroke(rawStroke, preview);
+    const command = new UpdateElementsCommand([rawStroke], [snappedStroke], t("history.holdToShape"));
+    this.data.elements[index] = snappedStroke;
+    this.history.recordApplied(command);
+    this.spatialIndex.upsert(snappedStroke);
+    this.strokePathCache.delete(snappedStroke.id);
+    this.activeStrokeCache.invalidate(snappedStroke.id);
+  }
   private invalidateSceneCache(): void {
+    this.commitPendingHoldShapeSnap();
     this.orthoCache = null;
     this.elementLookupCache = null;
     this.sceneRenderer.invalidate();
@@ -1804,7 +1824,11 @@ export class InfiniteBoardView extends FileView {
           }
         }
         if (this.currentStroke) {
-          this.drawStroke(context, this.currentStroke, darkCanvas);
+          const snapPreview = this.holdShapeScheduler.getPreview(this.currentStroke.id);
+          const strokeToDraw = snapPreview
+            ? buildSnappedStroke(this.currentStroke, snapPreview, this.currentStroke.updatedAt)
+            : this.currentStroke;
+          this.drawStroke(context, strokeToDraw, darkCanvas);
           this.observeHoldToShape(this.currentStroke);
         }
         this.toolControllers.renderOverlays(context);
@@ -2475,6 +2499,17 @@ export class InfiniteBoardView extends FileView {
   }
 
   private observeHoldToShape(stroke: Stroke): void {
+    if (this.holdShapeScheduler.getPreview(stroke.id)) {
+      const latest = stroke.points[stroke.points.length - 1];
+      if (latest && this.holdShapeScheduler.shouldCancelPreview(stroke.id, latest, this.data.camera.zoom)) {
+        this.holdShapeScheduler.cancelPreview(stroke.id, latest);
+        this.activeStrokeCache.invalidate(stroke.id);
+        this.strokePathCache.delete(stroke.id);
+        this.scheduleRender();
+        return;
+      }
+      return;
+    }
     this.holdShapeScheduler.schedule(
       stroke,
       this.data.camera.zoom,
@@ -2483,7 +2518,6 @@ export class InfiniteBoardView extends FileView {
       (target) => {
         this.activeStrokeCache.invalidate(target.id);
         this.strokePathCache.delete(target.id);
-        this.spatialIndex.upsert(target);
         this.diagnostics.logEvent("shape", "hold-snap", target.tool);
         this.scheduleRender();
       }
@@ -2492,7 +2526,23 @@ export class InfiniteBoardView extends FileView {
 
   private appendStrokeSamples(samples: PointerEvent[]): void {
     const stroke = this.currentStroke;
-    if (!stroke || this.holdShapeScheduler.isSnapped(stroke.id)) return;
+    if (!stroke) return;
+    if (this.holdShapeScheduler.getPreview(stroke.id)) {
+      if (samples.every((sample) => sample.type === "pointerup" || sample.type === "pointercancel")) return;
+      let cancelPoint: ScreenPoint | null = null;
+      for (const sample of samples) {
+        if (sample.type === "pointerup" || sample.type === "pointercancel") continue;
+        const world = this.screenToWorld(this.eventPoint(sample));
+        if (this.holdShapeScheduler.shouldCancelPreview(stroke.id, world, this.data.camera.zoom)) {
+          cancelPoint = world;
+          break;
+        }
+      }
+      if (!cancelPoint) return;
+      this.holdShapeScheduler.cancelPreview(stroke.id, cancelPoint);
+      this.activeStrokeCache.invalidate(stroke.id);
+      this.strokePathCache.delete(stroke.id);
+    }
     let appended = false;
     const minStep = Math.max(0.05, Math.min(0.45, 0.24 / Math.max(0.25, this.data.camera.zoom)));
     for (const sample of samples) {

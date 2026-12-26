@@ -10,11 +10,11 @@ export function resolveBrushForStroke(stroke: Stroke, settings: PluginSettings):
   if (stroke.brush) return stroke.brush;
   const kind: BrushKind = stroke.tool === "highlighter" ? "highlighter" : stroke.tool === "ballpoint" ? "ballpoint" : "pen";
   return {
-    ...settings.brushes[kind],
     kind,
     color: stroke.color,
     size: stroke.size,
-    opacity: stroke.opacity ?? (kind === "highlighter" ? 0.32 : 1)
+    opacity: stroke.opacity ?? (kind === "highlighter" ? 0.32 : 1),
+    pressure: settings.brushes[kind].pressure
   };
 }
 
@@ -61,7 +61,7 @@ export function drawStrokeElement(
     if (isOutline) {
       const outline = pressureOutline(stroke.points, brush.size, brush.pressure);
       outlineCount = outline.length;
-      path = outlineToPath(outline);
+      path = outlineToPath(outline, brush.inkEngine === "classic");
     } else {
       const centerline = smoothCenterline(stroke.points);
       outlineCount = centerline.length;

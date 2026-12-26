@@ -65,10 +65,10 @@ function appendFoldedCapsuleRange(path: Path2D, samples: readonly Point[], radii
   }
 }
 
-export function outlineToPath(points: Point[]): Path2D {
+export function outlineToPath(points: Point[], allowFoldedCapsule = false): Path2D {
   const path = new Path2D();
   if (!points.length) return path;
-  const capsule = getFoldedCapsuleGeometry(points);
+  const capsule = allowFoldedCapsule ? getFoldedCapsuleGeometry(points) : undefined;
   if (capsule) {
     const { samples, radii } = capsule;
     const lastIdx = samples.length - 1;
@@ -147,6 +147,7 @@ export class ActiveStrokeCache {
     }
 
     const state = this.state;
+    const allowFoldedCapsule = brush.inkEngine === "classic";
     // Bake settled prefix chunks whenever enough points accumulate behind the tip.
     while (points.length - state.committedEnd >= CHUNK_STEP + COMMIT_MARGIN) {
       const chunkStart = state.committedEnd === 0 ? 0 : Math.max(0, state.committedEnd - OVERLAP);
@@ -155,7 +156,7 @@ export class ActiveStrokeCache {
       const path = calligraphy
         ? buildCalligraphyPath(slice, brush, { isComplete: false, entryTaper: chunkStart === 0, exitTaper: false }).path
         : isOutline
-          ? outlineToPath(pressureOutline(slice, brush.size, brush.pressure))
+          ? outlineToPath(pressureOutline(slice, brush.size, brush.pressure), allowFoldedCapsule)
           : centerlineToPath(smoothCenterline(slice));
       state.bakedPaths.push(path);
       state.committedEnd += CHUNK_STEP;
@@ -170,7 +171,7 @@ export class ActiveStrokeCache {
         state.lastOutlineCount = built.outlineCount;
       } else if (isOutline) {
         const outline = pressureOutline(tail, brush.size, brush.pressure);
-        state.tailPath = outlineToPath(outline);
+        state.tailPath = outlineToPath(outline, allowFoldedCapsule);
         state.lastOutlineCount = outline.length;
       } else {
         const centerline = smoothCenterline(tail);

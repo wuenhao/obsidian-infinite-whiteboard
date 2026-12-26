@@ -637,6 +637,7 @@ var EN = {
   "history.rotate90": "Rotate 90\xB0",
   "history.editText": "Edit text",
   "history.editShapeLabel": "Edit shape label",
+  "history.holdToShape": "Hold to shape",
   // File suffixes, repair warnings & input host labels
   "io.selectionSuffix": "selection",
   "io.safeRepairSuffix": "Safe Repair",
@@ -1273,6 +1274,7 @@ var ZH = {
   "history.rotate90": "\u65CB\u8F6C 90\xB0",
   "history.editText": "\u7F16\u8F91\u6587\u5B57",
   "history.editShapeLabel": "\u7F16\u8F91\u56FE\u5F62\u6807\u7B7E",
+  "history.holdToShape": "\u957F\u6309\u89C4\u6574\u56FE\u5F62",
   // File suffixes, repair warnings & input host labels
   "io.selectionSuffix": "\u9009\u533A",
   "io.safeRepairSuffix": "\u5B89\u5168\u4FEE\u590D",
@@ -3518,10 +3520,10 @@ function appendFoldedCapsuleRange(path, samples, radii, indices) {
     }
   }
 }
-function outlineToPath(points) {
+function outlineToPath(points, allowFoldedCapsule = false) {
   const path = new Path2D();
   if (!points.length) return path;
-  const capsule = getFoldedCapsuleGeometry(points);
+  const capsule = allowFoldedCapsule ? getFoldedCapsuleGeometry(points) : void 0;
   if (capsule) {
     const { samples, radii } = capsule;
     const lastIdx = samples.length - 1;
@@ -3582,11 +3584,12 @@ var ActiveStrokeCache = class {
       };
     }
     const state = this.state;
+    const allowFoldedCapsule = brush2.inkEngine === "classic";
     while (points.length - state.committedEnd >= CHUNK_STEP + COMMIT_MARGIN) {
       const chunkStart = state.committedEnd === 0 ? 0 : Math.max(0, state.committedEnd - OVERLAP);
       const chunkEnd = state.committedEnd + CHUNK_STEP + OVERLAP;
       const slice = points.slice(chunkStart, Math.min(points.length, chunkEnd));
-      const path = calligraphy ? buildCalligraphyPath(slice, brush2, { isComplete: false, entryTaper: chunkStart === 0, exitTaper: false }).path : isOutline ? outlineToPath(pressureOutline(slice, brush2.size, brush2.pressure)) : centerlineToPath(smoothCenterline(slice));
+      const path = calligraphy ? buildCalligraphyPath(slice, brush2, { isComplete: false, entryTaper: chunkStart === 0, exitTaper: false }).path : isOutline ? outlineToPath(pressureOutline(slice, brush2.size, brush2.pressure), allowFoldedCapsule) : centerlineToPath(smoothCenterline(slice));
       state.bakedPaths.push(path);
       state.committedEnd += CHUNK_STEP;
     }
@@ -3599,7 +3602,7 @@ var ActiveStrokeCache = class {
         state.lastOutlineCount = built.outlineCount;
       } else if (isOutline) {
         const outline = pressureOutline(tail, brush2.size, brush2.pressure);
-        state.tailPath = outlineToPath(outline);
+        state.tailPath = outlineToPath(outline, allowFoldedCapsule);
         state.lastOutlineCount = outline.length;
       } else {
         const centerline = smoothCenterline(tail);
@@ -3632,11 +3635,11 @@ function resolveBrushForStroke(stroke, settings) {
   if (stroke.brush) return stroke.brush;
   const kind = stroke.tool === "highlighter" ? "highlighter" : stroke.tool === "ballpoint" ? "ballpoint" : "pen";
   return {
-    ...settings.brushes[kind],
     kind,
     color: stroke.color,
     size: stroke.size,
-    opacity: (_a = stroke.opacity) != null ? _a : kind === "highlighter" ? 0.32 : 1
+    opacity: (_a = stroke.opacity) != null ? _a : kind === "highlighter" ? 0.32 : 1,
+    pressure: settings.brushes[kind].pressure
   };
 }
 function drawStrokeElement(ctx, stroke, settings, isComplete, strokePathCache, activeStrokeCache) {
@@ -3673,7 +3676,7 @@ function drawStrokeElement(ctx, stroke, settings, isComplete, strokePathCache, a
     if (isOutline) {
       const outline = pressureOutline(stroke.points, brush2.size, brush2.pressure);
       outlineCount = outline.length;
-      path = outlineToPath(outline);
+      path = outlineToPath(outline, brush2.inkEngine === "classic");
     } else {
       const centerline = smoothCenterline(stroke.points);
       outlineCount = centerline.length;
@@ -9027,13 +9030,26 @@ function applyIncrementalIndexAndCacheDiff(previous, updated, spatialIndex, stro
 }
 var HOLD_DELAY_MS = 450;
 var STILLNESS_RADIUS_PX = 10;
+function buildSnappedStroke(rawStroke, preview, updatedAt = (/* @__PURE__ */ new Date()).toISOString()) {
+  const nextBrush = rawStroke.brush ? structuredClone(rawStroke.brush) : void 0;
+  if ((nextBrush == null ? void 0 : nextBrush.inkEngine) === "calligraphy") {
+    nextBrush.taper = 0;
+    nextBrush.stabilization = 0;
+  }
+  return {
+    ...rawStroke,
+    brush: nextBrush,
+    points: preview.points.map((p) => ({ ...p })),
+    updatedAt
+  };
+}
 var HoldToShapeScheduler = class {
   constructor() {
     this.timer = 0;
     this.anchor = null;
     this.strokeId = null;
     this.lastMovedAt = 0;
-    this.snappedStrokeId = null;
+    this.preview = null;
   }
   clear() {
     if (this.timer) window.clearTimeout(this.timer);
@@ -9041,26 +9057,56 @@ var HoldToShapeScheduler = class {
     this.anchor = null;
     this.strokeId = null;
     this.lastMovedAt = 0;
-    this.snappedStrokeId = null;
+    this.preview = null;
   }
   isSnapped(strokeId) {
-    return this.snappedStrokeId === strokeId;
+    var _a;
+    return ((_a = this.preview) == null ? void 0 : _a.strokeId) === strokeId;
+  }
+  getPreview(strokeId) {
+    var _a;
+    return ((_a = this.preview) == null ? void 0 : _a.strokeId) === strokeId ? this.preview : null;
+  }
+  consumeActivePreview() {
+    if (!this.preview) return null;
+    const active = this.preview;
+    this.clear();
+    return active;
+  }
+  shouldCancelPreview(strokeId, worldPoint, zoom) {
+    var _a;
+    if (((_a = this.preview) == null ? void 0 : _a.strokeId) !== strokeId) return false;
+    const cancelRadius = STILLNESS_RADIUS_PX * 1.5 / Math.max(0.1, zoom);
+    return Math.hypot(worldPoint.x - this.preview.anchor.x, worldPoint.y - this.preview.anchor.y) > cancelRadius;
+  }
+  cancelPreview(strokeId, nextAnchor) {
+    var _a;
+    if (((_a = this.preview) == null ? void 0 : _a.strokeId) !== strokeId) return false;
+    if (this.timer) {
+      window.clearTimeout(this.timer);
+      this.timer = 0;
+    }
+    this.preview = null;
+    this.anchor = nextAnchor ? { x: nextAnchor.x, y: nextAnchor.y } : null;
+    this.lastMovedAt = typeof performance !== "undefined" ? performance.now() : Date.now();
+    return true;
   }
   setAnchor(strokeId, point) {
     this.strokeId = strokeId;
     this.anchor = { x: point.x, y: point.y };
     this.lastMovedAt = typeof performance !== "undefined" ? performance.now() : Date.now();
-    this.snappedStrokeId = null;
+    this.preview = null;
   }
   schedule(stroke, zoom, isEnabled, isStillActive, onSnapped) {
-    if (!isEnabled() || stroke.points.length < 6 || this.snappedStrokeId === stroke.id) return;
+    var _a;
+    if (!isEnabled() || stroke.points.length < 6 || ((_a = this.preview) == null ? void 0 : _a.strokeId) === stroke.id) return;
     const now = typeof performance !== "undefined" ? performance.now() : Date.now();
     const latest = stroke.points[stroke.points.length - 1];
     if (this.strokeId !== stroke.id) {
       this.strokeId = stroke.id;
       this.anchor = { x: latest.x, y: latest.y };
       this.lastMovedAt = now;
-      this.snappedStrokeId = null;
+      this.preview = null;
     }
     const stillnessRadius = STILLNESS_RADIUS_PX / Math.max(0.1, zoom);
     if (!this.anchor || Math.hypot(latest.x - this.anchor.x, latest.y - this.anchor.y) > stillnessRadius) {
@@ -9074,7 +9120,7 @@ var HoldToShapeScheduler = class {
     this.timer = window.setTimeout(() => {
       var _a;
       this.timer = 0;
-      if (!isEnabled() || !isStillActive(stroke) || this.snappedStrokeId === stroke.id) return;
+      if (!isEnabled() || !isStillActive(stroke) || ((_a = this.preview) == null ? void 0 : _a.strokeId) === stroke.id) return;
       const now = typeof performance !== "undefined" ? performance.now() : Date.now();
       const elapsed = now - this.lastMovedAt;
       if (elapsed < HOLD_DELAY_MS - 15) {
@@ -9083,13 +9129,13 @@ var HoldToShapeScheduler = class {
       }
       const recognized = recognizeHoldShape(stroke.points);
       if (!recognized) return;
-      this.snappedStrokeId = stroke.id;
-      stroke.points = recognized.points;
-      if (((_a = stroke.brush) == null ? void 0 : _a.inkEngine) === "calligraphy") {
-        stroke.brush.taper = 0;
-        stroke.brush.stabilization = 0;
-      }
-      stroke.updatedAt = (/* @__PURE__ */ new Date()).toISOString();
+      const latest = stroke.points[stroke.points.length - 1];
+      this.preview = {
+        strokeId: stroke.id,
+        kind: recognized.kind,
+        points: recognized.points,
+        anchor: this.anchor ? { ...this.anchor } : { x: latest.x, y: latest.y }
+      };
       onSnapped(stroke);
     }, delayMs);
   }
@@ -10717,7 +10763,7 @@ function drawLiveBrushPreview(canvas, brush2, darkCanvas) {
   } else if (previewBrush.pressure !== "off") {
     const outline = pressureOutline(PREVIEW_SAMPLE_POINTS, previewBrush.size, previewBrush.pressure);
     ctx.fillStyle = displayColor;
-    ctx.fill(outlineToPath(outline));
+    ctx.fill(outlineToPath(outline, previewBrush.inkEngine === "classic"));
   } else {
     const line = smoothCenterline(PREVIEW_SAMPLE_POINTS);
     ctx.strokeStyle = displayColor;
@@ -19175,7 +19221,27 @@ var InfiniteBoardView = class extends import_obsidian26.FileView {
     this.invalidateSceneCache();
     this.scheduleRender();
   }
+  commitPendingHoldShapeSnap() {
+    if (this.currentStroke) return;
+    const preview = this.holdShapeScheduler.consumeActivePreview();
+    if (!preview) {
+      this.holdShapeScheduler.clear();
+      return;
+    }
+    const index = this.data.elements.findIndex((element) => element.id === preview.strokeId);
+    if (index < 0) return;
+    const rawStroke = this.data.elements[index];
+    if (!rawStroke || rawStroke.type !== "stroke") return;
+    const snappedStroke = buildSnappedStroke(rawStroke, preview);
+    const command = new UpdateElementsCommand([rawStroke], [snappedStroke], t("history.holdToShape"));
+    this.data.elements[index] = snappedStroke;
+    this.history.recordApplied(command);
+    this.spatialIndex.upsert(snappedStroke);
+    this.strokePathCache.delete(snappedStroke.id);
+    this.activeStrokeCache.invalidate(snappedStroke.id);
+  }
   invalidateSceneCache() {
+    this.commitPendingHoldShapeSnap();
     this.orthoCache = null;
     this.elementLookupCache = null;
     this.sceneRenderer.invalidate();
@@ -19253,7 +19319,9 @@ var InfiniteBoardView = class extends import_obsidian26.FileView {
           }
         }
         if (this.currentStroke) {
-          this.drawStroke(context, this.currentStroke, darkCanvas);
+          const snapPreview = this.holdShapeScheduler.getPreview(this.currentStroke.id);
+          const strokeToDraw = snapPreview ? buildSnappedStroke(this.currentStroke, snapPreview, this.currentStroke.updatedAt) : this.currentStroke;
+          this.drawStroke(context, strokeToDraw, darkCanvas);
           this.observeHoldToShape(this.currentStroke);
         }
         this.toolControllers.renderOverlays(context);
@@ -19887,6 +19955,17 @@ var InfiniteBoardView = class extends import_obsidian26.FileView {
     return samples.sort((a, b) => a.timeStamp - b.timeStamp);
   }
   observeHoldToShape(stroke) {
+    if (this.holdShapeScheduler.getPreview(stroke.id)) {
+      const latest = stroke.points[stroke.points.length - 1];
+      if (latest && this.holdShapeScheduler.shouldCancelPreview(stroke.id, latest, this.data.camera.zoom)) {
+        this.holdShapeScheduler.cancelPreview(stroke.id, latest);
+        this.activeStrokeCache.invalidate(stroke.id);
+        this.strokePathCache.delete(stroke.id);
+        this.scheduleRender();
+        return;
+      }
+      return;
+    }
     this.holdShapeScheduler.schedule(
       stroke,
       this.data.camera.zoom,
@@ -19895,7 +19974,6 @@ var InfiniteBoardView = class extends import_obsidian26.FileView {
       (target) => {
         this.activeStrokeCache.invalidate(target.id);
         this.strokePathCache.delete(target.id);
-        this.spatialIndex.upsert(target);
         this.diagnostics.logEvent("shape", "hold-snap", target.tool);
         this.scheduleRender();
       }
@@ -19904,7 +19982,23 @@ var InfiniteBoardView = class extends import_obsidian26.FileView {
   appendStrokeSamples(samples) {
     var _a;
     const stroke = this.currentStroke;
-    if (!stroke || this.holdShapeScheduler.isSnapped(stroke.id)) return;
+    if (!stroke) return;
+    if (this.holdShapeScheduler.getPreview(stroke.id)) {
+      if (samples.every((sample) => sample.type === "pointerup" || sample.type === "pointercancel")) return;
+      let cancelPoint = null;
+      for (const sample of samples) {
+        if (sample.type === "pointerup" || sample.type === "pointercancel") continue;
+        const world = this.screenToWorld(this.eventPoint(sample));
+        if (this.holdShapeScheduler.shouldCancelPreview(stroke.id, world, this.data.camera.zoom)) {
+          cancelPoint = world;
+          break;
+        }
+      }
+      if (!cancelPoint) return;
+      this.holdShapeScheduler.cancelPreview(stroke.id, cancelPoint);
+      this.activeStrokeCache.invalidate(stroke.id);
+      this.strokePathCache.delete(stroke.id);
+    }
     let appended = false;
     const minStep = Math.max(0.05, Math.min(0.45, 0.24 / Math.max(0.25, this.data.camera.zoom)));
     for (const sample of samples) {

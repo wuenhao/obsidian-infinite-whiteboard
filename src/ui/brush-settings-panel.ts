@@ -77,7 +77,7 @@ function drawLiveBrushPreview(canvas: HTMLCanvasElement, brush: BrushConfig, dar
   } else if (previewBrush.pressure !== "off") {
     const outline = pressureOutline(PREVIEW_SAMPLE_POINTS as Point[], previewBrush.size, previewBrush.pressure);
     ctx.fillStyle = displayColor;
-    ctx.fill(outlineToPath(outline));
+    ctx.fill(outlineToPath(outline, previewBrush.inkEngine === "classic"));
   } else {
     const line = smoothCenterline(PREVIEW_SAMPLE_POINTS as Point[]);
     ctx.strokeStyle = displayColor;
