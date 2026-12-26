@@ -1006,7 +1006,31 @@ function makeBoardJson(docId, markerId, imagePath) {
   h.fileObjects.set(p2, Object.assign(new TestFile(), { path: p2, stat: { mtime: 100, size: 1 } }));
   await h.view.ioController.trashUnlinkedAttachments([p1, p2], h.view.boardSession.currentForFile(h.files.a), confirmed);
   assert.deepEqual(h.trashed, [p1], "CR53 (B4-03): replaced same-path/mtime/size TFile p2 must NEVER be trashed");
-  console.log("✓ CR53 (B4-03) replaced TFile after confirmation is skipped even with identical stat");
+
+  // Mid-batch replacement: replace p4 INSIDE vault.trash(p3)
+  const p3 = "Boards/a.assets/cr53-3.png";
+  const p4 = "Boards/a.assets/cr53-4.png";
+  h.contents.set(p3, "3");
+  h.contents.set(p4, "4");
+  const origFile3 = h.view.app.vault.getAbstractFileByPath(p3);
+  origFile3.stat = { mtime: 200, size: 1 };
+  const origFile4 = h.view.app.vault.getAbstractFileByPath(p4);
+  origFile4.stat = { mtime: 200, size: 1 };
+  const confirmedMid = [
+    { path: p3, entry: origFile3, identity: { path: p3, mtime: 200, size: 1 } },
+    { path: p4, entry: origFile4, identity: { path: p4, mtime: 200, size: 1 } }
+  ];
+  const origTrash53 = h.view.app.vault.trash;
+  h.view.app.vault.trash = async (f, sys) => {
+    if (f.path === p3) {
+      h.fileObjects.set(p4, Object.assign(new TestFile(), { path: p4, stat: { mtime: 200, size: 1 } }));
+    }
+    return origTrash53.call(h.view.app.vault, f, sys);
+  };
+  await h.view.ioController.trashUnlinkedAttachments([p3, p4], h.view.boardSession.currentForFile(h.files.a), confirmedMid);
+  h.view.app.vault.trash = origTrash53;
+  assert.deepEqual(h.trashed, [p1, p3], "CR53 (M5-04): mid-batch replacement of p4 during trash(p3) must skip p4");
+  console.log("✓ CR53 (B4-03) replaced TFile after confirmation & mid-batch is skipped even with identical stat");
 }
 
 // CR54 (M4-01): captureImmediate during pending async init() migrates cleanly to opened persistent store
@@ -1094,16 +1118,22 @@ function makeBoardJson(docId, markerId, imagePath) {
   console.log("✓ CR57 (M4-03) reverted clean text commit acknowledges stale persisted draft");
 }
 
-// CR58 (MIN4-01): real viewport zoomByStep / fitContent / minimap calls do NOT set hasPersistentContentDirty
+// CR58 (MIN4-01): real viewport zoomByStep / onWheel / fitContent keep persistent content clean & 0 checkpoints
 {
-  const h = harness();
+  const store = new M.MemoryRecoveryStore();
+  const coord = new M.BoardRecoveryCoordinator(new M.UnsavedBoardRecovery());
+  coord.configureForTest(store, "v-cr58", "infinite-board-dev");
+  const h = harness({ recoveryCoordinator: coord });
   await h.view.onLoadFile(h.files.a);
   h.view.canvas = { clientWidth: 1000, clientHeight: 800, getBoundingClientRect: () => ({ left: 0, top: 0, width: 1000, height: 800 }) };
   h.view.viewport.zoomByStep(1.25);
+  h.view.viewport.onWheel({ clientX: 500, clientY: 400, deltaX: 12, deltaY: -40, ctrlKey: true, metaKey: false, preventDefault: () => {} });
   h.view.viewport.fitContent();
-  assert.equal(h.view.hasPersistentContentDirty, false, "CR58 (MIN4-01): viewport zoom/fit must NOT mark persistent content dirty");
+  assert.equal(h.view.hasPersistentContentDirty, false, "CR58 (MIN4-01): viewport zoom/wheel/fit must NOT mark persistent content dirty");
+  assert.equal((await coord.listPendingMetadata()).length, 0, "CR58 (MIN4-01): camera operations must produce 0 recovery checkpoints");
+  coord.dispose();
   clearTimeout(h.view.syncController.saveTimer);
-  console.log("✓ CR58 (MIN4-01) real viewport zoomByStep & fitContent keep persistent content clean");
+  console.log("✓ CR58 (MIN4-01) real viewport zoomByStep, onWheel & fitContent keep persistent content clean");
 }
 
 // CR59 (MIN4-02): 200 distinct sessions bound latestVersionByScope <= 128 and idle heads <= 64
@@ -1194,8 +1224,32 @@ function makeBoardJson(docId, markerId, imagePath) {
   await h.view.ioController.trashUnlinkedAttachments([p], h.view.boardSession.currentForFile(h.files.a));
   assert.equal(h.trashed.length, 0, "CR45-real: second-connection mutation during FINAL verifyUnchanged must abort cleanup");
   assert.ok(readCount >= 2, "CR45-real: must have reached final verifyUnchanged window");
+
+  // Also hit per-file verifyUnchanged(path) window (readCount === 3)
+  const p2 = "Boards/a.assets/cr45-perfile.png";
+  h.contents.set(p2, "png2");
+  let readCountPerFile = 0;
+  h.view.app.vault.read = async (f) => {
+    const val = await origRead.call(h.view.app.vault, f);
+    if (f.path === h.files.a.path) {
+      readCountPerFile += 1;
+      if (readCountPerFile === 3) {
+        await store.putIfNewer({
+          formatVersion: 1, snapshotId: "cr45-perfile-race", scopeKey: "v-cr45r|other|d2|w|10",
+          vaultScope: "v-cr45r", channel: "other", writerId: "w", sessionId: "10",
+          sequence: 1, sourcePath: "Boards/other2.board", documentId: "d2", baseRevisionId: "r0",
+          editRevision: 1, sourceSchemaVersion: 6, capturedAt: Date.now(),
+          byteLength: 10, checksum: "abc", reason: "save-failed", raw: "{}", assetPaths: [p2], hasDraft: false
+        }, M.getRecoveryQuota(false));
+      }
+    }
+    return val;
+  };
+  await h.view.ioController.trashUnlinkedAttachments([p2], h.view.boardSession.currentForFile(h.files.a));
+  assert.equal(h.trashed.length, 0, "CR45-real: mutation during per-file verifyUnchanged(path) must abort cleanup");
+  assert.ok(readCountPerFile >= 3, "CR45-real: must have reached per-file verifyUnchanged(path) window");
   coord.dispose();
-  console.log("✓ CR45-real (M4-04) mutation during FINAL verifyUnchanged aborts cleanup");
+  console.log("✓ CR45-real (M4-04) mutation during FINAL & per-file verifyUnchanged aborts cleanup");
 }
 
 // CR56 (M4-03): UnsavedRecoveryModal shows verified orphan draft alongside newer normal checkpoint & keeps row when discard fails
@@ -1334,4 +1388,197 @@ function makeBoardJson(docId, markerId, imagePath) {
   coord.dispose();
   clearTimeout(h.view.syncController.saveTimer);
   console.log("✓ CR41-real (M4-04) real pointerdown/move/up during failed V10 preserves full stroke & pressure");
+}
+
+// CR61 (B5-01, MIN5-01): orphan draft D3, newer board V11 & another element D4 all coexist independently
+{
+  const mem = new M.UnsavedBoardRecovery();
+  const raw10 = makeBoardJson("doc-61", "v10");
+  const raw11 = makeBoardJson("doc-61", "v11");
+  const d3 = { elementId: "el-a", elementType: "text", text: "孤儿D3", composing: false, draftRevision: 3 };
+  const d4 = { elementId: "el-b", elementType: "text", text: "新草稿D4", composing: true, draftRevision: 4 };
+  mem.capture("w:1", "Boards/61.board", raw10, { draft: d3, editRevision: 10 });
+  const snap10 = mem.list()[0];
+  // MIN5-01: draft-less snapshot MUST NOT be promoted to orphan draft
+  mem.capture("w:no-draft", "Boards/nd.board", raw10, { editRevision: 1 });
+  const noDraftSnap = mem.list().find((s) => s.key === "w:no-draft");
+  assert.equal(mem.markBoardRecoveredKeepDraft(noDraftSnap), false, "MIN5-01: draft-less snapshot must reject orphan promotion");
+  mem.complete(noDraftSnap);
+  // Promote V10/D3 into independent orphan slot
+  assert.equal(mem.markBoardRecoveredKeepDraft(snap10, { elementId: "el-a", draftRevision: 3 }), true);
+  // Same session captures V11 (no draft) -> MUST succeed and coexist with D3
+  assert.equal(mem.capture("w:1", "Boards/61.board", raw11, { editRevision: 11 }), true);
+  assert.equal(mem.size, 2);
+  // Same session captures D4 on another element -> D3 MUST STILL exist
+  assert.equal(mem.capture("w:1", "Boards/61.board", raw11, { draft: d4, editRevision: 12 }), true);
+  const all = mem.list();
+  const orphanD3 = all.find((s) => s.boardCopyVerified && s.draft?.text === "孤儿D3");
+  const activeD4 = all.find((s) => !s.boardCopyVerified && s.draft?.text === "新草稿D4");
+  assert.ok(orphanD3 && activeD4, "CR61 (B5-01): orphan D3 and active V12/D4 must coexist independently");
+  // Discarding D3 MUST leave V12/D4 intact
+  assert.equal(mem.complete(orphanD3), true);
+  assert.equal(mem.size, 1);
+  assert.equal(mem.list()[0].draft?.text, "新草稿D4");
+  console.log("✓ CR61 (B5-01/MIN5-01) orphan draft D3, newer board V11 & D4 coexist independently");
+}
+
+// CR62 (M5-01): pre-init ACK/discard prevents resurrection on init(); stale retry after save ACK cannot resurrect
+{
+  let resolveOpen;
+  const openGate = new Promise((r) => { resolveOpen = r; });
+  const kv = new Map();
+  const fakeApp = { loadLocalStorage: (k) => kv.get(k), saveLocalStorage: (k, v) => { kv.set(k, v); } };
+  const targetStore = new M.MemoryRecoveryStore();
+  const coord = new M.BoardRecoveryCoordinator(new M.UnsavedBoardRecovery());
+  const prevIdb = ctx.indexedDB;
+  ctx.indexedDB = { open: () => ({}) };
+  try {
+    const initPromise = coord.init(fakeApp, "infinite-board-dev", false, async () => {
+      await openGate;
+      return targetStore;
+    });
+    const raw = makeBoardJson("doc-62", "s1");
+    await coord.captureImmediate({
+      writerId: "w-62", sessionId: "1", sourcePath: "Boards/62.board", documentId: "doc-62",
+      baseRevisionId: "r0", editRevision: 5, sourceSchemaVersion: 6, reason: "draft", raw,
+      draft: { elementId: "t62", elementType: "text", text: "已撤销草稿", composing: false, draftRevision: 1 }
+    });
+    // Acknowledge (e.g. text reverted to original) BEFORE DB finishes opening
+    const preScope = coord.scopeKeyFor("doc-62", "w-62", "1");
+    await coord.acknowledgeSaved(preScope, 5, undefined, 1);
+    // Also capture a second scope and explicitly discard it before init completes
+    await coord.captureImmediate({
+      writerId: "w-62b", sessionId: "2", sourcePath: "Boards/62b.board", documentId: "doc-62b",
+      baseRevisionId: "r0", editRevision: 1, sourceSchemaVersion: 6, reason: "checkpoint", raw: makeBoardJson("doc-62b", "s2")
+    });
+    const pendingBefore = await coord.listPendingMetadata();
+    const discardTarget = pendingBefore.find((m) => m.documentId === "doc-62b");
+    assert.ok(discardTarget);
+    await coord.discardSnapshot(discardTarget.snapshotId);
+    resolveOpen();
+    await initPromise;
+    assert.equal((await coord.listPendingMetadata()).length, 0, "CR62 (M5-01): ACKed & discarded pre-init entries must NOT reappear after init");
+    coord.dispose();
+  } finally {
+    ctx.indexedDB = prevIdb;
+  }
+
+  // First runtime IDB write fails before head exists -> normal save ACKs -> old retry must NOT resurrect
+  let allowWrite = false;
+  const flakyStore = new M.MemoryRecoveryStore();
+  const origPut = flakyStore.putIfNewer.bind(flakyStore);
+  flakyStore.putIfNewer = async (snap, q) => {
+    if (!allowWrite) throw new Error("first idb fail");
+    return origPut(snap, q);
+  };
+  const coord2 = new M.BoardRecoveryCoordinator(new M.UnsavedBoardRecovery());
+  coord2.configureForTest(flakyStore, "v-cr62r", "infinite-board-dev", M.getRecoveryQuota(false), [30]);
+  const sk2 = coord2.scopeKeyFor("doc-62r", "w", "1");
+  await coord2.captureImmediate({
+    writerId: "w", sessionId: "1", sourcePath: "Boards/62r.board", documentId: "doc-62r",
+    baseRevisionId: "r0", editRevision: 5, sourceSchemaVersion: 6, reason: "save-failed", raw: makeBoardJson("doc-62r", "s5")
+  });
+  await coord2.acknowledgeSaved(sk2, 5, undefined, 0);
+  allowWrite = true;
+  await new Promise((r) => setTimeout(r, 80));
+  assert.equal((await coord2.listPendingMetadata()).length, 0, "CR62 (M5-01): stale retry after ACK must NOT resurrect snapshot");
+  coord2.dispose();
+  console.log("✓ CR62 (M5-01) pre-init ACK/discard and post-ACK retries never resurrect resolved snapshots");
+}
+
+// CR63 (M5-02): preInitByScope is strictly bounded & released on init success, init failure & dispose
+{
+  let rejectOpen;
+  const openGate = new Promise((_, rej) => { rejectOpen = rej; });
+  const kv = new Map();
+  const fakeApp = { loadLocalStorage: (k) => kv.get(k), saveLocalStorage: (k, v) => { kv.set(k, v); } };
+  const coord = new M.BoardRecoveryCoordinator(new M.UnsavedBoardRecovery());
+  const prevIdb = ctx.indexedDB;
+  ctx.indexedDB = { open: () => ({}) };
+  try {
+    const initPromise = coord.init(fakeApp, "infinite-board-dev", false, async () => openGate);
+    for (let i = 0; i < 25; i += 1) {
+      await coord.captureImmediate({
+        writerId: "w", sessionId: String(i), sourcePath: `Boards/${i}.board`, documentId: `doc-${i}`,
+        baseRevisionId: "r0", editRevision: 1, sourceSchemaVersion: 6, reason: "checkpoint",
+        raw: makeBoardJson(`doc-${i}`, "s1")
+      });
+    }
+    assert.ok(coord.preInitPendingCount <= 16, `CR63: preInitPendingCount must be <= 16 (got ${coord.preInitPendingCount})`);
+    assert.ok(coord.preInitPendingBytes <= 16 * 1024 * 1024);
+    rejectOpen(new Error("open failed"));
+    await initPromise;
+    assert.equal(coord.preInitPendingCount, 0, "CR63: init failure must clear preInit queue");
+    assert.equal(coord.preInitPendingBytes, 0);
+    assert.ok(coord.sessionMemory.size > 0, "CR63: emergency sessionMemory must still retain fallback snapshots");
+    coord.dispose();
+  } finally {
+    ctx.indexedDB = prevIdb;
+  }
+  console.log("✓ CR63 (M5-02) pre-init queue stays bounded and clears cleanly on failure/exit");
+}
+
+// CR64 (M5-03): continuous ordinary checkpoints preserve idle window; draft checkpoints keep earlier deadline
+{
+  const store = new M.MemoryRecoveryStore();
+  const coord = new M.BoardRecoveryCoordinator(new M.UnsavedBoardRecovery());
+  coord.configureForTest(store, "v-cr64", "infinite-board-dev");
+  const scopeOrd = coord.scopeKeyFor("doc-ord", "w", "1");
+  let ordCalls = 0;
+  for (let i = 0; i < 4; i += 1) {
+    coord.scheduleCheckpoint(
+      scopeOrd,
+      260,
+      () => {
+        ordCalls += 1;
+        return {
+          writerId: "w", sessionId: "1", sourcePath: "Boards/ord.board", documentId: "doc-ord",
+          baseRevisionId: "r0", editRevision: i + 1, sourceSchemaVersion: 6, reason: "checkpoint",
+          raw: makeBoardJson("doc-ord", `s${i}`)
+        };
+      },
+      undefined,
+      "ordinary"
+    );
+    await new Promise((r) => setTimeout(r, 120));
+  }
+  assert.equal(ordCalls, 0, "CR64 (M5-03): continuous ordinary strokes must defer until genuine idle pause");
+  await new Promise((r) => setTimeout(r, 260));
+  assert.equal(ordCalls, 1, "CR64 (M5-03): ordinary checkpoint must fire once after idle pause");
+
+  // Draft checkpoint preserves earlier deadline even when repeated ordinary/draft calls arrive
+  const scopeDraft = coord.scopeKeyFor("doc-drf", "w", "2");
+  let draftCalls = 0;
+  const start = Date.now();
+  coord.scheduleCheckpoint(
+    scopeDraft,
+    300,
+    () => {
+      draftCalls += 1;
+      return {
+        writerId: "w", sessionId: "2", sourcePath: "Boards/drf.board", documentId: "doc-drf",
+        baseRevisionId: "r0", editRevision: 1, sourceSchemaVersion: 6, reason: "draft",
+        raw: makeBoardJson("doc-drf", "s1"),
+        draft: { elementId: "t", elementType: "text", text: "IME", composing: true, draftRevision: draftCalls }
+      };
+    },
+    undefined,
+    "draft"
+  );
+  await new Promise((r) => setTimeout(r, 150));
+  coord.scheduleCheckpoint(
+    scopeDraft,
+    400,
+    () => ({
+      writerId: "w", sessionId: "2", sourcePath: "Boards/drf.board", documentId: "doc-drf",
+      baseRevisionId: "r0", editRevision: 1, sourceSchemaVersion: 6, reason: "checkpoint",
+      raw: makeBoardJson("doc-drf", "s1")
+    }),
+    undefined,
+    "ordinary"
+  );
+  await new Promise((r) => setTimeout(r, 220));
+  assert.equal(draftCalls, 1, `CR64 (M5-03): draft checkpoint must fire near original 300ms deadline (elapsed=${Date.now() - start}ms)`);
+  coord.dispose();
+  console.log("✓ CR64 (M5-03) ordinary checkpoints preserve idle pause while IME drafts fire on deadline");
 }

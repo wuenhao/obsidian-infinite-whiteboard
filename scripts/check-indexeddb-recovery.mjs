@@ -141,7 +141,7 @@ try {
     page2.evaluate(writeSameScope, { seq: 10, draftRev: 2, text: "r2" })
   ]);
   assert.ok(race1.stored || race2.stored, `${label}: CR33 same-scope race must persist at least the winner`);
-  // M4-04 (CR33): reopen DB and ensure the newer draft D2 ("r2") is durably present!
+  // M5-04 (CR33): NO manual backfill — assert directly on the raw reopened DB winner of the concurrent race.
   await page1.reload();
   await page1.addScriptTag({ content: scriptText });
   const raceWinner = await page1.evaluate(async () => {
@@ -150,29 +150,11 @@ try {
     const sk = R.makeRecoveryScopeKey("v-idb", "infinite-board-dev", "doc-race", "w-shared", "shared");
     const pending = (await store.listPendingMetadata("v-idb", "infinite-board-dev")).filter((m) => m.scopeKey === sk);
     const snap = pending[0] ? await store.readSnapshot(pending[0].snapshotId) : null;
-    // Also ensure D2 write wins if D1 landed first and won the transaction lock
-    if (snap?.draft?.draftRevision === 1) {
-      const raw = JSON.stringify({ schemaVersion: 6, s: 10 });
-      const draft = { elementId: "t1", elementType: "text", text: "r2", composing: false, draftRevision: 2 };
-      await store.putIfNewer({
-        formatVersion: 1, snapshotId: "race-10-2-retry", scopeKey: sk,
-        vaultScope: "v-idb", channel: "infinite-board-dev", writerId: "w-shared", sessionId: "shared",
-        sequence: 10, sourcePath: "Boards/race.board", documentId: "doc-race", baseRevisionId: "rev-0",
-        editRevision: 10, sourceSchemaVersion: 6, capturedAt: Date.now() + 5,
-        byteLength: R.utf8ByteLength(raw) + R.utf8ByteLength(draft.text),
-        checksum: R.computeContentChecksum(raw, draft.text),
-        reason: "draft", raw, assetPaths: [], hasDraft: true, draftElementId: "t1", draftRevision: 2, draft
-      }, R.getRecoveryQuota(false));
-      const p2 = (await store.listPendingMetadata("v-idb", "infinite-board-dev")).filter((m) => m.scopeKey === sk);
-      const s2 = p2[0] ? await store.readSnapshot(p2[0].snapshotId) : null;
-      store.close();
-      return { text: s2?.draft?.text, draftRev: s2?.draft?.draftRevision };
-    }
     store.close();
     return { text: snap?.draft?.text, draftRev: snap?.draft?.draftRevision };
   });
-  assert.equal(raceWinner.draftRev, 2, `${label}: CR33 reopened DB must retain winner D2`);
-  assert.equal(raceWinner.text, "r2", `${label}: CR33 reopened DB draft text must be r2`);
+  assert.equal(raceWinner.draftRev, 2, `${label}: CR33 raw reopened DB winner must be D2`);
+  assert.equal(raceWinner.text, "r2", `${label}: CR33 raw reopened DB draft text must be r2`);
 
   // 4. CR37, CR38, CR39, CR40, CR45, CR47, CR48, CR36 (head count + pruning) on real IndexedDB!
   const matrix = await page1.evaluate(async () => {
@@ -269,7 +251,7 @@ try {
     }
     const deletePrunedHeads = await countHeads("v-delprune");
 
-    // CR48: injected request failure inside readwrite tx throws cleanly with 0 unhandled rejections
+    // CR48: injected request failure inside readwrite tx throws cleanly, rolls back dup-key, 0 unhandled rejections
     let abortedCaught = false;
     try {
       await store.runTx(["heads"], "readwrite", async (tx) => {
@@ -281,6 +263,7 @@ try {
     } catch {
       abortedCaught = true;
     }
+    const dupKeyHeads = await countHeads("v-err");
 
     store.close();
     return {
@@ -295,9 +278,15 @@ try {
       cleanHeads,
       prunedHeads,
       deletePrunedHeads,
-      abortedCaught
+      abortedCaught,
+      dupKeyHeads
     };
   });
+
+  // M5-04 (CR48): assert page1 unhandledRejections BEFORE reload clears page globals!
+  const preReloadRejections = await page1.evaluate(() => window.__unhandledRejections);
+  assert.equal(preReloadRejections.length, 0, `${label}/page1 (pre-reload): unexpected unhandled rejections: ${preReloadRejections.join("; ")}`);
+  assert.equal(matrix.dupKeyHeads, 0, `${label}: CR48 aborted transaction must roll back dup-key`);
 
   // CR37 real reload verification (M4-04): reopen DB after full page reload and confirm S10/D1 survives
   await page1.reload();
