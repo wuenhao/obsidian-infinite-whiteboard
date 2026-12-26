@@ -89,6 +89,17 @@ function compareVersions(aSeq: number, aDraft: number, bSeq: number, bDraft: num
   return aDraft - bDraft;
 }
 
+function draftsEqual(a?: RecoveryTextDraftV1, b?: RecoveryTextDraftV1): boolean {
+  if (!a && !b) return true;
+  if (!a || !b) return false;
+  return (
+    a.elementId === b.elementId &&
+    a.elementType === b.elementType &&
+    a.text === b.text &&
+    a.draftRevision === b.draftRevision
+  );
+}
+
 /**
  * Plugin-owned crash recovery coordinator.
  * Uses IndexedDB when Vault-scoped storage and IDB readwrite are available,
@@ -105,7 +116,7 @@ export class BoardRecoveryCoordinator {
   private nextToken = 1;
   private readonly pendingByScope = new Map<string, PendingSessionWrite>();
   private readonly inFlightScopes = new Set<string>();
-  private readonly queuedByScope = new Map<string, { params: CaptureRecoveryParams; token: number }>();
+  private readonly queuedByScope = new Map<string, { params: CaptureRecoveryParams; token: number; snapshotId: string }>();
   private readonly retryTimersByScope = new Map<string, RetryTimerEntry>();
   private readonly latestVersionByScope = new Map<string, VersionCursor>();
   private readonly preInitByScope = new Map<string, PreInitEntry>();
@@ -113,6 +124,7 @@ export class BoardRecoveryCoordinator {
   private readonly ackedWatermarkByScope = new Map<string, AckWatermark>();
   private readonly discardedSnapshotIds = new Set<string>();
   private readonly verifiedOrphanSnapshotIds = new Set<string>();
+  private readonly aliasesByCanonical = new Map<string, Set<string>>();
   private preInitBytes = 0;
   private mutationVersion = 0;
   private disposed = false;
@@ -194,6 +206,38 @@ export class BoardRecoveryCoordinator {
       const oldest = this.discardedSnapshotIds.values().next().value;
       if (oldest === undefined) break;
       this.discardedSnapshotIds.delete(oldest);
+    }
+  }
+
+  private linkAliasSnapshot(canonicalId: string, aliasId: string): void {
+    if (!canonicalId || !aliasId || canonicalId === aliasId) return;
+    let set = this.aliasesByCanonical.get(canonicalId);
+    if (!set) {
+      set = new Set<string>();
+      this.aliasesByCanonical.set(canonicalId, set);
+    }
+    set.add(aliasId);
+    while (this.aliasesByCanonical.size > MAX_DISCARDED_SNAPSHOT_IDS) {
+      const oldest = this.aliasesByCanonical.keys().next().value;
+      if (oldest === undefined) break;
+      this.aliasesByCanonical.delete(oldest);
+    }
+  }
+
+  private discardAliasesFor(canonicalId: string): void {
+    const aliases = this.aliasesByCanonical.get(canonicalId);
+    if (!aliases) return;
+    this.aliasesByCanonical.delete(canonicalId);
+    for (const aliasId of aliases) {
+      this.recordDiscardedSnapshotId(aliasId);
+      this.sessionMemory.recordDiscardedMirrorId(aliasId);
+      this.removePreInitOrphan(aliasId);
+      for (const [scopeKey, entry] of [...this.preInitByScope.entries()]) {
+        if (entry.tempSnapshotId === aliasId) {
+          this.removePreInitEntry(scopeKey);
+        }
+      }
+      this.sessionMemory.completeExactMirror(aliasId, true);
     }
   }
 
@@ -686,7 +730,8 @@ export class BoardRecoveryCoordinator {
     if (this.inFlightScopes.has(scopeKey)) {
       const prev = this.queuedByScope.get(scopeKey);
       if (!prev || compareVersions(incomingSeq, incomingDraftRev, prev.params.editRevision, prev.params.draft?.draftRevision ?? 0) >= 0) {
-        this.queuedByScope.set(scopeKey, { params, token: myToken });
+        // M8-01 Path A: preserve exact pre-allocated snapshotId across queueing.
+        this.queuedByScope.set(scopeKey, { params, token: myToken, snapshotId: attemptSnapshotId });
       }
       return { stored: false, reason: "stale" };
     }
@@ -729,6 +774,32 @@ export class BoardRecoveryCoordinator {
         if (retryNow && retryNow.token <= myToken) {
           if (retryNow.timer) window.clearTimeout(retryNow.timer);
           this.retryTimersByScope.delete(scopeKey);
+        }
+      } else if (result.reason === "stale" && this.vaultScope) {
+        // M8-01 Path B: if an identical raw+draft snapshot already exists, bind attemptSnapshotId as its alias.
+        try {
+          const raw = params.raw ?? (params.board ? serializeBoard(params.board) : "");
+          if (raw) {
+            const expectedChecksum = computeContentChecksum(raw, params.draft?.text);
+            const metas = await this.store.listPendingMetadata(this.vaultScope, this.channel);
+            for (const meta of metas) {
+              if (
+                meta.scopeKey !== scopeKey ||
+                meta.sequence !== incomingSeq ||
+                (meta.draftRevision ?? 0) !== incomingDraftRev ||
+                meta.checksum !== expectedChecksum
+              ) {
+                continue;
+              }
+              const existing = await this.store.readSnapshot(meta.snapshotId);
+              if (existing && existing.raw === raw && draftsEqual(existing.draft, params.draft)) {
+                this.linkAliasSnapshot(existing.snapshotId, attemptSnapshotId);
+                break;
+              }
+            }
+          }
+        } catch {
+          // Best-effort identity linking; never fail the stale return itself.
         }
       } else if (result.reason !== "stale") {
         // M-R4 + M3-02 + M6-01: runtime fallback mirror preserves draft + revision with exact mirrorId.
@@ -777,15 +848,19 @@ export class BoardRecoveryCoordinator {
       const next = this.queuedByScope.get(scopeKey);
       if (next && !this.disposed) {
         this.queuedByScope.delete(scopeKey);
-        if (this.isResolvedByWatermark(
-          scopeKey,
-          next.params.editRevision,
-          next.params.draft?.draftRevision ?? 0,
-          Boolean(next.params.draft)
-        )) {
+        if (
+          this.isDiscardedSnapshotId(next.snapshotId) ||
+          this.isResolvedByWatermark(
+            scopeKey,
+            next.params.editRevision,
+            next.params.draft?.draftRevision ?? 0,
+            Boolean(next.params.draft)
+          )
+        ) {
           this.pruneVersionCursorIfIdle(scopeKey);
         } else {
-          void this.captureImmediate(next.params, 0, next.token);
+          // M8-01 Path A: pass through original snapshotId when dequeuing.
+          void this.captureImmediate(next.params, 0, next.token, next.snapshotId);
         }
       }
     }
@@ -878,6 +953,7 @@ export class BoardRecoveryCoordinator {
         this.sessionMemory.completeExactMirror(snapshotId);
         this.removePreInitEntry(scopeKey);
       }
+      this.discardAliasesFor(snapshotId);
     }
     try {
       const ok = await this.store.acknowledge(scopeKey, sequence, snapshotId, ackedDraftRevision);
@@ -976,6 +1052,7 @@ export class BoardRecoveryCoordinator {
       }
     }
     this.sessionMemory.completeExactMirror(snapshotId, true);
+    this.discardAliasesFor(snapshotId);
     return true;
   }
 
@@ -1081,6 +1158,7 @@ export class BoardRecoveryCoordinator {
     this.ackedWatermarkByScope.clear();
     this.discardedSnapshotIds.clear();
     this.verifiedOrphanSnapshotIds.clear();
+    this.aliasesByCanonical.clear();
     this.clearPreInitQueue();
     this.store.close();
   }

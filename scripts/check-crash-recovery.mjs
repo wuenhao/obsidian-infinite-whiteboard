@@ -974,7 +974,8 @@ function makeBoardJson(docId, markerId, imagePath) {
   // 2) createRecoveryCopy with pending draft must mark boardCopyVerified instead of deleting draft
   await h.view.syncController.createRecoveryCopy("备份", {
     file: h.files.a, session, snapshot: structuredClone(h.view.data),
-    editRevision: h.view.syncController.revision, committedDraftRevision: 0, hasPendingDraft: true
+    editRevision: h.view.syncController.revision, committedDraftRevision: 0, hasPendingDraft: true,
+    pendingDraft: { elementId: "missing-el", elementType: "text", text: "孤儿内存草稿-CR52", composing: true, draftRevision: 3 }
   });
   assert.equal(mem.size, 1, "CR52: createRecoveryCopy with pending draft must keep emergency draft");
   assert.equal(mem.list()[0].boardCopyVerified, true);
@@ -2665,4 +2666,294 @@ function makeBoardJson(docId, markerId, imagePath) {
   assert.equal(orphan78.mirrorId, snap10.snapshotId);
   coord.dispose();
   console.log("✓ CR78 (B8-02) mark failure retains verified orphan directly alongside newer active V13");
+}
+
+// CR79-A (M8-01 Path A): queued capture preserves pre-allocated snapshotId across dequeue
+{
+  const store = new M.MemoryRecoveryStore();
+  let releaseFirst;
+  const firstGate = new Promise((r) => { releaseFirst = r; });
+  let firstEntered;
+  const firstEnteredP = new Promise((r) => { firstEntered = r; });
+  const origPut = store.putIfNewer.bind(store);
+  store.putIfNewer = async (snap, q) => {
+    if (snap.editRevision === 1) {
+      firstEntered();
+      await firstGate;
+    }
+    return origPut(snap, q);
+  };
+  const mem = new M.UnsavedBoardRecovery();
+  const coord = new M.BoardRecoveryCoordinator(mem);
+  coord.configureForTest(store, "v-cr79a", "infinite-board-dev");
+  const p1 = coord.captureImmediate({
+    writerId: "w", sessionId: "1", sourcePath: "Boards/79a.board", documentId: "doc-79a",
+    baseRevisionId: "r0", editRevision: 1, sourceSchemaVersion: 6, reason: "checkpoint",
+    raw: makeBoardJson("doc-79a", "v1")
+  }, 0, undefined, "rec-first-79a");
+  await firstEnteredP;
+  // Queue a second capture with pre-allocated ID while first is still in flight
+  const qRes = await coord.captureImmediate({
+    writerId: "w", sessionId: "1", sourcePath: "Boards/79a.board", documentId: "doc-79a",
+    baseRevisionId: "r0", editRevision: 2, sourceSchemaVersion: 6, reason: "unload",
+    raw: makeBoardJson("doc-79a", "v2")
+  }, 0, undefined, "rec-unload-79a");
+  assert.equal(qRes.stored, false);
+  releaseFirst();
+  await p1;
+  await new Promise((r) => setTimeout(r, 30));
+  const pending = await coord.listPendingMetadata();
+  assert.ok(pending.some((m) => m.snapshotId === "rec-unload-79a"), "CR79-A (M8-01): queued unload must keep its exact pre-allocated snapshotId");
+  coord.dispose();
+  console.log("✓ CR79-A (M8-01) queued capture preserves pre-allocated snapshotId on dequeue");
+}
+
+// CR79-B (M8-01 Path B): stale duplicate matching existing checkpoint links alias so discarding canonical clears emergency mirror
+{
+  const makeEl79 = (tag = "div", spec = {}, parent = null) => {
+    const listeners = new Map();
+    const children = [];
+    let removed = false;
+    const el = {
+      tag, cls: spec.cls ?? "", attr: spec.attr ? { ...spec.attr } : {}, text: spec.text ?? "", value: "", disabled: false, children,
+      get removed() { return removed; },
+      empty() { children.length = 0; },
+      createDiv(s = {}) { const c = makeEl79("div", s, el); children.push(c); return c; },
+      createEl(t, s = {}) { const c = makeEl79(t, s, el); children.push(c); return c; },
+      querySelector(sel) {
+        for (const c of children) {
+          if (sel.startsWith(".") && c.cls.split(" ").includes(sel.slice(1))) return c;
+          const nested = c.querySelector(sel);
+          if (nested) return nested;
+        }
+        return null;
+      },
+      setText(t) { el.text = t; },
+      addEventListener(type, fn) { if (!listeners.has(type)) listeners.set(type, []); listeners.get(type).push(fn); },
+      dispatch(type) { for (const fn of [...(listeners.get(type) ?? [])]) fn(); },
+      remove() { removed = true; if (parent) { const idx = parent.children.indexOf(el); if (idx >= 0) parent.children.splice(idx, 1); } }
+    };
+    return el;
+  };
+  const store = new M.MemoryRecoveryStore();
+  const mem = new M.UnsavedBoardRecovery();
+  const coord = new M.BoardRecoveryCoordinator(mem);
+  coord.configureForTest(store, "v-cr79b", "infinite-board-dev");
+  const h = harness({ unsavedRecovery: mem, recoveryCoordinator: coord });
+  await h.view.onLoadFile(h.files.a);
+  h.view.markDirty();
+  const session = h.view.boardSession.currentForFile(h.files.a);
+  const raw = M.serializeBoard(h.view.data);
+  // Seed canonical persisted checkpoint X at the exact current editRevision
+  await coord.captureImmediate({
+    writerId: h.view.recoveryOwnerId,
+    sessionId: String(session.id),
+    sourcePath: h.files.a.path,
+    documentId: h.view.data.revision.documentId,
+    baseRevisionId: h.view.data.revision.revisionId,
+    editRevision: h.view.syncController.revision,
+    sourceSchemaVersion: h.view.syncController.sourceSchemaVersion,
+    reason: "checkpoint",
+    raw
+  }, 0, undefined, "rec-canonical-79b");
+  // Fail Vault save & recovery copy during real onUnloadFile -> store returns stale -> alias linked
+  h.view.app.vault.process = async () => { throw new Error("vault fail"); };
+  h.view.app.vault.create = async () => { throw new Error("create fail"); };
+  await assert.rejects(() => h.view.onUnloadFile(h.files.a));
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal((await coord.listPendingMetadata()).length, 1);
+  assert.equal(mem.size, 1);
+  assert.notEqual(mem.list()[0].mirrorId, "rec-canonical-79b", "CR79-B setup: unload fallback has distinct pre-allocated ID Y");
+  // Modal deduplicates to canonical row X -> single discard clears BOTH X and aliased memory mirror Y
+  const modal = new M.UnsavedRecoveryModal({}, mem, async () => {}, coord, async () => ({ unappliedDraft: null }));
+  modal.contentEl = makeEl79("div");
+  modal.close = () => {};
+  const listEl = makeEl79("div");
+  await modal.renderEntries(listEl);
+  assert.equal(listEl.children.filter((c) => c.cls === "infinite-board-recovery-row").length, 1);
+  const discardBtn = listEl.children[0].querySelector(".infinite-board-recovery-discard");
+  discardBtn.dispatch("click");
+  discardBtn.dispatch("click");
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal((await coord.listPendingMetadata()).length, 0, "CR79-B: canonical X deleted");
+  assert.equal(mem.size, 0, "CR79-B (M8-01): aliased emergency mirror Y MUST also be cleared");
+  clearTimeout(h.view.syncController.saveTimer);
+  coord.dispose();
+  console.log("✓ CR79-B (M8-01) stale duplicate links alias so discarding canonical clears emergency mirror");
+}
+
+// CR80 (M8-02): modal disables discard during save AND explicit discard during in-flight copy prevents orphan resurrection
+{
+  const makeEl80 = (tag = "div", spec = {}, parent = null) => {
+    const listeners = new Map();
+    const children = [];
+    let removed = false;
+    const el = {
+      tag, cls: spec.cls ?? "", attr: spec.attr ? { ...spec.attr } : {}, text: spec.text ?? "", value: "", disabled: false, children,
+      get removed() { return removed; },
+      empty() { children.length = 0; },
+      createDiv(s = {}) { const c = makeEl80("div", s, el); children.push(c); return c; },
+      createEl(t, s = {}) { const c = makeEl80(t, s, el); children.push(c); return c; },
+      querySelector(sel) {
+        for (const c of children) {
+          if (sel.startsWith(".") && c.cls.split(" ").includes(sel.slice(1))) return c;
+          const nested = c.querySelector(sel);
+          if (nested) return nested;
+        }
+        return null;
+      },
+      setText(t) { el.text = t; },
+      addEventListener(type, fn) { if (!listeners.has(type)) listeners.set(type, []); listeners.get(type).push(fn); },
+      dispatch(type) { for (const fn of [...(listeners.get(type) ?? [])]) fn(); },
+      remove() { removed = true; if (parent) { const idx = parent.children.indexOf(el); if (idx >= 0) parent.children.splice(idx, 1); } }
+    };
+    return el;
+  };
+  const store = new M.MemoryRecoveryStore();
+  const mem = new M.UnsavedBoardRecovery();
+  const coord = new M.BoardRecoveryCoordinator(mem);
+  coord.configureForTest(store, "v-cr80", "infinite-board-dev");
+  await coord.captureImmediate({
+    writerId: "w", sessionId: "1", sourcePath: "Boards/80.board", documentId: "doc-80",
+    baseRevisionId: "r0", editRevision: 4, sourceSchemaVersion: 6, reason: "draft",
+    raw: makeBoardJson("doc-80", "v4"),
+    draft: { elementId: "gone-80", elementType: "text", text: "已丢弃禁止复活-CR80", composing: false, draftRevision: 1 }
+  });
+  const snap80 = await coord.readSnapshot((await coord.listPendingMetadata())[0].snapshotId);
+  const files80 = new Map();
+  let createEntered;
+  const createEnteredP = new Promise((r) => { createEntered = r; });
+  let releaseCreate;
+  const createGate = new Promise((r) => { releaseCreate = r; });
+  const app80 = {
+    vault: {
+      getAbstractFileByPath: (p) => files80.get(p) ?? null,
+      createFolder: async (p) => { files80.set(p, new TestFolder(p)); },
+      create: async (p, content) => {
+        createEntered();
+        await createGate;
+        const f = Object.assign(new TestFile(), { path: p, content });
+        files80.set(p, f);
+        return f;
+      },
+      read: async (f) => f.content
+    }
+  };
+  // Part A: modal mutual exclusion disables discard while save is in flight
+  const copyP = M.saveRecoveredSnapshotCopy(app80, coord, snap80);
+  const modal = new M.UnsavedRecoveryModal({}, mem, async () => {}, coord, async () => {
+    await createGate;
+    return { unappliedDraft: { text: "x" } };
+  });
+  modal.contentEl = makeEl80("div");
+  modal.close = () => {};
+  const listEl = makeEl80("div");
+  await modal.renderEntries(listEl);
+  const row = listEl.children[0];
+  const buttons = row.children[1].children;
+  const saveBtn = buttons[0];
+  const discardBtn = row.querySelector(".infinite-board-recovery-discard");
+  saveBtn.dispatch("click");
+  assert.equal(saveBtn.disabled, true, "CR80: saveBtn must be disabled while saving");
+  assert.equal(discardBtn.disabled, true, "CR80 (M8-02): discardBtn must be disabled while saving");
+  // Part B: direct discard during paused copy I/O prevents any orphan resurrection after release
+  await createEnteredP;
+  assert.equal(await coord.discardSnapshot(snap80.snapshotId), true);
+  releaseCreate();
+  await copyP;
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal((await coord.listPendingMetadata()).length, 0, "CR80 (M8-02): persisted store must stay empty");
+  assert.equal(mem.size, 0, "CR80 (M8-02): emergency memory must NOT resurrect discarded draft");
+  const reopenList = makeEl80("div");
+  await modal.renderEntries(reopenList);
+  assert.equal(reopenList.children.filter((c) => c.cls === "infinite-board-recovery-row").length, 0, "CR80: reopened modal must show 0 rows");
+  coord.dispose();
+  console.log("✓ CR80 (M8-02) row mutual exclusion and explicit discard prevent late orphan resurrection");
+}
+
+// CR81 (M8-03): reverse-order background transfer of normal (draft-less & applicable-draft) snapshots executes exact ACK
+{
+  const makeBoardWithText81 = (docId, textId, text) => {
+    const now = new Date().toISOString();
+    const b = M.emptyBoard();
+    b.revision.documentId = docId;
+    b.elements.push({
+      id: textId,
+      type: "text",
+      variant: "text",
+      x: 10,
+      y: 10,
+      width: 120,
+      height: 40,
+      text,
+      color: "#111111",
+      fontSize: 16,
+      rotation: 0,
+      createdAt: now,
+      updatedAt: now
+    });
+    return M.serializeBoard(b);
+  };
+  for (const mode of ["draftless", "applicable-draft"]) {
+    let failOnce = true;
+    let retryAllowed;
+    const retryGate = new Promise((r) => { retryAllowed = r; });
+    const store = new M.MemoryRecoveryStore();
+    const origPut = store.putIfNewer.bind(store);
+    store.putIfNewer = async (snap, q) => {
+      if (failOnce) { failOnce = false; throw new Error("first fail"); }
+      if (snap.editRevision === 7) await retryGate;
+      return origPut(snap, q);
+    };
+    const mem = new M.UnsavedBoardRecovery();
+    const coord = new M.BoardRecoveryCoordinator(mem);
+    coord.configureForTest(store, `v-cr81-${mode}`, "infinite-board-dev", M.getRecoveryQuota(false), [15]);
+    const files81 = new Map();
+    let createEntered;
+    const createEnteredP = new Promise((r) => { createEntered = r; });
+    let releaseCreate;
+    const createGate = new Promise((r) => { releaseCreate = r; });
+    const app81 = {
+      vault: {
+        getAbstractFileByPath: (p) => files81.get(p) ?? null,
+        createFolder: async (p) => { files81.set(p, new TestFolder(p)); },
+        create: async (p, content) => {
+          createEntered();
+          await createGate;
+          const f = Object.assign(new TestFile(), { path: p, content });
+          files81.set(p, f);
+          return f;
+        },
+        read: async (f) => f.content
+      }
+    };
+    const draft = mode === "applicable-draft"
+      ? { elementId: "txt-81", elementType: "text", text: "已应用草稿-CR81", composing: false, draftRevision: 2 }
+      : undefined;
+    await coord.captureImmediate({
+      writerId: "w", sessionId: "1", sourcePath: `Boards/81-${mode}.board`, documentId: `doc-81-${mode}`,
+      baseRevisionId: "r0", editRevision: 7, sourceSchemaVersion: 6, reason: draft ? "draft" : "checkpoint",
+      raw: makeBoardWithText81(`doc-81-${mode}`, "txt-81", "orig"),
+      draft
+    });
+    const memSnap = mem.list()[0];
+    assert.ok(memSnap && memSnap.mirrorId);
+    const copyP = M.saveEmergencyUnsavedSnapshot(app81, mem, memSnap, coord);
+    await createEnteredP;
+    // Background retry persists snapshot FIRST while recovery copy I/O is paused
+    retryAllowed();
+    await new Promise((r) => setTimeout(r, 50));
+    assert.equal((await coord.listPendingMetadata()).length, 1, `CR81 (${mode}): retry must have persisted record`);
+    // Release copy I/O -> exact snapshotId ACK MUST clear persisted record
+    releaseCreate();
+    const res = await copyP;
+    assert.equal(res.unappliedDraft, null);
+    const reopened = new M.BoardRecoveryCoordinator(new M.UnsavedBoardRecovery());
+    reopened.configureForTest(store, `v-cr81-${mode}`, "infinite-board-dev");
+    assert.equal((await reopened.listPendingMetadata()).length, 0, `CR81 (${mode}): reopened store MUST have 0 residual records`);
+    assert.equal(mem.size, 0, `CR81 (${mode}): emergency memory MUST be empty`);
+    coord.dispose();
+    reopened.dispose();
+  }
+  console.log("✓ CR81 (M8-03) reverse-order background transfer ACKs draft-less & applicable-draft copies cleanly");
 }

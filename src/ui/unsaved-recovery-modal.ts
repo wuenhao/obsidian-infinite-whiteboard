@@ -125,6 +125,8 @@ export class UnsavedRecoveryModal extends Modal {
         box.value = draftText;
       };
 
+      let rowBusy = false;
+      let discardBtn: HTMLButtonElement | null = null;
       const saveBtn = actions.createEl("button", { text: t("modal.unsavedSave"), attr: { type: "button" } });
       if (meta.boardCopyVerified) {
         saveBtn.disabled = true;
@@ -133,13 +135,17 @@ export class UnsavedRecoveryModal extends Modal {
         });
       }
       saveBtn.addEventListener("click", () => {
-        if (!this.coordinator || !this.savePersistedCopy) return;
+        if (!this.coordinator || !this.savePersistedCopy || rowBusy) return;
+        rowBusy = true;
         saveBtn.disabled = true;
+        if (discardBtn) discardBtn.disabled = true;
         void this.coordinator.readSnapshot(meta.snapshotId).then(async (snapshot) => {
           if (!snapshot) throw new Error("Snapshot missing");
           const result = await this.savePersistedCopy!(snapshot);
           if (result.unappliedDraft) {
             // B-R2: keep row open with selectable draft text and discard button until explicitly handled!
+            rowBusy = false;
+            if (discardBtn) discardBtn.disabled = false;
             renderOrphanDraftFallback(result.unappliedDraft.text);
             new Notice(t("modal.recoveryMissingDraft"), 9000);
             return;
@@ -153,7 +159,9 @@ export class UnsavedRecoveryModal extends Modal {
           row.remove();
           if (!listEl.children.length) this.close();
         }).catch((error) => {
+          rowBusy = false;
           saveBtn.disabled = false;
+          if (discardBtn) discardBtn.disabled = false;
           console.error("Infinite Board: persisted recovery failed", error);
           new Notice(t("modal.unsavedFailed"), 10000);
         });
@@ -180,28 +188,36 @@ export class UnsavedRecoveryModal extends Modal {
 
       if (this.coordinator) {
         let armed = false;
-        const discardBtn = actions.createEl("button", {
+        discardBtn = actions.createEl("button", {
           cls: "infinite-board-recovery-discard",
           text: t("modal.recoveryDiscardBtn"),
           attr: { type: "button" }
         });
-        discardBtn.addEventListener("click", () => {
+        const btn = discardBtn;
+        btn.addEventListener("click", () => {
+          if (rowBusy) return;
           if (!armed) {
             armed = true;
-            discardBtn.setText(t("modal.recoveryDiscardConfirm"));
+            btn.setText(t("modal.recoveryDiscardConfirm"));
             return;
           }
-          discardBtn.disabled = true;
+          rowBusy = true;
+          btn.disabled = true;
+          saveBtn.disabled = true;
           void this.coordinator!.discardSnapshot(meta.snapshotId).then((deleted) => {
             if (!deleted) {
-              discardBtn.disabled = false;
+              rowBusy = false;
+              btn.disabled = false;
+              if (!meta.boardCopyVerified) saveBtn.disabled = false;
               new Notice(t("modal.unsavedFailed"), 7000);
               return;
             }
             row.remove();
             if (!listEl.children.length) this.close();
           }).catch(() => {
-            discardBtn.disabled = false;
+            rowBusy = false;
+            btn.disabled = false;
+            if (!meta.boardCopyVerified) saveBtn.disabled = false;
             new Notice(t("modal.unsavedFailed"), 7000);
           });
         });
@@ -233,13 +249,18 @@ export class UnsavedRecoveryModal extends Modal {
         });
         box.value = draftText;
       };
+      let rowBusy = false;
+      let discardBtn: HTMLButtonElement | null = null;
       const save = actions.createEl("button", { text: t("modal.unsavedSave"), attr: { type: "button" } });
       if (currentSnapshot.boardCopyVerified) {
         save.disabled = true;
         if (currentSnapshot.draft) renderMemoryOrphanDraft(currentSnapshot.draft.text);
       }
       save.addEventListener("click", () => {
+        if (rowBusy) return;
+        rowBusy = true;
         save.disabled = true;
+        if (discardBtn) discardBtn.disabled = true;
         void this.saveCopy(currentSnapshot).then((res) => {
           if (res && res.unappliedDraft) {
             // MIN6-01: rebind row actions immediately to the newly promoted orphan snapshot object.
@@ -247,6 +268,8 @@ export class UnsavedRecoveryModal extends Modal {
               currentSnapshot = res.promotedSnapshot;
               metaEl.setText(`${t("modal.recoveryModeMemory")} · board saved, draft pending`);
             }
+            rowBusy = false;
+            if (discardBtn) discardBtn.disabled = false;
             renderMemoryOrphanDraft(res.unappliedDraft.text);
             new Notice(t("modal.recoveryMissingDraft"), 9000);
             return;
@@ -254,7 +277,9 @@ export class UnsavedRecoveryModal extends Modal {
           row.remove();
           if (!listEl.children.length) this.close();
         }).catch((error) => {
+          rowBusy = false;
           save.disabled = false;
+          if (discardBtn) discardBtn.disabled = false;
           console.error("Infinite Board: emergency recovery failed", error);
           new Notice(t("modal.unsavedFailed"), 10000);
         });
@@ -276,44 +301,56 @@ export class UnsavedRecoveryModal extends Modal {
           });
         }
         let armed = false;
-        const discardBtn = actions.createEl("button", {
+        discardBtn = actions.createEl("button", {
           cls: "infinite-board-recovery-discard",
           text: t("modal.recoveryDiscardBtn"),
           attr: { type: "button" }
         });
-        discardBtn.addEventListener("click", () => {
+        const btn = discardBtn;
+        btn.addEventListener("click", () => {
+          if (rowBusy) return;
           if (!armed) {
             armed = true;
-            discardBtn.setText(t("modal.recoveryDiscardConfirm"));
+            btn.setText(t("modal.recoveryDiscardConfirm"));
             return;
           }
           const mirrorId = currentSnapshot.mirrorId;
           if (mirrorId && this.coordinator) {
-            discardBtn.disabled = true;
+            rowBusy = true;
+            btn.disabled = true;
+            save.disabled = true;
             void this.coordinator.readSnapshotStatus(mirrorId).then(async (lookup) => {
               if (lookup.status === "error") {
                 // M7-01: read failure must NOT be treated as missing; preserve both layers & row.
-                discardBtn.disabled = false;
+                rowBusy = false;
+                btn.disabled = false;
+                if (!currentSnapshot.boardCopyVerified) save.disabled = false;
                 new Notice(t("modal.unsavedFailed"), 7000);
                 return;
               }
               if (lookup.status === "found") {
                 const deleted = await this.coordinator!.discardSnapshot(mirrorId);
                 if (!deleted) {
-                  discardBtn.disabled = false;
+                  rowBusy = false;
+                  btn.disabled = false;
+                  if (!currentSnapshot.boardCopyVerified) save.disabled = false;
                   new Notice(t("modal.unsavedFailed"), 7000);
                   return;
                 }
                 this.recovery.complete(currentSnapshot);
               } else if (!this.recovery.complete(currentSnapshot)) {
-                discardBtn.disabled = false;
+                rowBusy = false;
+                btn.disabled = false;
+                if (!currentSnapshot.boardCopyVerified) save.disabled = false;
                 new Notice(t("modal.unsavedFailed"), 7000);
                 return;
               }
               row.remove();
               if (!listEl.children.length) this.close();
             }).catch(() => {
-              discardBtn.disabled = false;
+              rowBusy = false;
+              btn.disabled = false;
+              if (!currentSnapshot.boardCopyVerified) save.disabled = false;
               new Notice(t("modal.unsavedFailed"), 7000);
             });
             return;

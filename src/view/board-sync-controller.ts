@@ -614,7 +614,7 @@ export class BoardSyncController {
       committedDraftRevision?: number;
     } & (
       | { hasPendingDraft: false; pendingDraft?: undefined }
-      | { hasPendingDraft: true; pendingDraft?: RecoveryTextDraftV1 }
+      | { hasPendingDraft: true; pendingDraft: RecoveryTextDraftV1 }
     )
   ): Promise<string> {
     const file = captured?.file ?? this.host.getFile();

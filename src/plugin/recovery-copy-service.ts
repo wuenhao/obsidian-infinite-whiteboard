@@ -88,7 +88,34 @@ export async function saveEmergencyUnsavedSnapshot(
   const file = await app.vault.create(path, raw);
   if (await app.vault.read(file) !== raw) throw new Error("Emergency recovery verification failed");
   if (unappliedDraft === null) {
+    // M8-03: if the memory snapshot was transferred to persistent storage during async copy I/O,
+    // execute an exact snapshotId ACK so it does not reappear on reopen.
+    if (snapshot.mirrorId && coordinator) {
+      const lookup = await coordinator.readSnapshotStatus(snapshot.mirrorId);
+      if (lookup.status === "error") {
+        throw new Error("Failed to verify transferred recovery snapshot status");
+      }
+      if (lookup.status === "found") {
+        const acked = await coordinator.acknowledgeSaved(
+          lookup.snapshot.scopeKey,
+          lookup.snapshot.sequence,
+          snapshot.mirrorId
+        );
+        if (!acked) {
+          throw new Error("Failed to acknowledge transferred recovery snapshot");
+        }
+      }
+      recovery.recordDiscardedMirrorId(snapshot.mirrorId);
+      if (coordinator.sessionMemory !== recovery) {
+        coordinator.sessionMemory.recordDiscardedMirrorId(snapshot.mirrorId);
+      }
+    }
     recovery.complete(snapshot);
+    new Notice(t("modal.unsavedSaved", { path }), 8000);
+    return { path, unappliedDraft: null, promotedSnapshot: null };
+  }
+  // M8-02: never resurrect a snapshot explicitly discarded during async copy I/O.
+  if (snapshot.mirrorId && coordinator?.isExplicitlyDiscarded(snapshot.mirrorId)) {
     new Notice(t("modal.unsavedSaved", { path }), 8000);
     return { path, unappliedDraft: null, promotedSnapshot: null };
   }
@@ -101,9 +128,9 @@ export async function saveEmergencyUnsavedSnapshot(
     }
     throw new Error("Failed to preserve unapplied emergency recovery draft");
   }
-  if (promotedSnapshot.mirrorId && coordinator) {
+  if (promotedSnapshot.mirrorId && coordinator && !coordinator.isExplicitlyDiscarded(promotedSnapshot.mirrorId)) {
     const lookup = await coordinator.readSnapshotStatus(promotedSnapshot.mirrorId);
-    if (lookup.status === "found") {
+    if (lookup.status === "found" && !coordinator.isExplicitlyDiscarded(promotedSnapshot.mirrorId)) {
       await coordinator.markBoardRecoveredKeepDraft(promotedSnapshot.mirrorId);
     }
   }

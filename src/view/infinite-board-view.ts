@@ -932,7 +932,15 @@ export class InfiniteBoardView extends FileView {
         if (!this.boardSession.isCurrent(session) && unloadDirty) {
           const alreadySaved = !hasUncommittedDraft && this.syncController.lastSavedRevisionForSession(session.id) >= editRevisionAtUnload;
           if (!alreadySaved) {
-            const detachedPendingDraft = hasUncommittedDraft && !detachedDraftApplied ? unloadRecoveryDraft : undefined;
+            const detachedPendingDraft = draftAtUnload && !detachedDraftApplied
+              ? (unloadRecoveryDraft ?? {
+                  elementId: draftAtUnload.elementId,
+                  elementType: draftAtUnload.elementType,
+                  text: draftAtUnload.text,
+                  composing: false,
+                  draftRevision: draftRevAtUnload
+                })
+              : undefined;
             const baseDetached = {
               file,
               session,
@@ -942,7 +950,7 @@ export class InfiniteBoardView extends FileView {
             };
             await this.syncController.createRecoveryCopy(
               t("save.closeBackupLabel"),
-              hasUncommittedDraft && !detachedDraftApplied
+              detachedPendingDraft
                 ? { ...baseDetached, hasPendingDraft: true, pendingDraft: detachedPendingDraft }
                 : { ...baseDetached, hasPendingDraft: false }
             );
