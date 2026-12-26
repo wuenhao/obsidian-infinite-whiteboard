@@ -23,7 +23,7 @@ import { appendLaserPoint, createLaserStroke, isLaserExpired, laserAlpha } from 
 import { SnapshotHistory } from "../src/history/snapshot-history";
 import { Command, CommandHistory } from "../src/history/command-history";
 import { BoardHistory, HISTORY_MEMORY_BUDGET_BYTES } from "../src/history/board-history";
-import { isExternalContent, serializeBoard } from "../src/persistence/serialization";
+import { isExternalContent, serializeBoard, serializeBoardUncached } from "../src/persistence/serialization";
 import { boundsIntersect, boxBottomRotationHandlePoint, boxHandlePoints, boxLocalToWorld, computeOrthogonalConnectorPoints, elementBounds, elementIntersectsBounds, elementIntersectsLasso, hitTestElement, imageCropHandlePoints, imageRotationHandlePoint, lineEndpoints, orthogonalConnectorPolylines, resizeBoxFromHandle, resizeImageFromHandle, scaleElementFromAnchor, supportsQuickAddHandles, syncConnectedShapes, syncConnectorGeometry, translateElement, updateLineEndpoint } from "../src/selection/geometry";
 import { computeAlignmentGuides } from "../src/selection/alignment-guides";
 import { createConnectorElement, createShapeElement, flipConnectorDirection, planQuickAdd } from "../src/selection/flowchart";
@@ -3092,6 +3092,25 @@ test("M07 stroke serialization cache invalidates on interior point mutation or r
   const pts = (parsed.elements[0] as Stroke).points;
   assert.equal(pts[1].x, 30);
   assert.equal(pts[2].x, 12);
+
+  // BLOCKER-03: exact numerical collision counterexample ([0,100,0,100,0] vs [0,0,200,0,0])
+  // Both have len=5, first=0, last=0, sumX=200, weighted=822
+  const collisionBoard = emptyBoard();
+  const collisionStroke: Stroke = {
+    id: "b03-collision", type: "stroke", tool: "pen", color: "#111111", size: 3,
+    createdAt: "2026-12-26T00:00:00.000Z", updatedAt: "2026-12-26T00:00:00.000Z",
+    points: [0, 100, 0, 100, 0].map((x) => ({ x, y: 0, pressure: 0, time: 0 }))
+  };
+  collisionBoard.elements.push(collisionStroke);
+  const beforeCollision = serializeBoard(collisionBoard);
+  assert.equal(beforeCollision, serializeBoardUncached(collisionBoard));
+  collisionStroke.points[1].x = 0;
+  collisionStroke.points[2].x = 200;
+  collisionStroke.points[3].x = 0;
+  const afterCollision = serializeBoard(collisionBoard);
+  assert.equal(afterCollision, serializeBoardUncached(collisionBoard));
+  assert.ok(afterCollision.includes('"x":200'));
+  assert.notEqual(afterCollision, beforeCollision);
 });
 
 test("M19 eraser exact tangency and endpoint touch leave stroke intact while crossing splits cleanly", () => {

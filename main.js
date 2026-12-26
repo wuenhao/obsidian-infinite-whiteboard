@@ -1991,6 +1991,33 @@ function referencedAssetPaths(element) {
 }
 
 // src/persistence/serialization.ts
+function sameNumber(a, b) {
+  return a === b || a !== a && b !== b;
+}
+function strokePointsMatchSnapshot(pts, snap) {
+  const len = pts.length;
+  if (snap.length !== len * 4) return false;
+  for (let i = 0; i < len; i++) {
+    const p = pts[i];
+    const j = i * 4;
+    if (!sameNumber(p.x, snap[j]) || !sameNumber(p.y, snap[j + 1]) || !sameNumber(p.pressure, snap[j + 2]) || !sameNumber(p.time, snap[j + 3])) {
+      return false;
+    }
+  }
+  return true;
+}
+function snapshotStrokePoints(pts) {
+  const snap = new Float64Array(pts.length * 4);
+  for (let i = 0; i < pts.length; i++) {
+    const p = pts[i];
+    const j = i * 4;
+    snap[j] = p.x;
+    snap[j + 1] = p.y;
+    snap[j + 2] = p.pressure;
+    snap[j + 3] = p.time;
+  }
+  return snap;
+}
 var serializedElementCache = /* @__PURE__ */ new WeakMap();
 function persistentElement(element) {
   const base = {
@@ -2087,28 +2114,11 @@ function persistentElement(element) {
   });
 }
 function serializeElementCached(element) {
-  var _a, _b, _c, _d, _e, _f, _g, _h, _i, _j, _k, _l, _m, _n, _o, _p;
   const cached = serializedElementCache.get(element);
   if (element.type === "stroke") {
     const pts = element.points;
-    const len = pts.length;
-    const first = len > 0 ? pts[0] : void 0;
-    const last = len > 0 ? pts[len - 1] : void 0;
     const b = element.brush;
-    let sumX = 0;
-    let sumY = 0;
-    let sumP = 0;
-    let sumT = 0;
-    let weighted = 0;
-    for (let i = 0; i < len; i++) {
-      const p = pts[i];
-      sumX += p.x;
-      sumY += p.y;
-      sumP += p.pressure;
-      sumT += p.time;
-      weighted += (p.x * 1.37 + p.y * 2.19 + p.pressure * 3.73 + p.time * 0.61) * (i + 1);
-    }
-    if (cached && cached.kind === "stroke" && cached.id === element.id && cached.createdAt === element.createdAt && cached.updatedAt === element.updatedAt && cached.locked === element.locked && cached.tool === element.tool && cached.color === element.color && cached.size === element.size && cached.opacity === element.opacity && cached.brushKind === (b == null ? void 0 : b.kind) && cached.brushColor === (b == null ? void 0 : b.color) && cached.brushSize === (b == null ? void 0 : b.size) && cached.brushOpacity === (b == null ? void 0 : b.opacity) && cached.brushPressure === (b == null ? void 0 : b.pressure) && cached.brushInkEngine === (b == null ? void 0 : b.inkEngine) && cached.brushStabilization === (b == null ? void 0 : b.stabilization) && cached.brushTaper === (b == null ? void 0 : b.taper) && cached.pointCount === len && cached.firstX === ((_a = first == null ? void 0 : first.x) != null ? _a : Number.NaN) && cached.firstY === ((_b = first == null ? void 0 : first.y) != null ? _b : Number.NaN) && cached.firstP === ((_c = first == null ? void 0 : first.pressure) != null ? _c : Number.NaN) && cached.firstT === ((_d = first == null ? void 0 : first.time) != null ? _d : Number.NaN) && cached.lastX === ((_e = last == null ? void 0 : last.x) != null ? _e : Number.NaN) && cached.lastY === ((_f = last == null ? void 0 : last.y) != null ? _f : Number.NaN) && cached.lastP === ((_g = last == null ? void 0 : last.pressure) != null ? _g : Number.NaN) && cached.lastT === ((_h = last == null ? void 0 : last.time) != null ? _h : Number.NaN) && cached.sumX === sumX && cached.sumY === sumY && cached.sumP === sumP && cached.sumT === sumT && cached.weighted === weighted) {
+    if (cached && cached.kind === "stroke" && cached.id === element.id && cached.createdAt === element.createdAt && cached.updatedAt === element.updatedAt && cached.locked === element.locked && cached.tool === element.tool && cached.color === element.color && sameNumber(cached.size, element.size) && (cached.opacity === element.opacity || cached.opacity !== void 0 && element.opacity !== void 0 && sameNumber(cached.opacity, element.opacity)) && cached.brushKind === (b == null ? void 0 : b.kind) && cached.brushColor === (b == null ? void 0 : b.color) && (cached.brushSize === (b == null ? void 0 : b.size) || cached.brushSize !== void 0 && (b == null ? void 0 : b.size) !== void 0 && sameNumber(cached.brushSize, b.size)) && (cached.brushOpacity === (b == null ? void 0 : b.opacity) || cached.brushOpacity !== void 0 && (b == null ? void 0 : b.opacity) !== void 0 && sameNumber(cached.brushOpacity, b.opacity)) && cached.brushPressure === (b == null ? void 0 : b.pressure) && cached.brushInkEngine === (b == null ? void 0 : b.inkEngine) && (cached.brushStabilization === (b == null ? void 0 : b.stabilization) || cached.brushStabilization !== void 0 && (b == null ? void 0 : b.stabilization) !== void 0 && sameNumber(cached.brushStabilization, b.stabilization)) && (cached.brushTaper === (b == null ? void 0 : b.taper) || cached.brushTaper !== void 0 && (b == null ? void 0 : b.taper) !== void 0 && sameNumber(cached.brushTaper, b.taper)) && strokePointsMatchSnapshot(pts, cached.pointsSnapshot)) {
       return cached.json;
     }
     const json2 = JSON.stringify(persistentElement(element));
@@ -2131,20 +2141,7 @@ function serializeElementCached(element) {
       brushInkEngine: b == null ? void 0 : b.inkEngine,
       brushStabilization: b == null ? void 0 : b.stabilization,
       brushTaper: b == null ? void 0 : b.taper,
-      pointCount: len,
-      firstX: (_i = first == null ? void 0 : first.x) != null ? _i : Number.NaN,
-      firstY: (_j = first == null ? void 0 : first.y) != null ? _j : Number.NaN,
-      firstP: (_k = first == null ? void 0 : first.pressure) != null ? _k : Number.NaN,
-      firstT: (_l = first == null ? void 0 : first.time) != null ? _l : Number.NaN,
-      lastX: (_m = last == null ? void 0 : last.x) != null ? _m : Number.NaN,
-      lastY: (_n = last == null ? void 0 : last.y) != null ? _n : Number.NaN,
-      lastP: (_o = last == null ? void 0 : last.pressure) != null ? _o : Number.NaN,
-      lastT: (_p = last == null ? void 0 : last.time) != null ? _p : Number.NaN,
-      sumX,
-      sumY,
-      sumP,
-      sumT,
-      weighted
+      pointsSnapshot: snapshotStrokePoints(pts)
     });
     return json2;
   }

@@ -1,4 +1,4 @@
-import { BoardData, BoardElement } from "../model/types";
+import { BoardData, BoardElement, Point } from "../model/types";
 import { visitElement } from "../model/element-visitor";
 
 interface CachedStrokeEntry {
@@ -20,20 +20,42 @@ interface CachedStrokeEntry {
   brushInkEngine: string | undefined;
   brushStabilization: number | undefined;
   brushTaper: number | undefined;
-  pointCount: number;
-  firstX: number;
-  firstY: number;
-  firstP: number;
-  firstT: number;
-  lastX: number;
-  lastY: number;
-  lastP: number;
-  lastT: number;
-  sumX: number;
-  sumY: number;
-  sumP: number;
-  sumT: number;
-  weighted: number;
+  pointsSnapshot: Float64Array;
+}
+
+function sameNumber(a: number, b: number): boolean {
+  return a === b || (a !== a && b !== b);
+}
+
+function strokePointsMatchSnapshot(pts: readonly Point[], snap: Float64Array): boolean {
+  const len = pts.length;
+  if (snap.length !== len * 4) return false;
+  for (let i = 0; i < len; i++) {
+    const p = pts[i];
+    const j = i * 4;
+    if (
+      !sameNumber(p.x, snap[j]) ||
+      !sameNumber(p.y, snap[j + 1]) ||
+      !sameNumber(p.pressure, snap[j + 2]) ||
+      !sameNumber(p.time, snap[j + 3])
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function snapshotStrokePoints(pts: readonly Point[]): Float64Array {
+  const snap = new Float64Array(pts.length * 4);
+  for (let i = 0; i < pts.length; i++) {
+    const p = pts[i];
+    const j = i * 4;
+    snap[j] = p.x;
+    snap[j + 1] = p.y;
+    snap[j + 2] = p.pressure;
+    snap[j + 3] = p.time;
+  }
+  return snap;
 }
 
 interface CachedImageEntry {
@@ -215,23 +237,7 @@ function serializeElementCached(element: BoardElement): string {
   const cached = serializedElementCache.get(element);
   if (element.type === "stroke") {
     const pts = element.points;
-    const len = pts.length;
-    const first = len > 0 ? pts[0] : undefined;
-    const last = len > 0 ? pts[len - 1] : undefined;
     const b = element.brush;
-    let sumX = 0;
-    let sumY = 0;
-    let sumP = 0;
-    let sumT = 0;
-    let weighted = 0;
-    for (let i = 0; i < len; i++) {
-      const p = pts[i];
-      sumX += p.x;
-      sumY += p.y;
-      sumP += p.pressure;
-      sumT += p.time;
-      weighted += (p.x * 1.37 + p.y * 2.19 + p.pressure * 3.73 + p.time * 0.61) * (i + 1);
-    }
     if (
       cached &&
       cached.kind === "stroke" &&
@@ -241,30 +247,17 @@ function serializeElementCached(element: BoardElement): string {
       cached.locked === element.locked &&
       cached.tool === element.tool &&
       cached.color === element.color &&
-      cached.size === element.size &&
-      cached.opacity === element.opacity &&
+      sameNumber(cached.size, element.size) &&
+      (cached.opacity === element.opacity || (cached.opacity !== undefined && element.opacity !== undefined && sameNumber(cached.opacity, element.opacity))) &&
       cached.brushKind === b?.kind &&
       cached.brushColor === b?.color &&
-      cached.brushSize === b?.size &&
-      cached.brushOpacity === b?.opacity &&
+      (cached.brushSize === b?.size || (cached.brushSize !== undefined && b?.size !== undefined && sameNumber(cached.brushSize, b.size))) &&
+      (cached.brushOpacity === b?.opacity || (cached.brushOpacity !== undefined && b?.opacity !== undefined && sameNumber(cached.brushOpacity, b.opacity))) &&
       cached.brushPressure === b?.pressure &&
       cached.brushInkEngine === b?.inkEngine &&
-      cached.brushStabilization === b?.stabilization &&
-      cached.brushTaper === b?.taper &&
-      cached.pointCount === len &&
-      cached.firstX === (first?.x ?? Number.NaN) &&
-      cached.firstY === (first?.y ?? Number.NaN) &&
-      cached.firstP === (first?.pressure ?? Number.NaN) &&
-      cached.firstT === (first?.time ?? Number.NaN) &&
-      cached.lastX === (last?.x ?? Number.NaN) &&
-      cached.lastY === (last?.y ?? Number.NaN) &&
-      cached.lastP === (last?.pressure ?? Number.NaN) &&
-      cached.lastT === (last?.time ?? Number.NaN) &&
-      cached.sumX === sumX &&
-      cached.sumY === sumY &&
-      cached.sumP === sumP &&
-      cached.sumT === sumT &&
-      cached.weighted === weighted
+      (cached.brushStabilization === b?.stabilization || (cached.brushStabilization !== undefined && b?.stabilization !== undefined && sameNumber(cached.brushStabilization, b.stabilization))) &&
+      (cached.brushTaper === b?.taper || (cached.brushTaper !== undefined && b?.taper !== undefined && sameNumber(cached.brushTaper, b.taper))) &&
+      strokePointsMatchSnapshot(pts, cached.pointsSnapshot)
     ) {
       return cached.json;
     }
@@ -288,20 +281,7 @@ function serializeElementCached(element: BoardElement): string {
       brushInkEngine: b?.inkEngine,
       brushStabilization: b?.stabilization,
       brushTaper: b?.taper,
-      pointCount: len,
-      firstX: first?.x ?? Number.NaN,
-      firstY: first?.y ?? Number.NaN,
-      firstP: first?.pressure ?? Number.NaN,
-      firstT: first?.time ?? Number.NaN,
-      lastX: last?.x ?? Number.NaN,
-      lastY: last?.y ?? Number.NaN,
-      lastP: last?.pressure ?? Number.NaN,
-      lastT: last?.time ?? Number.NaN,
-      sumX,
-      sumY,
-      sumP,
-      sumT,
-      weighted
+      pointsSnapshot: snapshotStrokePoints(pts)
     });
     return json;
   }
@@ -482,6 +462,23 @@ function serializeElementCached(element: BoardElement): string {
     cropH: c.height
   });
   return json;
+}
+
+export function invalidateSerializedElementCache(element: BoardElement): void {
+  serializedElementCache.delete(element);
+}
+
+export function serializeBoardUncached(board: BoardData): string {
+  const revision = {
+    documentId: board.revision.documentId,
+    revisionId: board.revision.revisionId,
+    parentRevisionId: board.revision.parentRevisionId,
+    ancestors: [...board.revision.ancestors],
+    generation: board.revision.generation
+  };
+  const camera = { x: board.camera.x, y: board.camera.y, zoom: board.camera.zoom };
+  const fragments = board.elements.map((element) => JSON.stringify(persistentElement(element)));
+  return `{"schemaVersion":${JSON.stringify(board.schemaVersion)},"updatedAt":${JSON.stringify(board.updatedAt)},"revision":${JSON.stringify(revision)},"camera":${JSON.stringify(camera)},"elements":[${fragments.join(",")}]}`;
 }
 
 export function serializeBoard(board: BoardData): string {
