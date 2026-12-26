@@ -858,23 +858,26 @@ export class SelectionActionsController {
     return false;
   }
 
-  commitTextEdit(elementId: string, nextText: string): void {
-    if (!this.host.isEditingAllowed()) return;
+  commitTextEdit(elementId: string, nextText: string): boolean {
+    if (!this.host.isEditingAllowed()) return false;
     const target = this.host.getData().elements.find((el) => el.id === elementId);
-    if (!target || target.locked) return;
+    if (!target || target.locked) return false;
     const now = new Date().toISOString();
     if (target.type === "text") {
+      if (target.text === nextText) return true;
       const requiredHeight = measureTextElementRequiredHeight(target, nextText);
       const nextHeight = Math.max(target.height, requiredHeight);
-      if (target.text === nextText && nextHeight === target.height) return;
       const updated: BoardText = { ...target, text: nextText, height: nextHeight, updatedAt: now };
       this.recordSelectionUpdate([target], [updated], t("history.editText"));
+      return true;
     } else if (target.type === "shape") {
       const normalized = nextText.trim() || undefined;
-      if (target.label === normalized) return;
+      if (target.label === normalized) return true;
       const updated: BoardShape = { ...target, label: normalized, updatedAt: now };
       this.recordSelectionUpdate([target], [updated], t("history.editShapeLabel"));
+      return true;
     }
+    return false;
   }
 
   async openSelectedNote(): Promise<void> {

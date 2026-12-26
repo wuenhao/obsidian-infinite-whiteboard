@@ -251,3 +251,61 @@ import { context, deferred, harness, imageFile, waitFor } from "../tests/helpers
   }
   console.log("✓ M05 stale clipboard read started on A does not import into B");
 }
+
+// BLOCKER-01: A edits (rev 10, save in-flight) -> edits again (rev 11) -> onUnloadFile -> B opens -> A's rev 11 MUST be preserved
+{
+  const { view, files, contents, delayWrite } = harness();
+  await view.onLoadFile(files.a);
+  view.data.camera.x = 10;
+  view.markDirty();
+  const { gate, started } = delayWrite();
+  const oldSave = view.saveNow();
+  await waitFor(started.promise, "BLOCKER-01 rev 10 save");
+  view.data.elements.push({
+    id: "a-rev-11", type: "stroke", tool: "pen", color: "#111", size: 3,
+    createdAt: "2026-12-26T00:00:00.000Z", updatedAt: "2026-12-26T00:00:00.000Z",
+    points: [{ x: 1, y: 2, pressure: 0.5, time: 0 }]
+  });
+  view.markDirty();
+  const delayedUnload = view.onUnloadFile(files.a);
+  await Promise.resolve();
+  await view.onLoadFile(files.b);
+  gate.resolve();
+  await Promise.all([oldSave, delayedUnload]);
+  assert.equal(view.file, files.b, "BLOCKER-01: B must remain active");
+  assert.equal(view.data.revision.documentId, "b");
+  assert.equal(JSON.parse(contents.get(files.b.path)).elements.length, 0, "BLOCKER-01: B must not be contaminated");
+  const recoveryFiles = [...contents.entries()].filter(([path, raw]) => path !== files.a.path && path !== files.b.path && raw.includes("a-rev-11"));
+  assert.equal(recoveryFiles.length, 1, "BLOCKER-01: A's detached final edit (a-rev-11) must be saved to a recovery copy");
+  console.log("✓ BLOCKER-01 detached unload preserves A's final edit (rev 11) without contaminating B");
+}
+
+// BLOCKER-01 fallback: when detached recovery copy creation also fails, unsavedRecovery retains A's rev 11
+{
+  const { view, files, contents, delayWrite } = harness();
+  await view.onLoadFile(files.a);
+  view.data.camera.x = 10;
+  view.markDirty();
+  const { gate, started } = delayWrite();
+  const oldSave = view.saveNow();
+  await waitFor(started.promise, "BLOCKER-01 fallback rev 10 save");
+  view.data.elements.push({
+    id: "a-rev-11-mem", type: "stroke", tool: "pen", color: "#111", size: 3,
+    createdAt: "2026-12-26T00:00:00.000Z", updatedAt: "2026-12-26T00:00:00.000Z",
+    points: [{ x: 3, y: 4, pressure: 0.5, time: 0 }]
+  });
+  view.markDirty();
+  const origCreate = view.app.vault.create;
+  view.app.vault.create = async () => { throw new Error("disk full"); };
+  const delayedUnload = view.onUnloadFile(files.a);
+  await Promise.resolve();
+  await view.onLoadFile(files.b);
+  gate.resolve();
+  await Promise.all([oldSave, delayedUnload]);
+  view.app.vault.create = origCreate;
+  assert.equal(view.file, files.b, "BLOCKER-01 fallback: B must stay open and unharmed");
+  const retained = view.plugin.unsavedRecovery.list().find((s) => s.raw.includes("a-rev-11-mem"));
+  assert.ok(retained, "BLOCKER-01 fallback: unsavedRecovery must retain A's final edit when recovery copy write fails");
+  assert.equal(JSON.parse(contents.get(files.b.path)).elements.length, 0);
+  console.log("✓ BLOCKER-01 fallback captures detached edit into unsavedRecovery when Vault create fails");
+}

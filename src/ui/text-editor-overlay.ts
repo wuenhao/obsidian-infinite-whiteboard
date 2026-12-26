@@ -38,9 +38,16 @@ export function clampEditorRectToVisualViewport(
   return { x: clampedX, y: clampedY, h: clampedH };
 }
 
+export interface RejectedTextDraft {
+  elementId: string;
+  elementType: "text" | "shape";
+  text: string;
+}
+
 export interface TextEditorCallbacks {
-  onCommit(elementId: string, nextText: string): void;
+  onCommit(elementId: string, nextText: string): boolean | void;
   onCancel(elementId: string): void;
+  onRejectedDraft?(draft: RejectedTextDraft): void;
   onChange?(): void;
 }
 
@@ -61,6 +68,7 @@ export class TextEditorOverlay {
   private pendingCommitAfterComposition = false;
   private initialValue = "";
   private closed = false;
+  private committing = false;
   private openedAt = 0;
 
   constructor(
@@ -87,6 +95,15 @@ export class TextEditorOverlay {
   peekDraft(): { id: string; text: string } | null {
     if (this.closed || !this.activeElement || !this.textarea) return null;
     return { id: this.activeElement.id, text: this.textarea.value };
+  }
+
+  peekTypedDraft(): RejectedTextDraft | null {
+    if (this.closed || !this.activeElement || !this.textarea) return null;
+    return {
+      elementId: this.activeElement.id,
+      elementType: this.activeElement.type,
+      text: this.textarea.value
+    };
   }
 
   open(element: EditableTextElement, camera: Camera, anchorWorld: ScreenPoint | null = null, darkCanvas = false): void {
@@ -181,7 +198,7 @@ export class TextEditorOverlay {
       }
     }, { signal });
     textarea.addEventListener("blur", () => {
-      if (this.closed) return;
+      if (this.closed || this.committing) return;
       if (this.composing) {
         this.pendingCommitAfterComposition = true;
         return;
@@ -325,23 +342,45 @@ export class TextEditorOverlay {
     }
   }
 
-  commitAndClose(force = false): void {
-    if (this.closed || !this.activeElement || !this.textarea) return;
+  commitAndClose(force = false): boolean {
+    if (this.closed || this.committing || !this.activeElement || !this.textarea) return false;
     if (!force && this.composing) {
       this.pendingCommitAfterComposition = true;
-      return;
+      return false;
     }
     this.pendingCommitAfterComposition = false;
-    const id = this.activeElement.id;
+    const active = this.activeElement;
+    const id = active.id;
     const textarea = this.textarea;
+    const nextText = textarea.value;
+    const hadChanges = this.hasUnsavedDraft();
+    this.committing = true;
+    let accepted: boolean | void;
+    try {
+      accepted = this.callbacks.onCommit(id, nextText);
+    } finally {
+      this.committing = false;
+    }
+    if (accepted === false) {
+      if (hadChanges) {
+        this.callbacks.onRejectedDraft?.({ elementId: id, elementType: active.type, text: nextText });
+      }
+      if (!force) return false;
+      this.closed = true;
+      if (document.activeElement === textarea) {
+        textarea.blur();
+      }
+      this.teardown(true);
+      this.callbacks.onChange?.();
+      return false;
+    }
     this.closed = true;
     if (document.activeElement === textarea) {
       textarea.blur();
     }
-    const nextText = textarea.value;
     this.teardown(true);
-    this.callbacks.onCommit(id, nextText);
     this.callbacks.onChange?.();
+    return true;
   }
 
   cancel(): void {

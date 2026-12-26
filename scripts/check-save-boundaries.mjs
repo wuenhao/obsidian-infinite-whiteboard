@@ -393,3 +393,118 @@ import { harness, fixture, waitFor, TextEditorOverlay, context as harnessContext
     harnessContext.window = origWin;
   }
 }
+
+// BLOCKER-04: transient vault.read() failure during Sync check captures active text draft & recovers cleanly when readable again
+{
+  function makeDraftNode(tag) {
+    const listeners = new Map();
+    return {
+      tag, value: "", rows: 1, style: { setProperty() {} },
+      classList: { add() {} },
+      addEventListener(type, fn) {
+        if (!listeners.has(type)) listeners.set(type, []);
+        listeners.get(type).push(fn);
+      },
+      dispatch(type, extra = {}) {
+        for (const fn of [...(listeners.get(type) ?? [])]) {
+          fn({ preventDefault() {}, stopPropagation() {}, ...extra });
+        }
+      },
+      createEl(childTag) { return makeDraftNode(childTag); },
+      focus() {}, blur() {}, setSelectionRange() {}, remove() {}
+    };
+  }
+  const origDoc = harnessContext.document;
+  const origWin = harnessContext.window;
+  harnessContext.document = { ...origDoc, activeElement: null };
+  harnessContext.window = {
+    ...origWin,
+    setTimeout: () => 0,
+    requestAnimationFrame: (cb) => { cb(); return 0; }
+  };
+  try {
+    const h = harness();
+    const textBoard = JSON.parse(fixture("a"));
+    textBoard.elements = [{
+      id: "b04-t", type: "text", variant: "text", text: "原文", x: 0, y: 0, width: 200, height: 60,
+      fontSize: 18, color: "#111111", rotation: 0,
+      createdAt: "2026-12-26T00:00:00.000Z", updatedAt: "2026-12-26T00:00:00.000Z"
+    }];
+    h.contents.set(h.files.a.path, JSON.stringify(textBoard));
+    await h.view.onLoadFile(h.files.a);
+    const session = h.view.boardSession.currentForFile(h.files.a);
+
+    let rejectedDraft = null;
+    const overlay = new TextEditorOverlay({ createDiv: () => makeDraftNode("div") }, {
+      onCommit: (id, nextText) => h.view.selectionActions.commitTextEdit(id, nextText),
+      onCancel: () => {},
+      onRejectedDraft: (draft) => {
+        rejectedDraft = draft;
+        h.view.preservedUncommittedDraft = draft;
+      }
+    });
+    h.view.textEditorOverlay = overlay;
+    overlay.open(h.view.data.elements[0], { x: 0, y: 0, zoom: 1 });
+    overlay.textarea.value = "未提交草稿-B04";
+
+    const origRead = h.view.app.vault.read;
+    h.view.app.vault.read = async () => { throw new Error("transient io"); };
+    await h.view.syncController.checkExternalModify(h.files.a, session);
+    assert.equal(h.view.canSave, false, "BLOCKER-04: read failure must lock writes");
+    assert.equal(h.view.syncController.transientReadError, true);
+    assert.equal(h.view.preservedUncommittedDraft?.text, "未提交草稿-B04", "BLOCKER-04: draft must be captured before locking");
+
+    // Non-force close while locked must keep editor open and NOT destroy draft
+    const committed = overlay.commitAndClose(false);
+    assert.equal(committed, false, "BLOCKER-04: rejected commit must return false");
+    assert.equal(overlay.isActive(), true, "BLOCKER-04: non-force commit must keep editor open when rejected");
+    assert.equal(rejectedDraft?.text, "未提交草稿-B04");
+
+    // Closing the board while reads still fail MUST retain draft in unsavedRecovery
+    let unloadThrew = false;
+    try { await h.view.onUnloadFile(h.files.a); } catch { unloadThrew = true; }
+    assert.equal(unloadThrew, true, "BLOCKER-04: failed readback during recovery copy must report failure");
+    const retainedDraft = h.view.plugin.unsavedRecovery.list().find((s) => s.raw.includes("未提交草稿-B04"));
+    assert.ok(retainedDraft, "BLOCKER-04: unsavedRecovery must preserve active draft when recovery copy readback fails");
+
+    // Closing the board once vault.read recovers writes the recovery copy containing the draft
+    h.view.app.vault.read = origRead;
+    const hCopy = harness();
+    hCopy.contents.set(hCopy.files.a.path, JSON.stringify(textBoard));
+    await hCopy.view.onLoadFile(hCopy.files.a);
+    const sCopy = hCopy.view.boardSession.currentForFile(hCopy.files.a);
+    const overlayCopy = new TextEditorOverlay({ createDiv: () => makeDraftNode("div") }, {
+      onCommit: (id, nextText) => hCopy.view.selectionActions.commitTextEdit(id, nextText),
+      onCancel: () => {},
+      onRejectedDraft: (draft) => { hCopy.view.preservedUncommittedDraft = draft; }
+    });
+    hCopy.view.textEditorOverlay = overlayCopy;
+    overlayCopy.open(hCopy.view.data.elements[0], { x: 0, y: 0, zoom: 1 });
+    overlayCopy.textarea.value = "未提交草稿-B04-copy";
+    const origReadCopy = hCopy.view.app.vault.read;
+    hCopy.view.app.vault.read = async () => { throw new Error("transient io"); };
+    await hCopy.view.syncController.checkExternalModify(hCopy.files.a, sCopy);
+    hCopy.view.app.vault.read = origReadCopy;
+    await hCopy.view.onUnloadFile(hCopy.files.a);
+    const recoveryWithDraft = [...hCopy.contents.entries()].filter(([p, raw]) => p !== hCopy.files.a.path && raw.includes("未提交草稿-B04-copy"));
+    assert.equal(recoveryWithDraft.length, 1, "BLOCKER-04: unload after read failure must persist uncommitted draft in recovery copy");
+
+    // Recovery check: transient read failure unlocks when subsequent read returns unchanged lastSavedContent
+    const h2 = harness();
+    await h2.view.onLoadFile(h2.files.a);
+    const s2 = h2.view.boardSession.currentForFile(h2.files.a);
+    const origRead2 = h2.view.app.vault.read;
+    h2.view.app.vault.read = async () => { throw new Error("transient io"); };
+    await h2.view.syncController.checkExternalModify(h2.files.a, s2);
+    assert.equal(h2.view.canSave, false);
+    h2.view.app.vault.read = origRead2;
+    await h2.view.syncController.checkExternalModify(h2.files.a, s2);
+    assert.equal(h2.view.canSave, true, "BLOCKER-04: transient I/O error must recover when file becomes readable with identical content");
+    assert.equal(h2.view.syncController.loadFailed, false);
+    h.view.app.vault.read = origRead;
+    console.log("✓ BLOCKER-04 Sync read failure preserves active draft & transient I/O error recovers cleanly");
+  } finally {
+    harnessContext.document = origDoc;
+    harnessContext.window = origWin;
+  }
+}

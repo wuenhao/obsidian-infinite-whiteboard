@@ -31,6 +31,7 @@ export interface BoardSyncHost {
   isEditingAllowed(): boolean;
   isInputActive(): boolean;
   hasPendingTextDraft?(): boolean;
+  capturePendingTextDraft?(): void;
   flushPendingTextDraft?(): void;
   cancelPendingTextDraft?(): void;
   rebuildSpatialIndex(): void;
@@ -60,11 +61,13 @@ export class BoardSyncController {
   readonly conflictRecovery = new ConflictRecoveryState();
   canSave = true;
   loadFailed = false;
+  transientReadError = false;
   protectedBackupPath: string | null = null;
   damagedRawContent: string | null = null;
   saveTimer = 0;
   externalCheckTimer = 0;
   private externalCheckCount = 0;
+  private savedSessionRevisions = new Map<number, number>();
   visibleSaveState: SaveState = "saved";
   statusEl!: HTMLElement;
   boardTitleEl: HTMLElement | null = null;
@@ -128,6 +131,7 @@ export class BoardSyncController {
       this.host.setData(parsed.board);
       this.sourceSchemaVersion = parsed.sourceSchemaVersion;
       this.loadFailed = false;
+      this.transientReadError = false;
       this.damagedRawContent = null;
       this.host.rebuildSpatialIndex();
       this.host.invalidateSceneCache();
@@ -321,6 +325,14 @@ export class BoardSyncController {
         data.revision = result.revision;
         this.sourceSchemaVersion = data.schemaVersion;
         this.state.completeWrite(result.content, revisionAtStart);
+        this.savedSessionRevisions.set(
+          session.id,
+          Math.max(this.savedSessionRevisions.get(session.id) ?? 0, revisionAtStart)
+        );
+        if (this.savedSessionRevisions.size > 32) {
+          const oldest = this.savedSessionRevisions.keys().next().value;
+          if (oldest !== undefined) this.savedSessionRevisions.delete(oldest);
+        }
         this.saveRetry.reset();
         if (!this.dirty) {
           const retained = this.host.unsavedRecovery.list().find((snapshot) => snapshot.key === `${this.host.recoveryOwnerId}:${session.id}`);
@@ -364,12 +376,25 @@ export class BoardSyncController {
     if (!this.host.boardSession.isCurrent(session) || !current || file.path !== current.path || this.conflictDetected) return;
     this.externalCheckCount += 1;
     let raw = "";
+    let readSucceeded = false;
     try {
       raw = await this.host.app.vault.read(file);
+      readSucceeded = true;
       const afterRead = this.host.getFile();
       if (!this.host.boardSession.isCurrent(session) || !afterRead || file.path !== afterRead.path || this.conflictDetected) return;
       const decision = this.state.classifyExternal(raw, Boolean(this.host.hasPendingTextDraft?.()));
-      if (decision === "ignore") return;
+      if (decision === "ignore") {
+        if (this.transientReadError && !this.damagedRawContent && !this.conflictDetected) {
+          this.transientReadError = false;
+          this.loadFailed = false;
+          this.canSave = !this.protectedBackupPath;
+          this.host.onSetSaveState(
+            this.protectedBackupPath ? "error" : (this.dirty ? "unsaved" : "saved"),
+            this.protectedBackupPath ? t("save.backupReadOnlyDetail") : undefined
+          );
+        }
+        return;
+      }
       if (decision === "conflict") {
         await this.protectConflict(t("save.conflictSyncOverlap"), session, raw);
         return;
@@ -394,6 +419,7 @@ export class BoardSyncController {
       this.host.setData(external);
       this.sourceSchemaVersion = parsedExternal.sourceSchemaVersion;
       this.loadFailed = false;
+      this.transientReadError = false;
       this.damagedRawContent = null;
       this.canSave = !this.protectedBackupPath;
       this.host.rebuildSpatialIndex();
@@ -411,10 +437,12 @@ export class BoardSyncController {
     } catch (error) {
       if (!this.host.boardSession.isCurrent(session)) return;
       console.error("Infinite Board: external update failed", error);
+      this.host.capturePendingTextDraft?.();
       window.clearTimeout(this.saveTimer);
       this.saveTimer = 0;
       this.loadFailed = true;
-      this.damagedRawContent = raw || null;
+      this.transientReadError = !readSucceeded;
+      this.damagedRawContent = readSucceeded ? (raw || null) : null;
       this.canSave = false;
       this.host.onSetSaveState("error", t("save.syncReadFailed"));
     } finally {
@@ -497,11 +525,16 @@ export class BoardSyncController {
     this.externalCheckTimer = 0;
   }
 
+  lastSavedRevisionForSession(sessionId: number): number {
+    return this.savedSessionRevisions.get(sessionId) ?? 0;
+  }
+
   resetSession(): void {
     this.clearTimers();
     this.externalCheckCount = 0;
     this.boardTitleEl = null;
     this.loadFailed = false;
+    this.transientReadError = false;
     this.protectedBackupPath = null;
     this.damagedRawContent = null;
     this.canSave = false;
