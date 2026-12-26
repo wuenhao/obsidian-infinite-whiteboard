@@ -7041,14 +7041,33 @@ var UnsavedRecoveryModal = class extends import_obsidian4.Modal {
     var _a;
     listEl.empty();
     const memoryItems = this.recovery.list();
-    const persistedItems = this.coordinator ? await this.coordinator.listPendingMetadata() : [];
+    const allPersisted = this.coordinator ? await this.coordinator.listPendingMetadata() : [];
+    const seenScopes = /* @__PURE__ */ new Set();
+    const persistedItems = [];
+    for (const item of allPersisted) {
+      if (seenScopes.has(item.scopeKey)) continue;
+      seenScopes.add(item.scopeKey);
+      persistedItems.push(item);
+    }
     if (!memoryItems.length && !persistedItems.length) {
       listEl.createDiv({ cls: "infinite-board-recovery-empty", text: t("modal.unsavedEmpty") });
       return;
     }
     const modeLabel = ((_a = this.coordinator) == null ? void 0 : _a.storageMode) === "indexeddb" ? t("modal.recoveryModePersistent") : t("modal.recoveryModeMemory");
+    const persistedByPath = /* @__PURE__ */ new Map();
+    for (const item of persistedItems) {
+      const list = persistedByPath.get(item.sourcePath);
+      if (list) list.push(item);
+      else persistedByPath.set(item.sourcePath, [item]);
+    }
+    const uniqueMemoryItems = memoryItems.filter((mem) => {
+      const candidates = persistedByPath.get(mem.sourcePath);
+      if (!(candidates == null ? void 0 : candidates.length)) return true;
+      const memChecksum = computeContentChecksum(mem.raw);
+      return !candidates.some((meta) => meta.checksum === memChecksum);
+    });
     for (const meta of persistedItems) {
-      const row = listEl.createDiv({ cls: "infinite-board-recovery-row" });
+      const row = listEl.createDiv({ cls: "infinite-board-recovery-row", attr: { "data-recovery-kind": "persisted" } });
       const info = row.createDiv({ cls: "infinite-board-recovery-info" });
       info.createDiv({ cls: "infinite-board-recovery-path", text: meta.sourcePath });
       const detail = `${modeLabel} \xB7 ${formatBytes(meta.byteLength)} \xB7 ${new Date(meta.capturedAt).toLocaleString()} \xB7 ${meta.reason}`;
@@ -7061,6 +7080,11 @@ var UnsavedRecoveryModal = class extends import_obsidian4.Modal {
         void this.coordinator.readSnapshot(meta.snapshotId).then(async (snapshot) => {
           if (!snapshot) throw new Error("Snapshot missing");
           const result = await this.savePersistedCopy(snapshot);
+          for (const mem of this.recovery.list()) {
+            if (mem.sourcePath === snapshot.sourcePath && mem.raw === snapshot.raw) {
+              this.recovery.complete(mem);
+            }
+          }
           if (result.unappliedDraft) {
             new import_obsidian4.Notice(t("modal.recoveryMissingDraft"), 9e3);
           }
@@ -7105,8 +7129,8 @@ var UnsavedRecoveryModal = class extends import_obsidian4.Modal {
         });
       }
     }
-    for (const snapshot of memoryItems) {
-      const row = listEl.createDiv({ cls: "infinite-board-recovery-row" });
+    for (const snapshot of uniqueMemoryItems) {
+      const row = listEl.createDiv({ cls: "infinite-board-recovery-row", attr: { "data-recovery-kind": "memory" } });
       const info = row.createDiv({ cls: "infinite-board-recovery-info" });
       info.createDiv({ cls: "infinite-board-recovery-path", text: snapshot.sourcePath });
       info.createDiv({ cls: "infinite-board-recovery-meta", text: t("modal.recoveryModeMemory") });

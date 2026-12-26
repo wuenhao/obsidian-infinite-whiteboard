@@ -2,6 +2,7 @@ import { App, Modal, Notice } from "obsidian";
 import { t } from "../i18n";
 import { BoardRecoveryCoordinator } from "../persistence/recovery-coordinator";
 import { RecoveryMetadata, RecoverySnapshotV1 } from "../persistence/recovery-types";
+import { computeContentChecksum } from "../persistence/recovery-validation";
 import { UnsavedBoardRecovery, UnsavedBoardSnapshot } from "../persistence/unsaved-recovery";
 
 function formatBytes(bytes: number): string {
@@ -33,9 +34,17 @@ export class UnsavedRecoveryModal extends Modal {
   private async renderEntries(listEl: HTMLElement): Promise<void> {
     listEl.empty();
     const memoryItems = this.recovery.list();
-    const persistedItems: RecoveryMetadata[] = this.coordinator
+    const allPersisted: RecoveryMetadata[] = this.coordinator
       ? await this.coordinator.listPendingMetadata()
       : [];
+    // Show only the latest unresolved snapshot per session scope so users never see duplicate revisions.
+    const seenScopes = new Set<string>();
+    const persistedItems: RecoveryMetadata[] = [];
+    for (const item of allPersisted) {
+      if (seenScopes.has(item.scopeKey)) continue;
+      seenScopes.add(item.scopeKey);
+      persistedItems.push(item);
+    }
 
     if (!memoryItems.length && !persistedItems.length) {
       listEl.createDiv({ cls: "infinite-board-recovery-empty", text: t("modal.unsavedEmpty") });
@@ -46,8 +55,22 @@ export class UnsavedRecoveryModal extends Modal {
       ? t("modal.recoveryModePersistent")
       : t("modal.recoveryModeMemory");
 
+    // Hide in-memory rows that are already represented by an identical persisted snapshot for the same path.
+    const persistedByPath = new Map<string, RecoveryMetadata[]>();
+    for (const item of persistedItems) {
+      const list = persistedByPath.get(item.sourcePath);
+      if (list) list.push(item);
+      else persistedByPath.set(item.sourcePath, [item]);
+    }
+    const uniqueMemoryItems = memoryItems.filter((mem) => {
+      const candidates = persistedByPath.get(mem.sourcePath);
+      if (!candidates?.length) return true;
+      const memChecksum = computeContentChecksum(mem.raw);
+      return !candidates.some((meta) => meta.checksum === memChecksum);
+    });
+
     for (const meta of persistedItems) {
-      const row = listEl.createDiv({ cls: "infinite-board-recovery-row" });
+      const row = listEl.createDiv({ cls: "infinite-board-recovery-row", attr: { "data-recovery-kind": "persisted" } });
       const info = row.createDiv({ cls: "infinite-board-recovery-info" });
       info.createDiv({ cls: "infinite-board-recovery-path", text: meta.sourcePath });
       const detail = `${modeLabel} · ${formatBytes(meta.byteLength)} · ${new Date(meta.capturedAt).toLocaleString()} · ${meta.reason}`;
@@ -61,6 +84,12 @@ export class UnsavedRecoveryModal extends Modal {
         void this.coordinator.readSnapshot(meta.snapshotId).then(async (snapshot) => {
           if (!snapshot) throw new Error("Snapshot missing");
           const result = await this.savePersistedCopy!(snapshot);
+          // Clear any identical in-memory duplicate only after verified disk readback succeeded.
+          for (const mem of this.recovery.list()) {
+            if (mem.sourcePath === snapshot.sourcePath && mem.raw === snapshot.raw) {
+              this.recovery.complete(mem);
+            }
+          }
           if (result.unappliedDraft) {
             new Notice(t("modal.recoveryMissingDraft"), 9000);
           }
@@ -106,8 +135,8 @@ export class UnsavedRecoveryModal extends Modal {
       }
     }
 
-    for (const snapshot of memoryItems) {
-      const row = listEl.createDiv({ cls: "infinite-board-recovery-row" });
+    for (const snapshot of uniqueMemoryItems) {
+      const row = listEl.createDiv({ cls: "infinite-board-recovery-row", attr: { "data-recovery-kind": "memory" } });
       const info = row.createDiv({ cls: "infinite-board-recovery-info" });
       info.createDiv({ cls: "infinite-board-recovery-path", text: snapshot.sourcePath });
       info.createDiv({ cls: "infinite-board-recovery-meta", text: t("modal.recoveryModeMemory") });
