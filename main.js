@@ -3286,6 +3286,7 @@ var BoardRecoveryCoordinator = class {
     this.queuedByScope = /* @__PURE__ */ new Map();
     this.retryTimersByScope = /* @__PURE__ */ new Map();
     this.latestVersionByScope = /* @__PURE__ */ new Map();
+    this.preInitWrites = /* @__PURE__ */ new Map();
     this.mutationVersion = 0;
     this.disposed = false;
     this.lastWarningAt = 0;
@@ -3334,7 +3335,7 @@ var BoardRecoveryCoordinator = class {
     this.disposed = false;
   }
   async init(app, channel, isMobile, openStore = () => IndexedDbRecoveryStore.open()) {
-    var _a;
+    var _a, _b, _c;
     if (this.initialized || this.disposed) return;
     this.channel = channel || "infinite-board";
     this.quota = getRecoveryQuota(isMobile);
@@ -3359,8 +3360,36 @@ var BoardRecoveryCoordinator = class {
         opened.close();
         return;
       }
+      const pendingMigration = [...this.preInitWrites.values()].sort(
+        (a, b) => {
+          var _a2, _b2, _c2, _d;
+          return compareVersions(a.editRevision, (_b2 = (_a2 = a.draft) == null ? void 0 : _a2.draftRevision) != null ? _b2 : 0, b.editRevision, (_d = (_c2 = b.draft) == null ? void 0 : _c2.draftRevision) != null ? _d : 0);
+        }
+      );
       this.store = opened;
       this.degradedReason = null;
+      this.initialized = true;
+      for (const item of pendingMigration) {
+        if (this.disposed) {
+          opened.close();
+          return;
+        }
+        const scopeKey = this.scopeKeyFor(item.documentId, item.writerId, item.sessionId);
+        const result = await this.writeSnapshot(scopeKey, item);
+        if (this.disposed) {
+          opened.close();
+          return;
+        }
+        if (result.stored || result.reason === "stale") {
+          this.sessionMemory.completeIfResolved(
+            `${item.writerId}:${item.sessionId}`,
+            item.editRevision,
+            (_c = (_b = item.draft) == null ? void 0 : _b.draftRevision) != null ? _c : 0
+          );
+        }
+      }
+      this.preInitWrites.clear();
+      return;
     } catch (e) {
       if (this.disposed) return;
       this.degradedReason = "indexeddb-open-failed";
@@ -3433,7 +3462,7 @@ var BoardRecoveryCoordinator = class {
     this.retryTimersByScope.delete(scopeKey);
   }
   async captureImmediate(params, retryAttempt = 0, sourceToken) {
-    var _a, _b, _c, _d, _e, _f, _g;
+    var _a, _b, _c, _d, _e, _f, _g, _h;
     if (this.disposed) return { stored: false, reason: "error" };
     const scopeKey = this.scopeKeyFor(params.documentId, params.writerId, params.sessionId);
     const myToken = sourceToken != null ? sourceToken : this.nextToken++;
@@ -3462,9 +3491,20 @@ var BoardRecoveryCoordinator = class {
         this.retryTimersByScope.delete(scopeKey);
       }
     }
+    if (!this.initialized) {
+      const preKey = `${scopeKey}|${incomingSeq}|${incomingDraftRev}`;
+      this.preInitWrites.set(preKey, params);
+      const raw = (_c = params.raw) != null ? _c : params.board ? serializeBoard(params.board) : "";
+      if (raw) {
+        this.sessionMemory.capture(`${params.writerId}:${params.sessionId}`, params.sourcePath, raw, {
+          draft: params.draft,
+          editRevision: params.editRevision
+        });
+      }
+    }
     if (this.inFlightScopes.has(scopeKey)) {
       const prev = this.queuedByScope.get(scopeKey);
-      if (!prev || compareVersions(incomingSeq, incomingDraftRev, prev.params.editRevision, (_d = (_c = prev.params.draft) == null ? void 0 : _c.draftRevision) != null ? _d : 0) >= 0) {
+      if (!prev || compareVersions(incomingSeq, incomingDraftRev, prev.params.editRevision, (_e = (_d = prev.params.draft) == null ? void 0 : _d.draftRevision) != null ? _e : 0) >= 0) {
         this.queuedByScope.set(scopeKey, { params, token: myToken });
       }
       return { stored: false, reason: "stale" };
@@ -3486,7 +3526,7 @@ var BoardRecoveryCoordinator = class {
           this.retryTimersByScope.delete(scopeKey);
         }
       } else if (result.reason !== "stale") {
-        const raw = (_e = params.raw) != null ? _e : params.board ? serializeBoard(params.board) : "";
+        const raw = (_f = params.raw) != null ? _f : params.board ? serializeBoard(params.board) : "";
         if (raw) {
           this.sessionMemory.capture(`${params.writerId}:${params.sessionId}`, params.sourcePath, raw, {
             draft: params.draft,
@@ -3500,7 +3540,7 @@ var BoardRecoveryCoordinator = class {
         }
         const latestAfter = this.latestVersionByScope.get(scopeKey);
         const superseded = Boolean(
-          this.queuedByScope.has(scopeKey) || ((_g = (_f = this.pendingByScope.get(scopeKey)) == null ? void 0 : _f.token) != null ? _g : -1) > myToken || latestAfter && compareVersions(incomingSeq, incomingDraftRev, latestAfter.sequence, latestAfter.draftRevision) < 0
+          this.queuedByScope.has(scopeKey) || ((_h = (_g = this.pendingByScope.get(scopeKey)) == null ? void 0 : _g.token) != null ? _h : -1) > myToken || latestAfter && compareVersions(incomingSeq, incomingDraftRev, latestAfter.sequence, latestAfter.draftRevision) < 0
         );
         if (!superseded && result.reason === "error" && retryAttempt < this.backoffMs.length) {
           const delay = this.backoffMs[retryAttempt];
@@ -3702,6 +3742,7 @@ var BoardRecoveryCoordinator = class {
     this.queuedByScope.clear();
     this.inFlightScopes.clear();
     this.latestVersionByScope.clear();
+    this.preInitWrites.clear();
     this.store.close();
   }
 };
@@ -7692,6 +7733,10 @@ var UnsavedRecoveryModal = class extends import_obsidian4.Modal {
     const seenScopes = /* @__PURE__ */ new Set();
     const persistedItems = [];
     for (const item of allPersisted) {
+      if (item.boardCopyVerified && item.hasDraft) {
+        persistedItems.push(item);
+        continue;
+      }
       if (seenScopes.has(item.scopeKey)) continue;
       seenScopes.add(item.scopeKey);
       persistedItems.push(item);
@@ -7816,9 +7861,17 @@ var UnsavedRecoveryModal = class extends import_obsidian4.Modal {
             return;
           }
           discardBtn.disabled = true;
-          void this.coordinator.discardSnapshot(meta.snapshotId).then(() => {
+          void this.coordinator.discardSnapshot(meta.snapshotId).then((deleted) => {
+            if (!deleted) {
+              discardBtn.disabled = false;
+              new import_obsidian4.Notice(t("modal.unsavedFailed"), 7e3);
+              return;
+            }
             row.remove();
             if (!listEl.children.length) this.close();
+          }).catch(() => {
+            discardBtn.disabled = false;
+            new import_obsidian4.Notice(t("modal.unsavedFailed"), 7e3);
           });
         });
       }
@@ -21971,6 +22024,29 @@ var InfiniteBoardView = class extends import_obsidian29.FileView {
         if (accepted) {
           this.committedDraftRevision = this.draftRevisionCounter;
           this.preservedUncommittedDraft = null;
+          if (!this.dirty && this.committedDraftRevision > 0 && this.file) {
+            const session = this.boardSession.currentForFile(this.file);
+            if (session) {
+              if (this.plugin.recoveryCoordinator) {
+                const scopeKey = this.plugin.recoveryCoordinator.scopeKeyFor(
+                  this.data.revision.documentId,
+                  this.recoveryOwnerId,
+                  String(session.id)
+                );
+                void this.plugin.recoveryCoordinator.acknowledgeSaved(
+                  scopeKey,
+                  this.syncController.revision,
+                  void 0,
+                  this.committedDraftRevision
+                );
+              }
+              this.plugin.unsavedRecovery.completeIfResolved(
+                `${this.recoveryOwnerId}:${session.id}`,
+                this.syncController.revision,
+                this.committedDraftRevision
+              );
+            }
+          }
         }
         this.invalidateSceneCache();
         this.scheduleRender();

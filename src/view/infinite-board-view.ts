@@ -1226,6 +1226,30 @@ export class InfiniteBoardView extends FileView {
         if (accepted) {
           this.committedDraftRevision = this.draftRevisionCounter;
           this.preservedUncommittedDraft = null;
+          // M4-03 (CR57): if text was reverted to original on a clean board, acknowledge the prior persisted draft.
+          if (!this.dirty && this.committedDraftRevision > 0 && this.file) {
+            const session = this.boardSession.currentForFile(this.file);
+            if (session) {
+              if (this.plugin.recoveryCoordinator) {
+                const scopeKey = this.plugin.recoveryCoordinator.scopeKeyFor(
+                  this.data.revision.documentId,
+                  this.recoveryOwnerId,
+                  String(session.id)
+                );
+                void this.plugin.recoveryCoordinator.acknowledgeSaved(
+                  scopeKey,
+                  this.syncController.revision,
+                  undefined,
+                  this.committedDraftRevision
+                );
+              }
+              this.plugin.unsavedRecovery.completeIfResolved(
+                `${this.recoveryOwnerId}:${session.id}`,
+                this.syncController.revision,
+                this.committedDraftRevision
+              );
+            }
+          }
         }
         this.invalidateSceneCache();
         this.scheduleRender();

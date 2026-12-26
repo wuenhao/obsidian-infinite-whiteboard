@@ -46,10 +46,15 @@ export class UnsavedRecoveryModal extends Modal {
     const allPersisted: RecoveryMetadata[] = this.coordinator
       ? await this.coordinator.listPendingMetadata()
       : [];
-    // Show only the latest unresolved snapshot per session scope so users never see duplicate revisions.
+    // Show only the latest normal checkpoint per session scope, EXCEPT verified-board orphan drafts
+    // (M4-03): every unresolved orphan draft remains individually visible until handled or dismissed.
     const seenScopes = new Set<string>();
     const persistedItems: RecoveryMetadata[] = [];
     for (const item of allPersisted) {
+      if (item.boardCopyVerified && item.hasDraft) {
+        persistedItems.push(item);
+        continue;
+      }
       if (seenScopes.has(item.scopeKey)) continue;
       seenScopes.add(item.scopeKey);
       persistedItems.push(item);
@@ -185,9 +190,17 @@ export class UnsavedRecoveryModal extends Modal {
             return;
           }
           discardBtn.disabled = true;
-          void this.coordinator!.discardSnapshot(meta.snapshotId).then(() => {
+          void this.coordinator!.discardSnapshot(meta.snapshotId).then((deleted) => {
+            if (!deleted) {
+              discardBtn.disabled = false;
+              new Notice(t("modal.unsavedFailed"), 7000);
+              return;
+            }
             row.remove();
             if (!listEl.children.length) this.close();
+          }).catch(() => {
+            discardBtn.disabled = false;
+            new Notice(t("modal.unsavedFailed"), 7000);
           });
         });
       }

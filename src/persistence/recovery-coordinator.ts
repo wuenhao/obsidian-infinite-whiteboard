@@ -81,6 +81,7 @@ export class BoardRecoveryCoordinator {
   private readonly queuedByScope = new Map<string, { params: CaptureRecoveryParams; token: number }>();
   private readonly retryTimersByScope = new Map<string, RetryTimerEntry>();
   private readonly latestVersionByScope = new Map<string, VersionCursor>();
+  private readonly preInitWrites = new Map<string, CaptureRecoveryParams>();
   private mutationVersion = 0;
   private disposed = false;
   private lastWarningAt = 0;
@@ -174,8 +175,34 @@ export class BoardRecoveryCoordinator {
         opened.close();
         return;
       }
+      // M4-01: migrate any snapshots captured while DB open was in flight before switching stores.
+      const pendingMigration = [...this.preInitWrites.values()].sort((a, b) =>
+        compareVersions(a.editRevision, a.draft?.draftRevision ?? 0, b.editRevision, b.draft?.draftRevision ?? 0)
+      );
       this.store = opened;
       this.degradedReason = null;
+      this.initialized = true;
+      for (const item of pendingMigration) {
+        if (this.disposed) {
+          opened.close();
+          return;
+        }
+        const scopeKey = this.scopeKeyFor(item.documentId, item.writerId, item.sessionId);
+        const result = await this.writeSnapshot(scopeKey, item);
+        if (this.disposed) {
+          opened.close();
+          return;
+        }
+        if (result.stored || result.reason === "stale") {
+          this.sessionMemory.completeIfResolved(
+            `${item.writerId}:${item.sessionId}`,
+            item.editRevision,
+            item.draft?.draftRevision ?? 0
+          );
+        }
+      }
+      this.preInitWrites.clear();
+      return;
     } catch {
       if (this.disposed) return;
       this.degradedReason = "indexeddb-open-failed";
@@ -288,6 +315,20 @@ export class BoardRecoveryCoordinator {
       if (existingRetry?.timer) {
         window.clearTimeout(existingRetry.timer);
         this.retryTimersByScope.delete(scopeKey);
+      }
+    }
+
+    if (!this.initialized) {
+      // M4-01: retain pre-init captures in both preInitWrites queue and emergency sessionMemory
+      // so init() migrates them cleanly once the persistent store finishes opening.
+      const preKey = `${scopeKey}|${incomingSeq}|${incomingDraftRev}`;
+      this.preInitWrites.set(preKey, params);
+      const raw = params.raw ?? (params.board ? serializeBoard(params.board) : "");
+      if (raw) {
+        this.sessionMemory.capture(`${params.writerId}:${params.sessionId}`, params.sourcePath, raw, {
+          draft: params.draft,
+          editRevision: params.editRevision
+        });
       }
     }
 
@@ -546,6 +587,7 @@ export class BoardRecoveryCoordinator {
     this.queuedByScope.clear();
     this.inFlightScopes.clear();
     this.latestVersionByScope.clear();
+    this.preInitWrites.clear();
     this.store.close();
   }
 }
