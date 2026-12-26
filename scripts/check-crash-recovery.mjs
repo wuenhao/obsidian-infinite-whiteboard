@@ -2525,3 +2525,144 @@ function makeBoardJson(docId, markerId, imagePath) {
   coord.dispose();
   console.log("✓ CR75 (M7-03) real onUnloadFile shares snapshotId/mirrorId so single discard clears both layers");
 }
+
+// CR77 (B8-01): pre-init verified orphan survives same-scope newer captures BEFORE init() open completes
+{
+  let releaseOpen;
+  const openGate = new Promise((r) => { releaseOpen = r; });
+  const kv = new Map();
+  const fakeApp = { loadLocalStorage: (k) => kv.get(k), saveLocalStorage: (k, v) => { kv.set(k, v); } };
+  const targetStore = new M.MemoryRecoveryStore();
+  const mem = new M.UnsavedBoardRecovery();
+  const coord = new M.BoardRecoveryCoordinator(mem);
+  const files77 = new Map();
+  const app77 = {
+    vault: {
+      getAbstractFileByPath: (p) => files77.get(p) ?? null,
+      createFolder: async (p) => { files77.set(p, new TestFolder(p)); },
+      create: async (p, content) => {
+        const f = Object.assign(new TestFile(), { path: p, content });
+        files77.set(p, f);
+        return f;
+      },
+      read: async (f) => f.content
+    }
+  };
+  const prevIdb = ctx.indexedDB;
+  ctx.indexedDB = { open: () => ({}) };
+  try {
+    const initP = coord.init(fakeApp, "infinite-board-dev", false, async () => {
+      await openGate;
+      return targetStore;
+    });
+    // T1: capture V5/D2 before init finishes
+    await coord.captureImmediate({
+      writerId: "w-77", sessionId: "1", sourcePath: "Boards/77.board", documentId: "doc-77",
+      baseRevisionId: "r0", editRevision: 5, sourceSchemaVersion: 6, reason: "draft",
+      raw: makeBoardJson("doc-77", "v5"),
+      draft: { elementId: "gone-77", elementType: "text", text: "独立预初始化孤儿-CR77", composing: false, draftRevision: 2 }
+    });
+    // T2: promote D2 to verified orphan while init() is still paused
+    const preMeta = (await coord.listPendingMetadata())[0];
+    const preSnap = await coord.readSnapshot(preMeta.snapshotId);
+    const saved = await M.saveRecoveredSnapshotCopy(app77, coord, preSnap);
+    assert.equal(saved.completion.boardCopyVerified, true);
+    assert.equal(saved.completion.draftResolved, false);
+    // T3: BEFORE releaseOpen(), capture two newer versions in the SAME scope
+    await coord.captureImmediate({
+      writerId: "w-77", sessionId: "1", sourcePath: "Boards/77.board", documentId: "doc-77",
+      baseRevisionId: "r0", editRevision: 6, sourceSchemaVersion: 6, reason: "draft",
+      raw: makeBoardJson("doc-77", "v6"),
+      draft: { elementId: "other-77", elementType: "text", text: "同会话新草稿-V6", composing: true, draftRevision: 3 }
+    });
+    await coord.captureImmediate({
+      writerId: "w-77", sessionId: "1", sourcePath: "Boards/77.board", documentId: "doc-77",
+      baseRevisionId: "r0", editRevision: 7, sourceSchemaVersion: 6, reason: "checkpoint",
+      raw: makeBoardJson("doc-77", "v7")
+    });
+    assert.equal(coord.preInitPendingCount, 2, "CR77 (B8-01): orphan and normal pre-init entry must stay isolated");
+    // T4: release IDB open -> migrate -> ordinary ACK -> prune with newer versions -> reopen
+    releaseOpen();
+    await initP;
+    const sk = coord.scopeKeyFor("doc-77", "w-77", "1");
+    await coord.acknowledgeSaved(sk, 8, undefined, 3);
+    for (const rev of [9, 10]) {
+      await coord.captureImmediate({
+        writerId: "w-77", sessionId: "1", sourcePath: "Boards/77.board", documentId: "doc-77",
+        baseRevisionId: "r0", editRevision: rev, sourceSchemaVersion: 6, reason: "checkpoint",
+        raw: makeBoardJson("doc-77", `v${rev}`)
+      });
+    }
+    const reopened = new M.BoardRecoveryCoordinator(new M.UnsavedBoardRecovery());
+    reopened.configureForTest(targetStore, coord.scope, "infinite-board-dev");
+    const orphan = (await reopened.listPendingMetadata()).find((m) => m.boardCopyVerified && m.hasDraft);
+    assert.ok(orphan, "CR77 (B8-01): original D2 orphan MUST survive pre-init same-scope captures, migration, ACK & pruning");
+    assert.equal((await reopened.readSnapshot(orphan.snapshotId))?.draft?.text, "独立预初始化孤儿-CR77");
+    coord.dispose();
+    reopened.dispose();
+  } finally {
+    ctx.indexedDB = prevIdb;
+  }
+  console.log("✓ CR77 (B8-01) pre-init verified orphan stays isolated across same-scope captures before migration");
+}
+
+// CR78 (B8-02): markBoardRecoveredKeepDraft failure retains orphan directly even when active memory slot holds newer V13
+{
+  const store = new M.MemoryRecoveryStore();
+  const mem = new M.UnsavedBoardRecovery();
+  const coord = new M.BoardRecoveryCoordinator(mem);
+  coord.configureForTest(store, "v-cr78", "infinite-board-dev");
+  const raw10 = makeBoardJson("doc-78", "v10");
+  await coord.captureImmediate({
+    writerId: "w", sessionId: "1", sourcePath: "Boards/78.board", documentId: "doc-78",
+    baseRevisionId: "r0", editRevision: 10, sourceSchemaVersion: 6, reason: "draft", raw: raw10,
+    draft: { elementId: "gone-78", elementType: "text", text: "兜底孤儿-CR78", composing: false, draftRevision: 3 }
+  });
+  const snap10 = await coord.readSnapshot((await coord.listPendingMetadata())[0].snapshotId);
+  const files78 = new Map();
+  let createEntered;
+  const createEnteredP = new Promise((r) => { createEntered = r; });
+  let releaseCreate;
+  const createGate = new Promise((r) => { releaseCreate = r; });
+  const app78 = {
+    vault: {
+      getAbstractFileByPath: (p) => files78.get(p) ?? null,
+      createFolder: async (p) => { files78.set(p, new TestFolder(p)); },
+      create: async (p, content) => {
+        createEntered();
+        await createGate;
+        const f = Object.assign(new TestFile(), { path: p, content });
+        files78.set(p, f);
+        return f;
+      },
+      read: async (f) => f.content
+    }
+  };
+  // Start recovery copy on V10/D3 and pause inside vault.create()
+  const copyP = M.saveRecoveredSnapshotCopy(app78, coord, snap10);
+  await createEnteredP;
+  // Prune V10/D3 out of persistent store by writing V11 and V12
+  for (const rev of [11, 12]) {
+    await coord.captureImmediate({
+      writerId: "w", sessionId: "1", sourcePath: "Boards/78.board", documentId: "doc-78",
+      baseRevisionId: "r0", editRevision: rev, sourceSchemaVersion: 6, reason: "checkpoint",
+      raw: makeBoardJson("doc-78", `v${rev}`)
+    });
+  }
+  assert.equal(await coord.readSnapshot(snap10.snapshotId), null, "CR78: V10 must be pruned before mark runs");
+  // Place newer V13 in the active session memory slot
+  assert.equal(mem.capture("w:1", "Boards/78.board", makeBoardJson("doc-78", "v13"), { editRevision: 13 }), true);
+  // Sanity: markMirrorBoardVerified on an unknown mirrorId MUST return false (B8-02)
+  assert.equal(mem.markMirrorBoardVerified(snap10.snapshotId), false, "CR78 (B8-02): markMirrorBoardVerified must return false when no record matches");
+  // Release recovery copy -> markBoardRecoveredKeepDraft fails -> direct retainVerifiedOrphan MUST succeed
+  releaseCreate();
+  const res = await copyP;
+  assert.equal(res.unappliedDraft?.text, "兜底孤儿-CR78");
+  assert.equal(mem.size, 2, "CR78 (B8-02): BOTH newer active V13 and independent orphan D3 MUST coexist");
+  assert.ok(mem.list().some((s) => !s.boardCopyVerified && s.editRevision === 13), "CR78: active V13 preserved");
+  const orphan78 = mem.list().find((s) => s.boardCopyVerified && s.draft?.text === "兜底孤儿-CR78");
+  assert.ok(orphan78, "CR78 (B8-02): orphan D3 preserved directly despite newer V13 in active slot");
+  assert.equal(orphan78.mirrorId, snap10.snapshotId);
+  coord.dispose();
+  console.log("✓ CR78 (B8-02) mark failure retains verified orphan directly alongside newer active V13");
+}

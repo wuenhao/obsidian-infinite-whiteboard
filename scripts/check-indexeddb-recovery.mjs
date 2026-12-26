@@ -207,6 +207,20 @@ try {
     await store.putIfNewer(makeSnap("v-m", "ch", "d40", "w", "1", 52, "s40-n2", raw37), quota);
     const cr40Pending = (await store.listPendingMetadata("v-m", "ch")).filter((m) => m.scopeKey === sk40);
 
+    // CR77-IDB (B8-01): pre-verified orphan inserted AFTER newer versions on same scope still persists independently
+    const sk77 = R.makeRecoveryScopeKey("v-m", "ch", "d77", "w", "1");
+    await store.putIfNewer(makeSnap("v-m", "ch", "d77", "w", "1", 7, "s77-n7", raw37), quota);
+    await store.putIfNewer({
+      ...makeSnap("v-m", "ch", "d77", "w", "1", 5, "s77-orphan", raw37, {
+        elementId: "gone77", elementType: "text", text: "orphan-after-newer-idb", composing: false, draftRevision: 2
+      }),
+      boardCopyVerified: true
+    }, quota);
+    await store.acknowledge(sk77, 10, undefined, 5);
+    await store.putIfNewer(makeSnap("v-m", "ch", "d77", "w", "1", 11, "s77-n11", raw37), quota);
+    await store.putIfNewer(makeSnap("v-m", "ch", "d77", "w", "1", 12, "s77-n12", raw37), quota);
+    const cr77Pending = (await store.listPendingMetadata("v-m", "ch")).filter((m) => m.scopeKey === sk77);
+
     // CR45: second real IndexedDB connection mutates vault reference fingerprint
     const store2 = await R.IndexedDbRecoveryStore.open();
     const stateBefore = await store.readVaultReferenceState("v-45");
@@ -271,6 +285,7 @@ try {
       cr37DraftSurvives: cr37Pending.some((m) => m.snapshotId === "s37-d"),
       cr39RemainingIds: cr39Pending.map((m) => m.snapshotId),
       cr40HasOrphan: cr40Pending.some((m) => m.snapshotId === "s40-o"),
+      cr77HasOrphan: cr77Pending.some((m) => m.snapshotId === "s77-orphan" && m.boardCopyVerified),
       cr45FingerprintChanged: stateBefore.fingerprint !== stateAfter.fingerprint,
       cr45ProtectedNew: stateAfter.refs.has("Boards/x.assets/new.png"),
       cr47Update: cr47Update.stored,
@@ -297,16 +312,29 @@ try {
     const pending = await store.listPendingMetadata("v-m", "ch");
     const target = pending.find((m) => m.snapshotId === "s37-d");
     const snap = target ? await store.readSnapshot(target.snapshotId) : null;
+    const orphan40 = pending.find((m) => m.snapshotId === "s40-o" && m.boardCopyVerified);
+    const orphan77 = pending.find((m) => m.snapshotId === "s77-orphan" && m.boardCopyVerified);
+    const orphan77Snap = orphan77 ? await store.readSnapshot(orphan77.snapshotId) : null;
     store.close();
-    return { found: Boolean(target), text: snap?.draft?.text };
+    return {
+      found: Boolean(target),
+      text: snap?.draft?.text,
+      orphan40Found: Boolean(orphan40),
+      orphan77Found: Boolean(orphan77),
+      orphan77Text: orphan77Snap?.draft?.text
+    };
   });
   assert.equal(cr37Reload.found, true, `${label}: CR37 S10/D1 must survive full page reload`);
   assert.equal(cr37Reload.text, "cr37", `${label}: CR37 reloaded draft text mismatch`);
+  assert.equal(cr37Reload.orphan40Found, true, `${label}: CR40 verified orphan must survive full page reload`);
+  assert.equal(cr37Reload.orphan77Found, true, `${label}: CR77-IDB verified orphan inserted after newer version must survive full page reload`);
+  assert.equal(cr37Reload.orphan77Text, "orphan-after-newer-idb", `${label}: CR77-IDB reloaded orphan draft text mismatch`);
 
   assert.equal(matrix.cr37Stored, true, `${label}: CR37 S10/D1 must store after ACK10`);
   assert.equal(matrix.cr37DraftSurvives, true, `${label}: CR37/CR38 draft must survive late ACK10`);
   assert.deepEqual(matrix.cr39RemainingIds, ["s39-1"], `${label}: CR39 discarding s39-2 must keep s39-1`);
   assert.equal(matrix.cr40HasOrphan, true, `${label}: CR40 orphan draft must survive ACK & 2-row cap`);
+  assert.equal(matrix.cr77HasOrphan, true, `${label}: CR77-IDB orphan draft must survive ACK & 2-row cap`);
   assert.equal(matrix.cr45FingerprintChanged, true, `${label}: CR45 second connection mutation must change fingerprint`);
   assert.equal(matrix.cr45ProtectedNew, true, `${label}: CR45 second connection asset must be protected`);
   assert.equal(matrix.cr47Update, true, `${label}: CR47 existing scope update allowed at maxUnresolved`);

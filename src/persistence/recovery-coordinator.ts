@@ -109,6 +109,7 @@ export class BoardRecoveryCoordinator {
   private readonly retryTimersByScope = new Map<string, RetryTimerEntry>();
   private readonly latestVersionByScope = new Map<string, VersionCursor>();
   private readonly preInitByScope = new Map<string, PreInitEntry>();
+  private readonly preInitOrphansById = new Map<string, { scopeKey: string; entry: PreInitEntry }>();
   private readonly ackedWatermarkByScope = new Map<string, AckWatermark>();
   private readonly discardedSnapshotIds = new Set<string>();
   private readonly verifiedOrphanSnapshotIds = new Set<string>();
@@ -157,11 +158,15 @@ export class BoardRecoveryCoordinator {
   }
 
   get preInitPendingCount(): number {
-    return this.preInitByScope.size;
+    return this.preInitByScope.size + this.preInitOrphansById.size;
   }
 
   get preInitPendingBytes(): number {
     return this.preInitBytes;
+  }
+
+  isExplicitlyDiscarded(snapshotId: string): boolean {
+    return this.isDiscardedSnapshotId(snapshotId);
   }
 
   private isDiscardedSnapshotId(snapshotId: string): boolean {
@@ -194,6 +199,7 @@ export class BoardRecoveryCoordinator {
 
   private clearPreInitQueue(): void {
     this.preInitByScope.clear();
+    this.preInitOrphansById.clear();
     this.preInitBytes = 0;
   }
 
@@ -202,6 +208,26 @@ export class BoardRecoveryCoordinator {
     if (!existing) return;
     this.preInitByScope.delete(scopeKey);
     this.preInitBytes = Math.max(0, this.preInitBytes - existing.byteLength);
+  }
+
+  private removePreInitOrphan(snapshotId: string): void {
+    const existing = this.preInitOrphansById.get(snapshotId);
+    if (!existing) return;
+    this.preInitOrphansById.delete(snapshotId);
+    this.preInitBytes = Math.max(0, this.preInitBytes - existing.entry.byteLength);
+  }
+
+  private movePreInitEntryToOrphan(snapshotId: string): boolean {
+    if (this.preInitOrphansById.has(snapshotId)) return true;
+    for (const [scopeKey, entry] of [...this.preInitByScope.entries()]) {
+      if (entry.tempSnapshotId === snapshotId) {
+        this.preInitByScope.delete(scopeKey);
+        entry.boardCopyVerified = true;
+        this.preInitOrphansById.set(snapshotId, { scopeKey, entry });
+        return true;
+      }
+    }
+    return false;
   }
 
   private isResolvedByWatermark(scopeKey: string, seq: number, draftRev: number, hasDraft: boolean): boolean {
@@ -272,15 +298,27 @@ export class BoardRecoveryCoordinator {
         opened.close();
         return;
       }
-      // M5-01 + M5-02: take bounded coalesced pre-init entries and release each item as it migrates.
-      const pendingMigration = [...this.preInitByScope.entries()].sort(([, a], [, b]) =>
-        compareVersions(a.params.editRevision, a.params.draft?.draftRevision ?? 0, b.params.editRevision, b.params.draft?.draftRevision ?? 0)
-      );
+      // M5-01 + M5-02 + B8-01: migrate independently retained pre-init orphans FIRST, then coalesced normal entries.
+      const pendingOrphans: Array<{ origScopeKey: string; entry: PreInitEntry; orphanId?: string }> = [
+        ...this.preInitOrphansById.entries()
+      ].map(([orphanId, rec]) => ({ origScopeKey: rec.scopeKey, entry: rec.entry, orphanId }));
+      const pendingNormal: Array<{ origScopeKey: string; entry: PreInitEntry; orphanId?: string }> = [
+        ...this.preInitByScope.entries()
+      ]
+        .sort(([, a], [, b]) =>
+          compareVersions(a.params.editRevision, a.params.draft?.draftRevision ?? 0, b.params.editRevision, b.params.draft?.draftRevision ?? 0)
+        )
+        .map(([origScopeKey, entry]) => ({ origScopeKey, entry }));
+      const pendingMigration = [...pendingOrphans, ...pendingNormal];
       this.store = opened;
       this.degradedReason = null;
       this.initialized = true;
-      for (const [origScopeKey, entry] of pendingMigration) {
-        this.removePreInitEntry(origScopeKey);
+      for (const { origScopeKey, entry, orphanId } of pendingMigration) {
+        if (orphanId) {
+          this.removePreInitOrphan(orphanId);
+        } else {
+          this.removePreInitEntry(origScopeKey);
+        }
         if (this.disposed) {
           this.clearPreInitQueue();
           opened.close();
@@ -291,6 +329,7 @@ export class BoardRecoveryCoordinator {
           continue;
         }
         const entryVerified = Boolean(
+          orphanId ||
           entry.boardCopyVerified ||
           (entry.tempSnapshotId && this.isVerifiedOrphanId(entry.tempSnapshotId))
         );
@@ -345,6 +384,20 @@ export class BoardRecoveryCoordinator {
               item.editRevision,
               draftRev
             );
+          }
+        } else if (entryVerifiedAfter && item.draft) {
+          // B8-01: if migrating a verified orphan fails (e.g. quota), retain it explicitly in orphanDrafts and warn.
+          const raw = item.raw ?? (item.board ? serializeBoard(item.board) : "");
+          if (raw) {
+            this.sessionMemory.retainVerifiedOrphan({
+              key: `${item.writerId}:${item.sessionId}`,
+              sourcePath: item.sourcePath,
+              raw,
+              draft: item.draft,
+              editRevision: item.editRevision,
+              mirrorId: entry.tempSnapshotId
+            });
+            new Notice(t("modal.unsavedFailed"), 7000);
           }
         }
       }
@@ -593,12 +646,30 @@ export class BoardRecoveryCoordinator {
           existingPre.params.draft?.draftRevision ?? 0
         ) >= 0;
         if (isNewerOrEq && byteLength <= maxPreInitBytes) {
-          if (existingPre) this.removePreInitEntry(scopeKey);
+          if (existingPre) {
+            const existingVerified = Boolean(
+              existingPre.boardCopyVerified ||
+              (existingPre.tempSnapshotId && this.isVerifiedOrphanId(existingPre.tempSnapshotId))
+            );
+            if (existingVerified && existingPre.tempSnapshotId) {
+              this.movePreInitEntryToOrphan(existingPre.tempSnapshotId);
+            } else {
+              this.removePreInitEntry(scopeKey);
+            }
+          }
           for (const oldKey of [...this.preInitByScope.keys()]) {
             if (this.preInitByScope.size < PRE_INIT_MAX_ENTRIES && this.preInitBytes + byteLength <= maxPreInitBytes) {
               break;
             }
-            this.removePreInitEntry(oldKey);
+            const oldEntry = this.preInitByScope.get(oldKey);
+            const oldVerified = Boolean(
+              oldEntry && (oldEntry.boardCopyVerified || (oldEntry.tempSnapshotId && this.isVerifiedOrphanId(oldEntry.tempSnapshotId)))
+            );
+            if (oldVerified && oldEntry?.tempSnapshotId) {
+              this.movePreInitEntryToOrphan(oldEntry.tempSnapshotId);
+            } else {
+              this.removePreInitEntry(oldKey);
+            }
           }
           if (this.preInitBytes + byteLength <= maxPreInitBytes) {
             this.preInitByScope.set(scopeKey, {
@@ -799,9 +870,11 @@ export class BoardRecoveryCoordinator {
         this.queuedByScope.delete(scopeKey);
       }
     } else {
+      this.removePreInitOrphan(snapshotId);
       const pre = this.preInitByScope.get(scopeKey);
       if (pre && pre.tempSnapshotId === snapshotId) {
         this.recordDiscardedSnapshotId(snapshotId);
+        this.sessionMemory.recordDiscardedMirrorId(snapshotId);
         this.sessionMemory.completeExactMirror(snapshotId);
         this.removePreInitEntry(scopeKey);
       }
@@ -840,6 +913,7 @@ export class BoardRecoveryCoordinator {
   }
 
   async markBoardRecoveredKeepDraft(snapshotId: string): Promise<boolean> {
+    if (this.isDiscardedSnapshotId(snapshotId)) return false;
     let ok = false;
     try {
       ok = await this.store.markBoardRecoveredKeepDraft(snapshotId);
@@ -847,11 +921,36 @@ export class BoardRecoveryCoordinator {
       return false;
     }
     if (!ok) return false;
-    // B7-02: propagate orphan protection to pending pre-init migration entry and memory mirror.
+    if (this.isDiscardedSnapshotId(snapshotId)) return false;
+    // B7-02 + B8-01: propagate orphan protection to independent pre-init orphan queue and memory mirror.
     this.recordVerifiedOrphanId(snapshotId);
-    for (const entry of this.preInitByScope.values()) {
-      if (entry.tempSnapshotId === snapshotId) {
-        entry.boardCopyVerified = true;
+    if (!this.initialized) {
+      const moved = this.movePreInitEntryToOrphan(snapshotId);
+      if (!moved && !this.preInitOrphansById.has(snapshotId)) {
+        const snap = await this.readSnapshot(snapshotId);
+        if (snap?.draft && !this.isDiscardedSnapshotId(snapshotId)) {
+          this.preInitOrphansById.set(snapshotId, {
+            scopeKey: snap.scopeKey,
+            entry: {
+              params: {
+                writerId: snap.writerId,
+                sessionId: snap.sessionId,
+                sourcePath: snap.sourcePath,
+                documentId: snap.documentId,
+                baseRevisionId: snap.baseRevisionId,
+                editRevision: snap.editRevision,
+                sourceSchemaVersion: snap.sourceSchemaVersion,
+                reason: snap.reason,
+                raw: snap.raw,
+                draft: snap.draft
+              },
+              byteLength: snap.byteLength,
+              tempSnapshotId: snapshotId,
+              boardCopyVerified: true
+            }
+          });
+          this.preInitBytes += snap.byteLength;
+        }
       }
     }
     this.sessionMemory.markMirrorBoardVerified(snapshotId);
@@ -867,8 +966,10 @@ export class BoardRecoveryCoordinator {
       return false;
     }
     if (!deleted) return false;
-    // M6-01: remove exact pre-init entry and exact sessionMemory mirror ONLY after store delete succeeds.
+    // M6-01 + M8-02: remove exact pre-init entry/orphan and exact sessionMemory mirror ONLY after store delete succeeds.
     this.recordDiscardedSnapshotId(snapshotId);
+    this.sessionMemory.recordDiscardedMirrorId(snapshotId);
+    this.removePreInitOrphan(snapshotId);
     for (const [scopeKey, entry] of [...this.preInitByScope.entries()]) {
       if (entry.tempSnapshotId === snapshotId) {
         this.removePreInitEntry(scopeKey);

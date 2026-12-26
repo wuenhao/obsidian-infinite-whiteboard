@@ -70,6 +70,10 @@ export class UnsavedBoardRecovery {
     return this.discardedMirrorIds.has(mirrorId);
   }
 
+  recordDiscardedMirrorId(mirrorId: string): void {
+    recordBounded(this.discardedMirrorIds, mirrorId);
+  }
+
   wasMirrorPromotedToOrphan(mirrorId: string): boolean {
     return this.promotedMirrorIds.has(mirrorId);
   }
@@ -194,14 +198,64 @@ export class UnsavedBoardRecovery {
     return true;
   }
 
-  markMirrorBoardVerified(mirrorId: string): boolean {
-    recordBounded(this.promotedMirrorIds, mirrorId);
-    for (const entry of [...this.snapshots.values()]) {
-      if (entry.mirrorId === mirrorId && entry.draft) {
-        this.promoteOrphanDraft(entry);
+  /**
+   * B8-02: Directly retains a verified unresolved draft in the independent orphanDrafts
+   * collection, bypassing active-slot revision competition.
+   */
+  retainVerifiedOrphan(params: {
+    key: string;
+    sourcePath: string;
+    raw: string;
+    draft: RecoveryTextDraftV1;
+    editRevision?: number;
+    mirrorId?: string;
+  }): UnsavedBoardSnapshot | null {
+    if (!params.draft) return null;
+    if (params.mirrorId) {
+      if (this.discardedMirrorIds.has(params.mirrorId)) return null;
+      for (const entry of this.orphanDrafts.values()) {
+        if (
+          entry.mirrorId === params.mirrorId &&
+          entry.draft?.elementId === params.draft.elementId &&
+          entry.draft?.draftRevision === params.draft.draftRevision
+        ) {
+          return entry;
+        }
       }
     }
-    return true;
+    this.orphanSeq += 1;
+    const orphanKey = `${params.key}::orphan::${this.orphanSeq}`;
+    const orphan: UnsavedBoardSnapshot = Object.freeze({
+      key: orphanKey,
+      sourcePath: params.sourcePath,
+      raw: params.raw,
+      capturedAt: new Date().toISOString(),
+      draft: Object.freeze({ ...params.draft }),
+      ...(params.editRevision !== undefined ? { editRevision: params.editRevision } : {}),
+      ...(params.mirrorId !== undefined ? { mirrorId: params.mirrorId } : {}),
+      boardCopyVerified: true
+    });
+    this.knownSnapshots.add(orphan);
+    this.orphanDrafts.set(orphanKey, orphan);
+    if (params.mirrorId) {
+      recordBounded(this.promotedMirrorIds, params.mirrorId);
+    }
+    return orphan;
+  }
+
+  markMirrorBoardVerified(mirrorId: string): boolean {
+    let protectedAny = this.hasLiveOrphanForMirror(mirrorId);
+    for (const entry of [...this.snapshots.values()]) {
+      if (entry.mirrorId === mirrorId && entry.draft) {
+        if (this.promoteOrphanDraft(entry)) {
+          protectedAny = true;
+        }
+      }
+    }
+    if (protectedAny) {
+      recordBounded(this.promotedMirrorIds, mirrorId);
+    }
+    return protectedAny;
   }
 
   /** Clear only entries matching an exact recovery mirrorId; never deletes by session key alone. */

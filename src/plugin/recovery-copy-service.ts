@@ -143,16 +143,37 @@ export async function saveRecoveredSnapshotCopy(
   if (unappliedDraft === null) {
     await coordinator.acknowledgeSaved(snapshot.scopeKey, snapshot.sequence, snapshot.snapshotId);
   } else {
-    // B-R2 + B7-02: NEVER delete an unresolved orphan draft; fallback to emergency memory if store mark fails.
+    // M8-02: re-check explicit discard before and after persistent mark to prevent late orphan resurrection.
+    if (coordinator.isExplicitlyDiscarded(snapshot.snapshotId)) {
+      return {
+        path,
+        missingAssets,
+        unappliedDraft: null,
+        completion: { boardCopyVerified: true, draftResolved: true }
+      };
+    }
+    // B-R2 + B7-02 + B8-02: NEVER delete an unresolved orphan draft; fallback directly to independent orphan slot.
     const marked = await coordinator.markBoardRecoveredKeepDraft(snapshot.snapshotId);
     if (!marked) {
-      const fallbackKey = `${snapshot.writerId}:${snapshot.sessionId}`;
-      coordinator.sessionMemory.capture(fallbackKey, snapshot.sourcePath, snapshot.raw, {
-        draft: snapshot.draft,
+      if (coordinator.isExplicitlyDiscarded(snapshot.snapshotId)) {
+        return {
+          path,
+          missingAssets,
+          unappliedDraft: null,
+          completion: { boardCopyVerified: true, draftResolved: true }
+        };
+      }
+      const retained = coordinator.sessionMemory.retainVerifiedOrphan({
+        key: `${snapshot.writerId}:${snapshot.sessionId}`,
+        sourcePath: snapshot.sourcePath,
+        raw: snapshot.raw,
+        draft: unappliedDraft,
         editRevision: snapshot.editRevision,
         mirrorId: snapshot.snapshotId
       });
-      coordinator.sessionMemory.markMirrorBoardVerified(snapshot.snapshotId);
+      if (!retained) {
+        throw new Error("Failed to preserve unapplied recovered draft in emergency orphan storage");
+      }
     }
   }
   if (missingAssets.length > 0) {
