@@ -3,10 +3,10 @@ import { BoardData, BrushKind, Camera, Point, Stroke } from "../model/types";
 import { serializeBoard } from "../persistence/serialization";
 import {
   GUIDE_EN_META,
-  GUIDE_EN_STROKES,
+  GUIDE_EN_STROKES_B64,
   GUIDE_EN_STYLES,
   GUIDE_META,
-  GUIDE_STROKES,
+  GUIDE_STROKES_B64,
   GUIDE_STYLES
 } from "./guide-strokes.generated";
 
@@ -53,24 +53,68 @@ export function welcomeCoverCamera(viewportWidth: number): Camera {
   return { x: Math.max(12, (viewportWidth - coverWidth * zoom) / 2), y: 56, zoom };
 }
 
-function decodePoints(encoded: string): Point[] {
-  const nums = encoded.split(" ");
-  const points: Point[] = [];
-  let qx = 0;
-  let qy = 0;
-  for (let i = 0; i + 1 < nums.length; i += 2) {
-    const dx = Number(nums[i]);
-    const dy = Number(nums[i + 1]);
-    if (i === 0) {
-      qx = dx;
-      qy = dy;
-    } else {
-      qx += dx;
-      qy += dy;
-    }
-    points.push({ x: qx / 10, y: qy / 10, pressure: 0.5, time: points.length * 12 });
+const B64_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+function decodeBase64(b64: string): Uint8Array {
+  if (typeof atob === "function") {
+    const bin = atob(b64);
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
   }
-  return points;
+  const clean = b64.replace(/=+$/, "");
+  const out = new Uint8Array((clean.length * 3) >> 2);
+  let pos = 0;
+  for (let i = 0; i < clean.length; i += 4) {
+    const a = B64_CHARS.indexOf(clean[i]);
+    const b = B64_CHARS.indexOf(clean[i + 1]);
+    const c = i + 2 < clean.length ? B64_CHARS.indexOf(clean[i + 2]) : -1;
+    const d = i + 3 < clean.length ? B64_CHARS.indexOf(clean[i + 3]) : -1;
+    out[pos++] = (a << 2) | (b >> 4);
+    if (c >= 0) out[pos++] = ((b & 15) << 4) | (c >> 2);
+    if (d >= 0) out[pos++] = ((c & 3) << 6) | d;
+  }
+  return out;
+}
+
+function decodeGuideStrokes(b64: string): Array<{ styleIndex: number; points: Point[] }> {
+  const bytes = decodeBase64(b64);
+  let offset = 0;
+  const readVarint = (): number => {
+    let result = 0;
+    let factor = 1;
+    while (offset < bytes.length) {
+      const byte = bytes[offset++];
+      result += (byte & 0x7f) * factor;
+      if ((byte & 0x80) === 0) return result;
+      factor *= 128;
+    }
+    return result;
+  };
+  const unzigzag = (u: number): number => (u % 2 === 1 ? -((u + 1) / 2) : u / 2);
+  const count = readVarint();
+  const strokes: Array<{ styleIndex: number; points: Point[] }> = [];
+  for (let s = 0; s < count; s++) {
+    const styleIndex = readVarint();
+    const pointCount = readVarint();
+    const points: Point[] = [];
+    let qx = 0;
+    let qy = 0;
+    for (let i = 0; i < pointCount; i++) {
+      const dx = unzigzag(readVarint());
+      const dy = unzigzag(readVarint());
+      if (i === 0) {
+        qx = dx;
+        qy = dy;
+      } else {
+        qx += dx;
+        qy += dy;
+      }
+      points.push({ x: qx / 10, y: qy / 10, pressure: 0.5, time: i * 12 });
+    }
+    strokes.push({ styleIndex, points });
+  }
+  return strokes;
 }
 
 export function createWelcomeBoard(locale: "zh" | "en" = "zh"): BoardData {
@@ -78,7 +122,7 @@ export function createWelcomeBoard(locale: "zh" | "en" = "zh"): BoardData {
   const isEn = locale === "en";
   const docId = isEn ? WELCOME_DOCUMENT_ID_EN : WELCOME_DOCUMENT_ID;
   const meta = isEn ? GUIDE_EN_META : GUIDE_META;
-  const strokeList = isEn ? GUIDE_EN_STROKES : GUIDE_STROKES;
+  const strokeList = decodeGuideStrokes(isEn ? GUIDE_EN_STROKES_B64 : GUIDE_STROKES_B64);
   const styleList = isEn ? GUIDE_EN_STYLES : GUIDE_STYLES;
 
   board.updatedAt = WELCOME_DETERMINISTIC_TIMESTAMP;
@@ -94,7 +138,7 @@ export function createWelcomeBoard(locale: "zh" | "en" = "zh"): BoardData {
   const idMap = meta.ids as Readonly<Record<string, string>>;
 
   for (let i = 0; i < strokeList.length; i++) {
-    const [styleIndex, encoded] = strokeList[i];
+    const { styleIndex, points } = strokeList[i];
     const [toolName, color, size, opacity] = styleList[styleIndex];
     const tool: BrushKind = toolName === "highlighter" ? "highlighter" : "ballpoint";
     const stroke: Stroke = {
@@ -107,7 +151,7 @@ export function createWelcomeBoard(locale: "zh" | "en" = "zh"): BoardData {
       size,
       opacity,
       brush: { kind: tool, color, size, opacity, pressure: "off" },
-      points: decodePoints(encoded),
+      points,
       locked: true
     };
     board.elements.push(stroke);
