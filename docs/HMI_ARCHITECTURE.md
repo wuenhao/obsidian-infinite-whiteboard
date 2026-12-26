@@ -2,7 +2,7 @@
 
 > 目标：全面对齐 Apple 无边记（Freeform）的克制、清晰、原生的视觉语言与交互层级，在 Mac、Windows、iPad、iPhone 和 Android 上保持一致且可扩展的画板体验，同时保护 Apple Pencil 书写区与移动端性能。
 >
-> **权威执行规范**：详见 [UI_SPEC.md](file:///Users/wuenhao/Documents/ChatGPT/Infinite-Whiteboard-dev/docs/UI_SPEC.md)（令牌、两级统一选中态、组件规格、Obsidian 宿主防御、移动端性能红线与审核清单）和 [TESTING_SPEC.md](file:///Users/wuenhao/Documents/ChatGPT/Infinite-Whiteboard-dev/docs/TESTING_SPEC.md)（测试分级、真实路径 E2E、自动化门禁与真机验收清单）。
+> **权威执行规范**：详见 [UI_SPEC.md](./UI_SPEC.md)（令牌、两级统一选中态、组件规格、Obsidian 宿主防御、移动端性能红线与审核清单）和 [TESTING_SPEC.md](./TESTING_SPEC.md)（测试分级、真实路径 E2E、自动化门禁与真机验收清单）。
 
 ## 1. 视觉系统令牌（Tokens）
 

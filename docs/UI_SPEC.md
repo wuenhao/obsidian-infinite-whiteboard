@@ -95,7 +95,7 @@
 
 - 纸张支持 4 种纹路（方格 / 点阵 / 横线 / 空白）× 3 档间距（紧凑 / 标准 / 宽松）× 5 种色调（3 浅 + 2 深：`dark #1e1e20`、`midnight #161c26`）。
 - 默认开启「跟随 Obsidian 深色外观」，响应 `css-change` 实时刷新画板与 Markdown 嵌入卡片。
-- **数据只读原则**：深色壁纸下仅在**显示层**（[dark-theme-colors.ts](file:///Users/wuenhao/Documents/ChatGPT/Infinite-Whiteboard-dev/src/rendering/dark-theme-colors.ts)）将近黑中性色自适应提亮为 `#f2f2f7`，**严禁改写 `.board` 持久颜色值**；PNG / PDF 导出默认跟随当前屏幕底色。
+- **数据只读原则**：深色壁纸下仅在**显示层**（[dark-theme-colors.ts](../src/rendering/dark-theme-colors.ts)）将近黑中性色自适应提亮为 `#f2f2f7`，**严禁改写 `.board` 持久颜色值**；PNG / PDF 导出默认跟随当前屏幕底色。
 
 ---
 

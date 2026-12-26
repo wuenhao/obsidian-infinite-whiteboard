@@ -4616,7 +4616,6 @@ body.is-phone .workspace-leaf-content[data-type="infinite-board-view"] .view-act
   user-select: none;
 }
 
-.infinite-board-view.is-phone.is-phone-menu-open .infinite-board-phone-title,
 .infinite-board-view.is-phone.is-phone-annotate .infinite-board-phone-title {
   opacity: 0;
 }

@@ -995,7 +995,6 @@ export class InfiniteBoardView extends FileView {
       this.phoneAnnotateMode = false;
       this.contentEl.toggleClass("is-phone-reader", true);
       this.contentEl.toggleClass("is-phone-annotate", false);
-      this.contentEl.toggleClass("is-phone-menu-open", false);
       if (this.phoneTitleEl) this.phoneTitleEl.textContent = this.getDisplayText();
       if (this.phoneAnnotateBarEl) this.phoneAnnotateBarEl.hidden = true;
       this.setTool("hand", false);
@@ -1414,7 +1413,6 @@ export class InfiniteBoardView extends FileView {
     this.brushPanelView?.dispose();
     this.updateToolButtons();
     this.boardMenuEl.hidden = false;
-    this.contentEl?.toggleClass("is-phone-menu-open", true);
     this.boardMenuView?.render();
     this.syncHeaderActionStates();
   }
@@ -1422,7 +1420,6 @@ export class InfiniteBoardView extends FileView {
   private hideBoardMenu(): void {
     if (!this.boardMenuEl || this.boardMenuEl.hidden) return;
     this.boardMenuEl.hidden = true;
-    this.contentEl?.toggleClass("is-phone-menu-open", false);
     this.boardMenuView?.dispose();
     this.syncHeaderActionStates();
   }

@@ -19,6 +19,7 @@ function loadObsidianCss() {
 const hostCSS = loadObsidianCss();
 const mainJs = read("main.js");
 const stylesCss = read("styles.css");
+const manifestVersion = JSON.parse(read("manifest.json")).version;
 
 // Bundle helper exports for SettingTab smoke test + repair check
 const helperBundle = await esbuild.build({
@@ -224,7 +225,7 @@ try {
   assert.equal(paperResult.lightBlack, "#1c1c1e", "black ink stays untouched on light paper");
 
   // Setup mock vault + plugin + view for interactive feature checks
-  const featureResult = await page.evaluate(async () => {
+  const featureResult = await page.evaluate(async (manifestVersion) => {
     const files = new Map();
     const binaries = new Map();
     const folders = new Set(["Infinite Boards", "Boards", "Boards/Demo.assets"]);
@@ -296,7 +297,7 @@ try {
     const settings = structuredClone(window.SettingsUnderTest);
     let createdBoardFolder = null;
     const plugin = {
-      manifest: { id: "infinite-board-dev", version: "0.4.84" },
+      manifest: { id: "infinite-board-dev", version: manifestVersion },
       settings,
       unsavedRecovery: { list: () => [], complete: () => {}, capture: () => {}, size: 0 },
       saveSettings: async () => { savedSettingsCount += 1; },
@@ -1205,7 +1206,7 @@ try {
       connectorFollowed,
       connectorUndoOk
     };
-  });
+  }, manifestVersion);
 
   assert.equal(featureResult.paperAfterClick.pattern, "dots");
   assert.equal(featureResult.paperAfterClick.tone, "warm");
@@ -1403,9 +1404,9 @@ try {
         });
       }, { mode: vp.mode, theme, polyfills: domPolyfills });
       await vpPage.addScriptTag({ content: mainJs + "\nwindow.ViewUnderTest = InfiniteBoardView; window.SettingsUnderTest = DEFAULT_SETTINGS;" });
-      const check = await vpPage.evaluate(async () => {
+      const check = await vpPage.evaluate(async (manifestVersion) => {
         const view = new window.ViewUnderTest({}, {
-          manifest: { id: "infinite-board-dev", version: "0.4.84" },
+          manifest: { id: "infinite-board-dev", version: manifestVersion },
           settings: structuredClone(window.SettingsUnderTest),
           saveSettings: async () => {},
           refreshOpenViews: () => {},
@@ -1814,7 +1815,7 @@ try {
             ];
           })()
         };
-      });
+      }, manifestVersion);
       assert.deepEqual(errs, [], `${theme}/${vp.mode} page errors: ${errs.join("; ")}`);
       assert.ok(check.menu.found && check.menu.inside, `${theme}/${vp.mode} BoardMenuPanel clipped or missing: ${JSON.stringify(check.menu)}`);
       assert.ok(check.paperMenu.found && check.paperMenu.inside, `${theme}/${vp.mode} PaperMenuPanel clipped or missing: ${JSON.stringify(check.paperMenu)}`);

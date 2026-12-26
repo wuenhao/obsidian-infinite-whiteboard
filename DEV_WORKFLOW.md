@@ -22,17 +22,17 @@
 日常使用的 Obsidian 仓库是：
 
 ```text
-/Users/wuenhao/Documents/Obsidian仓库
+/path/to/YourVault
 ```
 
 这个仓库同时保留两个独立安装：
 
 ```text
 # 日常开发版
-/Users/wuenhao/Documents/Obsidian仓库/.obsidian/plugins/infinite-board-dev
+/path/to/YourVault/.obsidian/plugins/infinite-board-dev
 
 # 社区正式版
-/Users/wuenhao/Documents/Obsidian仓库/.obsidian/plugins/infinite-board
+/path/to/YourVault/.obsidian/plugins/infinite-board
 ```
 
 开发版的插件 ID 是 `infinite-board-dev`；正式版的插件 ID 是 `infinite-board`。安装脚本只修改开发目录中的 Manifest，不会覆盖正式版。
@@ -50,7 +50,7 @@
 ## 日常开发
 
 ```bash
-cd /Users/wuenhao/Documents/ChatGPT/Infinite-Whiteboard-dev
+cd /path/to/Infinite-Whiteboard-dev
 npm run dev
 ```
 
@@ -58,7 +58,7 @@ npm run dev
 
 ```bash
 npm run dev:install -- \
-  "/Users/wuenhao/Documents/Obsidian仓库/.obsidian/plugins/infinite-board-dev"
+  "/path/to/YourVault/.obsidian/plugins/infinite-board-dev"
 ```
 
 然后在 Obsidian 的第三方插件中重新加载开发版，或停用后再启用。安装脚本保留开发版现有的 `data.json`。
@@ -69,7 +69,7 @@ npm run dev:install -- \
 
 ```bash
 npm run isolation:check -- \
-  "/Users/wuenhao/Documents/Obsidian仓库"
+  "/path/to/YourVault"
 ```
 
 该检查只读取状态，会确认当前位于 `dev` 分支、两个插件 ID 正确、日常 Vault 只启用开发版，并且两个 `data.json` 不是同一个文件。

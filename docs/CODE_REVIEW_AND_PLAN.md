@@ -17,7 +17,7 @@
 ## 验证结果
 
 - `npm run check` 通过：109 项核心测试、5 项性能测试、10 项视图会话测试，以及 TypeScript 构建和发布合同检查。
-- `npm run isolation:check -- "/Users/wuenhao/Documents/Obsidian仓库"` 通过；日常 Vault 当前只启用 `infinite-board-dev`。
+- `npm run isolation:check -- "/path/to/YourVault"` 通过；日常 Vault 当前只启用 `infinite-board-dev`。
 - 开发与正式安装的 `main.js`、`styles.css`、`manifest.json`、`data.json` 对应文件的设备号/inode 不相同，当前没有发现这些文件相互硬链接。结合隔离检查，当前安装状态正常；这不代表安装器对未来异常路径已有防护。
 - `public-release` 本地快照为 `ff72395`，工作区干净。没有访问或修改远端发布状态。
 - 本轮 Node 合成基准：1520 个元素、100000 个采样点，序列化约 25.7ms、解析约 36.3ms、索引构建约 8ms、查询约 0.2ms；序列化大小为 7242405 字节。单次结果只用于回归参考，不代表移动端帧耗时。

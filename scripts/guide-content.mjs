@@ -28,8 +28,8 @@ export const GUIDE_CONTENT = {
       title: "画布、纸张与视图",
       items: [
         { icon: "paper", title: "独立纸张与深色壁纸", text: "顶栏独立入口，五色壁纸三档间距，点阵清晰可随深色反色。", new: true },
-        { icon: "fit", title: "缩放、适应屏幕与地图", text: "右下角缩放胶囊集成适应屏幕，紧邻地图与书签。", new: true },
-        { icon: "menu", title: "中英文与界面缩放", text: "支持中英文并跟随系统，多端工具栏大小自适应。", new: true },
+        { icon: "fit", title: "整档缩放与锚定地图", text: "缩放加减吸附整档，小地图钉住内容拖移不飘。", new: true },
+        { icon: "menu", title: "多端自适应与手机阅读", text: "支持中英文跟随系统，手机端极简阅读一键轻批注。", new: true },
         { icon: "menu", title: "右键与菜单快捷新建", text: "文件列表右键文件夹，或画板设置一键新建。", new: true },
         { icon: "cursor", title: "文字字号与精简浮窗", text: "单选多选统一调字号，单弧旋转与分组弹层。", new: true },
         { icon: "align", title: "选择、组合与对齐", text: "支持批量改样式、组合解组、对齐分布与网格整理。", new: true }
@@ -94,8 +94,8 @@ export const GUIDE_CONTENT_EN = {
       title: "Canvas, Paper & Views",
       items: [
         { icon: "paper", title: "Paper & Dark Wallpaper", text: "5 tones, 3 densities, crisp dots, auto dark ink invert.", new: true },
-        { icon: "fit", title: "Zoom, Fit & Minimap", text: "Zoom pill with Fit to Screen beside minimap & bookmarks.", new: true },
-        { icon: "menu", title: "Bilingual UI & Scale", text: "ZH/EN with Follow Obsidian & adaptive toolbar size.", new: true },
+        { icon: "fit", title: "Zoom Steps & Minimap", text: "Preset zoom stops, fit button, anchored minimap.", new: true },
+        { icon: "menu", title: "Bilingual & Phone Reader", text: "ZH/EN auto, scaled bars, minimal phone quick markup.", new: true },
         { icon: "menu", title: "Quick New Board", text: "Right-click any folder or use Board Settings.", new: true },
         { icon: "cursor", title: "Font Size & Clean Popovers", text: "Unified font sizing, arc rotate & crisp menus.", new: true },
         { icon: "align", title: "Select, Group & Align", text: "Batch restyle, group, align, distribute & grid.", new: true }

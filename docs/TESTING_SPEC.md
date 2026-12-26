@@ -41,7 +41,7 @@
 
 ## 3. 真实用户路径 E2E 编写规范（防“假通过”）
 
-为了避免“单测全绿但用户真机点不动”，E2E 测试（[check-acceptance-features.mjs](file:///Users/wuenhao/Documents/ChatGPT/Infinite-Whiteboard-dev/scripts/check-acceptance-features.mjs)）必须遵守：
+为了避免“单测全绿但用户真机点不动”，E2E 测试（[check-acceptance-features.mjs](../scripts/check-acceptance-features.mjs)）必须遵守：
 
 1. **模拟真实输入事件**：优先通过 `click()`、`PointerEvent`（含 `pointerdown` / `pointermove` / `pointerup` / `pointercancel`）、`FocusEvent` 驱动真实 DOM 与视图事件，禁止只直接调用内部 helper 方法就宣称端到端通过。
 2. **覆盖真实操作边界**：
@@ -57,7 +57,7 @@
 
 ## 4. UI 规范自动化校验与视觉核查
 
-1. **静态 UI 规范门禁**：`npm run test:ui-spec`（[check-ui-spec.mjs](file:///Users/wuenhao/Documents/ChatGPT/Infinite-Whiteboard-dev/scripts/check-ui-spec.mjs)），已纳入 Gate 1，自动检查：
+1. **静态 UI 规范门禁**：`npm run test:ui-spec`（[check-ui-spec.mjs](../scripts/check-ui-spec.mjs)），已纳入 Gate 1，自动检查：
    - `styles.css` 零 `--interactive-accent`；
    - 浅色与深色 `--freeform-*` 核心令牌齐全；
    - 移动端（`.is-phone, .is-tablet`）强制 `--freeform-blur: none`、`backdrop-filter: none`、`transition: none !important`、`animation: none !important`；
@@ -105,8 +105,8 @@ npm run test:acceptance -- --vault "<日常Vault>" # 同时执行 dev/release �
 5. **视觉核查**（涉及 UI/绘图时）：检查浅/深色截图并修复细节问题后重跑验收。
 6. **开发通道安装与隔离校验**：
    ```bash
-   npm run dev:install -- "/Users/wuenhao/Documents/Obsidian仓库/.obsidian/plugins/infinite-board-dev"
-   npm run isolation:check -- "/Users/wuenhao/Documents/Obsidian仓库"
+   npm run dev:install -- "/path/to/YourVault/.obsidian/plugins/infinite-board-dev"
+   npm run isolation:check -- "/path/to/YourVault"
    ```
 7. **本地提交**：仅在 `dev` 分支提交；未获明确指令禁止升版本号、合并 `public-release`、推送或打 tag。
 

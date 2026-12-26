@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { cloneBoard, emptyBoard, parseBoard, parseBoardWithSourceVersion } from "../src/model/board";
 import { repairDamagedBoard } from "../src/model/board-repair";
 import { recognizeHoldShape } from "../src/tools/hold-to-shape";
@@ -653,9 +654,10 @@ test("diagnostic counter snapshots are stable, integral and non-negative", () =>
 });
 
 test("runtime identity detects a partially synced plugin release", () => {
-  assert.equal(RUNTIME_VERSION, "0.4.84");
+  const manifestVersion = (JSON.parse(readFileSync("manifest.json", "utf8")) as { version: string }).version;
+  assert.equal(RUNTIME_VERSION, manifestVersion);
   assert.equal(BUILD_FINGERPRINT.includes(RUNTIME_VERSION), true);
-  assert.equal(runtimeMatchesManifest("0.4.84"), true);
+  assert.equal(runtimeMatchesManifest(manifestVersion), true);
   assert.equal(runtimeMatchesManifest("0.4.37"), false);
 });
 

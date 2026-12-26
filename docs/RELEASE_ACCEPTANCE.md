@@ -11,7 +11,7 @@
 npm run test:acceptance
 
 # 附带开发/正式版双通道隔离校验
-node scripts/run-acceptance.mjs --vault "/Users/wuenhao/Documents/Obsidian仓库"
+node scripts/run-acceptance.mjs --vault "/path/to/YourVault"
 
 # 快速回归（跳过真实 Obsidian 启动，适合日常开发）
 node scripts/run-acceptance.mjs --quick

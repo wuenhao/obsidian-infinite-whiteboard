@@ -54,9 +54,9 @@ Full **Chinese & English** UI (follows Obsidian automatically), adaptive toolbar
 ## Highlights · 新版亮点
 
 - **Writing & Brushes** — Fountain pen, ballpoint, highlighter, laser, partial/full eraser, **calligraphy ink engine (New)**, **6 favorite presets (New)** & **Hold-to-Shape (New)**.
-- **Paper & Views** — Grid / crisp dots / ruled / plain, 3 densities, 5 light & dark tones, **auto dark ink inversion (New)**, **zoom pill + Fit to Screen + minimap & bookmarks (New)**.
+- **Paper & Views** — Grid / crisp dots / ruled / plain, 3 densities, 5 light & dark tones, **auto dark ink inversion (New)**, **preset zoom stops + Fit to Screen + content-anchored minimap & bookmarks (New)**.
 - **Diagrams & Notes** — **Dockable shape bar with 8 flowchart/arch shapes & 4-way `+` connectors (New)**, **sticky notes, text boxes & linked note cards (New)**, **live Markdown embeds (New)**.
-- **Export & Controls** — **PNG / PDF to any Vault or local folder (New)**, **Copy Selection as HD Image (New)**, **ZH/EN with Follow Obsidian & adaptive toolbar size (New)**.
+- **Export & Controls** — **PNG / PDF to any Vault or local folder (New)**, **Copy Selection as HD Image (New)**, **ZH/EN with Follow Obsidian, adaptive toolbar size & Phone Reader-First mode with one-tap Quick Markup (New)**.
 
 ## Built to Protect Your Notes · 绝不丢笔记
 
