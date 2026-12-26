@@ -9,16 +9,18 @@ export type PhoneAnnotateTool = "pen" | "highlighter" | "eraser";
 export interface PhoneAnnotateBarActions {
   selectTool(tool: PhoneAnnotateTool): void;
   selectColor(color: string): void;
+  close(): void;
 }
 
 /**
  * Minimal 46px single-row quick-markup pill for phones.
- * 3 tools (pen / highlighter / eraser) + 4 high-contrast ink colors.
+ * 3 tools (pen / highlighter / eraser) + 4 high-contrast colors + Close (×).
  */
 export class PhoneAnnotateBar {
   private listenerController: AbortController | null = null;
   private toolButtons = new Map<PhoneAnnotateTool, HTMLButtonElement>();
   private swatchButtons = new Map<string, HTMLButtonElement>();
+  private closeButton: HTMLButtonElement | null = null;
 
   constructor(
     private readonly container: HTMLElement,
@@ -81,6 +83,24 @@ export class PhoneAnnotateBar {
       btn.addEventListener("click", () => this.actions.selectColor(color), { signal });
       this.swatchButtons.set(color.toLowerCase(), btn);
     }
+
+    this.container.createSpan({
+      cls: "infinite-board-phone-bar-sep",
+      attr: { role: "separator", "aria-hidden": "true" }
+    });
+
+    const closeBtn = this.container.createEl("button", {
+      cls: "infinite-board-phone-tool infinite-board-phone-close",
+      attr: {
+        type: "button",
+        "data-phone-action": "close",
+        "aria-label": t("phone.closeAnnotate"),
+        title: t("phone.closeAnnotate")
+      }
+    });
+    setIcon(closeBtn, "x");
+    closeBtn.addEventListener("click", () => this.actions.close(), { signal });
+    this.closeButton = closeBtn;
   }
 
   sync(tool: Tool, activeColor: string | null, darkCanvas: boolean): void {
@@ -114,6 +134,10 @@ export class PhoneAnnotateBar {
     for (const [key, btn] of this.toolButtons) {
       btn.setAttribute("aria-label", labels[key]);
       btn.setAttribute("title", labels[key]);
+    }
+    if (this.closeButton) {
+      this.closeButton.setAttribute("aria-label", t("phone.closeAnnotate"));
+      this.closeButton.setAttribute("title", t("phone.closeAnnotate"));
     }
   }
 

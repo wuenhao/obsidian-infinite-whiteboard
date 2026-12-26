@@ -1495,26 +1495,24 @@ try {
           phoneAnnotateCheck = {
             headerCountReader: phoneAnnotateHeaderBefore,
             headerCountAnnotate: view.headerActionEls.length,
+            headerActiveInAnnotate: view.headerActionEls[0]?.classList.contains("is-active") ?? false,
             dockHiddenInAnnotate: getComputedStyle(phoneReaderDock).display === "none",
             barVisible: Boolean(barEl && !barEl.hidden && barBox.width > 0 && barBox.height > 0),
             barHeight: barBox.height,
             barBottom: barBox.bottom,
             tools: barEl?.querySelectorAll("[data-phone-tool]").length ?? 0,
             colors: barEl?.querySelectorAll("[data-phone-color]").length ?? 0,
+            closeButtons: barEl?.querySelectorAll('[data-phone-action="close"]').length ?? 0,
             insertButtons: barEl?.querySelectorAll('[data-phone-action="insert"]').length ?? 0
           };
-          view.setPhoneAnnotateMode(false);
+          barEl?.querySelector('[data-phone-action="close"]')?.click();
+          phoneAnnotateCheck.closedViaPill = view.phoneAnnotateMode === false && view.tool === "hand" && !(view.headerActionEls[0]?.classList.contains("is-active") ?? false);
         }
         const phoneTitlePresent = Boolean(document.querySelector(".infinite-board-phone-title"));
-        const phoneMenuCheck = phoneReaderDock ? (() => {
-          const m = document.querySelector('.infinite-board-canvas-menu[aria-label="画板设置"]');
-          return {
-            tones: m?.querySelectorAll("[data-paper-tone]").length ?? 0,
-            patterns: m?.querySelectorAll("[data-paper-pattern]").length ?? 0,
-            uiScale: m?.querySelectorAll("[data-ui-scale]").length ?? 0,
-            language: m?.querySelectorAll("[data-language]").length ?? 0
-          };
-        })() : null;
+        const phoneChromeLum = {
+          readerDock: lum(document.querySelector(".infinite-board-phone-reader-dock")),
+          annotateBar: lum(document.querySelector(".infinite-board-phone-annotate-bar"))
+        };
         const lightChromeLum = {
           zoom: lum(document.querySelector(".infinite-board-zoom-pill")),
           status: lum(document.querySelector(".infinite-board-save-status")),
@@ -1758,7 +1756,7 @@ try {
             fitFound: phoneFitFound,
             saveHiddenWhenSaved: phoneSaveHiddenWhenSaved,
             titlePresent: phoneTitlePresent,
-            menuCheck: phoneMenuCheck,
+            chromeLum: phoneChromeLum,
             annotate: phoneAnnotateCheck
           },
           zoomSvgs,
@@ -1848,22 +1846,20 @@ try {
         assert.ok(pr.fitFound.found && pr.fitFound.inside, `${theme}/phone reader dock fit button missing/clipped: ${JSON.stringify(pr)}`);
         assert.ok(pr.dockBox.width > 0 && pr.dockBox.height > 0 && pr.dockBox.bottom <= vp.height - 110, `${theme}/phone reader dock must clear 101pt navbar: ${JSON.stringify(pr)}`);
         assert.equal(pr.saveHiddenWhenSaved, true, `${theme}/phone Saved pill must stay hidden in clean reading view`);
-        assert.ok(pr.annotate && pr.annotate.headerCountReader === 2 && pr.annotate.headerCountAnnotate === 3, `${theme}/phone header icons must be 2 in Reader / 3 in Annotate: ${JSON.stringify(pr)}`);
+        assert.ok(pr.annotate && pr.annotate.headerCountReader === 1 && pr.annotate.headerCountAnnotate === 1, `${theme}/phone header must keep exactly 1 stable icon: ${JSON.stringify(pr)}`);
+        assert.equal(pr.annotate.headerActiveInAnnotate, true, `${theme}/phone Annotate icon must highlight while open`);
+        assert.equal(pr.annotate.closedViaPill, true, `${theme}/phone clicking × in pill must close markup mode and restore hand tool`);
         assert.equal(pr.annotate.dockHiddenInAnnotate, true, `${theme}/phone reader dock must hide in Annotate Mode`);
         assert.equal(pr.annotate.barVisible, true, `${theme}/phone annotate bar must show in Annotate Mode`);
         assert.ok(pr.annotate.barHeight <= 48 && pr.annotate.barBottom <= vp.height - 110, `${theme}/phone annotate bar must be compact and clear 101pt navbar: ${JSON.stringify(pr)}`);
         assert.equal(pr.annotate.tools, 3, `${theme}/phone annotate bar must have 3 quick tools`);
         assert.equal(pr.annotate.colors, 4, `${theme}/phone annotate bar must have 4 quick colors`);
+        assert.equal(pr.annotate.closeButtons, 1, `${theme}/phone annotate bar must include 1 close button`);
         assert.equal(pr.annotate.insertButtons, 0, `${theme}/phone annotate bar must NOT include insert button`);
         assert.equal(pr.titlePresent, true, `${theme}/phone must render inline title below header`);
-        assert.deepEqual(pr.menuCheck, { tones: 5, patterns: 4, uiScale: 0, language: 0 }, `${theme}/phone minimal menu check mismatch: ${JSON.stringify(pr.menuCheck)}`);
-        if (theme === "theme-light") {
-          const dc = check.darkCanvasChrome;
-          assert.equal(dc.darkCanvasActive, true, "dark paper in theme-light must activate is-dark-canvas");
-          for (const key of ["readerDock", "annotateBar"]) {
-            assert.ok(dc.lightChromeLum[key] > 200, `theme-light light paper ${key} should stay bright, got ${JSON.stringify(dc.lightChromeLum)}`);
-            assert.ok(dc.darkChromeLum[key] >= 0 && dc.darkChromeLum[key] < 90, `theme-light dark paper ${key} should switch to dark chrome, got ${JSON.stringify(dc.darkChromeLum)}`);
-          }
+        for (const key of ["readerDock", "annotateBar"]) {
+          if (theme === "theme-light") assert.ok(pr.chromeLum[key] > 200, `theme-light phone ${key} should stay bright, got ${JSON.stringify(pr.chromeLum)}`);
+          else assert.ok(pr.chromeLum[key] >= 0 && pr.chromeLum[key] < 90, `theme-dark phone ${key} should use dark chrome, got ${JSON.stringify(pr.chromeLum)}`);
         }
       }
       if (vp.mode !== "phone") {

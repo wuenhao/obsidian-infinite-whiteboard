@@ -139,10 +139,11 @@ const output = fs.mkdtempSync(path.join(os.tmpdir(), 'infinite-board-ui-'));
         assert.equal(await page.evaluate(() => window.headerActionLabels.includes('输入诊断')), false, 'diagnostics title action is hidden');
         if (mode === 'phone') {
           const liveLabels = () => page.evaluate(() => window.ui.headerActionEls.map(el => el.title));
-          // 1. Default Phone Reader Mode (0 top occlusion, 2 header icons, no bottom stationery dock)
-          assert.deepEqual(await liveLabels(), ['画板设置', '批注'], 'phone Reader Mode shows only Settings & Annotate in header');
+          // 1. Default Phone Reader Mode (seamless app bg, 1 stable header icon, 0 top occlusion)
+          assert.deepEqual(await liveLabels(), ['批注'], 'phone Reader Mode shows only Annotate in header');
           assert.equal(await page.locator('.infinite-board-toolbar').isVisible(), false, 'phone hides desktop stationery dock');
           assert.equal(await page.locator('.infinite-board-zoom-pill').isVisible(), false, 'phone hides permanent top zoom pill');
+          assert.equal(await page.locator('.infinite-board-phone-title').isVisible(), true, 'phone shows inline title below header');
           await page.evaluate(() => window.ViewUnderTest.prototype.setSaveState.call(window.ui, 'saved'));
           assert.equal(await page.locator('.infinite-board-save-status').isVisible(), false, 'phone hides Saved pill in clean reading view');
           const readerDock = page.locator('.infinite-board-phone-reader-dock');
@@ -152,19 +153,11 @@ const output = fs.mkdtempSync(path.join(os.tmpdir(), 'infinite-board-ui-'));
           assert.equal(await readerDock.locator('[data-fit-content="true"]').isVisible(), true, 'phone reader dock includes fit button');
           assert.equal(await readerDock.locator('.infinite-board-minimap-toggle').isVisible(), true, 'phone reader dock includes minimap toggle');
 
-          // Dedicated minimal PhoneMenuPanel (inline paper tones + patterns + export + feedback, zero desktop bloat)
-          await page.evaluate(() => window.ui.toggleBoardMenu());
-          const boardMenu = page.locator('.infinite-board-canvas-menu[aria-label="画板设置"]');
-          assert.equal(await boardMenu.isVisible(), true, 'phone reading menu opens');
-          assert.equal(await boardMenu.locator('[data-paper-tone]').count(), 5, 'phone menu shows 5 inline wallpaper tones');
-          assert.equal(await boardMenu.locator('[data-paper-pattern]').count(), 4, 'phone menu shows 4 inline paper patterns');
-          assert.equal(await boardMenu.locator('[data-ui-scale]').count(), 0, 'phone menu hides desktop UI scale setting');
-          assert.equal(await boardMenu.locator('[data-language]').count(), 0, 'phone menu hides desktop language setting');
-          const menuText = await boardMenu.textContent();
-          assert.ok(menuText.includes('导出画板') && menuText.includes('wuenhao@hotmail.com'), 'phone menu keeps export and feedback');
-          assert.equal(menuText.includes('停顿自动拉直'), false, 'phone menu hides desktop hold-to-shape toggle');
-          assert.equal(menuText.includes('新建无限画布'), false, 'phone menu hides desktop new-board action');
-          await page.evaluate(() => window.ui.hideBoardMenu());
+          // Seamless background follows Obsidian app theme (light/dark), NOT paper.tone
+          assert.equal(await page.evaluate(() => window.ui.contentEl.classList.contains('is-dark-canvas')), false, 'phone light theme keeps light seamless background');
+          await page.evaluate(() => { document.body.classList.replace('theme-light', 'theme-dark'); window.ui.refreshPaperAppearance(); });
+          assert.equal(await page.evaluate(() => window.ui.contentEl.classList.contains('is-dark-canvas')), true, 'phone dark theme switches to dark seamless background');
+          await page.evaluate(() => { document.body.classList.replace('theme-dark', 'theme-light'); window.ui.refreshPaperAppearance(); });
 
           // Read-only pinch zoom must NOT dirty the board and should flash zoom toast
           if (!baseline && engine === chromium) {
@@ -183,9 +176,10 @@ const output = fs.mkdtempSync(path.join(os.tmpdir(), 'infinite-board-ui-'));
             console.log(`phone reader pinch: ${before} -> ${after}; clean read-only passed`);
           }
 
-          // 2. Light Markup Mode (3 tools + 4 colors, zero insert/brush bloat)
+          // 2. Light Markup Mode (Option A: [pen|highlighter|eraser] | [4 colors] | [×], header stays ['批注'] highlighted)
           await page.evaluate(() => window.ui.setPhoneAnnotateMode(true));
-          assert.deepEqual(await liveLabels(), ['完成', '重做', '撤销'], 'phone Annotate Mode shows Undo/Redo/Done in header');
+          assert.deepEqual(await liveLabels(), ['批注'], 'phone header stays rock-solid with single Annotate icon');
+          assert.equal(await page.evaluate(() => window.ui.headerActionEls[0].classList.contains('is-active')), true, 'Annotate icon highlights active while markup pill is open');
           assert.equal(await readerDock.isVisible(), false, 'reader dock hides during Annotate Mode');
           const annotateBar = page.locator('.infinite-board-phone-annotate-bar');
           assert.equal(await annotateBar.isVisible(), true, 'compact single-row annotate bar appears');
@@ -194,17 +188,19 @@ const output = fs.mkdtempSync(path.join(os.tmpdir(), 'infinite-board-ui-'));
           assert.equal(await annotateBar.locator('[data-phone-tool]').count(), 3, 'annotate bar has 3 quick tools');
           assert.equal(await annotateBar.locator('[data-phone-color]').count(), 4, 'annotate bar has 4 quick colors');
           assert.equal(await annotateBar.locator('[data-phone-action="insert"]').count(), 0, 'phone markup bar has no insert button');
+          assert.equal(await annotateBar.locator('[data-phone-action="close"]').count(), 1, 'phone markup bar includes close × button');
           await annotateBar.locator('[data-phone-tool="highlighter"]').click();
           assert.equal(await page.evaluate(() => window.ui.tool), 'highlighter', 'clicking highlighter activates it');
           await annotateBar.locator('[data-phone-color="#ff3b30"]').click();
           assert.equal(await page.evaluate(() => window.ui.plugin.settings.brushes.highlighter.color), '#ff3b30', 'clicking color updates active brush');
 
-          // Exiting Annotate Mode restores Reader Mode cleanly
-          await page.evaluate(() => window.ui.setPhoneAnnotateMode(false));
-          assert.deepEqual(await liveLabels(), ['画板设置', '批注'], 'Done restores Reader Mode header');
-          assert.equal(await page.evaluate(() => window.ui.tool), 'hand', 'Done restores non-drawing hand tool');
-          assert.equal(await readerDock.isVisible(), true, 'Done restores reader dock');
-          assert.equal(await annotateBar.isVisible(), false, 'Done hides annotate bar');
+          // Clicking × inside the markup pill restores Reader Mode cleanly
+          await annotateBar.locator('[data-phone-action="close"]').click();
+          assert.deepEqual(await liveLabels(), ['批注'], 'header stays single Annotate icon after closing');
+          assert.equal(await page.evaluate(() => window.ui.headerActionEls[0].classList.contains('is-active')), false, 'Annotate icon un-highlights after closing');
+          assert.equal(await page.evaluate(() => window.ui.tool), 'hand', 'closing pill restores non-drawing hand tool');
+          assert.equal(await readerDock.isVisible(), true, 'closing pill restores reader dock');
+          assert.equal(await annotateBar.isVisible(), false, 'closing pill hides annotate bar');
 
           // Verify 390px narrow phone width keeps everything in viewport
           await page.setViewportSize({ width: 390, height: 844 });

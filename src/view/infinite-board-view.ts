@@ -39,7 +39,7 @@ import {
 import { drawCalligraphyStroke, isCalligraphyBrush } from "../rendering/ink-engine";
 import { drawNoteCardElement, drawShapeElement, drawTextElement } from "../rendering/element-painter";
 import { adaptStrokeForDarkCanvas, isNearBlackNeutral } from "../rendering/dark-theme-colors";
-import { drawPaperBackground, isDarkPaper, paperBackgroundColor } from "../rendering/paper-background";
+import { drawPaperBackground, isDarkPaper, isObsidianDarkTheme, paperBackgroundColor } from "../rendering/paper-background";
 import { SceneRenderer } from "../rendering/scene-renderer";
 import { ElementSpatialIndex } from "../rendering/spatial-index";
 import { BoardHistory } from "../history/board-history";
@@ -68,6 +68,7 @@ import { NotePreviewCache } from "../assets/note-preview-cache";
 import { ColorSource, inferredColorSource, isColorTool } from "../ui/creative-toolbar";
 import { CreativeToolbarView } from "../ui/creative-toolbar-view";
 import { BrushSettingsPanel, isConfigurableTool } from "../ui/brush-settings-panel";
+import { BoardMenuPanel } from "../ui/board-menu-panel";
 import { PaperMenuPanel } from "../ui/paper-menu-panel";
 import { InsertMenuPanel } from "../ui/insert-menu-panel";
 import { InsertNoteCardModal } from "../ui/note-picker-modal";
@@ -134,7 +135,7 @@ export class InfiniteBoardView extends FileView {
   private brushPanel!: HTMLElement;
   private brushPanelView: BrushSettingsPanel | null = null;
   private boardMenuEl!: HTMLElement;
-  private boardMenuView: { render(): void; dispose(): void } | null = null;
+  private boardMenuView: BoardMenuPanel | null = null;
   private paperMenuEl!: HTMLElement;
   private paperMenuView: PaperMenuPanel | null = null;
   private insertMenuEl!: HTMLElement;
@@ -303,7 +304,7 @@ export class InfiniteBoardView extends FileView {
           editingAllowed: this.editingAllowed,
           conflictDetected: this.conflictDetected,
           obsidianTheme: document.body.classList.contains("theme-dark") ? "dark" : "light",
-          canvasTheme: isDarkPaper(paper) ? "dark" : "light",
+          canvasTheme: this.effectiveDarkCanvas() ? "dark" : "light",
           paperSummary: `${paper.pattern}/${paper.tone}/${paper.density ?? "standard"}/follow=${paper.followObsidianTheme !== false}`,
           brushEngine: brush,
           holdToShape: this.plugin.settings.holdToShape,
@@ -899,7 +900,9 @@ export class InfiniteBoardView extends FileView {
     this.viewport.attachZoomPill(refs.zoomPillEl, refs.zoomLabelEl);
     this.minimapView = new BoardMinimapView(refs.minimapEl, {
       getData: () => this.data,
-      getPaper: () => this.plugin.settings.paper,
+      getPaper: () => Platform.isPhone
+        ? { ...this.plugin.settings.paper, pattern: "plain", followObsidianTheme: true, tone: "pure", darkTone: "dark" }
+        : this.plugin.settings.paper,
       getCanvasSize: () => ({ width: this.canvas?.clientWidth ?? 0, height: this.canvas?.clientHeight ?? 0 }),
       getBookmarks: () => this.plugin.settings.boardBookmarks[this.data.revision.documentId] ?? [],
       setBookmarks: (next) => {
@@ -1104,8 +1107,7 @@ export class InfiniteBoardView extends FileView {
       insert: t("header.insert"),
       redo: t("header.redo"),
       undo: t("header.undo"),
-      annotate: t("phone.annotate"),
-      done: t("phone.done")
+      annotate: t("phone.annotate")
     };
     for (const button of this.headerActionEls) {
       const key = button.dataset.actionKey ?? "";
@@ -1277,8 +1279,20 @@ export class InfiniteBoardView extends FileView {
     }
   }
 
+  private effectiveDarkCanvas(): boolean {
+    return Platform.isPhone ? isObsidianDarkTheme() : isDarkPaper(this.plugin.settings.paper);
+  }
+
+  private effectiveCanvasBackground(): string {
+    if (!Platform.isPhone) return paperBackgroundColor(this.plugin.settings.paper);
+    const target = this.contentEl ?? document.body;
+    const cssBg = target ? getComputedStyle(target).getPropertyValue("--background-primary").trim() : "";
+    if (cssBg) return cssBg;
+    return isObsidianDarkTheme() ? "#1e1e1e" : "#ffffff";
+  }
+
   private updateToolButtons(): void {
-    const darkCanvas = isDarkPaper(this.plugin.settings.paper);
+    const darkCanvas = this.effectiveDarkCanvas();
     this.toolbar.querySelectorAll<HTMLElement>("[data-tool]").forEach((element) => {
       const buttonTool = element.dataset.tool as Tool;
       const active = buttonTool === this.tool;
@@ -1349,16 +1363,6 @@ export class InfiniteBoardView extends FileView {
     if (active) {
       const minimapEl = this.contentEl?.querySelector<HTMLElement>(".infinite-board-minimap");
       if (minimapEl && !minimapEl.hidden) this.toggleMinimap();
-    }
-
-    this.clearHeaderActions();
-    if (active) {
-      this.addHeaderAction("check", t("phone.done"), () => this.setPhoneAnnotateMode(false), "done");
-      this.addHeaderAction("redo-2", t("header.redo"), () => this.redo(), "redo");
-      this.addHeaderAction("undo-2", t("header.undo"), () => this.undo(), "undo");
-    } else {
-      this.addHeaderAction("settings", t("header.settings"), () => this.toggleBoardMenu(), "settings");
-      this.addHeaderAction("pencil", t("phone.annotate"), () => this.setPhoneAnnotateMode(true), "annotate");
     }
 
     if (this.phoneAnnotateBarEl) this.phoneAnnotateBarEl.hidden = !active;
@@ -1516,7 +1520,7 @@ export class InfiniteBoardView extends FileView {
         return pts && pts.length >= 2 ? polylineMidpoint(pts) : null;
       })()
       : null;
-    this.textEditorOverlay.open(element, this.data.camera, anchor, isDarkPaper(this.plugin.settings.paper));
+    this.textEditorOverlay.open(element, this.data.camera, anchor, this.effectiveDarkCanvas());
     this.diagnostics.logEvent("text", "editor-open", element.type === "text" ? element.variant : element.kind);
   }
 
@@ -1653,7 +1657,7 @@ export class InfiniteBoardView extends FileView {
       paper: Boolean(this.paperMenuEl && !this.paperMenuEl.hidden),
       insert: Boolean(this.insertMenuEl && !this.insertMenuEl.hidden),
       settings: Boolean(this.boardMenuEl && !this.boardMenuEl.hidden),
-      done: Platform.isPhone && this.phoneAnnotateMode
+      annotate: Platform.isPhone && this.phoneAnnotateMode
     };
     for (const button of this.headerActionEls) {
       const key = button.dataset.actionKey ?? "";
@@ -1665,8 +1669,8 @@ export class InfiniteBoardView extends FileView {
   }
 
   private syncCanvasSurfaceTheme(): void {
-    const bg = paperBackgroundColor(this.plugin.settings.paper);
-    const dark = isDarkPaper(this.plugin.settings.paper);
+    const bg = this.effectiveCanvasBackground();
+    const dark = this.effectiveDarkCanvas();
     this.contentEl?.toggleClass("is-dark-canvas", dark);
     this.contentEl?.style.setProperty("--infinite-board-canvas-bg", bg);
     if (this.inputFrame) {
@@ -1706,7 +1710,7 @@ export class InfiniteBoardView extends FileView {
     if (this.toolbar && this.palette) this.updateToolButtons();
     this.minimapView?.drawNow();
     if (this.textEditorOverlay?.isActive()) {
-      this.textEditorOverlay.reposition(this.data.camera, undefined, isDarkPaper(this.plugin.settings.paper));
+      this.textEditorOverlay.reposition(this.data.camera, undefined, this.effectiveDarkCanvas());
     }
     this.invalidateSceneCache();
     this.scheduleRender();
@@ -1736,15 +1740,21 @@ export class InfiniteBoardView extends FileView {
       ? this.selectionActions.draggingConnectedIds
       : null;
     const paper = this.plugin.settings.paper;
-    const darkCanvas = isDarkPaper(paper);
+    const darkCanvas = this.effectiveDarkCanvas();
+    const paperColor = this.effectiveCanvasBackground();
     this.sceneRenderer.render({
       canvas: this.canvas,
       context: this.context,
       camera: this.data.camera,
       isCameraInteracting: this.viewport.cameraInteracting,
-      paperColor: paperBackgroundColor(paper),
+      paperColor,
       drawBackground: (context, width, height) => {
-        drawPaperBackground(context, width, height, this.data.camera, paper);
+        if (Platform.isPhone) {
+          context.fillStyle = paperColor;
+          context.fillRect(0, 0, width, height);
+        } else {
+          drawPaperBackground(context, width, height, this.data.camera, paper);
+        }
       },
       drawStaticWorld: (context) => {
         const editingId = this.textEditorOverlay?.activeElementId() ?? null;
@@ -1809,7 +1819,7 @@ export class InfiniteBoardView extends FileView {
     return visible;
   }
 
-  private drawStroke(ctx: CanvasRenderingContext2D, stroke: Stroke, darkCanvas = isDarkPaper(this.plugin.settings.paper)): void {
+  private drawStroke(ctx: CanvasRenderingContext2D, stroke: Stroke, darkCanvas = this.effectiveDarkCanvas()): void {
     const isComplete = this.currentStroke?.id !== stroke.id;
     const adapted = adaptStrokeForDarkCanvas(stroke, darkCanvas);
     const brush = resolveBrushForStroke(adapted, this.plugin.settings);
@@ -1841,7 +1851,7 @@ export class InfiniteBoardView extends FileView {
     drawImageElement(ctx, item, image, renderSource);
   }
 
-  private drawNoteCard(ctx: CanvasRenderingContext2D, item: BoardNoteCard, darkCanvas = isDarkPaper(this.plugin.settings.paper)): void {
+  private drawNoteCard(ctx: CanvasRenderingContext2D, item: BoardNoteCard, darkCanvas = this.effectiveDarkCanvas()): void {
     const preview = this.notePreviews.ensure(item.path);
     drawNoteCardElement(ctx, item, preview, darkCanvas);
   }

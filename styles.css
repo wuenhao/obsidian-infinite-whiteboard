@@ -4546,6 +4546,8 @@ body.is-phone .workspace-leaf-content[data-type="infinite-board-view"] .view-hea
   display: flex;
   align-items: center;
   padding-bottom: 8px;
+  border-bottom: none;
+  background-color: var(--background-primary);
   box-sizing: border-box;
 }
 
@@ -4619,62 +4621,7 @@ body.is-phone .workspace-leaf-content[data-type="infinite-board-view"] .view-act
   opacity: 0;
 }
 
-/* Phone Reader Menu (minimal single-screen sheet) */
-.infinite-board-phone-tone-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 12px 14px;
-  gap: 8px;
-}
-
-body .infinite-board-view.is-phone button.infinite-board-phone-tone-dot {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 34px;
-  min-width: 34px;
-  height: 34px;
-  min-height: 34px;
-  padding: 0;
-  border: 0;
-  border-radius: 50%;
-  background: transparent;
-  box-shadow: none !important;
-  cursor: pointer;
-}
-
-.infinite-board-phone-tone-fill {
-  display: block;
-  width: 28px;
-  height: 28px;
-  border-radius: 50%;
-  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.14);
-}
-
-body .infinite-board-view.is-phone button.infinite-board-phone-tone-dot.is-dark .infinite-board-phone-tone-fill {
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.22);
-}
-
-body .infinite-board-view.is-phone button.infinite-board-phone-tone-dot.is-active .infinite-board-phone-tone-fill {
-  box-shadow: 0 0 0 2px var(--freeform-card-bg), 0 0 0 4px var(--freeform-blue);
-}
-
-.infinite-board-phone-pattern-row {
-  padding: 10px 12px;
-}
-
-.infinite-board-phone-pattern-row .infinite-board-density-track {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  width: 100%;
-}
-
-.infinite-board-phone-action-card {
-  margin-top: 10px;
-}
-
-/* Phone Reader-First Mode + Quick Annotate Mode (1A + 2A) */
+/* Phone Reader-First Mode + Quick Annotate Mode (Option A) */
 .infinite-board-view.is-phone .infinite-board-toolbar,
 .infinite-board-view.is-phone .infinite-board-zoom-pill {
   display: none !important;
@@ -4831,6 +4778,11 @@ body .infinite-board-view.is-phone button.infinite-board-phone-tool > svg {
 body .infinite-board-view.is-phone button.infinite-board-phone-tool.is-active {
   background: var(--freeform-blue);
   color: #ffffff;
+}
+
+body .infinite-board-view.is-phone button.infinite-board-phone-close {
+  background: var(--freeform-fill);
+  color: var(--freeform-secondary);
 }
 
 .infinite-board-phone-bar-sep {

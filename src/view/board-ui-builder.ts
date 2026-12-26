@@ -10,7 +10,6 @@ import { BoardMenuPanel } from "../ui/board-menu-panel";
 import { PaperMenuPanel } from "../ui/paper-menu-panel";
 import { InsertMenuPanel } from "../ui/insert-menu-panel";
 import { PhoneAnnotateBar } from "../ui/phone-annotate-bar";
-import { PhoneMenuPanel } from "../ui/phone-menu-panel";
 import { ShapePaletteBar } from "../ui/shape-palette-bar";
 import { bindPhoneGestures } from "../ui/touch-controls";
 
@@ -27,7 +26,7 @@ export interface BoardUiRefs {
   brushPanel: HTMLElement;
   brushPanelView: BrushSettingsPanel;
   boardMenuEl: HTMLElement;
-  boardMenuView: { render(): void; dispose(): void };
+  boardMenuView: BoardMenuPanel;
   paperMenuEl: HTMLElement;
   paperMenuView: PaperMenuPanel;
   insertMenuEl: HTMLElement;
@@ -173,9 +172,8 @@ export function buildBoardUi(host: BoardUiHost): BoardUiRefs {
   // Diagnostics is hidden from the title bar; open via BoardMenuPanel or five
   // rapid taps on the save status without consuming another header action slot.
   if (Platform.isPhone) {
-    // Phone opens in clean Reader Mode with just 2 header icons: Annotate & Settings.
-    host.addHeaderAction("settings", t("header.settings"), () => host.toggleBoardMenu(), "settings");
-    host.addHeaderAction("pencil", t("phone.annotate"), () => host.setPhoneAnnotateMode(true), "annotate");
+    // Phone keeps a single rock-solid header button: toggle quick markup pill.
+    host.addHeaderAction("pencil", t("phone.annotate"), () => host.setPhoneAnnotateMode(!host.isPhoneAnnotateMode()), "annotate");
   } else {
     host.addHeaderAction("settings", t("header.settings"), () => host.toggleBoardMenu(), "settings");
     host.addHeaderAction("sticky-note", t("header.paper"), () => host.togglePaperMenu(), "paper");
@@ -188,7 +186,7 @@ export function buildBoardUi(host: BoardUiHost): BoardUiRefs {
   let brushPanel!: HTMLElement;
   let brushPanelView!: BrushSettingsPanel;
   let boardMenuEl!: HTMLElement;
-  let boardMenuView!: { render(): void; dispose(): void };
+  let boardMenuView!: BoardMenuPanel;
   let paperMenuEl!: HTMLElement;
   let paperMenuView!: PaperMenuPanel;
 
@@ -291,7 +289,8 @@ export function buildBoardUi(host: BoardUiHost): BoardUiRefs {
     phoneAnnotateBarEl.hidden = true;
     phoneAnnotateBarView = new PhoneAnnotateBar(phoneAnnotateBarEl, {
       selectTool: (tool) => host.setTool(tool, false),
-      selectColor: (color) => host.applyToolbarColor(color, "preset")
+      selectColor: (color) => host.applyToolbarColor(color, "preset"),
+      close: () => host.setPhoneAnnotateMode(false)
     });
     phoneAnnotateBarView.render();
   } else {
@@ -348,83 +347,51 @@ export function buildBoardUi(host: BoardUiHost): BoardUiRefs {
     attr: { role: "dialog", "aria-label": t("boardMenu.title") }
   });
   boardMenuEl.hidden = true;
-  boardMenuView = Platform.isPhone
-    ? new PhoneMenuPanel(boardMenuEl, host.settings, {
-        close: () => host.hideBoardMenu(),
-        setPaperTone: (tone: PaperTone) => {
-          applyPaperToneSelection(host.settings.paper, tone);
-          host.saveSettings();
-          host.refreshOpenViews();
-          boardMenuView.render();
-        },
-        setPaperPattern: (pattern: PaperPattern) => {
-          host.settings.paper.pattern = pattern;
-          host.saveSettings();
-          host.refreshOpenViews();
-          boardMenuView.render();
-        },
-        toggleFollowObsidianTheme: () => {
-          toggleFollowObsidianTheme(host.settings.paper);
-          host.saveSettings();
-          host.refreshOpenViews();
-          boardMenuView.render();
-        },
-        openExport: () => {
-          host.hideBoardMenu();
-          host.openExportModal();
-        },
-        copyFeedbackEmail: () => {
-          void navigator.clipboard?.writeText(FEEDBACK_EMAIL).then(
-            () => new Notice(t("boardMenu.emailCopied", { email: FEEDBACK_EMAIL }), 2800),
-            () => new Notice(t("boardMenu.emailManual", { email: FEEDBACK_EMAIL }), 4000)
-          );
-        }
-      })
-    : new BoardMenuPanel(boardMenuEl, host.settings, {
-        close: () => host.hideBoardMenu(),
-        toggleHoldToShape: () => {
-          host.settings.holdToShape = !host.settings.holdToShape;
-          host.saveSettings();
-          boardMenuView.render();
-        },
-        setUiScale: (scale: UiScale) => {
-          host.setUiScale(scale);
-          boardMenuView.render();
-        },
-        setLanguage: (language: LanguageSetting) => {
-          host.setLanguage(language);
-        },
-        createNewBoard: () => {
-          host.hideBoardMenu();
-          host.createNewBoard();
-        },
-        openExport: () => {
-          host.hideBoardMenu();
-          host.openExportModal();
-        },
-        openHealth: () => {
-          host.hideBoardMenu();
-          void host.inspectAndRecoverImages();
-        },
-        createBackup: () => {
-          host.hideBoardMenu();
-          void host.createCompleteBackup();
-        },
-        openDiagnostics: () => {
-          host.hideBoardMenu();
-          host.openDiagnostics();
-        },
-        openWelcomeGuide: () => {
-          host.hideBoardMenu();
-          host.openWelcomeGuide();
-        },
-        copyFeedbackEmail: () => {
-          void navigator.clipboard?.writeText(FEEDBACK_EMAIL).then(
-            () => new Notice(t("boardMenu.emailCopied", { email: FEEDBACK_EMAIL }), 2800),
-            () => new Notice(t("boardMenu.emailManual", { email: FEEDBACK_EMAIL }), 4000)
-          );
-        }
-      });
+  boardMenuView = new BoardMenuPanel(boardMenuEl, host.settings, {
+    close: () => host.hideBoardMenu(),
+    toggleHoldToShape: () => {
+      host.settings.holdToShape = !host.settings.holdToShape;
+      host.saveSettings();
+      boardMenuView.render();
+    },
+    setUiScale: (scale: UiScale) => {
+      host.setUiScale(scale);
+      boardMenuView.render();
+    },
+    setLanguage: (language: LanguageSetting) => {
+      host.setLanguage(language);
+    },
+    createNewBoard: () => {
+      host.hideBoardMenu();
+      host.createNewBoard();
+    },
+    openExport: () => {
+      host.hideBoardMenu();
+      host.openExportModal();
+    },
+    openHealth: () => {
+      host.hideBoardMenu();
+      void host.inspectAndRecoverImages();
+    },
+    createBackup: () => {
+      host.hideBoardMenu();
+      void host.createCompleteBackup();
+    },
+    openDiagnostics: () => {
+      host.hideBoardMenu();
+      host.openDiagnostics();
+    },
+    openWelcomeGuide: () => {
+      host.hideBoardMenu();
+      host.openWelcomeGuide();
+    },
+    copyFeedbackEmail: () => {
+      void navigator.clipboard?.writeText(FEEDBACK_EMAIL).then(
+        () => new Notice(t("boardMenu.emailCopied", { email: FEEDBACK_EMAIL }), 2800),
+        () => new Notice(t("boardMenu.emailManual", { email: FEEDBACK_EMAIL }), 4000)
+      );
+    }
+  });
   paperMenuEl = host.contentEl.createDiv({
     cls: "infinite-board-canvas-menu infinite-board-paper-menu",
     attr: { role: "dialog", "aria-label": t("paper.title") }
