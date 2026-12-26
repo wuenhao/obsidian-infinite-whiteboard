@@ -306,7 +306,8 @@ try {
     console.log(`Actual forced-tab-close behavior: ${JSON.stringify(detached)}`);
     assert.ok(detached.attached || detached.memoryRecoveryCount > 0, "forced tab close must not discard the only unsaved snapshot");
     await page.evaluate(() => app.commands.executeCommandById("infinite-board-dev:recover-unsaved-session"));
-    await page.getByRole("button", { name: "另存恢复副本", exact: true }).click();
+    const saveButtons = page.getByRole("button", { name: "另存恢复副本", exact: true });
+    await saveButtons.first().click();
     await page.waitForFunction(() => app.plugins.plugins["infinite-board-dev"].unsavedRecovery.size === 0);
     const recovered = await page.evaluate(async () => {
       const file = app.vault.getFiles().find(file => file.path.includes("会话恢复"));
