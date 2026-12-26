@@ -10,12 +10,33 @@ export interface FileStatIdentity {
   readonly size: number | undefined;
 }
 
+export interface ConfirmedAttachmentCandidate {
+  readonly path: string;
+  readonly entry: TFile;
+  readonly identity: FileStatIdentity;
+}
+
 export function captureFileIdentity(file: TFile): FileStatIdentity {
   return {
     path: file.path,
     mtime: file.stat?.mtime,
     size: file.stat?.size
   };
+}
+
+/** B4-03: freeze exact TFile object references + stat metadata before confirmation UI opens. */
+export function captureAttachmentCandidates(app: App, paths: readonly string[]): ConfirmedAttachmentCandidate[] {
+  const out: ConfirmedAttachmentCandidate[] = [];
+  const seen = new Set<string>();
+  for (const path of paths) {
+    if (seen.has(path)) continue;
+    seen.add(path);
+    const entry = app.vault.getAbstractFileByPath(path);
+    if (entry instanceof TFile) {
+      out.push({ path, entry, identity: captureFileIdentity(entry) });
+    }
+  }
+  return out;
 }
 
 export function fileIdentityMatches(file: TFile, expected: FileStatIdentity, initialEntry?: TFile): boolean {

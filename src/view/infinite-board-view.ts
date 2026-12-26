@@ -579,10 +579,13 @@ export class InfiniteBoardView extends FileView {
       unsavedRecovery: this.plugin.unsavedRecovery,
       inFlightAssets: this.plugin.inFlightAssets,
       getAdditionalProtectedRefs: () => this.plugin.recoveryCoordinator?.listProtectedAssetPaths() ?? Promise.resolve(new Set()),
-      getAdditionalProtectedRefsState: this.plugin.recoveryCoordinator
-        ? () => this.plugin.recoveryCoordinator!.listProtectedAssetState()
-        : undefined,
+      getAdditionalProtectedRefsState: () => this.plugin.recoveryCoordinator
+        ? this.plugin.recoveryCoordinator.listProtectedAssetState()
+        : Promise.resolve({ refs: new Set<string>(), fingerprint: "no-coordinator" }),
       getAdditionalProtectedRefsVersion: () => this.plugin.recoveryCoordinator?.refMutationVersion ?? 0,
+      canTrustRecoveryReferences: () => this.plugin.recoveryCoordinator
+        ? this.plugin.recoveryCoordinator.canVerifyPersistentReferences
+        : { trusted: true },
       viewType: VIEW_TYPE,
       ownerView: this,
       getNotePreview: (path) => this.notePreviews.get(path),

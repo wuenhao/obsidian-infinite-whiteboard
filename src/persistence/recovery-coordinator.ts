@@ -99,6 +99,19 @@ export class BoardRecoveryCoordinator {
     return this.vaultScope;
   }
 
+  get canVerifyPersistentReferences(): { readonly trusted: boolean; readonly reason?: string } {
+    if (!this.initialized || this.disposed) {
+      return { trusted: false, reason: "not-initialized" };
+    }
+    if (this.store.mode === "indexeddb") {
+      return { trusted: true };
+    }
+    if (this.degradedReason === "injected-memory") {
+      return { trusted: true };
+    }
+    return { trusted: false, reason: this.degradedReason ?? "persistent-store-unavailable" };
+  }
+
   get degradationReason(): string | null {
     return this.degradedReason;
   }
@@ -468,12 +481,10 @@ export class BoardRecoveryCoordinator {
   }
 
   async listProtectedAssetState(): Promise<{ refs: ReadonlySet<string>; fingerprint: string }> {
-    // B3-04: fail closed if coordinator is uninitialized, disposed, or IndexedDB failed to open.
-    if (!this.initialized || this.disposed) {
-      throw new Error("Recovery coordinator not initialized; refusing attachment cleanup");
-    }
-    if (this.degradedReason === "indexeddb-open-failed") {
-      throw new Error("Persistent recovery store unavailable; refusing attachment cleanup");
+    // B3-04 + M4-02: fail closed whenever persistent recovery references cannot be trusted.
+    const trust = this.canVerifyPersistentReferences;
+    if (!trust.trusted) {
+      throw new Error(`Persistent recovery references untrusted (${trust.reason}); refusing attachment cleanup`);
     }
     const refs = new Set<string>();
     let storeFingerprint = "";

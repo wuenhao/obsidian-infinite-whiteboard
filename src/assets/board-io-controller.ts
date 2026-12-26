@@ -13,11 +13,12 @@ import { InsertElementsCommand } from "../history/element-commands";
 import { Command } from "../history/command-history";
 import { UnsavedBoardRecovery } from "../persistence/unsaved-recovery";
 import {
-  captureFileIdentity,
+  captureAttachmentCandidates,
   collectMarkdownProtectedRefs,
   collectOpenViewAssetRefs,
   collectRecoverySnapshotAssetRefs,
   computeSiblingBoardStamp,
+  ConfirmedAttachmentCandidate,
   fileIdentityMatches,
   hasAnyOpenViewActiveImport,
   listSiblingBoardFiles
@@ -56,6 +57,7 @@ export interface BoardIoHost {
   getAdditionalProtectedRefs?(): Promise<ReadonlySet<string>>;
   getAdditionalProtectedRefsState?(): Promise<{ refs: ReadonlySet<string>; fingerprint: string }>;
   getAdditionalProtectedRefsVersion?(): number;
+  canTrustRecoveryReferences?(): { readonly trusted: boolean; readonly reason?: string };
   getNotePreview?(path: string): NotePreview | undefined;
   getFile(): TFile | null;
   getData(): BoardData;
@@ -226,6 +228,7 @@ export class BoardIoController {
       this.host.imageRecoverySessions.size === 0 &&
       !this.host.inFlightAssets?.hasActiveImports() &&
       !hasAnyOpenViewActiveImport(this.host.app, this.host.viewType ?? "infinite-board-view") &&
+      (this.host.canTrustRecoveryReferences?.().trusted ?? true) &&
       this.host.getDamagedRawContent() === null
     );
   }
@@ -240,36 +243,62 @@ export class BoardIoController {
     }
     const health = this.currentBoardHealth();
     if (!health) return;
+    // B4-03: freeze exact TFile identity, mtime and size BEFORE confirmation UI is shown.
+    const confirmedCandidates = captureAttachmentCandidates(this.host.app, health.unlinkedPaths);
     let strokes = 0;
     let images = 0;
     for (const element of this.host.getData().elements) {
       if (element.type === "stroke") strokes += 1;
       else if (element.type === "image") images += 1;
     }
-    const canMutate = this.canTrashUnlinkedAttachments(session);
+    const baseEditable = Boolean(
+      this.host.isEditingAllowed() &&
+      this.host.isCanSave() &&
+      !this.host.isConflictDetected() &&
+      !this.host.isProtectedBackup?.() &&
+      this.host.getDamagedRawContent() === null
+    );
+    const trust = this.host.canTrustRecoveryReferences?.() ?? { trusted: true };
+    if (baseEditable && !trust.trusted && health.unlinkedPaths.length > 0) {
+      // M4-02: explain clearly why cleanup is disabled while persistent recovery refs are untrusted.
+      new Notice(t("io.trashSkippedCrossCheck"), 7000);
+    }
+    const canTrash = this.canTrashUnlinkedAttachments(session);
     new ImageRecoveryModal(
       this.host.app,
       health,
-      canMutate ? () => void this.recoverImagePaths(health.unlinkedPaths, session) : undefined,
-      canMutate ? async () => { await this.trashUnlinkedAttachments(health.unlinkedPaths, session); } : undefined,
+      baseEditable ? () => void this.recoverImagePaths(health.unlinkedPaths, session) : undefined,
+      canTrash ? async () => { await this.trashUnlinkedAttachments(health.unlinkedPaths, session, confirmedCandidates); } : undefined,
       { strokes, images }
     ).open();
   }
 
-  private async trashUnlinkedAttachments(paths: readonly string[], session: BoardSessionToken): Promise<void> {
+  private async trashUnlinkedAttachments(
+    paths: readonly string[],
+    session: BoardSessionToken,
+    confirmedCandidates?: readonly ConfirmedAttachmentCandidate[]
+  ): Promise<void> {
     if (!this.canTrashUnlinkedAttachments(session) || this.trashingSessions.has(session)) {
       new Notice(t("io.trashBlockedReadOnly"), 6000);
       return;
     }
+    // B4-03: always freeze identity map before ANY await (supports both modal and direct callers).
+    const frozenList = confirmedCandidates ?? captureAttachmentCandidates(this.host.app, paths);
+    const confirmedByPath = new Map<string, ConfirmedAttachmentCandidate>();
+    for (const item of frozenList) confirmedByPath.set(item.path, item);
     this.trashingSessions.add(session);
     try {
-      await this.trashUnlinkedAttachmentsInner(paths, session);
+      await this.trashUnlinkedAttachmentsInner(paths, session, confirmedByPath);
     } finally {
       this.trashingSessions.delete(session);
     }
   }
 
-  private async trashUnlinkedAttachmentsInner(paths: readonly string[], session: BoardSessionToken): Promise<void> {
+  private async trashUnlinkedAttachmentsInner(
+    paths: readonly string[],
+    session: BoardSessionToken,
+    confirmedByPath: ReadonlyMap<string, ConfirmedAttachmentCandidate>
+  ): Promise<void> {
     const file = this.host.getFile()!;
     let startDiskRaw: string;
     try {
@@ -476,18 +505,22 @@ export class BoardIoController {
     let failed = 0;
     for (let index = 0; index < safeCandidates.length; index += 1) {
       const path = safeCandidates[index];
-      const initialEntry = this.host.app.vault.getAbstractFileByPath(path);
-      if (!(initialEntry instanceof TFile)) {
+      const confirmed = confirmedByPath.get(path);
+      if (!confirmed) {
         skipped += 1;
         continue;
       }
-      const expectedIdentity = captureFileIdentity(initialEntry);
+      const preEntry = this.host.app.vault.getAbstractFileByPath(path);
+      if (!(preEntry instanceof TFile) || !fileIdentityMatches(preEntry, confirmed.identity, confirmed.entry)) {
+        skipped += 1;
+        continue;
+      }
       if (!(await verifyUnchanged(path))) {
         skipped += safeCandidates.length - index;
         break;
       }
       const entry = this.host.app.vault.getAbstractFileByPath(path);
-      if (!(entry instanceof TFile) || !fileIdentityMatches(entry, expectedIdentity, initialEntry)) {
+      if (!(entry instanceof TFile) || !fileIdentityMatches(entry, confirmed.identity, confirmed.entry)) {
         skipped += 1;
         continue;
       }
