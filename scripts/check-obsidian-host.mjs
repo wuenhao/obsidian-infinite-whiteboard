@@ -349,7 +349,7 @@ try {
     assert.equal(readingView.cardCount, 1, "Reading View must render exactly 1 .board embed card");
     assert.ok(readingView.width > 10 && readingView.height > 10, `Reading View canvas must exceed 1x1 error canvas (got ${readingView.width}x${readingView.height})`);
     assert.ok(readingView.nonZeroAlpha > 0 && readingView.lumaSpread > 0, `Reading View canvas must contain non-blank pixels: ${JSON.stringify(readingView)}`);
-    assert.ok(!/无法加载|Unable to load|失败/.test(readingView.meta), `Reading View meta must not report an error (got ${readingView.meta})`);
+    assert.ok(!/无法预览|Preview unavailable|无法加载|Unable to load|失败/.test(readingView.meta), `Reading View meta must not report an error (got ${readingView.meta})`);
     console.log(`✓ actual Obsidian Reading View renders ![[EmbedTarget.board]] (${readingView.width}x${readingView.height}, lumaSpread=${readingView.lumaSpread})`);
 
     // Host check 1: live modify refresh updates the open embedded board card automatically
@@ -384,7 +384,7 @@ try {
       { timeout: 10000 }
     );
     const updatedMeta = await page.evaluate(() => document.querySelector(".markdown-preview-view .infinite-board-embed-meta")?.textContent ?? "");
-    assert.ok(updatedMeta.includes("3") && !/无法加载|Unable to load|失败/.test(updatedMeta), `Live refresh must reflect 3 strokes without error (got ${updatedMeta})`);
+    assert.ok(/(?:^|\D)3\s*(?:笔迹|strokes?)/.test(updatedMeta) && !/无法预览|Preview unavailable|无法加载|Unable to load|失败/.test(updatedMeta), `Live refresh must reflect 3 strokes without error (got ${updatedMeta})`);
     await page.evaluate(async ({ boardPath, raw }) => {
       await app.vault.modify(app.vault.getAbstractFileByPath(boardPath), raw);
     }, { boardPath: embedBoardPath, raw: liveRefresh.origRaw });
