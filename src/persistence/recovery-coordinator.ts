@@ -22,6 +22,19 @@ import { UnsavedBoardRecovery } from "./unsaved-recovery";
 
 const BACKOFF_MS = [2000, 5000, 15000, 60000] as const;
 const MAX_VERSION_CURSORS = 128;
+const PRE_INIT_MAX_ENTRIES = 16;
+const PRE_INIT_MAX_BYTES = 16 * 1024 * 1024;
+
+interface PreInitEntry {
+  params: CaptureRecoveryParams;
+  byteLength: number;
+  tempSnapshotId?: string;
+}
+
+interface AckWatermark {
+  sequence: number;
+  draftRevision: number;
+}
 
 export interface CaptureRecoveryParams {
   writerId: string;
@@ -82,7 +95,10 @@ export class BoardRecoveryCoordinator {
   private readonly queuedByScope = new Map<string, { params: CaptureRecoveryParams; token: number }>();
   private readonly retryTimersByScope = new Map<string, RetryTimerEntry>();
   private readonly latestVersionByScope = new Map<string, VersionCursor>();
-  private readonly preInitWrites = new Map<string, CaptureRecoveryParams>();
+  private readonly preInitByScope = new Map<string, PreInitEntry>();
+  private readonly ackedWatermarkByScope = new Map<string, AckWatermark>();
+  private readonly discardedPreInitIds = new Set<string>();
+  private preInitBytes = 0;
   private mutationVersion = 0;
   private disposed = false;
   private lastWarningAt = 0;
@@ -126,6 +142,42 @@ export class BoardRecoveryCoordinator {
     return this.quota;
   }
 
+  get preInitPendingCount(): number {
+    return this.preInitByScope.size;
+  }
+
+  get preInitPendingBytes(): number {
+    return this.preInitBytes;
+  }
+
+  private clearPreInitQueue(): void {
+    this.preInitByScope.clear();
+    this.discardedPreInitIds.clear();
+    this.preInitBytes = 0;
+  }
+
+  private removePreInitEntry(scopeKey: string): void {
+    const existing = this.preInitByScope.get(scopeKey);
+    if (!existing) return;
+    this.preInitByScope.delete(scopeKey);
+    this.preInitBytes = Math.max(0, this.preInitBytes - existing.byteLength);
+  }
+
+  private isResolvedByWatermark(scopeKey: string, seq: number, draftRev: number, hasDraft: boolean): boolean {
+    const wm = this.ackedWatermarkByScope.get(scopeKey);
+    if (!wm) return false;
+    return seq <= wm.sequence && !(hasDraft && draftRev > wm.draftRevision);
+  }
+
+  private enforceWatermarkBound(): void {
+    if (this.ackedWatermarkByScope.size <= MAX_VERSION_CURSORS) return;
+    for (const key of this.ackedWatermarkByScope.keys()) {
+      if (this.ackedWatermarkByScope.size <= MAX_VERSION_CURSORS) break;
+      if (this.pendingByScope.has(key) || this.inFlightScopes.has(key) || this.retryTimersByScope.has(key)) continue;
+      this.ackedWatermarkByScope.delete(key);
+    }
+  }
+
   /** Allows deterministic store injection in Node tests. */
   configureForTest(
     store: RecoveryStore,
@@ -159,6 +211,7 @@ export class BoardRecoveryCoordinator {
       this.vaultScope = `mem-${makeId("scope")}`;
       this.degradedReason = scopeInfo.reason ?? "unsupported-host-storage";
       this.store = new MemoryRecoveryStore();
+      this.clearPreInitQueue();
       this.initialized = true;
       return;
     }
@@ -166,6 +219,7 @@ export class BoardRecoveryCoordinator {
     if (!hasIndexedDbSupport()) {
       this.degradedReason = "indexeddb-unavailable";
       this.store = new MemoryRecoveryStore();
+      this.clearPreInitQueue();
       this.initialized = true;
       return;
     }
@@ -173,24 +227,39 @@ export class BoardRecoveryCoordinator {
       const opened = await openStore();
       if (this.disposed) {
         // M3-04: plugin unloaded while DB open was in flight; close late connection immediately.
+        this.clearPreInitQueue();
         opened.close();
         return;
       }
-      // M4-01: migrate any snapshots captured while DB open was in flight before switching stores.
-      const pendingMigration = [...this.preInitWrites.values()].sort((a, b) =>
-        compareVersions(a.editRevision, a.draft?.draftRevision ?? 0, b.editRevision, b.draft?.draftRevision ?? 0)
+      // M5-01 + M5-02: take bounded coalesced pre-init entries and release each item as it migrates.
+      const pendingMigration = [...this.preInitByScope.entries()].sort(([, a], [, b]) =>
+        compareVersions(a.params.editRevision, a.params.draft?.draftRevision ?? 0, b.params.editRevision, b.params.draft?.draftRevision ?? 0)
       );
       this.store = opened;
       this.degradedReason = null;
       this.initialized = true;
-      for (const item of pendingMigration) {
+      for (const [origScopeKey, entry] of pendingMigration) {
+        this.removePreInitEntry(origScopeKey);
         if (this.disposed) {
+          this.clearPreInitQueue();
           opened.close();
           return;
         }
-        const scopeKey = this.scopeKeyFor(item.documentId, item.writerId, item.sessionId);
-        const result = await this.writeSnapshot(scopeKey, item);
+        const item = entry.params;
+        if (entry.tempSnapshotId && this.discardedPreInitIds.has(entry.tempSnapshotId)) {
+          continue;
+        }
+        const draftRev = item.draft?.draftRevision ?? 0;
+        if (this.isResolvedByWatermark(origScopeKey, item.editRevision, draftRev, Boolean(item.draft))) {
+          continue;
+        }
+        const resolvedScopeKey = this.scopeKeyFor(item.documentId, item.writerId, item.sessionId);
+        if (this.isResolvedByWatermark(resolvedScopeKey, item.editRevision, draftRev, Boolean(item.draft))) {
+          continue;
+        }
+        const result = await this.writeSnapshot(resolvedScopeKey, item);
         if (this.disposed) {
+          this.clearPreInitQueue();
           opened.close();
           return;
         }
@@ -198,16 +267,20 @@ export class BoardRecoveryCoordinator {
           this.sessionMemory.completeIfResolved(
             `${item.writerId}:${item.sessionId}`,
             item.editRevision,
-            item.draft?.draftRevision ?? 0
+            draftRev
           );
         }
       }
-      this.preInitWrites.clear();
+      this.clearPreInitQueue();
       return;
     } catch {
-      if (this.disposed) return;
+      if (this.disposed) {
+        this.clearPreInitQueue();
+        return;
+      }
       this.degradedReason = "indexeddb-open-failed";
       this.store = new MemoryRecoveryStore();
+      this.clearPreInitQueue();
     }
     this.initialized = true;
   }
@@ -325,7 +398,10 @@ export class BoardRecoveryCoordinator {
     const latest = this.latestVersionByScope.get(scopeKey);
 
     if (retryAttempt > 0) {
-      // B3-03: stale retry must never cancel or overwrite a newer scheduled/stored checkpoint.
+      // B3-03 + M5-01: stale retry must never resurrect an ACKed snapshot or overwrite newer content.
+      if (this.isResolvedByWatermark(scopeKey, incomingSeq, incomingDraftRev, Boolean(params.draft))) {
+        return { stored: false, reason: "stale" };
+      }
       if (latest && compareVersions(incomingSeq, incomingDraftRev, latest.sequence, latest.draftRevision) < 0) {
         return { stored: false, reason: "stale" };
       }
@@ -351,16 +427,36 @@ export class BoardRecoveryCoordinator {
     }
 
     if (!this.initialized) {
-      // M4-01: retain pre-init captures in both preInitWrites queue and emergency sessionMemory
-      // so init() migrates them cleanly once the persistent store finishes opening.
-      const preKey = `${scopeKey}|${incomingSeq}|${incomingDraftRev}`;
-      this.preInitWrites.set(preKey, params);
+      // M5-01 + M5-02: coalesce pre-init captures by scope under strict entry & byte bounds.
+      const resolvedAlready = this.isResolvedByWatermark(scopeKey, incomingSeq, incomingDraftRev, Boolean(params.draft));
       const raw = params.raw ?? (params.board ? serializeBoard(params.board) : "");
-      if (raw) {
+      if (raw && !resolvedAlready) {
         this.sessionMemory.capture(`${params.writerId}:${params.sessionId}`, params.sourcePath, raw, {
           draft: params.draft,
           editRevision: params.editRevision
         });
+        const byteLength = utf8ByteLength(raw) + (params.draft ? utf8ByteLength(params.draft.text) : 0);
+        const maxPreInitBytes = Math.min(this.quota.totalBytes, PRE_INIT_MAX_BYTES);
+        const existingPre = this.preInitByScope.get(scopeKey);
+        const isNewerOrEq = !existingPre || compareVersions(
+          incomingSeq,
+          incomingDraftRev,
+          existingPre.params.editRevision,
+          existingPre.params.draft?.draftRevision ?? 0
+        ) >= 0;
+        if (isNewerOrEq && byteLength <= maxPreInitBytes) {
+          if (existingPre) this.removePreInitEntry(scopeKey);
+          for (const oldKey of [...this.preInitByScope.keys()]) {
+            if (this.preInitByScope.size < PRE_INIT_MAX_ENTRIES && this.preInitBytes + byteLength <= maxPreInitBytes) {
+              break;
+            }
+            this.removePreInitEntry(oldKey);
+          }
+          if (this.preInitBytes + byteLength <= maxPreInitBytes) {
+            this.preInitByScope.set(scopeKey, { params: { ...params, raw }, byteLength });
+            this.preInitBytes += byteLength;
+          }
+        }
       }
     }
 
@@ -446,9 +542,10 @@ export class BoardRecoveryCoordinator {
       if (!raw) return { stored: false, reason: "error" };
       const assetPaths = board ? extractSnapshotAssetPaths(board) : [];
       const byteLength = utf8ByteLength(raw) + (params.draft ? utf8ByteLength(params.draft.text) : 0);
+      const snapshotId = makeId("rec");
       const snapshot: RecoverySnapshotV1 = {
         formatVersion: 1,
-        snapshotId: makeId("rec"),
+        snapshotId,
         scopeKey,
         vaultScope: this.vaultScope,
         channel: this.channel,
@@ -471,7 +568,12 @@ export class BoardRecoveryCoordinator {
         draftRevision: params.draft?.draftRevision,
         draft: params.draft
       };
-      return await this.store.putIfNewer(snapshot, this.quota);
+      const putRes = await this.store.putIfNewer(snapshot, this.quota);
+      if (!this.initialized && putRes.stored) {
+        const pre = this.preInitByScope.get(scopeKey);
+        if (pre) pre.tempSnapshotId = snapshotId;
+      }
+      return putRes;
     } catch {
       return { stored: false, reason: "error" };
     }
@@ -479,6 +581,28 @@ export class BoardRecoveryCoordinator {
 
   async acknowledgeSaved(scopeKey: string, sequence: number, snapshotId?: string, ackedDraftRevision?: number): Promise<boolean> {
     this.mutationVersion += 1;
+    if (!snapshotId) {
+      const prev = this.ackedWatermarkByScope.get(scopeKey);
+      const nextWm: AckWatermark = {
+        sequence: Math.max(prev?.sequence ?? -1, sequence),
+        draftRevision: ackedDraftRevision !== undefined
+          ? Math.max(prev?.draftRevision ?? 0, ackedDraftRevision)
+          : (prev?.draftRevision ?? 0)
+      };
+      this.ackedWatermarkByScope.delete(scopeKey);
+      this.ackedWatermarkByScope.set(scopeKey, nextWm);
+      this.enforceWatermarkBound();
+      const pre = this.preInitByScope.get(scopeKey);
+      if (pre && this.isResolvedByWatermark(scopeKey, pre.params.editRevision, pre.params.draft?.draftRevision ?? 0, Boolean(pre.params.draft))) {
+        this.removePreInitEntry(scopeKey);
+      }
+    } else {
+      const pre = this.preInitByScope.get(scopeKey);
+      if (pre && pre.tempSnapshotId === snapshotId) {
+        this.discardedPreInitIds.add(snapshotId);
+        this.removePreInitEntry(scopeKey);
+      }
+    }
     try {
       const ok = await this.store.acknowledge(scopeKey, sequence, snapshotId, ackedDraftRevision);
       this.pruneVersionCursorIfIdle(scopeKey);
@@ -515,6 +639,12 @@ export class BoardRecoveryCoordinator {
 
   async discardSnapshot(snapshotId: string): Promise<boolean> {
     this.mutationVersion += 1;
+    for (const [scopeKey, entry] of [...this.preInitByScope.entries()]) {
+      if (entry.tempSnapshotId === snapshotId) {
+        this.discardedPreInitIds.add(snapshotId);
+        this.removePreInitEntry(scopeKey);
+      }
+    }
     try {
       return await this.store.deleteSnapshot(snapshotId);
     } catch {
@@ -621,7 +751,8 @@ export class BoardRecoveryCoordinator {
     this.queuedByScope.clear();
     this.inFlightScopes.clear();
     this.latestVersionByScope.clear();
-    this.preInitWrites.clear();
+    this.ackedWatermarkByScope.clear();
+    this.clearPreInitQueue();
     this.store.close();
   }
 }

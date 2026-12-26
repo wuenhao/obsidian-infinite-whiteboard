@@ -3269,6 +3269,8 @@ function isExternalContent(current, lastSaved, pendingWrite) {
 // src/persistence/recovery-coordinator.ts
 var BACKOFF_MS = [2e3, 5e3, 15e3, 6e4];
 var MAX_VERSION_CURSORS = 128;
+var PRE_INIT_MAX_ENTRIES = 16;
+var PRE_INIT_MAX_BYTES = 16 * 1024 * 1024;
 function compareVersions(aSeq, aDraft, bSeq, bDraft) {
   if (aSeq !== bSeq) return aSeq - bSeq;
   return aDraft - bDraft;
@@ -3289,7 +3291,10 @@ var BoardRecoveryCoordinator = class {
     this.queuedByScope = /* @__PURE__ */ new Map();
     this.retryTimersByScope = /* @__PURE__ */ new Map();
     this.latestVersionByScope = /* @__PURE__ */ new Map();
-    this.preInitWrites = /* @__PURE__ */ new Map();
+    this.preInitByScope = /* @__PURE__ */ new Map();
+    this.ackedWatermarkByScope = /* @__PURE__ */ new Map();
+    this.discardedPreInitIds = /* @__PURE__ */ new Set();
+    this.preInitBytes = 0;
     this.mutationVersion = 0;
     this.disposed = false;
     this.lastWarningAt = 0;
@@ -3325,6 +3330,36 @@ var BoardRecoveryCoordinator = class {
   get quotaConfig() {
     return this.quota;
   }
+  get preInitPendingCount() {
+    return this.preInitByScope.size;
+  }
+  get preInitPendingBytes() {
+    return this.preInitBytes;
+  }
+  clearPreInitQueue() {
+    this.preInitByScope.clear();
+    this.discardedPreInitIds.clear();
+    this.preInitBytes = 0;
+  }
+  removePreInitEntry(scopeKey) {
+    const existing = this.preInitByScope.get(scopeKey);
+    if (!existing) return;
+    this.preInitByScope.delete(scopeKey);
+    this.preInitBytes = Math.max(0, this.preInitBytes - existing.byteLength);
+  }
+  isResolvedByWatermark(scopeKey, seq, draftRev, hasDraft) {
+    const wm = this.ackedWatermarkByScope.get(scopeKey);
+    if (!wm) return false;
+    return seq <= wm.sequence && !(hasDraft && draftRev > wm.draftRevision);
+  }
+  enforceWatermarkBound() {
+    if (this.ackedWatermarkByScope.size <= MAX_VERSION_CURSORS) return;
+    for (const key of this.ackedWatermarkByScope.keys()) {
+      if (this.ackedWatermarkByScope.size <= MAX_VERSION_CURSORS) break;
+      if (this.pendingByScope.has(key) || this.inFlightScopes.has(key) || this.retryTimersByScope.has(key)) continue;
+      this.ackedWatermarkByScope.delete(key);
+    }
+  }
   /** Allows deterministic store injection in Node tests. */
   configureForTest(store, vaultScope, channel, quota = getRecoveryQuota(false), backoffMs = BACKOFF_MS) {
     this.store.close();
@@ -3347,6 +3382,7 @@ var BoardRecoveryCoordinator = class {
       this.vaultScope = `mem-${makeId("scope")}`;
       this.degradedReason = (_a = scopeInfo.reason) != null ? _a : "unsupported-host-storage";
       this.store = new MemoryRecoveryStore();
+      this.clearPreInitQueue();
       this.initialized = true;
       return;
     }
@@ -3354,32 +3390,48 @@ var BoardRecoveryCoordinator = class {
     if (!hasIndexedDbSupport()) {
       this.degradedReason = "indexeddb-unavailable";
       this.store = new MemoryRecoveryStore();
+      this.clearPreInitQueue();
       this.initialized = true;
       return;
     }
     try {
       const opened = await openStore();
       if (this.disposed) {
+        this.clearPreInitQueue();
         opened.close();
         return;
       }
-      const pendingMigration = [...this.preInitWrites.values()].sort(
-        (a, b) => {
+      const pendingMigration = [...this.preInitByScope.entries()].sort(
+        ([, a], [, b]) => {
           var _a2, _b2, _c2, _d;
-          return compareVersions(a.editRevision, (_b2 = (_a2 = a.draft) == null ? void 0 : _a2.draftRevision) != null ? _b2 : 0, b.editRevision, (_d = (_c2 = b.draft) == null ? void 0 : _c2.draftRevision) != null ? _d : 0);
+          return compareVersions(a.params.editRevision, (_b2 = (_a2 = a.params.draft) == null ? void 0 : _a2.draftRevision) != null ? _b2 : 0, b.params.editRevision, (_d = (_c2 = b.params.draft) == null ? void 0 : _c2.draftRevision) != null ? _d : 0);
         }
       );
       this.store = opened;
       this.degradedReason = null;
       this.initialized = true;
-      for (const item of pendingMigration) {
+      for (const [origScopeKey, entry] of pendingMigration) {
+        this.removePreInitEntry(origScopeKey);
         if (this.disposed) {
+          this.clearPreInitQueue();
           opened.close();
           return;
         }
-        const scopeKey = this.scopeKeyFor(item.documentId, item.writerId, item.sessionId);
-        const result = await this.writeSnapshot(scopeKey, item);
+        const item = entry.params;
+        if (entry.tempSnapshotId && this.discardedPreInitIds.has(entry.tempSnapshotId)) {
+          continue;
+        }
+        const draftRev = (_c = (_b = item.draft) == null ? void 0 : _b.draftRevision) != null ? _c : 0;
+        if (this.isResolvedByWatermark(origScopeKey, item.editRevision, draftRev, Boolean(item.draft))) {
+          continue;
+        }
+        const resolvedScopeKey = this.scopeKeyFor(item.documentId, item.writerId, item.sessionId);
+        if (this.isResolvedByWatermark(resolvedScopeKey, item.editRevision, draftRev, Boolean(item.draft))) {
+          continue;
+        }
+        const result = await this.writeSnapshot(resolvedScopeKey, item);
         if (this.disposed) {
+          this.clearPreInitQueue();
           opened.close();
           return;
         }
@@ -3387,16 +3439,20 @@ var BoardRecoveryCoordinator = class {
           this.sessionMemory.completeIfResolved(
             `${item.writerId}:${item.sessionId}`,
             item.editRevision,
-            (_c = (_b = item.draft) == null ? void 0 : _b.draftRevision) != null ? _c : 0
+            draftRev
           );
         }
       }
-      this.preInitWrites.clear();
+      this.clearPreInitQueue();
       return;
     } catch (e) {
-      if (this.disposed) return;
+      if (this.disposed) {
+        this.clearPreInitQueue();
+        return;
+      }
       this.degradedReason = "indexeddb-open-failed";
       this.store = new MemoryRecoveryStore();
+      this.clearPreInitQueue();
     }
     this.initialized = true;
   }
@@ -3482,7 +3538,7 @@ var BoardRecoveryCoordinator = class {
     }
   }
   async captureImmediate(params, retryAttempt = 0, sourceToken) {
-    var _a, _b, _c, _d, _e, _f, _g, _h;
+    var _a, _b, _c, _d, _e, _f, _g, _h, _i, _j;
     if (this.disposed) return { stored: false, reason: "error" };
     const scopeKey = this.scopeKeyFor(params.documentId, params.writerId, params.sessionId);
     const myToken = sourceToken != null ? sourceToken : this.nextToken++;
@@ -3490,6 +3546,9 @@ var BoardRecoveryCoordinator = class {
     const incomingDraftRev = (_b = (_a = params.draft) == null ? void 0 : _a.draftRevision) != null ? _b : 0;
     const latest = this.latestVersionByScope.get(scopeKey);
     if (retryAttempt > 0) {
+      if (this.isResolvedByWatermark(scopeKey, incomingSeq, incomingDraftRev, Boolean(params.draft))) {
+        return { stored: false, reason: "stale" };
+      }
       if (latest && compareVersions(incomingSeq, incomingDraftRev, latest.sequence, latest.draftRevision) < 0) {
         return { stored: false, reason: "stale" };
       }
@@ -3514,19 +3573,40 @@ var BoardRecoveryCoordinator = class {
       }
     }
     if (!this.initialized) {
-      const preKey = `${scopeKey}|${incomingSeq}|${incomingDraftRev}`;
-      this.preInitWrites.set(preKey, params);
+      const resolvedAlready = this.isResolvedByWatermark(scopeKey, incomingSeq, incomingDraftRev, Boolean(params.draft));
       const raw = (_c = params.raw) != null ? _c : params.board ? serializeBoard(params.board) : "";
-      if (raw) {
+      if (raw && !resolvedAlready) {
         this.sessionMemory.capture(`${params.writerId}:${params.sessionId}`, params.sourcePath, raw, {
           draft: params.draft,
           editRevision: params.editRevision
         });
+        const byteLength = utf8ByteLength(raw) + (params.draft ? utf8ByteLength(params.draft.text) : 0);
+        const maxPreInitBytes = Math.min(this.quota.totalBytes, PRE_INIT_MAX_BYTES);
+        const existingPre = this.preInitByScope.get(scopeKey);
+        const isNewerOrEq = !existingPre || compareVersions(
+          incomingSeq,
+          incomingDraftRev,
+          existingPre.params.editRevision,
+          (_e = (_d = existingPre.params.draft) == null ? void 0 : _d.draftRevision) != null ? _e : 0
+        ) >= 0;
+        if (isNewerOrEq && byteLength <= maxPreInitBytes) {
+          if (existingPre) this.removePreInitEntry(scopeKey);
+          for (const oldKey of [...this.preInitByScope.keys()]) {
+            if (this.preInitByScope.size < PRE_INIT_MAX_ENTRIES && this.preInitBytes + byteLength <= maxPreInitBytes) {
+              break;
+            }
+            this.removePreInitEntry(oldKey);
+          }
+          if (this.preInitBytes + byteLength <= maxPreInitBytes) {
+            this.preInitByScope.set(scopeKey, { params: { ...params, raw }, byteLength });
+            this.preInitBytes += byteLength;
+          }
+        }
       }
     }
     if (this.inFlightScopes.has(scopeKey)) {
       const prev = this.queuedByScope.get(scopeKey);
-      if (!prev || compareVersions(incomingSeq, incomingDraftRev, prev.params.editRevision, (_e = (_d = prev.params.draft) == null ? void 0 : _d.draftRevision) != null ? _e : 0) >= 0) {
+      if (!prev || compareVersions(incomingSeq, incomingDraftRev, prev.params.editRevision, (_g = (_f = prev.params.draft) == null ? void 0 : _f.draftRevision) != null ? _g : 0) >= 0) {
         this.queuedByScope.set(scopeKey, { params, token: myToken });
       }
       return { stored: false, reason: "stale" };
@@ -3548,7 +3628,7 @@ var BoardRecoveryCoordinator = class {
           this.retryTimersByScope.delete(scopeKey);
         }
       } else if (result.reason !== "stale") {
-        const raw = (_f = params.raw) != null ? _f : params.board ? serializeBoard(params.board) : "";
+        const raw = (_h = params.raw) != null ? _h : params.board ? serializeBoard(params.board) : "";
         if (raw) {
           this.sessionMemory.capture(`${params.writerId}:${params.sessionId}`, params.sourcePath, raw, {
             draft: params.draft,
@@ -3562,7 +3642,7 @@ var BoardRecoveryCoordinator = class {
         }
         const latestAfter = this.latestVersionByScope.get(scopeKey);
         const superseded = Boolean(
-          this.queuedByScope.has(scopeKey) || ((_h = (_g = this.pendingByScope.get(scopeKey)) == null ? void 0 : _g.token) != null ? _h : -1) > myToken || latestAfter && compareVersions(incomingSeq, incomingDraftRev, latestAfter.sequence, latestAfter.draftRevision) < 0
+          this.queuedByScope.has(scopeKey) || ((_j = (_i = this.pendingByScope.get(scopeKey)) == null ? void 0 : _i.token) != null ? _j : -1) > myToken || latestAfter && compareVersions(incomingSeq, incomingDraftRev, latestAfter.sequence, latestAfter.draftRevision) < 0
         );
         if (!superseded && result.reason === "error" && retryAttempt < this.backoffMs.length) {
           const delay = this.backoffMs[retryAttempt];
@@ -3601,9 +3681,10 @@ var BoardRecoveryCoordinator = class {
       if (!raw) return { stored: false, reason: "error" };
       const assetPaths = board ? extractSnapshotAssetPaths(board) : [];
       const byteLength = utf8ByteLength(raw) + (params.draft ? utf8ByteLength(params.draft.text) : 0);
+      const snapshotId = makeId("rec");
       const snapshot = {
         formatVersion: 1,
-        snapshotId: makeId("rec"),
+        snapshotId,
         scopeKey,
         vaultScope: this.vaultScope,
         channel: this.channel,
@@ -3626,13 +3707,39 @@ var BoardRecoveryCoordinator = class {
         draftRevision: (_e = params.draft) == null ? void 0 : _e.draftRevision,
         draft: params.draft
       };
-      return await this.store.putIfNewer(snapshot, this.quota);
+      const putRes = await this.store.putIfNewer(snapshot, this.quota);
+      if (!this.initialized && putRes.stored) {
+        const pre = this.preInitByScope.get(scopeKey);
+        if (pre) pre.tempSnapshotId = snapshotId;
+      }
+      return putRes;
     } catch (e) {
       return { stored: false, reason: "error" };
     }
   }
   async acknowledgeSaved(scopeKey, sequence, snapshotId, ackedDraftRevision) {
+    var _a, _b, _c, _d, _e;
     this.mutationVersion += 1;
+    if (!snapshotId) {
+      const prev = this.ackedWatermarkByScope.get(scopeKey);
+      const nextWm = {
+        sequence: Math.max((_a = prev == null ? void 0 : prev.sequence) != null ? _a : -1, sequence),
+        draftRevision: ackedDraftRevision !== void 0 ? Math.max((_b = prev == null ? void 0 : prev.draftRevision) != null ? _b : 0, ackedDraftRevision) : (_c = prev == null ? void 0 : prev.draftRevision) != null ? _c : 0
+      };
+      this.ackedWatermarkByScope.delete(scopeKey);
+      this.ackedWatermarkByScope.set(scopeKey, nextWm);
+      this.enforceWatermarkBound();
+      const pre = this.preInitByScope.get(scopeKey);
+      if (pre && this.isResolvedByWatermark(scopeKey, pre.params.editRevision, (_e = (_d = pre.params.draft) == null ? void 0 : _d.draftRevision) != null ? _e : 0, Boolean(pre.params.draft))) {
+        this.removePreInitEntry(scopeKey);
+      }
+    } else {
+      const pre = this.preInitByScope.get(scopeKey);
+      if (pre && pre.tempSnapshotId === snapshotId) {
+        this.discardedPreInitIds.add(snapshotId);
+        this.removePreInitEntry(scopeKey);
+      }
+    }
     try {
       const ok = await this.store.acknowledge(scopeKey, sequence, snapshotId, ackedDraftRevision);
       this.pruneVersionCursorIfIdle(scopeKey);
@@ -3665,6 +3772,12 @@ var BoardRecoveryCoordinator = class {
   }
   async discardSnapshot(snapshotId) {
     this.mutationVersion += 1;
+    for (const [scopeKey, entry] of [...this.preInitByScope.entries()]) {
+      if (entry.tempSnapshotId === snapshotId) {
+        this.discardedPreInitIds.add(snapshotId);
+        this.removePreInitEntry(scopeKey);
+      }
+    }
     try {
       return await this.store.deleteSnapshot(snapshotId);
     } catch (e) {
@@ -3766,7 +3879,8 @@ var BoardRecoveryCoordinator = class {
     this.queuedByScope.clear();
     this.inFlightScopes.clear();
     this.latestVersionByScope.clear();
-    this.preInitWrites.clear();
+    this.ackedWatermarkByScope.clear();
+    this.clearPreInitQueue();
     this.store.close();
   }
 };
