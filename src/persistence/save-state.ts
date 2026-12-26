@@ -87,9 +87,9 @@ export class BoardSaveState {
     return shouldResave;
   }
 
-  classifyExternal(content: string): ExternalContentDecision {
+  classifyExternal(content: string, hasLocalDraft = false): ExternalContentDecision {
     if (!isExternalContent(content, this.state.lastSavedContent, this.state.pendingWriteContent)) return "ignore";
-    return this.state.dirty || this.state.saving ? "conflict" : "reload";
+    return this.state.dirty || this.state.saving || hasLocalDraft ? "conflict" : "reload";
   }
 
   acceptExternal(content: string): void {

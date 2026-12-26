@@ -60,7 +60,7 @@ export const context = {
   window: { clearTimeout, setTimeout, setInterval: () => 1, requestAnimationFrame: () => 0, cancelAnimationFrame: () => {}, localStorage: { getItem: (key) => (key === "language" ? "zh" : null) }, moment: () => ({ format: () => "test" }) },
   document: { visibilityState: "visible" },
   Image: ImageStub, URL: { createObjectURL: () => "blob:test", revokeObjectURL: () => {} },
-  performance, crypto: globalThis.crypto, structuredClone, TextDecoder, TextEncoder,
+  performance, crypto: globalThis.crypto, structuredClone, TextDecoder, TextEncoder, AbortController,
   Event: globalThis.Event ?? { CAPTURING_PHASE: 1, AT_TARGET: 2, BUBBLING_PHASE: 3 },
   console: {
     log: (...args) => console.log(...args),
@@ -70,8 +70,8 @@ export const context = {
   },
   setTimeout, clearTimeout, queueMicrotask
 };
-vm.runInNewContext(`${result.outputFiles[0].text}\nmodule.exports.TestView = InfiniteBoardView; module.exports.settings = DEFAULT_SETTINGS; module.exports.UnsavedRecovery = UnsavedBoardRecovery;`, context);
-export const { TestView, settings, UnsavedRecovery } = context.module.exports;
+vm.runInNewContext(`${result.outputFiles[0].text}\nmodule.exports.TestView = InfiniteBoardView; module.exports.settings = DEFAULT_SETTINGS; module.exports.UnsavedRecovery = UnsavedBoardRecovery; module.exports.TextEditorOverlay = TextEditorOverlay;`, context);
+export const { TestView, settings, UnsavedRecovery, TextEditorOverlay } = context.module.exports;
 
 export function fixture(documentId) {
   return JSON.stringify({

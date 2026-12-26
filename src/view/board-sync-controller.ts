@@ -30,6 +30,9 @@ export interface BoardSyncHost {
   setData(data: BoardData): void;
   isEditingAllowed(): boolean;
   isInputActive(): boolean;
+  hasPendingTextDraft?(): boolean;
+  flushPendingTextDraft?(): void;
+  cancelPendingTextDraft?(): void;
   rebuildSpatialIndex(): void;
   clearSpatialIndex(): void;
   clearHistory(): void;
@@ -364,7 +367,7 @@ export class BoardSyncController {
       const raw = await this.host.app.vault.read(file);
       const afterRead = this.host.getFile();
       if (!this.host.boardSession.isCurrent(session) || !afterRead || file.path !== afterRead.path || this.conflictDetected) return;
-      const decision = this.state.classifyExternal(raw);
+      const decision = this.state.classifyExternal(raw, Boolean(this.host.hasPendingTextDraft?.()));
       if (decision === "ignore") return;
       if (decision === "conflict") {
         await this.protectConflict(t("save.conflictSyncOverlap"), session, raw);
@@ -386,6 +389,7 @@ export class BoardSyncController {
         return;
       }
 
+      this.host.cancelPendingTextDraft?.();
       this.host.setData(external);
       this.sourceSchemaVersion = parsedExternal.sourceSchemaVersion;
       this.loadFailed = false;
@@ -417,6 +421,7 @@ export class BoardSyncController {
   async protectConflict(reason: string, session: BoardSessionToken, externalContent?: string): Promise<void> {
     const file = this.host.getFile();
     if (!this.host.boardSession.isCurrent(session) || !file || this.conflictDetected) return;
+    this.host.flushPendingTextDraft?.();
     this.host.cancelSelection();
     this.host.finishActiveInput(false);
     this.host.cancelImageImports(session);

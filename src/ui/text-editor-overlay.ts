@@ -24,6 +24,8 @@ export class TextEditorOverlay {
   private anchorWorld: ScreenPoint | null = null;
   private darkCanvas = false;
   private composing = false;
+  private pendingCommitAfterComposition = false;
+  private initialValue = "";
   private closed = false;
   private openedAt = 0;
 
@@ -40,9 +42,22 @@ export class TextEditorOverlay {
     return this.activeElement?.id ?? null;
   }
 
+  hasUnsavedDraft(): boolean {
+    if (this.closed || !this.activeElement || !this.textarea) return false;
+    if (this.activeElement.type === "shape") {
+      return (this.textarea.value.trim() || "") !== (this.initialValue.trim() || "");
+    }
+    return this.textarea.value !== this.initialValue;
+  }
+
+  peekDraft(): { id: string; text: string } | null {
+    if (this.closed || !this.activeElement || !this.textarea) return null;
+    return { id: this.activeElement.id, text: this.textarea.value };
+  }
+
   open(element: EditableTextElement, camera: Camera, anchorWorld: ScreenPoint | null = null, darkCanvas = false): void {
     if (this.activeElement && this.activeElement.id !== element.id) {
-      this.commitAndClose();
+      this.commitAndClose(true);
     } else if (this.activeElement?.id === element.id) {
       this.anchorWorld = anchorWorld;
       this.darkCanvas = darkCanvas;
@@ -53,6 +68,7 @@ export class TextEditorOverlay {
 
     this.closed = false;
     this.composing = false;
+    this.pendingCommitAfterComposition = false;
     this.openedAt = typeof performance !== "undefined" ? performance.now() : Date.now();
     this.activeElement = element;
     this.anchorWorld = anchorWorld;
@@ -84,7 +100,8 @@ export class TextEditorOverlay {
         "aria-label": element.type === "text" ? t("editor.fieldText") : t("editor.fieldShape")
       }
     });
-    textarea.value = element.type === "text" ? element.text : (element.label ?? "");
+    this.initialValue = element.type === "text" ? element.text : (element.label ?? "");
+    textarea.value = this.initialValue;
 
     const doneBtn = wrapper.createEl("button", {
       cls: "infinite-board-text-editor-done",
@@ -107,24 +124,34 @@ export class TextEditorOverlay {
     wrapper.addEventListener("dblclick", (event) => event.stopPropagation(), { signal });
     doneBtn.addEventListener("pointerdown", (event) => event.preventDefault(), { signal });
     doneBtn.addEventListener("mousedown", (event) => event.preventDefault(), { signal });
-    doneBtn.addEventListener("click", () => this.commitAndClose(), { signal });
+    doneBtn.addEventListener("click", () => this.commitAndClose(false), { signal });
 
     textarea.addEventListener("input", () => this.autoSizeTextarea(), { signal });
     textarea.addEventListener("compositionstart", () => { this.composing = true; }, { signal });
-    textarea.addEventListener("compositionend", () => { this.composing = false; }, { signal });
+    textarea.addEventListener("compositionend", () => {
+      this.composing = false;
+      if (this.pendingCommitAfterComposition && !this.closed) {
+        this.pendingCommitAfterComposition = false;
+        this.commitAndClose(true);
+      }
+    }, { signal });
     textarea.addEventListener("keydown", (event) => {
       event.stopPropagation();
       if (this.composing || event.isComposing) return;
       if (event.key === "Escape") {
         event.preventDefault();
-        this.commitAndClose();
+        this.commitAndClose(false);
       } else if (event.key === "Enter" && (event.metaKey || event.ctrlKey || (element.type === "shape" && !event.shiftKey))) {
         event.preventDefault();
-        this.commitAndClose();
+        this.commitAndClose(false);
       }
     }, { signal });
     textarea.addEventListener("blur", () => {
-      if (this.closed || this.composing) return;
+      if (this.closed) return;
+      if (this.composing) {
+        this.pendingCommitAfterComposition = true;
+        return;
+      }
       const now = typeof performance !== "undefined" ? performance.now() : Date.now();
       if (now - this.openedAt < 180) {
         window.requestAnimationFrame(() => {
@@ -134,7 +161,7 @@ export class TextEditorOverlay {
         });
         return;
       }
-      this.commitAndClose();
+      this.commitAndClose(false);
     }, { signal });
 
     this.autoSizeTextarea();
@@ -226,8 +253,13 @@ export class TextEditorOverlay {
     }
   }
 
-  commitAndClose(): void {
+  commitAndClose(force = false): void {
     if (this.closed || !this.activeElement || !this.textarea) return;
+    if (!force && this.composing) {
+      this.pendingCommitAfterComposition = true;
+      return;
+    }
+    this.pendingCommitAfterComposition = false;
     const id = this.activeElement.id;
     const textarea = this.textarea;
     this.closed = true;
@@ -260,6 +292,8 @@ export class TextEditorOverlay {
   private teardown(deferIosRemoval = false): void {
     this.closed = true;
     this.composing = false;
+    this.pendingCommitAfterComposition = false;
+    this.initialValue = "";
     this.activeElement = null;
     this.anchorWorld = null;
     this.controller?.abort();

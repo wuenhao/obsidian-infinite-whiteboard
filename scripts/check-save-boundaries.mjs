@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { harness, fixture, waitFor } from "../tests/helpers/view-harness.mjs";
+import { harness, fixture, waitFor, TextEditorOverlay, context as harnessContext } from "../tests/helpers/view-harness.mjs";
 
 {
   const h = harness(); await h.view.onLoadFile(h.files.a);
@@ -129,4 +129,198 @@ import { harness, fixture, waitFor } from "../tests/helpers/view-harness.mjs";
   assert.equal(delays.at(-1), delays[0]);
   assert.equal(h.notices.filter(message => message.includes("无限画布保存失败")).length, 2);
   console.log("✓ persistent storage outage backs off with bounded retry delay and one actionable error notice");
+}
+
+// B03: unloading or backgrounding with an active text/label draft commits it before locking/saving
+{
+  const makeTextBoard = (docId, text) => JSON.stringify({
+    ...JSON.parse(fixture(docId)),
+    elements: [{
+      id: "t1", type: "text", variant: "text", text, x: 10, y: 20, width: 240, height: 68,
+      fontSize: 20, color: "#111111", rotation: 0,
+      createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z"
+    }]
+  });
+
+  // Unload normal save path
+  const h = harness();
+  h.contents.set(h.files.a.path, makeTextBoard("a", "old text"));
+  await h.view.onLoadFile(h.files.a);
+  let closed = false;
+  h.view.textEditorOverlay = {
+    isActive: () => !closed,
+    hasUnsavedDraft: () => !closed,
+    commitAndClose: (force) => {
+      assert.equal(force, true, "unload must force-flush active text draft");
+      if (closed) return;
+      closed = true;
+      h.view.selectionActions.commitTextEdit("t1", "draft before unload");
+    },
+    cancel: () => { closed = true; },
+    dispose: () => { closed = true; }
+  };
+  await h.view.onUnloadFile(h.files.a);
+  clearTimeout(h.view.saveTimer);
+  assert.equal(JSON.parse(h.contents.get(h.files.a.path)).elements[0].text, "draft before unload");
+
+  // Unload recovery-copy path when primary write fails
+  const hFail = harness();
+  hFail.contents.set(hFail.files.a.path, makeTextBoard("a", "old text"));
+  await hFail.view.onLoadFile(hFail.files.a);
+  let closedFail = false;
+  hFail.view.textEditorOverlay = {
+    isActive: () => !closedFail,
+    hasUnsavedDraft: () => !closedFail,
+    commitAndClose: () => {
+      if (closedFail) return;
+      closedFail = true;
+      hFail.view.selectionActions.commitTextEdit("t1", "draft in recovery");
+    },
+    cancel: () => { closedFail = true; },
+    dispose: () => { closedFail = true; }
+  };
+  hFail.view.app.vault.process = async () => { throw new Error("disk full"); };
+  await hFail.view.onUnloadFile(hFail.files.a);
+  clearTimeout(hFail.view.saveTimer);
+  assert.ok(
+    hFail.created.some((p) => JSON.parse(hFail.contents.get(p)).elements[0].text === "draft in recovery"),
+    "B03: recovery copy created on failed unload must include active text draft"
+  );
+
+  // Background flush path
+  const hBg = harness();
+  hBg.contents.set(hBg.files.a.path, makeTextBoard("a", "old text"));
+  await hBg.view.onLoadFile(hBg.files.a);
+  let closedBg = false;
+  hBg.view.textEditorOverlay = {
+    isActive: () => !closedBg,
+    hasUnsavedDraft: () => !closedBg,
+    commitAndClose: (force) => {
+      assert.equal(force, true);
+      if (closedBg) return;
+      closedBg = true;
+      hBg.view.selectionActions.commitTextEdit("t1", "draft before background");
+    },
+    cancel: () => { closedBg = true; },
+    dispose: () => { closedBg = true; }
+  };
+  hBg.view.finishInputForBackground();
+  assert.equal(await hBg.view.saveNow(), "saved");
+  assert.equal(JSON.parse(hBg.contents.get(hBg.files.a.path)).elements[0].text, "draft before background");
+  console.log("✓ B03 unload, failed-unload recovery and background flush preserve active text drafts");
+}
+
+// B04: external Sync update while editing a text draft enters conflict protection and preserves draft in local copy
+{
+  const baseBoard = {
+    ...JSON.parse(fixture("a")),
+    elements: [{
+      id: "t1", type: "text", variant: "text", text: "original", x: 10, y: 20, width: 240, height: 68,
+      fontSize: 20, color: "#111111", rotation: 0,
+      createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z"
+    }]
+  };
+  for (const [label, externalElements] of [
+    ["external-deletes-element", []],
+    ["external-modifies-element", [{ ...baseBoard.elements[0], text: "remote edit" }]]
+  ]) {
+    const h = harness();
+    h.contents.set(h.files.a.path, JSON.stringify(baseBoard));
+    await h.view.onLoadFile(h.files.a);
+    let draftOpen = true;
+    h.view.textEditorOverlay = {
+      isActive: () => draftOpen,
+      hasUnsavedDraft: () => draftOpen,
+      commitAndClose: (force) => {
+        assert.equal(force, true, "protectConflict must force-flush draft before snapshotting");
+        if (!draftOpen) return;
+        draftOpen = false;
+        h.view.selectionActions.commitTextEdit("t1", "local draft");
+      },
+      cancel: () => { draftOpen = false; },
+      dispose: () => { draftOpen = false; }
+    };
+    const remoteBoard = {
+      ...baseBoard,
+      revision: { documentId: "a", revisionId: "a-remote", parentRevisionId: "a-root", ancestors: ["a-root"], generation: 1 },
+      elements: externalElements
+    };
+    const remoteRaw = JSON.stringify(remoteBoard);
+    h.contents.set(h.files.a.path, remoteRaw);
+    await h.view.checkExternalModify(h.files.a, h.view.boardSession.currentForFile(h.files.a));
+    assert.equal(h.view.conflictDetected, true, `${label}: must enter conflict protection`);
+    assert.equal(h.view.canSave, false);
+    assert.equal(h.contents.get(h.files.a.path), remoteRaw, `${label}: external bytes untouched`);
+    assert.ok(
+      h.created.some((p) => JSON.parse(h.contents.get(p)).elements?.[0]?.text === "local draft"),
+      `${label}: local conflict copy must contain latest draft`
+    );
+  }
+  console.log("✓ B04 external Sync during active text draft preserves both remote and local draft copies");
+}
+
+// M20: IME composition defers blur/non-force commit until compositionend; force commit flushes immediately
+{
+  function makeMockNode(tag) {
+    const listeners = new Map();
+    return {
+      tag, value: "", rows: 1, style: { setProperty() {} },
+      classList: { add() {} },
+      addEventListener(type, fn) {
+        if (!listeners.has(type)) listeners.set(type, []);
+        listeners.get(type).push(fn);
+      },
+      dispatch(type, extra = {}) {
+        for (const fn of [...(listeners.get(type) ?? [])]) {
+          fn({ preventDefault() {}, stopPropagation() {}, ...extra });
+        }
+      },
+      createEl(childTag) { return makeMockNode(childTag); },
+      focus() {}, blur() {}, setSelectionRange() {}, remove() {}
+    };
+  }
+  const origDoc = harnessContext.document;
+  const origWin = harnessContext.window;
+  harnessContext.document = { ...origDoc, activeElement: null };
+  harnessContext.window = {
+    ...origWin,
+    setTimeout: () => 0,
+    requestAnimationFrame: (cb) => { cb(); return 0; }
+  };
+  try {
+    const commits = [];
+    const parent = { createDiv: () => makeMockNode("div") };
+    const overlay = new TextEditorOverlay(parent, {
+      onCommit: (id, text) => commits.push({ id, text }),
+      onCancel: () => {}
+    });
+    const textEl = {
+      id: "t1", type: "text", variant: "text", text: "你好", x: 0, y: 0, width: 200, height: 60,
+      fontSize: 20, color: "#111111", rotation: 0,
+      createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z"
+    };
+    overlay.open(textEl, { x: 0, y: 0, zoom: 1 });
+    const ta = overlay.textarea;
+    assert.equal(overlay.hasUnsavedDraft(), false);
+    ta.dispatch("compositionstart");
+    ta.value = "你好ni";
+    assert.equal(overlay.hasUnsavedDraft(), true);
+    ta.dispatch("blur");
+    assert.equal(commits.length, 0, "M20: blur during IME composition must not commit prematurely");
+    ta.value = "你好世界";
+    ta.dispatch("compositionend");
+    assert.deepEqual(commits, [{ id: "t1", text: "你好世界" }], "M20: compositionend must flush deferred commit with final text");
+
+    // Force commit during composition (unload/background/conflict)
+    overlay.open(textEl, { x: 0, y: 0, zoom: 1 });
+    const ta2 = overlay.textarea;
+    ta2.dispatch("compositionstart");
+    ta2.value = "你好强制";
+    overlay.commitAndClose(true);
+    assert.deepEqual(commits.at(-1), { id: "t1", text: "你好强制" }, "force commit must flush immediately even mid-IME");
+    console.log("✓ M20 IME composition defers blur commit until compositionend and force-flushes on unload/conflict");
+  } finally {
+    harnessContext.document = origDoc;
+    harnessContext.window = origWin;
+  }
 }

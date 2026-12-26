@@ -11032,6 +11032,8 @@ var TextEditorOverlay = class {
     this.anchorWorld = null;
     this.darkCanvas = false;
     this.composing = false;
+    this.pendingCommitAfterComposition = false;
+    this.initialValue = "";
     this.closed = false;
     this.openedAt = 0;
   }
@@ -11042,10 +11044,21 @@ var TextEditorOverlay = class {
     var _a, _b;
     return (_b = (_a = this.activeElement) == null ? void 0 : _a.id) != null ? _b : null;
   }
+  hasUnsavedDraft() {
+    if (this.closed || !this.activeElement || !this.textarea) return false;
+    if (this.activeElement.type === "shape") {
+      return (this.textarea.value.trim() || "") !== (this.initialValue.trim() || "");
+    }
+    return this.textarea.value !== this.initialValue;
+  }
+  peekDraft() {
+    if (this.closed || !this.activeElement || !this.textarea) return null;
+    return { id: this.activeElement.id, text: this.textarea.value };
+  }
   open(element, camera, anchorWorld = null, darkCanvas = false) {
     var _a, _b, _c, _d, _e;
     if (this.activeElement && this.activeElement.id !== element.id) {
-      this.commitAndClose();
+      this.commitAndClose(true);
     } else if (((_a = this.activeElement) == null ? void 0 : _a.id) === element.id) {
       this.anchorWorld = anchorWorld;
       this.darkCanvas = darkCanvas;
@@ -11055,6 +11068,7 @@ var TextEditorOverlay = class {
     }
     this.closed = false;
     this.composing = false;
+    this.pendingCommitAfterComposition = false;
     this.openedAt = typeof performance !== "undefined" ? performance.now() : Date.now();
     this.activeElement = element;
     this.anchorWorld = anchorWorld;
@@ -11077,7 +11091,8 @@ var TextEditorOverlay = class {
         "aria-label": element.type === "text" ? t("editor.fieldText") : t("editor.fieldShape")
       }
     });
-    textarea.value = element.type === "text" ? element.text : (_c = element.label) != null ? _c : "";
+    this.initialValue = element.type === "text" ? element.text : (_c = element.label) != null ? _c : "";
+    textarea.value = this.initialValue;
     const doneBtn = wrapper.createEl("button", {
       cls: "infinite-board-text-editor-done",
       text: t("editor.done"),
@@ -11097,27 +11112,35 @@ var TextEditorOverlay = class {
     wrapper.addEventListener("dblclick", (event) => event.stopPropagation(), { signal });
     doneBtn.addEventListener("pointerdown", (event) => event.preventDefault(), { signal });
     doneBtn.addEventListener("mousedown", (event) => event.preventDefault(), { signal });
-    doneBtn.addEventListener("click", () => this.commitAndClose(), { signal });
+    doneBtn.addEventListener("click", () => this.commitAndClose(false), { signal });
     textarea.addEventListener("input", () => this.autoSizeTextarea(), { signal });
     textarea.addEventListener("compositionstart", () => {
       this.composing = true;
     }, { signal });
     textarea.addEventListener("compositionend", () => {
       this.composing = false;
+      if (this.pendingCommitAfterComposition && !this.closed) {
+        this.pendingCommitAfterComposition = false;
+        this.commitAndClose(true);
+      }
     }, { signal });
     textarea.addEventListener("keydown", (event) => {
       event.stopPropagation();
       if (this.composing || event.isComposing) return;
       if (event.key === "Escape") {
         event.preventDefault();
-        this.commitAndClose();
+        this.commitAndClose(false);
       } else if (event.key === "Enter" && (event.metaKey || event.ctrlKey || element.type === "shape" && !event.shiftKey)) {
         event.preventDefault();
-        this.commitAndClose();
+        this.commitAndClose(false);
       }
     }, { signal });
     textarea.addEventListener("blur", () => {
-      if (this.closed || this.composing) return;
+      if (this.closed) return;
+      if (this.composing) {
+        this.pendingCommitAfterComposition = true;
+        return;
+      }
       const now = typeof performance !== "undefined" ? performance.now() : Date.now();
       if (now - this.openedAt < 180) {
         window.requestAnimationFrame(() => {
@@ -11127,7 +11150,7 @@ var TextEditorOverlay = class {
         });
         return;
       }
-      this.commitAndClose();
+      this.commitAndClose(false);
     }, { signal });
     this.autoSizeTextarea();
     (_e = (_d = this.callbacks).onChange) == null ? void 0 : _e.call(_d);
@@ -11198,9 +11221,14 @@ var TextEditorOverlay = class {
       textarea.rows = Math.max(1, Math.min(6, ((_b = (_a = textarea.value.match(/\n/g)) == null ? void 0 : _a.length) != null ? _b : 0) + 1));
     }
   }
-  commitAndClose() {
+  commitAndClose(force = false) {
     var _a, _b;
     if (this.closed || !this.activeElement || !this.textarea) return;
+    if (!force && this.composing) {
+      this.pendingCommitAfterComposition = true;
+      return;
+    }
+    this.pendingCommitAfterComposition = false;
     const id = this.activeElement.id;
     const textarea = this.textarea;
     this.closed = true;
@@ -11232,6 +11260,8 @@ var TextEditorOverlay = class {
     var _a;
     this.closed = true;
     this.composing = false;
+    this.pendingCommitAfterComposition = false;
+    this.initialValue = "";
     this.activeElement = null;
     this.anchorWorld = null;
     (_a = this.controller) == null ? void 0 : _a.abort();
@@ -13081,9 +13111,9 @@ var BoardSaveState = class {
     if (shouldResave) this.state.resaveRequested = false;
     return shouldResave;
   }
-  classifyExternal(content) {
+  classifyExternal(content, hasLocalDraft = false) {
     if (!isExternalContent(content, this.state.lastSavedContent, this.state.pendingWriteContent)) return "ignore";
-    return this.state.dirty || this.state.saving ? "conflict" : "reload";
+    return this.state.dirty || this.state.saving || hasLocalDraft ? "conflict" : "reload";
   }
   acceptExternal(content) {
     this.state.lastSavedContent = content;
@@ -13509,6 +13539,7 @@ var BoardSyncController = class {
     }, 120);
   }
   async checkExternalModify(file, session) {
+    var _a, _b, _c, _d;
     const current = this.host.getFile();
     if (!this.host.boardSession.isCurrent(session) || !current || file.path !== current.path || this.conflictDetected) return;
     this.externalCheckCount += 1;
@@ -13516,7 +13547,7 @@ var BoardSyncController = class {
       const raw = await this.host.app.vault.read(file);
       const afterRead = this.host.getFile();
       if (!this.host.boardSession.isCurrent(session) || !afterRead || file.path !== afterRead.path || this.conflictDetected) return;
-      const decision = this.state.classifyExternal(raw);
+      const decision = this.state.classifyExternal(raw, Boolean((_b = (_a = this.host).hasPendingTextDraft) == null ? void 0 : _b.call(_a)));
       if (decision === "ignore") return;
       if (decision === "conflict") {
         await this.protectConflict(t("save.conflictSyncOverlap"), session, raw);
@@ -13537,6 +13568,7 @@ var BoardSyncController = class {
         await this.protectConflict(t("save.conflictInconsistent"), session, raw);
         return;
       }
+      (_d = (_c = this.host).cancelPendingTextDraft) == null ? void 0 : _d.call(_c);
       this.host.setData(external);
       this.sourceSchemaVersion = parsedExternal.sourceSchemaVersion;
       this.loadFailed = false;
@@ -13565,16 +13597,17 @@ var BoardSyncController = class {
     }
   }
   async protectConflict(reason, session, externalContent) {
-    var _a, _b;
+    var _a, _b, _c, _d;
     const file = this.host.getFile();
     if (!this.host.boardSession.isCurrent(session) || !file || this.conflictDetected) return;
+    (_b = (_a = this.host).flushPendingTextDraft) == null ? void 0 : _b.call(_a);
     this.host.cancelSelection();
     this.host.finishActiveInput(false);
     this.host.cancelImageImports(session);
     this.state.detectConflict();
     this.canSave = false;
     window.clearTimeout(this.saveTimer);
-    const parent = (_b = (_a = file.parent) == null ? void 0 : _a.path) != null ? _b : "";
+    const parent = (_d = (_c = file.parent) == null ? void 0 : _c.path) != null ? _d : "";
     const stamp = window.moment().format("YYYY-MM-DD HH-mm-ss");
     const conflictPath = (0, import_obsidian17.normalizePath)(`${parent}/${file.basename} (${t("sync.localConflictSuffix")} ${stamp} ${makeId("copy")}).${this.boardExtension}`);
     const externalPath = (0, import_obsidian17.normalizePath)(`${parent}/${file.basename} (${t("sync.syncVersionSuffix")} ${stamp} ${makeId("copy")}).${this.boardExtension}`);
@@ -17495,7 +17528,22 @@ var InfiniteBoardView = class extends import_obsidian26.FileView {
         this.data = next;
       },
       isEditingAllowed: () => this.editingAllowed,
-      isInputActive: () => this.drawingPointer !== null || this.penPointer !== null,
+      isInputActive: () => {
+        var _a;
+        return this.drawingPointer !== null || this.penPointer !== null || Boolean((_a = this.textEditorOverlay) == null ? void 0 : _a.isActive());
+      },
+      hasPendingTextDraft: () => {
+        var _a;
+        return Boolean((_a = this.textEditorOverlay) == null ? void 0 : _a.hasUnsavedDraft());
+      },
+      flushPendingTextDraft: () => {
+        var _a;
+        (_a = this.textEditorOverlay) == null ? void 0 : _a.commitAndClose(true);
+      },
+      cancelPendingTextDraft: () => {
+        var _a;
+        (_a = this.textEditorOverlay) == null ? void 0 : _a.cancel();
+      },
       rebuildSpatialIndex: () => this.rebuildSpatialIndex(),
       clearSpatialIndex: () => this.spatialIndex.clear(),
       clearHistory: () => this.history.clear(),
@@ -18027,6 +18075,7 @@ var InfiniteBoardView = class extends import_obsidian26.FileView {
     const session = this.boardSession.currentForFile(file);
     if (session) this.cancelImageImports(session);
     if (session && this.boardSession.isCurrent(session)) {
+      (_a = this.textEditorOverlay) == null ? void 0 : _a.commitAndClose(true);
       this.unloadingSession = session;
       this.finishInputForBackground();
       try {
@@ -18044,17 +18093,16 @@ var InfiniteBoardView = class extends import_obsidian26.FileView {
       }
     }
     this.uiEvents.unload();
-    (_a = this.toolbarUi) == null ? void 0 : _a.dispose();
+    (_b = this.toolbarUi) == null ? void 0 : _b.dispose();
     this.toolbarUi = null;
-    (_b = this.brushPanelView) == null ? void 0 : _b.dispose();
+    (_c = this.brushPanelView) == null ? void 0 : _c.dispose();
     this.brushPanelView = null;
-    (_c = this.boardMenuView) == null ? void 0 : _c.dispose();
+    (_d = this.boardMenuView) == null ? void 0 : _d.dispose();
     this.boardMenuView = null;
-    (_d = this.paperMenuView) == null ? void 0 : _d.dispose();
+    (_e = this.paperMenuView) == null ? void 0 : _e.dispose();
     this.paperMenuView = null;
-    (_e = this.insertMenuView) == null ? void 0 : _e.dispose();
+    (_f = this.insertMenuView) == null ? void 0 : _f.dispose();
     this.insertMenuView = null;
-    (_f = this.textEditorOverlay) == null ? void 0 : _f.commitAndClose();
     (_g = this.textEditorOverlay) == null ? void 0 : _g.dispose();
     this.textEditorOverlay = null;
     this.notePreviews.clear();
@@ -19376,7 +19424,7 @@ var InfiniteBoardView = class extends import_obsidian26.FileView {
   }
   settleInputForCommand() {
     var _a;
-    (_a = this.textEditorOverlay) == null ? void 0 : _a.commitAndClose();
+    (_a = this.textEditorOverlay) == null ? void 0 : _a.commitAndClose(true);
     if (this.selection.activePointerId !== null) this.cancelSelection();
     if (this.drawingPointer !== null || this.penPointer !== null || this.stylusTouchId !== null) {
       this.finishActiveInput(this.activeInputPersistent);
@@ -19384,6 +19432,8 @@ var InfiniteBoardView = class extends import_obsidian26.FileView {
     this.eraserPreview = null;
   }
   finishInputForBackground() {
+    var _a;
+    (_a = this.textEditorOverlay) == null ? void 0 : _a.commitAndClose(true);
     this.cancelSelection();
     this.finishActiveInput(false);
     this.eraserPreview = null;

@@ -129,6 +129,7 @@ test("clean save state accepts an external Sync reload", () => {
   const state = new BoardSaveState();
   state.initialize("base");
   assert.equal(state.classifyExternal("remote"), "reload");
+  assert.equal(state.classifyExternal("remote", true), "conflict");
   state.acceptExternal("remote");
   assert.equal(state.classifyExternal("remote"), "ignore");
 });

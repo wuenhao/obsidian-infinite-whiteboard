@@ -329,7 +329,10 @@ export class InfiniteBoardView extends FileView {
       getData: () => this.data,
       setData: (next) => { this.data = next; },
       isEditingAllowed: () => this.editingAllowed,
-      isInputActive: () => this.drawingPointer !== null || this.penPointer !== null,
+      isInputActive: () => this.drawingPointer !== null || this.penPointer !== null || Boolean(this.textEditorOverlay?.isActive()),
+      hasPendingTextDraft: () => Boolean(this.textEditorOverlay?.hasUnsavedDraft()),
+      flushPendingTextDraft: () => { this.textEditorOverlay?.commitAndClose(true); },
+      cancelPendingTextDraft: () => { this.textEditorOverlay?.cancel(); },
       rebuildSpatialIndex: () => this.rebuildSpatialIndex(),
       clearSpatialIndex: () => this.spatialIndex.clear(),
       clearHistory: () => this.history.clear(),
@@ -701,6 +704,7 @@ export class InfiniteBoardView extends FileView {
     const session = this.boardSession.currentForFile(file);
     if (session) this.cancelImageImports(session);
     if (session && this.boardSession.isCurrent(session)) {
+      this.textEditorOverlay?.commitAndClose(true);
       this.unloadingSession = session;
       this.finishInputForBackground();
       try {
@@ -728,7 +732,6 @@ export class InfiniteBoardView extends FileView {
     this.paperMenuView = null;
     this.insertMenuView?.dispose();
     this.insertMenuView = null;
-    this.textEditorOverlay?.commitAndClose();
     this.textEditorOverlay?.dispose();
     this.textEditorOverlay = null;
     this.notePreviews.clear();
@@ -1970,7 +1973,7 @@ export class InfiniteBoardView extends FileView {
   private pasteCopiedElements(): void { this.selectionActions.pasteCopiedElements(); }
 
   private settleInputForCommand(): void {
-    this.textEditorOverlay?.commitAndClose();
+    this.textEditorOverlay?.commitAndClose(true);
     if (this.selection.activePointerId !== null) this.cancelSelection();
     if (this.drawingPointer !== null || this.penPointer !== null || this.stylusTouchId !== null) {
       this.finishActiveInput(this.activeInputPersistent);
@@ -1979,6 +1982,7 @@ export class InfiniteBoardView extends FileView {
   }
 
   private finishInputForBackground(): void {
+    this.textEditorOverlay?.commitAndClose(true);
     this.cancelSelection();
     this.finishActiveInput(false);
     this.eraserPreview = null;
