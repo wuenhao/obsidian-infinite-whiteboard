@@ -62,6 +62,7 @@ import { bindPhoneToolbarSwipe, PhoneRailSwipe } from "../src/ui/phone-rail-swip
 import { pasteMenuPointFromClient, pasteMenuPosition, useSystemPasteTarget } from "../src/ui/canvas-paste-position";
 import { RapidTapSequence } from "../src/ui/rapid-tap-sequence";
 import { inferredColorSource, isColorTool, MORE_COLORS, TOOLBAR_PRESET_COLORS } from "../src/ui/creative-toolbar";
+import { clampMinimapViewport, computeMinimapBounds } from "../src/ui/board-minimap-bounds";
 import { test } from "./test-harness";
 
 test("iPad clipboard fallback uses a system-editable target; other platforms keep the clipboard action", () => {
@@ -2910,4 +2911,42 @@ test("huge folded calligraphy strokes cap resampling and chunk Path2D output", (
   } finally {
     (globalThis as { Path2D?: unknown }).Path2D = prevPath2D;
   }
+});
+
+test("minimap bounds stay anchored to board content while panning or zooming and fall back when empty", () => {
+  const content = { minX: 100, minY: 200, maxX: 2100, maxY: 1200 };
+  const normalView = { minX: 400, minY: 300, maxX: 1200, maxY: 900 };
+  const farView = { minX: 9000, minY: -5000, maxX: 9800, maxY: -4400 };
+  const zoomedOutView = { minX: -5000, minY: -5000, maxX: 15000, maxY: 15000 };
+
+  const base = computeMinimapBounds(content, normalView, 120);
+  // padX = max(120, 2000 * 0.08) = 160; padY = max(120, 1000 * 0.08) = 120
+  assert.deepEqual(base, { minX: -60, minY: 80, maxX: 2260, maxY: 1320 });
+  assert.deepEqual(computeMinimapBounds(content, farView, 120), base);
+  assert.deepEqual(computeMinimapBounds(content, zoomedOutView, 120), base);
+
+  assert.deepEqual(computeMinimapBounds(null, normalView, 120), {
+    minX: 280,
+    minY: 180,
+    maxX: 1320,
+    maxY: 1020
+  });
+});
+
+test("minimap viewport indicator clamps cleanly inside edges with minimum size", () => {
+  assert.deepEqual(clampMinimapViewport({ x: 40, y: 20, w: 50, h: 30 }, 176, 104), {
+    x: 40, y: 20, w: 50, h: 30
+  });
+  // Tiny zoomed-in box expands to minimum 8px centered
+  assert.deepEqual(clampMinimapViewport({ x: 50, y: 50, w: 2, h: 4 }, 176, 104), {
+    x: 47, y: 48, w: 8, h: 8
+  });
+  // Panned far outside clamps to nearest inner edge
+  assert.deepEqual(clampMinimapViewport({ x: 400, y: -200, w: 24, h: 16 }, 176, 104), {
+    x: 151, y: 1, w: 24, h: 16
+  });
+  // Zoomed far out caps inside [1, 1, 175, 103]
+  assert.deepEqual(clampMinimapViewport({ x: -100, y: -80, w: 500, h: 300 }, 176, 104), {
+    x: 1, y: 1, w: 174, h: 102
+  });
 });

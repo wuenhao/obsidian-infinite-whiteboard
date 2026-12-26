@@ -10953,9 +10953,47 @@ var TextEditorOverlay = class {
 
 // src/ui/board-minimap.ts
 var import_obsidian14 = require("obsidian");
-var MAP_WIDTH = 176;
-var MAP_HEIGHT = 104;
-var PADDING = 120;
+
+// src/ui/board-minimap-bounds.ts
+var MINIMAP_WIDTH = 176;
+var MINIMAP_HEIGHT = 104;
+var MINIMAP_PADDING = 120;
+var MINIMAP_VIEWPORT_MIN_SIZE = 8;
+var MINIMAP_VIEWPORT_MARGIN = 1;
+function computeMinimapBounds(contentBounds, viewWorld, padding = MINIMAP_PADDING) {
+  if (contentBounds) {
+    const padX = Math.max(padding, (contentBounds.maxX - contentBounds.minX) * 0.08);
+    const padY = Math.max(padding, (contentBounds.maxY - contentBounds.minY) * 0.08);
+    return {
+      minX: contentBounds.minX - padX,
+      minY: contentBounds.minY - padY,
+      maxX: contentBounds.maxX + padX,
+      maxY: contentBounds.maxY + padY
+    };
+  }
+  return {
+    minX: viewWorld.minX - padding,
+    minY: viewWorld.minY - padding,
+    maxX: viewWorld.maxX + padding,
+    maxY: viewWorld.maxY + padding
+  };
+}
+function clampMinimapViewport(raw, mapWidth = MINIMAP_WIDTH, mapHeight = MINIMAP_HEIGHT, minSize = MINIMAP_VIEWPORT_MIN_SIZE, margin = MINIMAP_VIEWPORT_MARGIN) {
+  const maxW = Math.max(minSize, mapWidth - margin * 2);
+  const maxH = Math.max(minSize, mapHeight - margin * 2);
+  const w = Math.min(maxW, Math.max(minSize, raw.w));
+  const h = Math.min(maxH, Math.max(minSize, raw.h));
+  const centeredX = raw.x + (raw.w - w) / 2;
+  const centeredY = raw.y + (raw.h - h) / 2;
+  const x = Math.max(margin, Math.min(mapWidth - margin - w, centeredX));
+  const y = Math.max(margin, Math.min(mapHeight - margin - h, centeredY));
+  return { x, y, w, h };
+}
+
+// src/ui/board-minimap.ts
+var MAP_WIDTH = MINIMAP_WIDTH;
+var MAP_HEIGHT = MINIMAP_HEIGHT;
+var PADDING = MINIMAP_PADDING;
 function minimapRoundedRect(ctx, x, y, w, h, r) {
   const radius = Math.max(0, Math.min(r, w / 2, h / 2));
   ctx.beginPath();
@@ -11016,6 +11054,7 @@ var BoardMinimapView = class {
       const worldX = transform.bounds.minX + (x - transform.offsetX) / transform.scale;
       const worldY = transform.bounds.minY + (y - transform.offsetY) / transform.scale;
       this.host.panCameraCenterTo(worldX, worldY);
+      this.drawNow();
     };
     uiEvents.registerDomEvent(canvas, "pointerdown", (event) => {
       event.preventDefault();
@@ -11031,7 +11070,9 @@ var BoardMinimapView = class {
       panFromEvent(event);
     });
     const stopDrag = () => {
+      if (!this.dragging) return;
       this.dragging = false;
+      this.drawNow();
     };
     uiEvents.registerDomEvent(canvas, "pointerup", stopDrag);
     uiEvents.registerDomEvent(canvas, "pointercancel", stopDrag);
@@ -11169,24 +11210,19 @@ var BoardMinimapView = class {
       maxX: (Math.max(1, canvasSize.width) - data.camera.x) / data.camera.zoom,
       maxY: (Math.max(1, canvasSize.height) - data.camera.y) / data.camera.zoom
     };
-    const contentBounds = unionBounds(data.elements);
-    const bounds = contentBounds ? {
-      minX: Math.min(contentBounds.minX, viewWorld.minX) - PADDING,
-      minY: Math.min(contentBounds.minY, viewWorld.minY) - PADDING,
-      maxX: Math.max(contentBounds.maxX, viewWorld.maxX) + PADDING,
-      maxY: Math.max(contentBounds.maxY, viewWorld.maxY) + PADDING
-    } : {
-      minX: viewWorld.minX - PADDING,
-      minY: viewWorld.minY - PADDING,
-      maxX: viewWorld.maxX + PADDING,
-      maxY: viewWorld.maxY + PADDING
-    };
-    const worldW = Math.max(1, bounds.maxX - bounds.minX);
-    const worldH = Math.max(1, bounds.maxY - bounds.minY);
-    const scale = Math.min((MAP_WIDTH - 8) / worldW, (MAP_HEIGHT - 8) / worldH);
-    const offsetX = (MAP_WIDTH - worldW * scale) / 2;
-    const offsetY = (MAP_HEIGHT - worldH * scale) / 2;
-    this.lastTransform = { bounds, scale, offsetX, offsetY };
+    let transform = this.dragging && this.lastTransform ? this.lastTransform : null;
+    if (!transform) {
+      const contentBounds = unionBounds(data.elements);
+      const bounds2 = computeMinimapBounds(contentBounds, viewWorld, PADDING);
+      const worldW = Math.max(1, bounds2.maxX - bounds2.minX);
+      const worldH = Math.max(1, bounds2.maxY - bounds2.minY);
+      const scale2 = Math.min((MAP_WIDTH - 8) / worldW, (MAP_HEIGHT - 8) / worldH);
+      const offsetX2 = (MAP_WIDTH - worldW * scale2) / 2;
+      const offsetY2 = (MAP_HEIGHT - worldH * scale2) / 2;
+      transform = { bounds: bounds2, scale: scale2, offsetX: offsetX2, offsetY: offsetY2 };
+      this.lastTransform = transform;
+    }
+    const { bounds, scale, offsetX, offsetY } = transform;
     const toX = (wx) => offsetX + (wx - bounds.minX) * scale;
     const toY = (wy) => offsetY + (wy - bounds.minY) * scale;
     const orthoPolylines = orthogonalConnectorPolylines(data.elements);
@@ -11307,10 +11343,16 @@ var BoardMinimapView = class {
       ctx.arc(toX(cx), toY(cy), 2.5, 0, Math.PI * 2);
       ctx.fill();
     }
-    const vx = toX(viewWorld.minX);
-    const vy = toY(viewWorld.minY);
-    const vw = Math.max(6, (viewWorld.maxX - viewWorld.minX) * scale);
-    const vh = Math.max(6, (viewWorld.maxY - viewWorld.minY) * scale);
+    const { x: vx, y: vy, w: vw, h: vh } = clampMinimapViewport(
+      {
+        x: toX(viewWorld.minX),
+        y: toY(viewWorld.minY),
+        w: (viewWorld.maxX - viewWorld.minX) * scale,
+        h: (viewWorld.maxY - viewWorld.minY) * scale
+      },
+      MAP_WIDTH,
+      MAP_HEIGHT
+    );
     ctx.fillStyle = darkCanvas ? "rgba(10, 132, 255, 0.14)" : "rgba(0, 122, 255, 0.10)";
     ctx.strokeStyle = darkCanvas ? "#0a84ff" : "#007aff";
     ctx.lineWidth = 1.4;

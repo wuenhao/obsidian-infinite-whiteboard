@@ -6,6 +6,15 @@ import { BoardBookmark, BoardData, Camera, PaperSettings } from "../model/types"
 import { adaptInkColorForCanvas } from "../rendering/dark-theme-colors";
 import { isDarkPaper, paperBackgroundColor } from "../rendering/paper-background";
 import { Bounds, orthogonalConnectorPolylines, unionBounds } from "../selection/geometry";
+import {
+  clampMinimapViewport,
+  computeMinimapBounds,
+  MINIMAP_HEIGHT,
+  MINIMAP_PADDING,
+  MINIMAP_WIDTH
+} from "./board-minimap-bounds";
+
+export { computeMinimapBounds };
 
 export interface BoardMinimapHost {
   getData(): BoardData;
@@ -18,9 +27,9 @@ export interface BoardMinimapHost {
   panCameraCenterTo(worldX: number, worldY: number): void;
 }
 
-const MAP_WIDTH = 176;
-const MAP_HEIGHT = 104;
-const PADDING = 120;
+const MAP_WIDTH = MINIMAP_WIDTH;
+const MAP_HEIGHT = MINIMAP_HEIGHT;
+const PADDING = MINIMAP_PADDING;
 
 function minimapRoundedRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number): void {
   const radius = Math.max(0, Math.min(r, w / 2, h / 2));
@@ -88,6 +97,7 @@ export class BoardMinimapView {
       const worldX = transform.bounds.minX + (x - transform.offsetX) / transform.scale;
       const worldY = transform.bounds.minY + (y - transform.offsetY) / transform.scale;
       this.host.panCameraCenterTo(worldX, worldY);
+      this.drawNow();
     };
     uiEvents.registerDomEvent(canvas, "pointerdown", (event) => {
       event.preventDefault();
@@ -99,7 +109,11 @@ export class BoardMinimapView {
       if (!this.dragging) return;
       panFromEvent(event);
     });
-    const stopDrag = (): void => { this.dragging = false; };
+    const stopDrag = (): void => {
+      if (!this.dragging) return;
+      this.dragging = false;
+      this.drawNow();
+    };
     uiEvents.registerDomEvent(canvas, "pointerup", stopDrag);
     uiEvents.registerDomEvent(canvas, "pointercancel", stopDrag);
 
@@ -250,27 +264,19 @@ export class BoardMinimapView {
       maxX: (Math.max(1, canvasSize.width) - data.camera.x) / data.camera.zoom,
       maxY: (Math.max(1, canvasSize.height) - data.camera.y) / data.camera.zoom
     };
-    const contentBounds = unionBounds(data.elements);
-    const bounds: Bounds = contentBounds
-      ? {
-          minX: Math.min(contentBounds.minX, viewWorld.minX) - PADDING,
-          minY: Math.min(contentBounds.minY, viewWorld.minY) - PADDING,
-          maxX: Math.max(contentBounds.maxX, viewWorld.maxX) + PADDING,
-          maxY: Math.max(contentBounds.maxY, viewWorld.maxY) + PADDING
-        }
-      : {
-          minX: viewWorld.minX - PADDING,
-          minY: viewWorld.minY - PADDING,
-          maxX: viewWorld.maxX + PADDING,
-          maxY: viewWorld.maxY + PADDING
-        };
-
-    const worldW = Math.max(1, bounds.maxX - bounds.minX);
-    const worldH = Math.max(1, bounds.maxY - bounds.minY);
-    const scale = Math.min((MAP_WIDTH - 8) / worldW, (MAP_HEIGHT - 8) / worldH);
-    const offsetX = (MAP_WIDTH - worldW * scale) / 2;
-    const offsetY = (MAP_HEIGHT - worldH * scale) / 2;
-    this.lastTransform = { bounds, scale, offsetX, offsetY };
+    let transform = this.dragging && this.lastTransform ? this.lastTransform : null;
+    if (!transform) {
+      const contentBounds = unionBounds(data.elements);
+      const bounds = computeMinimapBounds(contentBounds, viewWorld, PADDING);
+      const worldW = Math.max(1, bounds.maxX - bounds.minX);
+      const worldH = Math.max(1, bounds.maxY - bounds.minY);
+      const scale = Math.min((MAP_WIDTH - 8) / worldW, (MAP_HEIGHT - 8) / worldH);
+      const offsetX = (MAP_WIDTH - worldW * scale) / 2;
+      const offsetY = (MAP_HEIGHT - worldH * scale) / 2;
+      transform = { bounds, scale, offsetX, offsetY };
+      this.lastTransform = transform;
+    }
+    const { bounds, scale, offsetX, offsetY } = transform;
 
     const toX = (wx: number) => offsetX + (wx - bounds.minX) * scale;
     const toY = (wy: number) => offsetY + (wy - bounds.minY) * scale;
@@ -395,11 +401,17 @@ export class BoardMinimapView {
       ctx.fill();
     }
 
-    // Active viewport box
-    const vx = toX(viewWorld.minX);
-    const vy = toY(viewWorld.minY);
-    const vw = Math.max(6, (viewWorld.maxX - viewWorld.minX) * scale);
-    const vh = Math.max(6, (viewWorld.maxY - viewWorld.minY) * scale);
+    // Active viewport box (clamped inside minimap edges so panning far outside stays visible)
+    const { x: vx, y: vy, w: vw, h: vh } = clampMinimapViewport(
+      {
+        x: toX(viewWorld.minX),
+        y: toY(viewWorld.minY),
+        w: (viewWorld.maxX - viewWorld.minX) * scale,
+        h: (viewWorld.maxY - viewWorld.minY) * scale
+      },
+      MAP_WIDTH,
+      MAP_HEIGHT
+    );
     ctx.fillStyle = darkCanvas ? "rgba(10, 132, 255, 0.14)" : "rgba(0, 122, 255, 0.10)";
     ctx.strokeStyle = darkCanvas ? "#0a84ff" : "#007aff";
     ctx.lineWidth = 1.4;
