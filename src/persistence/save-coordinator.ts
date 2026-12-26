@@ -15,6 +15,13 @@ interface SaveStorage<File> {
   backup: MigrationBackupStorage;
 }
 
+export interface SerializedSaveSnapshot {
+  readonly raw: string;
+  readonly documentId: string;
+  readonly baseRevisionId: string;
+  readonly savedAt: string;
+}
+
 export type CoordinatedWriteResult =
   | { kind: "saved"; content: string; savedAt: string; revision: BoardRevision }
   | { kind: "conflict"; externalContent: string }
@@ -35,7 +42,7 @@ export class BoardSaveCoordinator<File extends { path: string }> {
     inputActive(): boolean;
     mayCommit(): boolean;
     createId(): string;
-    onSerialized?(content: string): void;
+    onSerialized?(snapshot: SerializedSaveSnapshot): void;
   }): Promise<CoordinatedWriteResult> {
     if (isProtectedBackupBoardPath(request.file.path, this.storage.hasSiblingManifest)) {
       throw new Error("Cannot overwrite protected backup board");
@@ -69,7 +76,12 @@ export class BoardSaveCoordinator<File extends { path: string }> {
     const savedAt = new Date().toISOString();
     const revision = advanceBoardRevision(board.revision);
     const content = serializeBoard({ ...board, updatedAt: savedAt, revision });
-    request.onSerialized?.(content);
+    request.onSerialized?.({
+      raw: content,
+      documentId: board.revision.documentId,
+      baseRevisionId: board.revision.revisionId,
+      savedAt
+    });
     this.state.beginWrite(content);
     const result = await writeBoardIfUnchanged(
       { process: update => this.storage.process(request.file, update) }, expected, content, request.mayCommit

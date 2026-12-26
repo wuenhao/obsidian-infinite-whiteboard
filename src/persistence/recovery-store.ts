@@ -30,8 +30,17 @@ export class MemoryRecoveryStore implements RecoveryStore {
       return { stored: false, reason: "oversized" };
     }
     const existingHead = this.heads.get(snapshot.scopeKey);
-    if (existingHead && (snapshot.sequence <= existingHead.ackedSequence || snapshot.sequence <= existingHead.latestSequence)) {
-      return { stored: false, reason: "stale" };
+    const incomingDraftRev = snapshot.draft?.draftRevision ?? 0;
+    if (existingHead) {
+      const olderThanLatest =
+        snapshot.sequence < existingHead.latestSequence ||
+        (snapshot.sequence === existingHead.latestSequence && incomingDraftRev <= (existingHead.latestDraftRevision ?? 0));
+      const olderThanAcked =
+        snapshot.sequence <= existingHead.ackedSequence &&
+        !(snapshot.draft && incomingDraftRev > (existingHead.ackedDraftRevision ?? 0));
+      if (olderThanLatest || olderThanAcked) {
+        return { stored: false, reason: "stale" };
+      }
     }
     const scopeRecords = [...this.metadata.values()].filter(
       (m) => m.vaultScope === snapshot.vaultScope && m.channel === snapshot.channel
@@ -53,13 +62,15 @@ export class MemoryRecoveryStore implements RecoveryStore {
       channel: snapshot.channel,
       latestSnapshotId: snapshot.snapshotId,
       latestSequence: snapshot.sequence,
+      latestDraftRevision: Math.max(existingHead?.latestDraftRevision ?? 0, incomingDraftRev),
       ackedSequence: existingHead?.ackedSequence ?? -1,
+      ackedDraftRevision: existingHead?.ackedDraftRevision ?? 0,
       updatedAt: snapshot.capturedAt
     });
     // Keep at most 2 latest snapshots per active scope.
     const sameScope = [...this.metadata.values()]
       .filter((m) => m.scopeKey === snapshot.scopeKey)
-      .sort((a, b) => b.sequence - a.sequence);
+      .sort((a, b) => (b.sequence !== a.sequence ? b.sequence - a.sequence : (b.draftRevision ?? 0) - (a.draftRevision ?? 0)));
     for (let i = 2; i < sameScope.length; i += 1) {
       this.snapshots.delete(sameScope[i].snapshotId);
       this.metadata.delete(sameScope[i].snapshotId);
@@ -104,7 +115,13 @@ export class MemoryRecoveryStore implements RecoveryStore {
       if (head && meta.sequence <= head.ackedSequence) continue;
       out.push(meta);
     }
-    return out.sort((a, b) => b.capturedAt - a.capturedAt);
+    return out.sort((a, b) => {
+      if (a.scopeKey === b.scopeKey) {
+        if (b.sequence !== a.sequence) return b.sequence - a.sequence;
+        return (b.draftRevision ?? 0) - (a.draftRevision ?? 0);
+      }
+      return b.capturedAt - a.capturedAt;
+    });
   }
 
   async readSnapshot(snapshotId: string): Promise<RecoverySnapshotV1 | null> {

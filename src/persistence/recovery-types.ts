@@ -37,6 +37,8 @@ export interface RecoveryMetadata {
   readonly assetPaths: readonly string[];
   readonly hasDraft: boolean;
   readonly draftElementId?: string;
+  readonly draftRevision?: number;
+  readonly boardCopyVerified?: boolean;
 }
 
 export interface RecoverySnapshotV1 extends RecoveryMetadata {
@@ -50,7 +52,9 @@ export interface RecoveryHeadRecord {
   readonly channel: string;
   readonly latestSnapshotId: string;
   readonly latestSequence: number;
+  readonly latestDraftRevision?: number;
   readonly ackedSequence: number;
+  readonly ackedDraftRevision?: number;
   readonly updatedAt: number;
 }
 
@@ -91,6 +95,8 @@ export function toRecoveryMetadata(snapshot: RecoverySnapshotV1): RecoveryMetada
     reason: snapshot.reason,
     assetPaths: [...snapshot.assetPaths],
     hasDraft: Boolean(snapshot.draft),
-    draftElementId: snapshot.draft?.elementId
+    draftElementId: snapshot.draft?.elementId,
+    draftRevision: snapshot.draft?.draftRevision,
+    boardCopyVerified: snapshot.boardCopyVerified
   };
 }

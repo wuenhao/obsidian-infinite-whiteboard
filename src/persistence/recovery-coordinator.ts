@@ -123,22 +123,38 @@ export class BoardRecoveryCoordinator {
     return makeRecoveryScopeKey(this.vaultScope ?? "mem", this.channel, documentId, writerId, sessionId);
   }
 
-  scheduleCheckpoint(delayMs: number, getParams: () => CaptureRecoveryParams | null): void {
-    const initial = getParams();
-    if (!initial) return;
-    const scopeKey = this.scopeKeyFor(initial.documentId, initial.writerId, initial.sessionId);
+  scheduleCheckpoint(
+    scopeKey: string,
+    delayMs: number,
+    getParams: () => CaptureRecoveryParams | null,
+    isBlocked?: () => boolean
+  ): void {
     const existing = this.pendingByScope.get(scopeKey);
     if (existing?.timer) {
       window.clearTimeout(existing.timer);
     }
-    const timer = window.setTimeout(() => {
-      const entry = this.pendingByScope.get(scopeKey);
-      if (entry) entry.timer = 0;
-      const fresh = getParams() ?? initial;
-      this.pendingByScope.delete(scopeKey);
-      void this.captureImmediate(fresh);
-    }, Math.max(200, delayMs));
-    this.pendingByScope.set(scopeKey, { timer, params: initial, retries: existing?.retries ?? 0 });
+    const safeDelay = Math.max(200, delayMs);
+    const arm = (): void => {
+      const timer = window.setTimeout(() => {
+        const entry = this.pendingByScope.get(scopeKey);
+        if (!entry) return;
+        entry.timer = 0;
+        if (isBlocked?.()) {
+          // M-R2: never serialize mid-stroke or during active drag/preview.
+          arm();
+          return;
+        }
+        const fresh = getParams();
+        if (!fresh) {
+          this.pendingByScope.delete(scopeKey);
+          return;
+        }
+        this.pendingByScope.delete(scopeKey);
+        void this.captureImmediate(fresh);
+      }, safeDelay);
+      this.pendingByScope.set(scopeKey, { timer, params: existing?.params as CaptureRecoveryParams, retries: existing?.retries ?? 0 });
+    };
+    arm();
   }
 
   cancelPendingCheckpoint(documentId: string, writerId: string, sessionId: string): void {
@@ -214,6 +230,7 @@ export class BoardRecoveryCoordinator {
         assetPaths,
         hasDraft: Boolean(params.draft),
         draftElementId: params.draft?.elementId,
+        draftRevision: params.draft?.draftRevision,
         draft: params.draft
       };
       return await this.store.putIfNewer(snapshot, this.quota);

@@ -188,6 +188,8 @@ export class InfiniteBoardView extends FileView {
   private readonly edits = new BoardEditCoordinator(() => this.editingAllowed, this.history);
   private readonly boardAssets: BoardAssetCoordinator;
   private preservedUncommittedDraft: RejectedTextDraft | null = null;
+  private hasPersistentContentDirty = false;
+  private draftRevisionCounter = 0;
   private strokePathCache = new Map<string, { pointCount: number; path: Path2D }>();
   private readonly activeStrokeCache = new ActiveStrokeCache();
   private readonly holdShapeScheduler = new HoldToShapeScheduler();
@@ -735,6 +737,7 @@ export class InfiniteBoardView extends FileView {
     this.textEditorOverlay?.dispose();
     this.textEditorOverlay = null;
     this.preservedUncommittedDraft = null;
+    this.hasPersistentContentDirty = false;
     this.insertMenuView?.dispose();
     this.insertMenuView = null;
     if (this.phoneZoomToastTimer) {
@@ -903,6 +906,7 @@ export class InfiniteBoardView extends FileView {
     this.textEditorOverlay?.dispose();
     this.textEditorOverlay = null;
     this.preservedUncommittedDraft = null;
+    this.hasPersistentContentDirty = false;
     this.notePreviews.clear();
     this.minimapView?.dispose();
     this.minimapView = null;
@@ -1162,6 +1166,10 @@ export class InfiniteBoardView extends FileView {
       },
       onRejectedDraft: (draft) => {
         this.preservedUncommittedDraft = draft;
+      },
+      onDraftInput: () => {
+        this.draftRevisionCounter += 1;
+        this.scheduleDraftRecoveryCheckpoint();
       },
       onCancel: () => {
         this.invalidateSceneCache();
@@ -2945,7 +2953,6 @@ export class InfiniteBoardView extends FileView {
   }
 
   private queueSave(): void { this.syncController.queueSave(); }
-  private scheduleSave(delay = 1200): void { this.syncController.scheduleSave(delay); }
   private buildRecoveryDraft(): RecoveryTextDraftV1 | undefined {
     const active = this.textEditorOverlay?.hasUnsavedDraft() ? this.textEditorOverlay.peekTypedDraft?.() : null;
     const draft = active ?? this.preservedUncommittedDraft;
@@ -2954,9 +2961,51 @@ export class InfiniteBoardView extends FileView {
       elementId: draft.elementId,
       elementType: draft.elementType,
       text: draft.text,
-      composing: false,
-      draftRevision: this.syncController.revision
+      composing: Boolean(this.textEditorOverlay?.isComposing?.()),
+      draftRevision: Math.max(1, this.draftRevisionCounter)
     };
+  }
+
+  private isInputOrPreviewActive(): boolean {
+    return Boolean(
+      this.drawingPointer !== null ||
+      this.penPointer !== null ||
+      this.stylusTouchId !== null ||
+      this.currentStroke !== null ||
+      this.selection.dragView !== null
+    );
+  }
+
+  private scheduleDraftRecoveryCheckpoint(): void {
+    const recovery = this.plugin.recoveryCoordinator;
+    const file = this.file;
+    const session = file ? this.boardSession.currentForFile(file) : null;
+    if (!recovery || !file || !session) return;
+    if (this.syncController.protectedBackupPath) return;
+    const expectedSession = session;
+    const expectedFile = file;
+    const scopeKey = recovery.scopeKeyFor(this.data.revision.documentId, this.recoveryOwnerId, String(expectedSession.id));
+    recovery.scheduleCheckpoint(
+      scopeKey,
+      800,
+      () => {
+        if (!this.boardSession.isCurrent(expectedSession) || this.file !== expectedFile) return null;
+        const draft = this.buildRecoveryDraft();
+        if (!draft) return null;
+        return {
+          writerId: this.recoveryOwnerId,
+          sessionId: String(expectedSession.id),
+          sourcePath: expectedFile.path,
+          documentId: this.data.revision.documentId,
+          baseRevisionId: this.data.revision.revisionId,
+          editRevision: this.syncController.revision,
+          sourceSchemaVersion: this.syncController.sourceSchemaVersion,
+          reason: "draft",
+          raw: serializeBoard(this.data),
+          draft
+        };
+      }
+    );
   }
 
   private captureBackgroundRecovery(reason: "background" | "unload"): void {
@@ -2975,7 +3024,7 @@ export class InfiniteBoardView extends FileView {
       editRevision: this.syncController.revision,
       sourceSchemaVersion: this.syncController.sourceSchemaVersion,
       reason,
-      board: this.data,
+      raw: serializeBoard(this.data),
       draft: this.buildRecoveryDraft()
     });
   }
@@ -2989,21 +3038,32 @@ export class InfiniteBoardView extends FileView {
     const delay = Platform.isPhone ? 1500 : Platform.isTablet ? 3000 : 900;
     const expectedSession = session;
     const expectedFile = file;
-    recovery.scheduleCheckpoint(delay, () => {
-      if (!this.boardSession.isCurrent(expectedSession) || this.file !== expectedFile || !this.dirty) return null;
-      return {
-        writerId: this.recoveryOwnerId,
-        sessionId: String(expectedSession.id),
-        sourcePath: expectedFile.path,
-        documentId: this.data.revision.documentId,
-        baseRevisionId: this.data.revision.revisionId,
-        editRevision: this.syncController.revision,
-        sourceSchemaVersion: this.syncController.sourceSchemaVersion,
-        reason: "checkpoint",
-        board: this.data,
-        draft: this.buildRecoveryDraft()
-      };
-    });
+    const scopeKey = recovery.scopeKeyFor(this.data.revision.documentId, this.recoveryOwnerId, String(expectedSession.id));
+    recovery.scheduleCheckpoint(
+      scopeKey,
+      delay,
+      () => {
+        if (!this.boardSession.isCurrent(expectedSession) || this.file !== expectedFile || !this.dirty || !this.hasPersistentContentDirty) return null;
+        return {
+          writerId: this.recoveryOwnerId,
+          sessionId: String(expectedSession.id),
+          sourcePath: expectedFile.path,
+          documentId: this.data.revision.documentId,
+          baseRevisionId: this.data.revision.revisionId,
+          editRevision: this.syncController.revision,
+          sourceSchemaVersion: this.syncController.sourceSchemaVersion,
+          reason: "checkpoint",
+          raw: serializeBoard(this.data),
+          draft: this.buildRecoveryDraft()
+        };
+      },
+      () => this.isInputOrPreviewActive()
+    );
+  }
+
+  private scheduleSave(delay = 1200): void {
+    this.syncController.scheduleSave(delay);
+    if (this.hasPersistentContentDirty) this.scheduleRecoveryCheckpoint();
   }
 
   private markDirty(invalidateScene = true): void {
@@ -3014,7 +3074,10 @@ export class InfiniteBoardView extends FileView {
       return;
     }
     this.syncController.markDirty(invalidateScene);
-    if (invalidateScene) this.scheduleRecoveryCheckpoint();
+    if (this.canSave && !this.conflictDetected) {
+      this.hasPersistentContentDirty = true;
+      if (invalidateScene) this.scheduleRecoveryCheckpoint();
+    }
   }
   private saveNow() { return this.syncController.saveNow(); }
   checkExternalModify(file: TFile, session: BoardSessionToken) { return this.syncController.checkExternalModify(file, session); }

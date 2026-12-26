@@ -307,7 +307,7 @@ export class BoardSyncController {
     this.host.traceInput("save-start", `revision=${this.revision} elements=${this.host.getData().elements.length}`);
     this.host.onSetSaveState("saving");
     const revisionAtStart = this.revision;
-    let lastSerialized = "";
+    let serializedSnapshot: { raw: string; editRevision: number; documentId: string; baseRevisionId: string } | null = null;
     const operation = (async (): Promise<SaveResult> => {
       try {
         const result = await this.saveCoordinator.write({
@@ -317,7 +317,14 @@ export class BoardSyncController {
           inputActive: () => this.host.isInputActive(),
           mayCommit: () => !this.host.boardSession.isCurrent(session) || (this.canSave && !this.conflictDetected && !this.host.isInputActive()),
           createId: () => makeId("original"),
-          onSerialized: (content) => { lastSerialized = content; }
+          onSerialized: (snap) => {
+            serializedSnapshot = {
+              raw: snap.raw,
+              editRevision: this.revision,
+              documentId: snap.documentId,
+              baseRevisionId: snap.baseRevisionId
+            };
+          }
         });
         if (result.kind === "stale") return "stale";
         if (result.kind !== "saved") {
@@ -357,19 +364,52 @@ export class BoardSyncController {
         const recovery = this.host.recoveryCoordinator;
         if (recovery) {
           const data = this.host.getData();
-          void recovery.captureImmediate({
-            writerId: this.host.recoveryOwnerId,
-            sessionId: String(session.id),
-            sourcePath: file.path,
-            documentId: data.revision.documentId,
-            baseRevisionId: data.revision.revisionId,
-            editRevision: this.revision,
-            sourceSchemaVersion: this.sourceSchemaVersion,
-            reason: "save-failed",
-            raw: lastSerialized || undefined,
-            board: lastSerialized ? undefined : data,
-            draft: this.host.getPendingDraftForRecovery?.()
-          });
+          const currentRev = this.revision;
+          const draft = this.host.getPendingDraftForRecovery?.();
+          const frozen = serializedSnapshot as { raw: string; editRevision: number; documentId: string; baseRevisionId: string } | null;
+          if (frozen && currentRev === frozen.editRevision) {
+            void recovery.captureImmediate({
+              writerId: this.host.recoveryOwnerId,
+              sessionId: String(session.id),
+              sourcePath: file.path,
+              documentId: frozen.documentId,
+              baseRevisionId: frozen.baseRevisionId,
+              editRevision: frozen.editRevision,
+              sourceSchemaVersion: this.sourceSchemaVersion,
+              reason: "save-failed",
+              raw: frozen.raw,
+              draft
+            });
+          } else {
+            if (frozen) {
+              // B-R1: persist the frozen older snapshot strictly under its OWN editRevision first.
+              void recovery.captureImmediate({
+                writerId: this.host.recoveryOwnerId,
+                sessionId: String(session.id),
+                sourcePath: file.path,
+                documentId: frozen.documentId,
+                baseRevisionId: frozen.baseRevisionId,
+                editRevision: frozen.editRevision,
+                sourceSchemaVersion: this.sourceSchemaVersion,
+                reason: "save-failed",
+                raw: frozen.raw
+              });
+            }
+            // Capture the latest in-memory edit synchronously under the current revision (never queueing mutable BoardData).
+            const freshRaw = serializeBoard(data);
+            void recovery.captureImmediate({
+              writerId: this.host.recoveryOwnerId,
+              sessionId: String(session.id),
+              sourcePath: file.path,
+              documentId: data.revision.documentId,
+              baseRevisionId: data.revision.revisionId,
+              editRevision: currentRev,
+              sourceSchemaVersion: this.sourceSchemaVersion,
+              reason: "save-failed",
+              raw: freshRaw,
+              draft
+            });
+          }
         }
         this.state.failWrite();
         this.host.onSetSaveState("error");

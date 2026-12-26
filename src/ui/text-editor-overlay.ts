@@ -50,6 +50,7 @@ export interface TextEditorCallbacks {
   onCommit(elementId: string, nextText: string): boolean | void;
   onCancel(elementId: string): void;
   onRejectedDraft?(draft: RejectedTextDraft): void;
+  onDraftInput?(): void;
   onChange?(): void;
 }
 
@@ -80,6 +81,10 @@ export class TextEditorOverlay {
 
   isActive(): boolean {
     return this.activeElement !== null && this.wrapper !== null;
+  }
+
+  isComposing(): boolean {
+    return this.composing;
   }
 
   activeElementId(): string | null {
@@ -179,10 +184,17 @@ export class TextEditorOverlay {
     doneBtn.addEventListener("mousedown", (event) => event.preventDefault(), { signal });
     doneBtn.addEventListener("click", () => this.commitAndClose(false), { signal });
 
-    textarea.addEventListener("input", () => this.autoSizeTextarea(), { signal });
+    textarea.addEventListener("input", () => {
+      this.autoSizeTextarea();
+      this.callbacks.onDraftInput?.();
+    }, { signal });
     textarea.addEventListener("compositionstart", () => { this.composing = true; }, { signal });
+    textarea.addEventListener("compositionupdate", () => {
+      this.callbacks.onDraftInput?.();
+    }, { signal });
     textarea.addEventListener("compositionend", () => {
       this.composing = false;
+      this.callbacks.onDraftInput?.();
       if (this.pendingCommitAfterComposition && !this.closed) {
         this.pendingCommitAfterComposition = false;
         this.commitAndClose(true);

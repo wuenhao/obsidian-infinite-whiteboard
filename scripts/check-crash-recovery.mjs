@@ -234,6 +234,7 @@ function makeBoardJson(docId, markerId, imagePath) {
   const coord = new M.BoardRecoveryCoordinator(h.view.plugin.unsavedRecovery);
   coord.configureForTest(store, "v-cr20", "infinite-board-dev");
   h.view.plugin.recoveryCoordinator = coord;
+  h.view.syncController.host.recoveryCoordinator = coord;
   await coord.captureImmediate({
     writerId: "other-crash", sessionId: "99", sourcePath: "Boards/a.board", documentId: "a",
     baseRevisionId: "r0", editRevision: 9, sourceSchemaVersion: 6, reason: "save-failed",
@@ -253,10 +254,107 @@ function makeBoardJson(docId, markerId, imagePath) {
   const coord = new M.BoardRecoveryCoordinator(h.view.plugin.unsavedRecovery);
   coord.configureForTest(store, "v-cr01", "infinite-board-dev");
   h.view.plugin.recoveryCoordinator = coord;
+  h.view.syncController.host.recoveryCoordinator = coord;
   await h.view.onLoadFile(h.files.a);
   h.view.syncController.sourceSchemaVersion = 4;
   h.view.data.camera.x = 123;
   h.view.markDirty(false);
   assert.equal((await coord.listPendingMetadata()).length, 0, "CR01/CR02: camera/legacy browse must produce zero recovery snapshots");
   console.log("✓ CR01/CR02 legacy browse & camera changes produce zero recovery snapshots");
+}
+
+// CR25 (B-R1): V10 serializes -> user edits V11 -> V10 write fails -> V10 NEVER tagged as seq=11; V11 saved under seq=11
+{
+  const h = harness();
+  const store = new M.MemoryRecoveryStore();
+  const coord = new M.BoardRecoveryCoordinator(h.view.plugin.unsavedRecovery);
+  coord.configureForTest(store, "v-cr25", "infinite-board-dev");
+  h.view.plugin.recoveryCoordinator = coord;
+  h.view.syncController.host.recoveryCoordinator = coord;
+  await h.view.onLoadFile(h.files.a);
+  const now = "2026-12-26T00:00:00.000Z";
+  h.view.data.elements.push({ id: "v10-stroke", type: "stroke", tool: "pen", color: "#111", size: 3, createdAt: now, updatedAt: now, points: [{ x: 1, y: 1, pressure: 0.5, time: 0 }] });
+  h.view.markDirty();
+  const rev10 = h.view.syncController.revision;
+  let releaseWrite;
+  const started = new Promise((res) => {
+    const origProcess = h.view.app.vault.process;
+    h.view.app.vault.process = async (f, updater) => {
+      updater(h.contents.get(f.path));
+      res();
+      await new Promise((r) => { releaseWrite = r; });
+      h.view.app.vault.process = origProcess;
+      throw new Error("simulated write failure for v10");
+    };
+  });
+  const savePromise = h.view.saveNow();
+  await started;
+  // User edits V11 while V10 write is in flight
+  h.view.data.elements.push({ id: "v11-stroke", type: "stroke", tool: "pen", color: "#111", size: 3, createdAt: now, updatedAt: now, points: [{ x: 2, y: 2, pressure: 0.5, time: 1 }] });
+  h.view.markDirty();
+  const rev11 = h.view.syncController.revision;
+  assert.ok(rev11 > rev10);
+  releaseWrite();
+  await savePromise;
+  await new Promise((r) => setTimeout(r, 30));
+  const pending = await coord.listPendingMetadata();
+  assert.ok(pending.length >= 1, "CR25: must persist recovery snapshot on failed write");
+  const latestMeta = pending.reduce((a, b) => (a.sequence >= b.sequence ? a : b));
+  const latestSnap = await coord.readSnapshot(latestMeta.snapshotId);
+  assert.equal(latestMeta.sequence, rev11);
+  assert.ok(latestSnap.raw.includes("v11-stroke"), "CR25: highest sequence snapshot MUST contain v11-stroke, NEVER mislabeled v10!");
+  console.log("✓ CR25 (B-R1) failed V10 write never mislabels V10 content as V11 sequence");
+}
+
+// CR26 (M-R1): three consecutive draft edits on the same board revision persist the latest composing draft
+{
+  const store = new M.MemoryRecoveryStore();
+  const coord = new M.BoardRecoveryCoordinator(new M.UnsavedBoardRecovery());
+  coord.configureForTest(store, "v-cr26", "infinite-board-dev");
+  const raw = makeBoardJson("doc-d", "s1");
+  for (const [rev, text] of [[1, "草稿1"], [2, "草稿2"], [3, "草稿3"]]) {
+    const res = await coord.captureImmediate({
+      writerId: "w-d", sessionId: "1", sourcePath: "Boards/d.board", documentId: "doc-d",
+      baseRevisionId: "r0", editRevision: 5, sourceSchemaVersion: 6, reason: "draft", raw,
+      draft: { elementId: "t1", elementType: "text", text, composing: true, draftRevision: rev }
+    });
+    assert.equal(res.stored, true, `CR26: draftRevision=${rev} must be accepted on same editRevision`);
+  }
+  const pending = await coord.listPendingMetadata();
+  const snap = await coord.readSnapshot(pending[0].snapshotId);
+  assert.equal(snap.draft.text, "草稿3");
+  assert.equal(snap.draft.composing, true);
+  assert.equal(snap.draft.draftRevision, 3);
+  console.log("✓ CR26 (M-R1) consecutive IME drafts on same board revision retain latest composing draft");
+}
+
+// CR28 (M-R2): checkpoint does NOT serialize while input is active; succeeds once input finishes
+{
+  const store = new M.MemoryRecoveryStore();
+  const coord = new M.BoardRecoveryCoordinator(new M.UnsavedBoardRecovery());
+  coord.configureForTest(store, "v-cr28", "infinite-board-dev");
+  let active = true;
+  let serializeCalls = 0;
+  const scopeKey = coord.scopeKeyFor("doc-28", "w-28", "1");
+  coord.scheduleCheckpoint(
+    scopeKey,
+    200,
+    () => {
+      serializeCalls += 1;
+      return {
+        writerId: "w-28", sessionId: "1", sourcePath: "Boards/28.board", documentId: "doc-28",
+        baseRevisionId: "r0", editRevision: 1, sourceSchemaVersion: 6, reason: "checkpoint",
+        raw: makeBoardJson("doc-28", "s28")
+      };
+    },
+    () => active
+  );
+  await new Promise((r) => setTimeout(r, 260));
+  assert.equal(serializeCalls, 0, "CR28: must NEVER serialize while input is active");
+  active = false;
+  await new Promise((r) => setTimeout(r, 260));
+  assert.equal(serializeCalls, 1, "CR28: checkpoint must run once input ends");
+  assert.equal((await coord.listPendingMetadata()).length, 1);
+  coord.dispose();
+  console.log("✓ CR28 (M-R2) active input defers checkpoint serialization until idle");
 }
