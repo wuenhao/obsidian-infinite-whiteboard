@@ -2044,6 +2044,7 @@ export class InfiniteBoardView extends FileView {
   }
 
   private render(): void {
+    if (!this.canvas || !this.context) return;
     const dragSet = this.selectionActions.draggingSelectionActive ? this.selection.selectedIds : null;
     const connectedDragIds = this.selectionActions.draggingSelectionActive && this.selectionActions.draggingConnectedIds.size > 0
       ? this.selectionActions.draggingConnectedIds

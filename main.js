@@ -23401,6 +23401,7 @@ var InfiniteBoardView = class extends import_obsidian29.FileView {
   }
   render() {
     var _a, _b, _c;
+    if (!this.canvas || !this.context) return;
     const dragSet = this.selectionActions.draggingSelectionActive ? this.selection.selectedIds : null;
     const connectedDragIds = this.selectionActions.draggingSelectionActive && this.selectionActions.draggingConnectedIds.size > 0 ? this.selectionActions.draggingConnectedIds : null;
     const paper = this.plugin.settings.paper;
