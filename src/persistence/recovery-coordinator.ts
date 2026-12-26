@@ -56,8 +56,10 @@ export type CheckpointScheduleMode = "ordinary" | "draft";
 interface PendingSessionWrite {
   timer: number;
   token: number;
-  dueAt: number;
-  mode: CheckpointScheduleMode;
+  ordinaryDueAt?: number;
+  ordinaryDelayMs?: number;
+  draftDueAt?: number;
+  draftDelayMs?: number;
   ordinaryGetParams?: () => CaptureRecoveryParams | null;
   draftGetParams?: () => CaptureRecoveryParams | null;
   isBlocked?: () => boolean;
@@ -326,6 +328,81 @@ export class BoardRecoveryCoordinator {
     return makeRecoveryScopeKey(this.vaultScope ?? "mem", this.channel, documentId, writerId, sessionId);
   }
 
+  private armPendingTimer(scopeKey: string, entry: PendingSessionWrite): void {
+    if (entry.timer) {
+      window.clearTimeout(entry.timer);
+      entry.timer = 0;
+    }
+    if (this.disposed) return;
+    const nextDueAt = Math.min(entry.draftDueAt ?? Infinity, entry.ordinaryDueAt ?? Infinity);
+    if (!Number.isFinite(nextDueAt)) {
+      if (this.pendingByScope.get(scopeKey) === entry) {
+        this.pendingByScope.delete(scopeKey);
+        this.pruneVersionCursorIfIdle(scopeKey);
+      }
+      return;
+    }
+    const token = entry.token;
+    const delay = Math.max(0, nextDueAt - Date.now());
+    this.pendingByScope.set(scopeKey, entry);
+    entry.timer = window.setTimeout(() => {
+      if (this.disposed) return;
+      const current = this.pendingByScope.get(scopeKey);
+      if (!current || current !== entry || current.token !== token) return;
+      current.timer = 0;
+      const now = Date.now();
+      const draftDue = current.draftDueAt !== undefined && current.draftDueAt <= now;
+      const ordinaryDue = current.ordinaryDueAt !== undefined && current.ordinaryDueAt <= now;
+      if (!draftDue && !ordinaryDue) {
+        this.armPendingTimer(scopeKey, current);
+        return;
+      }
+      if (current.isBlocked?.()) {
+        // M-R2: never serialize mid-stroke or during active drag/preview; defer only due side(s).
+        if (draftDue) current.draftDueAt = now + (current.draftDelayMs ?? 800);
+        if (ordinaryDue) current.ordinaryDueAt = now + (current.ordinaryDelayMs ?? 900);
+        this.armPendingTimer(scopeKey, current);
+        return;
+      }
+      if (draftDue) {
+        const getDraft = current.draftGetParams;
+        current.draftDueAt = undefined;
+        current.draftDelayMs = undefined;
+        current.draftGetParams = undefined;
+        const freshDraft = getDraft?.() ?? null;
+        if (freshDraft) {
+          if (this.pendingByScope.get(scopeKey)?.token === token) {
+            this.pendingByScope.delete(scopeKey);
+          }
+          void this.captureImmediate(freshDraft, 0, token);
+          return;
+        }
+        // M6-03: expired/committed draft MUST NOT trigger ordinary capture before ordinaryDueAt.
+        if (!ordinaryDue) {
+          this.armPendingTimer(scopeKey, current);
+          return;
+        }
+      }
+      if (ordinaryDue) {
+        const getOrdinary = current.ordinaryGetParams;
+        current.ordinaryDueAt = undefined;
+        current.ordinaryDelayMs = undefined;
+        current.ordinaryGetParams = undefined;
+        const freshOrdinary = getOrdinary?.() ?? null;
+        if (freshOrdinary) {
+          if (current.draftDueAt !== undefined) {
+            this.armPendingTimer(scopeKey, current);
+          } else if (this.pendingByScope.get(scopeKey)?.token === token) {
+            this.pendingByScope.delete(scopeKey);
+          }
+          void this.captureImmediate(freshOrdinary, 0, token);
+          return;
+        }
+      }
+      this.armPendingTimer(scopeKey, current);
+    }, delay);
+  }
+
   scheduleCheckpoint(
     scopeKey: string,
     delayMs: number,
@@ -337,66 +414,38 @@ export class BoardRecoveryCoordinator {
     const safeDelay = Math.max(200, delayMs);
     const desiredDueAt = Date.now() + safeDelay;
     const existing = this.pendingByScope.get(scopeKey);
-    const nextOrdinary = mode === "ordinary" ? getParams : existing?.ordinaryGetParams;
-    const nextDraft = mode === "draft" ? getParams : existing?.draftGetParams;
-    const nextBlocked = isBlocked ?? existing?.isBlocked;
+    const entry: PendingSessionWrite = existing ?? {
+      timer: 0,
+      token: this.nextToken++
+    };
+    entry.token = this.nextToken++;
+    entry.isBlocked = isBlocked ?? entry.isBlocked;
     this.mutationVersion += 1;
 
-    // M5-03 + B4-01:
-    // - IME "draft" checkpoints keep an earlier deadline so continuous typing never starves them.
-    // - Ordinary checkpoints keep the earlier timer ONLY if a "draft" timer is already sooner;
-    //   otherwise ordinary checkpoints reset the timer to preserve a genuine Pencil writing pause.
-    if (existing && existing.timer && existing.dueAt <= desiredDueAt) {
-      if (mode === "draft" || existing.mode === "draft") {
-        existing.ordinaryGetParams = nextOrdinary;
-        existing.draftGetParams = nextDraft;
-        existing.isBlocked = nextBlocked;
-        if (mode === "draft") existing.mode = "draft";
-        return;
-      }
+    // M5-03 + B4-01 + M6-03:
+    // - Separate draftDueAt and ordinaryDueAt on a single physical timer.
+    // - "draft" preserves an earlier deadline so continuous typing never starves IME drafts.
+    // - "ordinary" always resets ordinaryDueAt to preserve a genuine Pencil writing pause.
+    if (mode === "draft") {
+      entry.draftDueAt = entry.draftDueAt !== undefined ? Math.min(entry.draftDueAt, desiredDueAt) : desiredDueAt;
+      entry.draftDelayMs = safeDelay;
+      entry.draftGetParams = getParams;
+    } else {
+      entry.ordinaryDueAt = desiredDueAt;
+      entry.ordinaryDelayMs = safeDelay;
+      entry.ordinaryGetParams = getParams;
     }
+    this.armPendingTimer(scopeKey, entry);
+  }
 
-    if (existing?.timer) {
-      window.clearTimeout(existing.timer);
-    }
-    const token = this.nextToken++;
-    const nextMode: CheckpointScheduleMode = mode === "draft" || Boolean(nextDraft) ? "draft" : "ordinary";
-    const arm = (delay: number): void => {
-      if (this.disposed) return;
-      const dueAt = Date.now() + delay;
-      const timer = window.setTimeout(() => {
-        if (this.disposed) return;
-        const entry = this.pendingByScope.get(scopeKey);
-        if (!entry || entry.token !== token) return;
-        entry.timer = 0;
-        if (entry.isBlocked?.()) {
-          // M-R2: never serialize mid-stroke or during active drag/preview.
-          arm(safeDelay);
-          return;
-        }
-        const fresh = entry.draftGetParams?.() ?? entry.ordinaryGetParams?.() ?? null;
-        if (!fresh) {
-          if (this.pendingByScope.get(scopeKey)?.token === token) {
-            this.pendingByScope.delete(scopeKey);
-          }
-          return;
-        }
-        if (this.pendingByScope.get(scopeKey)?.token === token) {
-          this.pendingByScope.delete(scopeKey);
-        }
-        void this.captureImmediate(fresh, 0, token);
-      }, delay);
-      this.pendingByScope.set(scopeKey, {
-        timer,
-        token,
-        dueAt,
-        mode: nextMode,
-        ordinaryGetParams: nextOrdinary,
-        draftGetParams: nextDraft,
-        isBlocked: nextBlocked
-      });
-    };
-    arm(safeDelay);
+  clearPendingDraftCheckpoint(documentId: string, writerId: string, sessionId: string): void {
+    const scopeKey = this.scopeKeyFor(documentId, writerId, sessionId);
+    const existing = this.pendingByScope.get(scopeKey);
+    if (!existing) return;
+    existing.draftDueAt = undefined;
+    existing.draftDelayMs = undefined;
+    existing.draftGetParams = undefined;
+    this.armPendingTimer(scopeKey, existing);
   }
 
   cancelPendingCheckpoint(documentId: string, writerId: string, sessionId: string): void {

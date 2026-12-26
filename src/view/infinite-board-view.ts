@@ -363,6 +363,7 @@ export class InfiniteBoardView extends FileView {
       },
       cancelPendingTextDraft: () => {
         this.preservedUncommittedDraft = null;
+        this.clearPendingDraftRecoveryCheckpoint();
         this.textEditorOverlay?.cancel();
       },
       rebuildSpatialIndex: () => this.rebuildSpatialIndex(),
@@ -1236,41 +1237,7 @@ export class InfiniteBoardView extends FileView {
     });
     this.uiEvents.registerDomEvent(window, "blur", () => { this.shiftKeyPressed = false; });
     this.textEditorOverlay = new TextEditorOverlay(this.contentEl, {
-      onCommit: (id, nextText) => {
-        const accepted = this.selectionActions.commitTextEdit(id, nextText);
-        if (accepted) {
-          this.committedDraftRevision = this.draftRevisionCounter;
-          this.preservedUncommittedDraft = null;
-          // M4-03 (CR57): if text was reverted to original on a clean board, acknowledge the prior persisted draft.
-          if (!this.dirty && this.committedDraftRevision > 0 && this.file) {
-            const session = this.boardSession.currentForFile(this.file);
-            if (session) {
-              if (this.plugin.recoveryCoordinator) {
-                const scopeKey = this.plugin.recoveryCoordinator.scopeKeyFor(
-                  this.data.revision.documentId,
-                  this.recoveryOwnerId,
-                  String(session.id)
-                );
-                void this.plugin.recoveryCoordinator.acknowledgeSaved(
-                  scopeKey,
-                  this.syncController.revision,
-                  undefined,
-                  this.committedDraftRevision
-                );
-              }
-              this.plugin.unsavedRecovery.completeIfResolved(
-                `${this.recoveryOwnerId}:${session.id}`,
-                this.syncController.revision,
-                this.committedDraftRevision
-              );
-            }
-          }
-        }
-        this.invalidateSceneCache();
-        this.scheduleRender();
-        this.iosViewportResync.schedulePostEditResync();
-        return accepted;
-      },
+      onCommit: (id, nextText) => this.handleTextEditorCommit(id, nextText),
       onRejectedDraft: (draft) => {
         this.preservedUncommittedDraft = draft;
       },
@@ -1279,6 +1246,7 @@ export class InfiniteBoardView extends FileView {
         this.scheduleDraftRecoveryCheckpoint();
       },
       onCancel: () => {
+        this.clearPendingDraftRecoveryCheckpoint();
         this.invalidateSceneCache();
         this.scheduleRender();
         this.iosViewportResync.schedulePostEditResync();
@@ -3081,6 +3049,51 @@ export class InfiniteBoardView extends FileView {
       this.currentStroke !== null ||
       this.selection.dragView !== null
     );
+  }
+
+  private handleTextEditorCommit(id: string, nextText: string): boolean {
+    const accepted = this.selectionActions.commitTextEdit(id, nextText);
+    if (accepted) {
+      this.committedDraftRevision = this.draftRevisionCounter;
+      this.preservedUncommittedDraft = null;
+      this.clearPendingDraftRecoveryCheckpoint();
+      // M4-03 (CR57): if text was reverted to original on a clean board, acknowledge the prior persisted draft.
+      if (!this.dirty && this.committedDraftRevision > 0 && this.file) {
+        const session = this.boardSession.currentForFile(this.file);
+        if (session) {
+          if (this.plugin.recoveryCoordinator) {
+            const scopeKey = this.plugin.recoveryCoordinator.scopeKeyFor(
+              this.data.revision.documentId,
+              this.recoveryOwnerId,
+              String(session.id)
+            );
+            void this.plugin.recoveryCoordinator.acknowledgeSaved(
+              scopeKey,
+              this.syncController.revision,
+              undefined,
+              this.committedDraftRevision
+            );
+          }
+          this.plugin.unsavedRecovery.completeIfResolved(
+            `${this.recoveryOwnerId}:${session.id}`,
+            this.syncController.revision,
+            this.committedDraftRevision
+          );
+        }
+      }
+    }
+    this.invalidateSceneCache();
+    this.scheduleRender();
+    this.iosViewportResync.schedulePostEditResync();
+    return accepted;
+  }
+
+  private clearPendingDraftRecoveryCheckpoint(): void {
+    const recovery = this.plugin.recoveryCoordinator;
+    const file = this.file;
+    const session = file ? this.boardSession.currentForFile(file) : null;
+    if (!recovery || !file || !session) return;
+    recovery.clearPendingDraftCheckpoint(this.data.revision.documentId, this.recoveryOwnerId, String(session.id));
   }
 
   private scheduleDraftRecoveryCheckpoint(): void {

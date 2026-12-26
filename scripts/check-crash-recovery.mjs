@@ -16,6 +16,7 @@ const bundled = await esbuild.build({
       export { preserveConflictCopies } from "./src/persistence/conflict-copies";
       export { saveRecoveredSnapshotCopy, saveEmergencyUnsavedSnapshot } from "./src/plugin/recovery-copy-service";
       export { UnsavedRecoveryModal } from "./src/ui/unsaved-recovery-modal";
+      export { TextEditorOverlay } from "./src/ui/text-editor-overlay";
       export { InFlightAssetRegistry } from "./src/assets/in-flight-asset-registry";
       export { emptyBoard, parseBoard } from "./src/model/board";
       export { serializeBoard } from "./src/persistence/serialization";
@@ -39,6 +40,7 @@ const ctx = {
     TFolder: TestFolder,
     Modal: class {},
     Notice: class {},
+    Platform: { isMobile: false, isTablet: false, isPhone: false },
     normalizePath: (p) => p
   }),
   window: { setTimeout, clearTimeout },
@@ -1102,35 +1104,80 @@ function makeBoardJson(docId, markerId, imagePath) {
   console.log("✓ CR55 (M4-02) indexeddb-unavailable degrades trust and blocks attachment cleanup");
 }
 
-// CR57 (M4-03): reverting typed draft back to original on a clean board acknowledges persisted draft
+// CR57 (M4-03): reverting typed draft back to original via real TextEditorOverlay commit acknowledges persisted draft
 {
+  function makeEditorNode(tag) {
+    const listeners = new Map();
+    return {
+      tag, value: "", rows: 1, style: { setProperty() {} }, classList: { add() {} },
+      addEventListener(type, fn) {
+        if (!listeners.has(type)) listeners.set(type, []);
+        listeners.get(type).push(fn);
+      },
+      dispatch(type, extra = {}) {
+        for (const fn of [...(listeners.get(type) ?? [])]) fn({ preventDefault() {}, stopPropagation() {}, ...extra });
+      },
+      createEl(childTag) { return makeEditorNode(childTag); },
+      getBoundingClientRect() { return { left: 0, top: 0, width: 800, height: 600 }; },
+      focus() {}, blur() {}, setSelectionRange() {}, remove() {}
+    };
+  }
   const store = new M.MemoryRecoveryStore();
   const coord = new M.BoardRecoveryCoordinator(new M.UnsavedBoardRecovery());
   coord.configureForTest(store, "v-cr57", "infinite-board-dev");
   const h = harness({ recoveryCoordinator: coord });
   const board = JSON.parse(makeBoardJson("doc-57", "s1"));
-  board.elements.push({ id: "t57", type: "text", variant: "text", text: "原文", x: 0, y: 0, width: 200, height: 60, fontSize: 18, color: "#111", rotation: 0, createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z" });
+  const textEl = { id: "t57", type: "text", variant: "text", text: "原文", x: 0, y: 0, width: 200, height: 60, fontSize: 18, color: "#111", rotation: 0, createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z" };
+  board.elements.push(textEl);
   h.contents.set(h.files.a.path, JSON.stringify(board));
   await h.view.onLoadFile(h.files.a);
   const session = h.view.boardSession.currentForFile(h.files.a);
-  h.view.draftRevisionCounter = 2;
-  await coord.captureImmediate({
-    writerId: h.view.recoveryOwnerId, sessionId: String(session.id), sourcePath: h.files.a.path,
-    documentId: h.view.data.revision.documentId, baseRevisionId: h.view.data.revision.revisionId,
-    editRevision: h.view.syncController.revision, sourceSchemaVersion: 6, reason: "draft",
-    raw: M.serializeBoard(h.view.data),
-    draft: { elementId: "t57", elementType: "text", text: "临时修改", composing: false, draftRevision: 2 }
-  });
-  assert.equal((await coord.listPendingMetadata()).length, 1);
-  // Revert to original text on clean board -> invoke exact clean-commit ack branch
-  const scopeKey = coord.scopeKeyFor(h.view.data.revision.documentId, h.view.recoveryOwnerId, String(session.id));
-  await coord.acknowledgeSaved(scopeKey, h.view.syncController.revision, undefined, 2);
-  assert.equal((await coord.listPendingMetadata()).length, 0, "CR57: reverted clean commit must clear stale draft");
+  const origDoc = ctx.document;
+  const origAC = ctx.AbortController;
+  ctx.document = { ...(origDoc ?? {}), activeElement: null };
+  ctx.AbortController = AbortController;
+  try {
+    const parent = {
+      createDiv: () => makeEditorNode("div"),
+      createEl: (tag) => makeEditorNode(tag),
+      getBoundingClientRect: () => ({ left: 0, top: 0, width: 800, height: 600 })
+    };
+    const overlay = new M.TextEditorOverlay(parent, {
+      onCommit: (id, nextText) => h.view.handleTextEditorCommit(id, nextText),
+      onCancel: () => h.view.clearPendingDraftRecoveryCheckpoint(),
+      onDraftInput: () => {
+        h.view.draftRevisionCounter += 1;
+        h.view.scheduleDraftRecoveryCheckpoint();
+      }
+    });
+    h.view.textEditorOverlay = overlay;
+    const loadedText = h.view.data.elements.find((el) => el.id === "t57");
+    assert.ok(loadedText, "CR57: loaded text element t57 must exist");
+    overlay.open(loadedText, { x: 0, y: 0, zoom: 1 });
+    overlay.textarea.value = "临时修改";
+    overlay.textarea.dispatch("input");
+    await coord.captureImmediate({
+      writerId: h.view.recoveryOwnerId, sessionId: String(session.id), sourcePath: h.files.a.path,
+      documentId: h.view.data.revision.documentId, baseRevisionId: h.view.data.revision.revisionId,
+      editRevision: h.view.syncController.revision, sourceSchemaVersion: 6, reason: "draft",
+      raw: M.serializeBoard(h.view.data),
+      draft: { elementId: "t57", elementType: "text", text: "临时修改", composing: false, draftRevision: h.view.draftRevisionCounter }
+    });
+    assert.equal((await coord.listPendingMetadata()).length, 1);
+    // Revert back to original text and commit through the REAL TextEditorOverlay -> handleTextEditorCommit path
+    overlay.textarea.value = "原文";
+    overlay.commitAndClose(false);
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal((await coord.listPendingMetadata()).length, 0, "CR57: real TextEditorOverlay reverted clean commit must clear stale draft");
+  } finally {
+    ctx.document = origDoc;
+    ctx.AbortController = origAC;
+  }
   coord.dispose();
-  console.log("✓ CR57 (M4-03) reverted clean text commit acknowledges stale persisted draft");
+  console.log("✓ CR57 (M4-03) real TextEditorOverlay reverted clean commit acknowledges stale persisted draft");
 }
 
-// CR58 (MIN4-01): real viewport zoomByStep / onWheel / fitContent keep persistent content clean & 0 checkpoints
+// CR58 (MIN4-01): real viewport zoomByStep / onWheel / fitContent keep persistent content clean & 0 checkpoints even after delay
 {
   const store = new M.MemoryRecoveryStore();
   const coord = new M.BoardRecoveryCoordinator(new M.UnsavedBoardRecovery());
@@ -1141,11 +1188,13 @@ function makeBoardJson(docId, markerId, imagePath) {
   h.view.viewport.zoomByStep(1.25);
   h.view.viewport.onWheel({ clientX: 500, clientY: 400, deltaX: 12, deltaY: -40, ctrlKey: true, metaKey: false, preventDefault: () => {} });
   h.view.viewport.fitContent();
+  await new Promise((r) => setTimeout(r, 300));
   assert.equal(h.view.hasPersistentContentDirty, false, "CR58 (MIN4-01): viewport zoom/wheel/fit must NOT mark persistent content dirty");
-  assert.equal((await coord.listPendingMetadata()).length, 0, "CR58 (MIN4-01): camera operations must produce 0 recovery checkpoints");
+  assert.equal((await coord.listPendingMetadata()).length, 0, "CR58 (MIN4-01): camera operations must produce 0 recovery checkpoints even after delay");
+  assert.equal(coord.pendingByScope.size, 0, "CR58 (MIN4-01): camera operations must leave 0 pending timers");
   coord.dispose();
   clearTimeout(h.view.syncController.saveTimer);
-  console.log("✓ CR58 (MIN4-01) real viewport zoomByStep, onWheel & fitContent keep persistent content clean");
+  console.log("✓ CR58 (MIN4-01) real viewport zoomByStep, onWheel & fitContent keep persistent content clean after delay");
 }
 
 // CR59 (MIN4-02): 200 distinct sessions bound latestVersionByScope <= 128 and idle heads <= 64
@@ -1930,4 +1979,92 @@ function makeBoardJson(docId, markerId, imagePath) {
   assert.equal((await coord.listPendingMetadata()).length, 1);
   coord.dispose();
   console.log("✓ CR67 (M6-02) in-flight failed & queued writes obey ACK watermark while preserving higher draftRevision");
+}
+
+// CR68 (M6-03): expired/cleared draft deadline NEVER triggers ordinary Pencil checkpoint prematurely
+{
+  const store = new M.MemoryRecoveryStore();
+  const coord = new M.BoardRecoveryCoordinator(new M.UnsavedBoardRecovery());
+  coord.configureForTest(store, "v-cr68", "infinite-board-dev");
+  const sk = coord.scopeKeyFor("doc-68", "w", "1");
+  let draftActive = true;
+  let ordCalls = 0;
+  let draftCalls = 0;
+  // 0ms: draft scheduled for 250ms
+  coord.scheduleCheckpoint(
+    sk,
+    250,
+    () => {
+      draftCalls += 1;
+      if (!draftActive) return null;
+      return {
+        writerId: "w", sessionId: "1", sourcePath: "Boards/68.board", documentId: "doc-68",
+        baseRevisionId: "r0", editRevision: 1, sourceSchemaVersion: 6, reason: "draft",
+        raw: makeBoardJson("doc-68", "d1"),
+        draft: { elementId: "t", elementType: "text", text: "draft", composing: false, draftRevision: 1 }
+      };
+    },
+    undefined,
+    "draft"
+  );
+  // 80ms: draft becomes resolved/null (even WITHOUT clearPendingDraftCheckpoint!)
+  await new Promise((r) => setTimeout(r, 80));
+  draftActive = false;
+  // 150ms: Pencil stroke finishes -> ordinary scheduled for 500ms (due ~650ms)
+  await new Promise((r) => setTimeout(r, 70));
+  coord.scheduleCheckpoint(
+    sk,
+    500,
+    () => {
+      ordCalls += 1;
+      return {
+        writerId: "w", sessionId: "1", sourcePath: "Boards/68.board", documentId: "doc-68",
+        baseRevisionId: "r0", editRevision: 2, sourceSchemaVersion: 6, reason: "checkpoint",
+        raw: makeBoardJson("doc-68", "o2")
+      };
+    },
+    undefined,
+    "ordinary"
+  );
+  // 330ms: old 250ms draft deadline has passed, ordinary 500ms deadline has NOT passed!
+  await new Promise((r) => setTimeout(r, 180));
+  assert.equal(draftCalls, 1, "CR68: expired draft timer fired once and returned null");
+  assert.equal(ordCalls, 0, "CR68 (M6-03): expired draft deadline MUST NOT trigger ordinary Pencil checkpoint early");
+  // Wait past ordinary 500ms idle pause
+  await new Promise((r) => setTimeout(r, 380));
+  assert.equal(ordCalls, 1, "CR68 (M6-03): ordinary checkpoint must fire once its own idle deadline arrives");
+
+  // Also verify clearPendingDraftCheckpoint clears draft timer while preserving ordinary deadline
+  const sk2 = coord.scopeKeyFor("doc-68b", "w", "2");
+  let draft2Calls = 0;
+  let ord2Calls = 0;
+  coord.scheduleCheckpoint(
+    sk2,
+    220,
+    () => { draft2Calls += 1; return null; },
+    undefined,
+    "draft"
+  );
+  coord.scheduleCheckpoint(
+    sk2,
+    400,
+    () => {
+      ord2Calls += 1;
+      return {
+        writerId: "w", sessionId: "2", sourcePath: "Boards/68b.board", documentId: "doc-68b",
+        baseRevisionId: "r0", editRevision: 1, sourceSchemaVersion: 6, reason: "checkpoint",
+        raw: makeBoardJson("doc-68b", "o1")
+      };
+    },
+    undefined,
+    "ordinary"
+  );
+  coord.clearPendingDraftCheckpoint("doc-68b", "w", "2");
+  await new Promise((r) => setTimeout(r, 270));
+  assert.equal(draft2Calls, 0, "CR68: clearPendingDraftCheckpoint must cancel draft callback");
+  assert.equal(ord2Calls, 0, "CR68: ordinary deadline must stay intact");
+  await new Promise((r) => setTimeout(r, 200));
+  assert.equal(ord2Calls, 1, "CR68: ordinary checkpoint must still fire on its own deadline");
+  coord.dispose();
+  console.log("✓ CR68 (M6-03) expired & cleared draft deadlines never prematurely trigger ordinary Pencil checkpoints");
 }
