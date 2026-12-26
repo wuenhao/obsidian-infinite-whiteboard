@@ -8,6 +8,7 @@ import { BoardSession, BoardSessionToken } from "../persistence/board-session";
 import { preserveConflictCopies } from "../persistence/conflict-copies";
 import { ConflictRecoveryState } from "../persistence/conflict-recovery";
 import { externalBoardUpdateDecision } from "../persistence/external-update";
+import { isProtectedBackupBoardPath, restoreCopyParentFolder } from "../persistence/migration-backup";
 import { BoardSaveCoordinator } from "../persistence/save-coordinator";
 import { SaveRetryPolicy } from "../persistence/save-retry";
 import { serializeBoard } from "../persistence/serialization";
@@ -55,17 +56,26 @@ export class BoardSyncController {
   readonly saveRetry = new SaveRetryPolicy();
   readonly conflictRecovery = new ConflictRecoveryState();
   canSave = true;
+  loadFailed = false;
+  protectedBackupPath: string | null = null;
   damagedRawContent: string | null = null;
   saveTimer = 0;
   externalCheckTimer = 0;
+  private externalCheckCount = 0;
   visibleSaveState: SaveState = "saved";
   statusEl!: HTMLElement;
   boardTitleEl: HTMLElement | null = null;
 
   constructor(private readonly host: BoardSyncHost, private readonly boardExtension: string) {
+    const hasFileAt = (path: string): boolean => this.host.app.vault.getAbstractFileByPath(path) instanceof TFile;
     this.saveCoordinator = new BoardSaveCoordinator({
       read: (file) => this.host.app.vault.read(file),
+      readBinary: typeof this.host.app.vault.readBinary === "function"
+        ? (file) => this.host.app.vault.readBinary(file)
+        : undefined,
       process: (file, update) => this.host.app.vault.process(file, update),
+      hasSiblingManifest: hasFileAt,
+      requireBinaryBackup: true,
       backup: {
         ensureFolder: async (path) => {
           const existing = this.host.app.vault.getAbstractFileByPath(path);
@@ -76,7 +86,16 @@ export class BoardSyncController {
           const backup = this.host.app.vault.getAbstractFileByPath(path);
           return backup instanceof TFile ? this.host.app.vault.read(backup) : null;
         },
-        create: async (path, raw) => { await this.host.app.vault.create(path, raw); }
+        create: async (path, raw) => { await this.host.app.vault.create(path, raw); },
+        readBinary: typeof this.host.app.vault.readBinary === "function"
+          ? async (path) => {
+            const backup = this.host.app.vault.getAbstractFileByPath(path);
+            return backup instanceof TFile ? this.host.app.vault.readBinary(backup) : null;
+          }
+          : undefined,
+        createBinary: typeof this.host.app.vault.createBinary === "function"
+          ? async (path, rawBytes) => { await this.host.app.vault.createBinary(path, rawBytes); }
+          : undefined
       }
     });
   }
@@ -90,8 +109,14 @@ export class BoardSyncController {
   get isSaving(): boolean { return this.state.saving; }
   get lastSavedContent(): string { return this.state.lastSavedContent; }
   get conflictDetected(): boolean { return this.state.conflictDetected; }
+  get hasPendingExternalCheck(): boolean { return this.externalCheckTimer !== 0 || this.externalCheckCount > 0; }
 
   async loadDataFromFile(file: TFile, session: BoardSessionToken): Promise<void> {
+    const isBackup = isProtectedBackupBoardPath(
+      file.path,
+      (manifestPath) => this.host.app.vault.getAbstractFileByPath(manifestPath) instanceof TFile
+    );
+    this.protectedBackupPath = isBackup ? file.path : null;
     let raw = "";
     try {
       raw = await this.host.app.vault.read(file);
@@ -99,16 +124,24 @@ export class BoardSyncController {
       const parsed = parseBoardWithSourceVersion(raw);
       this.host.setData(parsed.board);
       this.sourceSchemaVersion = parsed.sourceSchemaVersion;
+      this.loadFailed = false;
       this.damagedRawContent = null;
       this.host.rebuildSpatialIndex();
       this.host.invalidateSceneCache();
-      this.canSave = true;
       this.state.initialize(raw);
-      this.host.onSetSaveState("saved");
+      if (isBackup) {
+        this.canSave = false;
+        this.host.onSetSaveState("error", t("save.backupReadOnlyDetail"));
+        new Notice(t("save.backupReadOnlyNotice"), 7000);
+      } else {
+        this.canSave = true;
+        this.host.onSetSaveState("saved");
+      }
     } catch (error) {
       if (!this.host.boardSession.isCurrent(session)) return;
       console.error("Infinite Board: failed to read board", error);
       this.host.setData(emptyBoard());
+      this.loadFailed = true;
       this.damagedRawContent = raw || null;
       this.host.clearSpatialIndex();
       this.host.invalidateSceneCache();
@@ -148,11 +181,21 @@ export class BoardSyncController {
       return;
     }
     if (this.visibleSaveState !== "error") return;
+    if (this.protectedBackupPath && !this.loadFailed && !this.damagedRawContent) {
+      new SaveRecoveryModal(
+        this.host.app,
+        false,
+        () => {},
+        async () => { await this.createRecoveryCopy(t("sync.backupRestoreCopy")); }
+      ).open();
+      return;
+    }
+    const isDamaged = this.loadFailed || Boolean(this.damagedRawContent);
     new SaveRecoveryModal(
       this.host.app,
-      this.canSave && !this.conflictDetected,
+      this.canSave && !this.conflictDetected && !isDamaged,
       () => void this.saveNow(),
-      async () => { await this.createRecoveryCopy(t("sync.saveFailureRecovery")); },
+      isDamaged ? undefined : async () => { await this.createRecoveryCopy(t("sync.saveFailureRecovery")); },
       this.damagedRawContent ? () => this.host.createRepairCopyFromDamaged() : undefined
     ).open();
   }
@@ -198,6 +241,10 @@ export class BoardSyncController {
   private openRenameBoardModal(): void {
     const currentFile = this.host.getFile();
     if (!currentFile) return;
+    if (this.protectedBackupPath) {
+      new Notice(t("save.backupReadOnlyNotice"), 5000);
+      return;
+    }
     new RenameBoardModal(this.host.app, currentFile.basename, async (rawName) => {
       const name = normalizedBoardName(rawName);
       if (!name) throw new Error(t("save.renameInvalid"));
@@ -303,12 +350,16 @@ export class BoardSyncController {
     const session = this.host.boardSession.currentForPath(file.path);
     if (!session || !current || file.path !== current.path || this.conflictDetected) return;
     window.clearTimeout(this.externalCheckTimer);
-    this.externalCheckTimer = window.setTimeout(() => void this.checkExternalModify(file, session), 120);
+    this.externalCheckTimer = window.setTimeout(() => {
+      this.externalCheckTimer = 0;
+      void this.checkExternalModify(file, session);
+    }, 120);
   }
 
   async checkExternalModify(file: TFile, session: BoardSessionToken): Promise<void> {
     const current = this.host.getFile();
     if (!this.host.boardSession.isCurrent(session) || !current || file.path !== current.path || this.conflictDetected) return;
+    this.externalCheckCount += 1;
     try {
       const raw = await this.host.app.vault.read(file);
       const afterRead = this.host.getFile();
@@ -337,6 +388,9 @@ export class BoardSyncController {
 
       this.host.setData(external);
       this.sourceSchemaVersion = parsedExternal.sourceSchemaVersion;
+      this.loadFailed = false;
+      this.damagedRawContent = null;
+      this.canSave = !this.protectedBackupPath;
       this.host.rebuildSpatialIndex();
       this.state.acceptExternal(raw);
       this.host.clearHistory();
@@ -344,12 +398,19 @@ export class BoardSyncController {
       this.host.clearStrokePathCache();
       this.host.invalidateSceneCache();
       this.host.releaseBoardAssets();
-      this.host.onSetSaveState("saved", t("save.syncLoaded"));
+      this.host.onSetSaveState(
+        this.protectedBackupPath ? "error" : "saved",
+        this.protectedBackupPath ? t("save.backupReadOnlyDetail") : t("save.syncLoaded")
+      );
       this.host.scheduleRender();
     } catch (error) {
       if (!this.host.boardSession.isCurrent(session)) return;
       console.error("Infinite Board: external update failed", error);
+      this.loadFailed = true;
+      this.canSave = false;
       this.host.onSetSaveState("error", t("save.syncReadFailed"));
+    } finally {
+      this.externalCheckCount = Math.max(0, this.externalCheckCount - 1);
     }
   }
 
@@ -394,11 +455,16 @@ export class BoardSyncController {
   async createRecoveryCopy(label: string): Promise<string> {
     const file = this.host.getFile();
     if (!file) throw new Error(t("save.recoveryClosedError"));
-    const parent = file.parent?.path ?? "";
+    const isBackup = isProtectedBackupBoardPath(
+      file.path,
+      (manifestPath) => this.host.app.vault.getAbstractFileByPath(manifestPath) instanceof TFile
+    );
+    const parent = isBackup ? restoreCopyParentFolder(file.path) : (file.parent?.path ?? "");
     const stamp = window.moment().format("YYYY-MM-DD HH-mm-ss");
-    let path = normalizePath(`${parent}/${file.basename} (${label} ${stamp}).${this.boardExtension}`);
+    const prefix = parent ? `${parent}/` : "";
+    let path = normalizePath(`${prefix}${file.basename} (${label} ${stamp}).${this.boardExtension}`);
     if (this.host.app.vault.getAbstractFileByPath(path)) {
-      path = normalizePath(`${parent}/${file.basename} (${label} ${stamp} ${makeId("copy")}).${this.boardExtension}`);
+      path = normalizePath(`${prefix}${file.basename} (${label} ${stamp} ${makeId("copy")}).${this.boardExtension}`);
     }
     const snapshot = cloneBoard(this.host.getData());
     const session = this.host.boardSession.currentForFile(file);
@@ -421,7 +487,10 @@ export class BoardSyncController {
 
   resetSession(): void {
     this.clearTimers();
+    this.externalCheckCount = 0;
     this.boardTitleEl = null;
+    this.loadFailed = false;
+    this.protectedBackupPath = null;
     this.damagedRawContent = null;
     this.canSave = false;
     this.state.initialize("");

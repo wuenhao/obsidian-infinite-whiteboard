@@ -359,6 +359,7 @@ export class InfiniteBoardView extends FileView {
       getData: () => this.data,
       isEditingAllowed: () => this.editingAllowed,
       isReadOnlyNavigation: () => Platform.isPhone && !this.phoneAnnotateMode,
+      canPersistCameraChange: () => this.canPersistCameraChange(),
       onZoomChanged: (percent) => this.flashPhoneZoomToast(percent),
       markDirty: (inv) => this.markDirty(inv),
       queueSave: () => this.queueSave(),
@@ -544,6 +545,10 @@ export class InfiniteBoardView extends FileView {
       isEditingAllowed: () => this.editingAllowed,
       isCanSave: () => this.canSave,
       isConflictDetected: () => this.conflictDetected,
+      isReadFailed: () => this.syncController.loadFailed,
+      isProtectedBackup: () => this.syncController.protectedBackupPath !== null,
+      isSaving: () => this.syncController.isSaving,
+      hasPendingExternalCheck: () => this.syncController.hasPendingExternalCheck,
       isUnloadingSession: (session) => this.unloadingSession === session,
       getSelectedIds: () => this.selection.selectedIds,
       getSelectedElements: () => this.selectionActions.selectedElements(),
@@ -916,16 +921,21 @@ export class InfiniteBoardView extends FileView {
         this.data.camera = camera;
         this.invalidateSceneCache();
         this.scheduleRender();
-        this.scheduleSave(2500);
+        if (this.canPersistCameraChange()) {
+          this.markDirty(false);
+          this.scheduleSave(2500);
+        }
       },
       panCameraCenterTo: (worldX, worldY) => {
         if (!this.canvas) return;
         this.data.camera.x = this.canvas.clientWidth / 2 - worldX * this.data.camera.zoom;
         this.data.camera.y = this.canvas.clientHeight / 2 - worldY * this.data.camera.zoom;
         this.viewport.markCameraInteracting();
-        this.markDirty(false);
         this.scheduleRender();
-        this.scheduleSave(2500);
+        if (this.canPersistCameraChange()) {
+          this.markDirty(false);
+          this.scheduleSave(2500);
+        }
       }
     });
     this.minimapView.build(this.uiEvents, () => this.minimapView?.hide());
@@ -2670,9 +2680,26 @@ export class InfiniteBoardView extends FileView {
     return unionBounds(this.data.elements);
   }
 
+  private canPersistCameraChange(): boolean {
+    if (!this.editingAllowed) return false;
+    if (Platform.isPhone && !this.phoneAnnotateMode) return false;
+    if (this.syncController.sourceSchemaVersion < this.data.schemaVersion && !this.dirty) return false;
+    return true;
+  }
+
+  private isActiveHandPan(): boolean {
+    return this.tool === "hand" && !this.currentStroke && (this.drawingPointer !== null || this.stylusTouchId !== null);
+  }
+
   private queueSave(): void { this.syncController.queueSave(); }
   private scheduleSave(delay = 1200): void { this.syncController.scheduleSave(delay); }
-  private markDirty(invalidateScene = true): void { this.syncController.markDirty(invalidateScene); }
+  private markDirty(invalidateScene = true): void {
+    if (this.isActiveHandPan() && !this.canPersistCameraChange()) {
+      if (invalidateScene) this.invalidateSceneCache();
+      return;
+    }
+    this.syncController.markDirty(invalidateScene);
+  }
   private saveNow() { return this.syncController.saveNow(); }
   checkExternalModify(file: TFile, session: BoardSessionToken) { return this.syncController.checkExternalModify(file, session); }
   protectConflict(reason: string, session: BoardSessionToken, externalContent?: string) { return this.syncController.protectConflict(reason, session, externalContent); }

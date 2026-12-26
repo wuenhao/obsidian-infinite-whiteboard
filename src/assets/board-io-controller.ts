@@ -1,9 +1,10 @@
 import { App, Notice, Platform, TFile, TFolder, normalizePath } from "obsidian";
 import { t } from "../i18n";
 import { BoardData, BoardElement, PluginSettings, ScreenPoint } from "../model/types";
-import { makeId } from "../model/board";
+import { makeId, parseBoard } from "../model/board";
 import { repairDamagedBoard } from "../model/board-repair";
-import { visitElement } from "../model/element-visitor";
+import { referencedAssetPaths, visitElement } from "../model/element-visitor";
+import { isProtectedBackupBoardPath, restoreCopyParentFolder } from "../persistence/migration-backup";
 import { serializeBoard } from "../persistence/serialization";
 import { createBoardBundle } from "../persistence/board-bundle";
 import { BoardSession, BoardSessionToken } from "../persistence/board-session";
@@ -45,6 +46,10 @@ export interface BoardIoHost {
   isEditingAllowed(): boolean;
   isCanSave(): boolean;
   isConflictDetected(): boolean;
+  isReadFailed?(): boolean;
+  isProtectedBackup?(): boolean;
+  isSaving?(): boolean;
+  hasPendingExternalCheck?(): boolean;
   isUnloadingSession(session: BoardSessionToken): boolean;
   getSelectedIds(): ReadonlySet<string>;
   getSelectedElements(): BoardElement[];
@@ -61,6 +66,8 @@ export interface BoardIoHost {
 }
 
 export class BoardIoController {
+  private readonly trashingSessions = new Set<BoardSessionToken>();
+
   constructor(private readonly host: BoardIoHost) {}
 
   currentBoardHealth(): BoardHealthSnapshot | null {
@@ -162,10 +169,32 @@ export class BoardIoController {
     new Notice(t("io.importStoppedSome", { path: task.file.path, count: writtenCount, folder: task.folderPath, hint }), 10000);
   }
 
+  private canTrashUnlinkedAttachments(session: BoardSessionToken): boolean {
+    const file = this.host.getFile();
+    return Boolean(
+      file &&
+      file.path === session.file.path &&
+      this.host.boardSession.isCurrent(session) &&
+      !this.host.isUnloadingSession(session) &&
+      this.host.isEditingAllowed() &&
+      this.host.isCanSave() &&
+      !this.host.isConflictDetected() &&
+      !this.host.isReadFailed?.() &&
+      !this.host.isProtectedBackup?.() &&
+      !this.host.isSaving?.() &&
+      !this.host.hasPendingExternalCheck?.() &&
+      this.host.getDamagedRawContent() === null
+    );
+  }
+
   async inspectAndRecoverImages(): Promise<void> {
     const file = this.host.getFile();
     const session = file ? this.host.boardSession.currentForFile(file) : null;
     if (!session) return;
+    if (this.host.isReadFailed?.() || this.host.getDamagedRawContent() !== null) {
+      new Notice(t("io.healthUnavailableDamaged"), 6000);
+      return;
+    }
     const health = this.currentBoardHealth();
     if (!health) return;
     let strokes = 0;
@@ -174,26 +203,168 @@ export class BoardIoController {
       if (element.type === "stroke") strokes += 1;
       else if (element.type === "image") images += 1;
     }
+    const canMutate = this.canTrashUnlinkedAttachments(session);
     new ImageRecoveryModal(
       this.host.app,
       health,
-      () => void this.recoverImagePaths(health.unlinkedPaths, session),
-      async () => { await this.trashUnlinkedAttachments(health.unlinkedPaths, session); },
+      canMutate ? () => void this.recoverImagePaths(health.unlinkedPaths, session) : undefined,
+      canMutate ? async () => { await this.trashUnlinkedAttachments(health.unlinkedPaths, session); } : undefined,
       { strokes, images }
     ).open();
   }
 
   private async trashUnlinkedAttachments(paths: readonly string[], session: BoardSessionToken): Promise<void> {
-    if (!this.host.boardSession.isCurrent(session)) return;
-    let trashed = 0;
+    if (!this.canTrashUnlinkedAttachments(session) || this.trashingSessions.has(session)) {
+      new Notice(t("io.trashBlockedReadOnly"), 6000);
+      return;
+    }
+    this.trashingSessions.add(session);
+    try {
+      await this.trashUnlinkedAttachmentsInner(paths, session);
+    } finally {
+      this.trashingSessions.delete(session);
+    }
+  }
+
+  private async trashUnlinkedAttachmentsInner(paths: readonly string[], session: BoardSessionToken): Promise<void> {
+    const file = this.host.getFile()!;
+    let startDiskRaw: string;
+    try {
+      startDiskRaw = await this.host.app.vault.read(file);
+    } catch (error) {
+      console.error("Infinite Board: aborted attachment cleanup due to unreadable current board", error);
+      new Notice(t("io.trashBlockedReadOnly"), 6000);
+      return;
+    }
+    if (!this.canTrashUnlinkedAttachments(session) || startDiskRaw !== this.host.getLastSavedContent()) {
+      new Notice(t("io.trashBlockedReadOnly"), 6000);
+      return;
+    }
+    let diskBoard;
+    try {
+      diskBoard = parseBoard(startDiskRaw);
+    } catch (error) {
+      console.error("Infinite Board: aborted attachment cleanup due to unparseable current board", error);
+      new Notice(t("io.trashBlockedReadOnly"), 6000);
+      return;
+    }
+
+    const startRevision = this.host.getData().revision.revisionId;
+    const folderPath = normalizePath(`${file.parent?.path ?? ""}/${file.basename}.assets`);
+    const folderPrefix = `${folderPath}/`;
+    const currentRefs = () => new Set(this.host.getData().elements.flatMap(referencedAssetPaths));
+    const diskRefs = new Set(diskBoard.elements.flatMap(referencedAssetPaths));
+    const liveReferenced = currentRefs();
+    for (const ref of diskRefs) liveReferenced.add(ref);
+
+    let skipped = 0;
+    const candidates: string[] = [];
+    const seen = new Set<string>();
     for (const path of paths) {
-      const entry = this.host.app.vault.getAbstractFileByPath(path);
-      if (entry instanceof TFile) {
-        await this.host.app.vault.trash(entry, true);
-        trashed += 1;
+      if (seen.has(path)) continue;
+      seen.add(path);
+      if (!path.startsWith(folderPrefix) || liveReferenced.has(path)) {
+        skipped += 1;
+        continue;
+      }
+      candidates.push(path);
+    }
+
+    const listSiblingBoards = () => typeof this.host.app.vault.getFiles === "function"
+      ? this.host.app.vault.getFiles().filter(
+        (candidate) => candidate.path !== file.path && candidate.path.toLowerCase().endsWith(`.${BOARD_EXTENSION}`)
+      )
+      : [];
+    const siblingStamp = (files: readonly TFile[]): string => files
+      .map((entry) => `${entry.path}:${entry.stat?.mtime ?? ""}:${entry.stat?.size ?? ""}`)
+      .sort()
+      .join("\n");
+
+    let safeCandidates = candidates;
+    const startSiblingStamp = safeCandidates.length > 0 && typeof this.host.app.vault.getFiles === "function"
+      ? siblingStamp(listSiblingBoards())
+      : null;
+    if (safeCandidates.length > 0 && typeof this.host.app.vault.getFiles === "function") {
+      const otherBoards = listSiblingBoards();
+      const inUseElsewhere = new Set<string>();
+      for (const other of otherBoards) {
+        let raw: string;
+        try {
+          raw = typeof this.host.app.vault.cachedRead === "function"
+            ? await this.host.app.vault.cachedRead(other)
+            : await this.host.app.vault.read(other);
+        } catch (error) {
+          console.error("Infinite Board: aborted attachment cleanup due to unreadable board", other.path, error);
+          new Notice(t("io.trashSkippedCrossCheck"), 7000);
+          return;
+        }
+        let parsedOther;
+        try {
+          parsedOther = parseBoard(raw);
+        } catch (error) {
+          console.error("Infinite Board: aborted attachment cleanup due to unparseable board", other.path, error);
+          new Notice(t("io.trashSkippedCrossCheck"), 7000);
+          return;
+        }
+        if (!this.canTrashUnlinkedAttachments(session) || this.host.getData().revision.revisionId !== startRevision) {
+          new Notice(t("io.trashBlockedReadOnly"), 6000);
+          return;
+        }
+        for (const element of parsedOther.elements) {
+          for (const ref of referencedAssetPaths(element)) inUseElsewhere.add(ref);
+        }
+      }
+      if (inUseElsewhere.size > 0) {
+        const before = safeCandidates.length;
+        safeCandidates = safeCandidates.filter((candidate) => !inUseElsewhere.has(candidate));
+        skipped += before - safeCandidates.length;
       }
     }
-    new Notice(t("io.trashed", { count: trashed }), 5000);
+
+    const verifyUnchanged = async (): Promise<boolean> => {
+      if (!this.canTrashUnlinkedAttachments(session) || this.host.getData().revision.revisionId !== startRevision) return false;
+      if (startSiblingStamp !== null && siblingStamp(listSiblingBoards()) !== startSiblingStamp) return false;
+      try {
+        return await this.host.app.vault.read(file) === startDiskRaw;
+      } catch {
+        return false;
+      }
+    };
+    if (safeCandidates.length > 0 && !(await verifyUnchanged())) {
+      new Notice(t("io.trashBlockedReadOnly"), 6000);
+      return;
+    }
+
+    let trashed = 0;
+    let failed = 0;
+    for (let index = 0; index < safeCandidates.length; index += 1) {
+      const path = safeCandidates[index];
+      if (!(await verifyUnchanged()) || currentRefs().has(path) || diskRefs.has(path)) {
+        skipped += safeCandidates.length - index;
+        break;
+      }
+      const entry = this.host.app.vault.getAbstractFileByPath(path);
+      if (!(entry instanceof TFile)) {
+        skipped += 1;
+        continue;
+      }
+      try {
+        await this.host.app.vault.trash(entry, true);
+        trashed += 1;
+      } catch (error) {
+        console.error("Infinite Board: failed to trash unlinked attachment", path, error);
+        failed += 1;
+      }
+    }
+    if (failed > 0) {
+      new Notice(t("io.trashedPartial", { trashed, failed, skipped }), 7000);
+    } else if (trashed === 0 && skipped > 0) {
+      new Notice(t("io.trashSkippedInUse", { count: skipped }), 6000);
+    } else if (skipped > 0) {
+      new Notice(t("io.trashedWithSkipped", { count: trashed, skipped }), 6000);
+    } else {
+      new Notice(t("io.trashed", { count: trashed }), 5000);
+    }
   }
 
   async recoverImagePaths(paths: readonly string[], expectedSession?: BoardSessionToken): Promise<void> {
@@ -492,9 +663,14 @@ export class BoardIoController {
     if (!repaired) {
       throw new Error(t("io.repairInvalidJson"));
     }
-    const parent = file.parent?.path ?? "";
+    const isBackup = isProtectedBackupBoardPath(
+      file.path,
+      (manifestPath) => this.host.app.vault.getAbstractFileByPath(manifestPath) instanceof TFile
+    );
+    const parent = isBackup ? restoreCopyParentFolder(file.path) : (file.parent?.path ?? "");
     const stamp = window.moment().format("YYYY-MM-DD HH-mm-ss");
-    const path = normalizePath(`${parent}/${file.basename} (${t("io.safeRepairSuffix")} ${stamp} ${makeId("fix")}).${BOARD_EXTENSION}`);
+    const prefix = parent ? `${parent}/` : "";
+    const path = normalizePath(`${prefix}${file.basename} (${t("io.safeRepairSuffix")} ${stamp} ${makeId("fix")}).${BOARD_EXTENSION}`);
     const raw = serializeBoard(repaired.board);
     const created = await this.host.app.vault.create(path, raw);
     if (await this.host.app.vault.read(created) !== raw) throw new Error(t("io.repairVerifyFailed"));

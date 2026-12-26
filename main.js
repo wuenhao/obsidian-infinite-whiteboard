@@ -118,6 +118,8 @@ var EN = {
   "save.renameClosed": "Board is closed; reopen before renaming.",
   "save.renameExists": "A file with this name already exists.",
   "save.renameDone": "Board renamed.",
+  "save.backupReadOnlyDetail": "Backup read-only",
+  "save.backupReadOnlyNotice": 'This is a protected backup file (read-only). Click "Save Failed" to save an editable copy elsewhere.',
   // Creative toolbar & tools
   "toolbar.aria": "Drawing Tools",
   "toolbar.railAria": "Pens & Eraser",
@@ -524,6 +526,12 @@ var EN = {
   "io.importHintRecover": 'Run "Inspect & recover board images" on the original board.',
   "io.importHintRenamed": "The board may have been renamed; check the old assets folder.",
   "io.trashed": "Moved {count} unlinked asset(s) to system trash.",
+  "io.healthUnavailableDamaged": "This board could not be parsed cleanly; asset inspection and cleanup are disabled to protect existing images.",
+  "io.trashBlockedReadOnly": "Attachment cleanup is blocked while the board is read-only, damaged, or conflict-protected.",
+  "io.trashSkippedCrossCheck": "Another board could not be read; attachment cleanup was cancelled conservatively to protect shared assets.",
+  "io.trashSkippedInUse": "Skipped {count} file(s) still referenced or outside this board's assets folder; nothing was trashed.",
+  "io.trashedWithSkipped": "Moved {count} unlinked asset(s) to system trash; skipped {skipped} protected file(s).",
+  "io.trashedPartial": "Moved {trashed} asset(s) to trash, {failed} failed, {skipped} skipped. Check file status and retry.",
   "io.recoveryFailed": "Image recovery failed; original assets unchanged.",
   "io.recoveryPartial": "{count} image(s) could not be recovered; assets unchanged.",
   "io.recoveryEmpty": "No recoverable image attachments found.",
@@ -633,6 +641,7 @@ var EN = {
   "io.selectionSuffix": "selection",
   "io.safeRepairSuffix": "Safe Repair",
   "sync.saveFailureRecovery": "Save Failure Recovery",
+  "sync.backupRestoreCopy": "Restored from Backup",
   "sync.localConflictSuffix": "Local Conflict",
   "sync.syncVersionSuffix": "Sync Version",
   "welcome.sessionRecoverySuffix": "Session Recovery",
@@ -745,6 +754,8 @@ var ZH = {
   "save.renameClosed": "\u5F53\u524D\u753B\u677F\u5DF2\u5173\u95ED\uFF0C\u8BF7\u91CD\u65B0\u6253\u5F00\u540E\u518D\u91CD\u547D\u540D\u3002",
   "save.renameExists": "\u5DF2\u6709\u540C\u540D\u6587\u4EF6\uFF0C\u8BF7\u6362\u4E00\u4E2A\u540D\u79F0\u3002",
   "save.renameDone": "\u753B\u677F\u5DF2\u91CD\u547D\u540D\u3002",
+  "save.backupReadOnlyDetail": "\u5907\u4EFD\u53EA\u8BFB\u4FDD\u62A4",
+  "save.backupReadOnlyNotice": "\u5F53\u524D\u6253\u5F00\u7684\u662F\u53D7\u4FDD\u62A4\u7684\u5907\u4EFD\u6587\u4EF6\uFF08\u53EA\u8BFB\uFF09\u3002\u5982\u9700\u7F16\u8F91\uFF0C\u8BF7\u70B9\u51FB\u201C\u4FDD\u5B58\u5931\u8D25\u201D\u53E6\u5B58\u4E3A\u65B0\u753B\u677F\u3002",
   // Creative toolbar & tools
   "toolbar.aria": "\u521B\u4F5C\u5DE5\u5177",
   "toolbar.railAria": "\u753B\u7B14\u4E0E\u6A61\u76AE",
@@ -1151,6 +1162,12 @@ var ZH = {
   "io.importHintRecover": "\u53EF\u5728\u539F\u753B\u677F\u4F7F\u7528\u201C\u68C0\u67E5\u5E76\u6062\u590D\u5F53\u524D\u753B\u677F\u56FE\u7247\u201D\u3002",
   "io.importHintRenamed": "\u753B\u677F\u53EF\u80FD\u5DF2\u91CD\u547D\u540D\uFF0C\u8BF7\u4FDD\u7559\u65E7\u9644\u4EF6\u76EE\u5F55\u5E76\u6309\u8DEF\u5F84\u67E5\u627E\u3002",
   "io.trashed": "\u5DF2\u5C06 {count} \u4E2A\u672A\u5173\u8054\u9644\u4EF6\u79FB\u5165\u7CFB\u7EDF\u56DE\u6536\u7AD9\uFF08\u53EF\u4ECE\u56DE\u6536\u7AD9\u627E\u56DE\uFF09\u3002",
+  "io.healthUnavailableDamaged": "\u5F53\u524D\u753B\u677F\u672A\u80FD\u5B8C\u6574\u8BFB\u53D6\uFF0C\u5DF2\u7981\u7528\u9644\u4EF6\u5065\u5EB7\u626B\u63CF\u4E0E\u6E05\u7406\u4EE5\u4FDD\u62A4\u539F\u59CB\u56FE\u7247\u3002",
+  "io.trashBlockedReadOnly": "\u5F53\u524D\u753B\u677F\u5904\u4E8E\u53EA\u8BFB\u3001\u635F\u574F\u6216\u51B2\u7A81\u4FDD\u62A4\u72B6\u6001\uFF0C\u5DF2\u7981\u6B62\u6E05\u7406\u9644\u4EF6\u3002",
+  "io.trashSkippedCrossCheck": "\u6709\u5176\u4ED6\u753B\u677F\u65E0\u6CD5\u8BFB\u53D6\uFF0C\u4E3A\u907F\u514D\u8BEF\u5220\u5171\u4EAB\u9644\u4EF6\u5DF2\u53D6\u6D88\u672C\u6B21\u6E05\u7406\u3002",
+  "io.trashSkippedInUse": "\u5DF2\u8DF3\u8FC7 {count} \u4E2A\u4ECD\u88AB\u5F15\u7528\u6216\u4E0D\u5728\u5F53\u524D\u9644\u4EF6\u76EE\u5F55\u7684\u6587\u4EF6\uFF0C\u672A\u6E05\u7406\u4EFB\u4F55\u9644\u4EF6\u3002",
+  "io.trashedWithSkipped": "\u5DF2\u5C06 {count} \u4E2A\u672A\u5173\u8054\u9644\u4EF6\u79FB\u5165\u7CFB\u7EDF\u56DE\u6536\u7AD9\uFF0C\u53E6\u6709 {skipped} \u4E2A\u88AB\u4FDD\u62A4\u6216\u5DF2\u8DF3\u8FC7\u3002",
+  "io.trashedPartial": "\u5DF2\u79FB\u5165\u56DE\u6536\u7AD9 {trashed} \u4E2A\uFF0C\u5931\u8D25 {failed} \u4E2A\uFF0C\u8DF3\u8FC7 {skipped} \u4E2A\u3002\u8BF7\u68C0\u67E5\u6587\u4EF6\u72B6\u6001\u540E\u91CD\u8BD5\u3002",
   "io.recoveryFailed": "\u56FE\u7247\u6062\u590D\u5931\u8D25\uFF0C\u539F\u9644\u4EF6\u4FDD\u6301\u4E0D\u53D8\u3002",
   "io.recoveryPartial": "\u6709 {count} \u5F20\u56FE\u7247\u672A\u80FD\u6062\u590D\uFF0C\u539F\u9644\u4EF6\u4FDD\u6301\u4E0D\u53D8\u3002",
   "io.recoveryEmpty": "\u672A\u627E\u5230\u53EF\u6062\u590D\u7684\u56FE\u7247\u9644\u4EF6\u3002",
@@ -1260,6 +1277,7 @@ var ZH = {
   "io.selectionSuffix": "\u9009\u533A",
   "io.safeRepairSuffix": "\u5B89\u5168\u4FEE\u590D",
   "sync.saveFailureRecovery": "\u4FDD\u5B58\u5931\u8D25\u6062\u590D",
+  "sync.backupRestoreCopy": "\u5907\u4EFD\u8FD8\u539F\u526F\u672C",
   "sync.localConflictSuffix": "\u672C\u5730\u51B2\u7A81",
   "sync.syncVersionSuffix": "\u540C\u6B65\u7248\u672C",
   "welcome.sessionRecoverySuffix": "\u4F1A\u8BDD\u6062\u590D",
@@ -5455,8 +5473,10 @@ var SaveRecoveryModal = class extends import_obsidian2.Modal {
       const repair = actions.createEl("button", { cls: "mod-cta", text: t("modal.recoveryRepair"), attr: { type: "button" } });
       repair.addEventListener("click", () => void this.runAction(repair, this.createRepairCopy));
     }
-    const backup = actions.createEl("button", { text: t("modal.recoveryBackup"), attr: { type: "button" } });
-    backup.addEventListener("click", () => void this.runAction(backup, this.saveRecoveryCopy));
+    if (this.saveRecoveryCopy) {
+      const backup = actions.createEl("button", { text: t("modal.recoveryBackup"), attr: { type: "button" } });
+      backup.addEventListener("click", () => void this.runAction(backup, this.saveRecoveryCopy));
+    }
     if (this.canRetry) {
       const retry = actions.createEl("button", { cls: "mod-cta", text: t("modal.recoveryRetry"), attr: { type: "button" } });
       retry.addEventListener("click", () => {
@@ -5565,7 +5585,7 @@ var ImageRecoveryModal = class extends import_obsidian2.Modal {
         });
       });
     }
-    if (this.health.unlinkedPaths.length > 0) {
+    if (this.health.unlinkedPaths.length > 0 && this.recover) {
       const apply = actions.createEl("button", { cls: "mod-cta", text: t("modal.healthRecover", { count: this.health.unlinkedPaths.length }), attr: { type: "button" } });
       apply.addEventListener("click", () => {
         this.close();
@@ -9594,6 +9614,95 @@ function repairDamagedBoard(raw) {
   return { board, warnings };
 }
 
+// src/persistence/migration-backup.ts
+function normalizePathSegments(path) {
+  return path.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "").split("/").filter(Boolean);
+}
+function isProtectedBackupBoardPath(path, hasSiblingManifest) {
+  const segments = normalizePathSegments(path);
+  if (segments.length < 2) return false;
+  const parents = segments.slice(0, -1);
+  if (parents.some((segment) => segment.toLowerCase().endsWith(".board.backups"))) return true;
+  const fileName = segments[segments.length - 1];
+  if (fileName.toLowerCase() !== "document.board") return false;
+  if (parents.some((segment) => segment === "Infinite Board Backups")) return true;
+  const dir = parents.join("/");
+  return Boolean(hasSiblingManifest == null ? void 0 : hasSiblingManifest(dir ? `${dir}/manifest.json` : "manifest.json"));
+}
+function restoreCopyParentFolder(filePath) {
+  const segments = normalizePathSegments(filePath);
+  if (segments.length < 2) return "";
+  const parents = segments.slice(0, -1);
+  const backupIndex = parents.findIndex((segment) => segment.toLowerCase().endsWith(".board.backups"));
+  if (backupIndex >= 0) return parents.slice(0, backupIndex).join("/");
+  const bundleRootIndex = parents.findIndex((segment) => segment === "Infinite Board Backups");
+  if (bundleRootIndex >= 0) return parents.slice(0, bundleRootIndex).join("/");
+  if (segments[segments.length - 1].toLowerCase() === "document.board" && parents.length >= 1) {
+    return parents.slice(0, -1).join("/");
+  }
+  return parents.join("/");
+}
+function bytesEqual(a, b) {
+  const left = a instanceof Uint8Array ? a : new Uint8Array(a);
+  const right = b instanceof Uint8Array ? b : new Uint8Array(b);
+  if (left.byteLength !== right.byteLength) return false;
+  for (let index = 0; index < left.byteLength; index += 1) {
+    if (left[index] !== right[index]) return false;
+  }
+  return true;
+}
+function contentKey(content) {
+  let first = 2166136261, second = 5381;
+  for (let index = 0; index < content.length; index++) {
+    first = Math.imul(first ^ content.charCodeAt(index), 16777619);
+    second = Math.imul(second, 33) ^ content.charCodeAt(index);
+  }
+  return `${content.length}-${(first >>> 0).toString(36)}-${(second >>> 0).toString(36)}`;
+}
+function binaryContentKey(bytes) {
+  let first = 2166136261, second = 5381;
+  for (let index = 0; index < bytes.byteLength; index++) {
+    first = Math.imul(first ^ bytes[index], 16777619);
+    second = Math.imul(second, 33) ^ bytes[index];
+  }
+  return `b${bytes.byteLength}-${(first >>> 0).toString(36)}-${(second >>> 0).toString(36)}`;
+}
+async function ensureMigrationBackup(storage, request) {
+  if (!isVaultRelativePath(request.filePath)) throw new Error("Invalid migration source path");
+  const folder = `${request.filePath}.backups`;
+  await storage.ensureFolder(folder);
+  if (request.rawBytes && storage.readBinary && storage.createBinary) {
+    const expectedBytes = new Uint8Array(request.rawBytes);
+    const preferred2 = `${folder}/schema-${request.fromSchema}-${binaryContentKey(expectedBytes)}.board`;
+    let path2 = preferred2;
+    const existing2 = await storage.readBinary(path2);
+    if (existing2 !== null && bytesEqual(existing2, expectedBytes)) return path2;
+    if (existing2 !== null) path2 = `${folder}/schema-${request.fromSchema}-${request.createId()}.board`;
+    const copy = expectedBytes.slice().buffer;
+    try {
+      await storage.createBinary(path2, copy);
+    } catch (error) {
+      const concurrent = await storage.readBinary(path2);
+      if (concurrent === null || !bytesEqual(concurrent, expectedBytes)) throw error;
+    }
+    const readback = await storage.readBinary(path2);
+    if (readback === null || !bytesEqual(readback, expectedBytes)) throw new Error("Migration backup verification failed");
+    return path2;
+  }
+  const preferred = `${folder}/schema-${request.fromSchema}-${contentKey(request.raw)}.board`;
+  let path = preferred;
+  const existing = await storage.read(path);
+  if (existing === request.raw) return path;
+  if (existing !== null) path = `${folder}/schema-${request.fromSchema}-${request.createId()}.board`;
+  try {
+    await storage.create(path, request.raw);
+  } catch (error) {
+    if (await storage.read(path) !== request.raw) throw error;
+  }
+  if (await storage.read(path) !== request.raw) throw new Error("Migration backup verification failed");
+  return path;
+}
+
 // src/assets/board-health.ts
 function boardHealthSnapshot(boardBytes, assets) {
   return {
@@ -9717,6 +9826,7 @@ var BOARD_EXTENSION = "board";
 var BoardIoController = class {
   constructor(host) {
     this.host = host;
+    this.trashingSessions = /* @__PURE__ */ new Set();
   }
   currentBoardHealth() {
     var _a, _b;
@@ -9816,10 +9926,22 @@ var BoardIoController = class {
     const hint = currentFolder === task.folderPath ? t("io.importHintRecover") : t("io.importHintRenamed");
     new import_obsidian9.Notice(t("io.importStoppedSome", { path: task.file.path, count: writtenCount, folder: task.folderPath, hint }), 1e4);
   }
+  canTrashUnlinkedAttachments(session) {
+    var _a, _b, _c, _d, _e, _f, _g, _h;
+    const file = this.host.getFile();
+    return Boolean(
+      file && file.path === session.file.path && this.host.boardSession.isCurrent(session) && !this.host.isUnloadingSession(session) && this.host.isEditingAllowed() && this.host.isCanSave() && !this.host.isConflictDetected() && !((_b = (_a = this.host).isReadFailed) == null ? void 0 : _b.call(_a)) && !((_d = (_c = this.host).isProtectedBackup) == null ? void 0 : _d.call(_c)) && !((_f = (_e = this.host).isSaving) == null ? void 0 : _f.call(_e)) && !((_h = (_g = this.host).hasPendingExternalCheck) == null ? void 0 : _h.call(_g)) && this.host.getDamagedRawContent() === null
+    );
+  }
   async inspectAndRecoverImages() {
+    var _a, _b;
     const file = this.host.getFile();
     const session = file ? this.host.boardSession.currentForFile(file) : null;
     if (!session) return;
+    if (((_b = (_a = this.host).isReadFailed) == null ? void 0 : _b.call(_a)) || this.host.getDamagedRawContent() !== null) {
+      new import_obsidian9.Notice(t("io.healthUnavailableDamaged"), 6e3);
+      return;
+    }
     const health = this.currentBoardHealth();
     if (!health) return;
     let strokes = 0;
@@ -9828,27 +9950,157 @@ var BoardIoController = class {
       if (element.type === "stroke") strokes += 1;
       else if (element.type === "image") images += 1;
     }
+    const canMutate = this.canTrashUnlinkedAttachments(session);
     new ImageRecoveryModal(
       this.host.app,
       health,
-      () => void this.recoverImagePaths(health.unlinkedPaths, session),
-      async () => {
+      canMutate ? () => void this.recoverImagePaths(health.unlinkedPaths, session) : void 0,
+      canMutate ? async () => {
         await this.trashUnlinkedAttachments(health.unlinkedPaths, session);
-      },
+      } : void 0,
       { strokes, images }
     ).open();
   }
   async trashUnlinkedAttachments(paths, session) {
-    if (!this.host.boardSession.isCurrent(session)) return;
-    let trashed = 0;
+    if (!this.canTrashUnlinkedAttachments(session) || this.trashingSessions.has(session)) {
+      new import_obsidian9.Notice(t("io.trashBlockedReadOnly"), 6e3);
+      return;
+    }
+    this.trashingSessions.add(session);
+    try {
+      await this.trashUnlinkedAttachmentsInner(paths, session);
+    } finally {
+      this.trashingSessions.delete(session);
+    }
+  }
+  async trashUnlinkedAttachmentsInner(paths, session) {
+    var _a, _b;
+    const file = this.host.getFile();
+    let startDiskRaw;
+    try {
+      startDiskRaw = await this.host.app.vault.read(file);
+    } catch (error) {
+      console.error("Infinite Board: aborted attachment cleanup due to unreadable current board", error);
+      new import_obsidian9.Notice(t("io.trashBlockedReadOnly"), 6e3);
+      return;
+    }
+    if (!this.canTrashUnlinkedAttachments(session) || startDiskRaw !== this.host.getLastSavedContent()) {
+      new import_obsidian9.Notice(t("io.trashBlockedReadOnly"), 6e3);
+      return;
+    }
+    let diskBoard;
+    try {
+      diskBoard = parseBoard(startDiskRaw);
+    } catch (error) {
+      console.error("Infinite Board: aborted attachment cleanup due to unparseable current board", error);
+      new import_obsidian9.Notice(t("io.trashBlockedReadOnly"), 6e3);
+      return;
+    }
+    const startRevision = this.host.getData().revision.revisionId;
+    const folderPath = (0, import_obsidian9.normalizePath)(`${(_b = (_a = file.parent) == null ? void 0 : _a.path) != null ? _b : ""}/${file.basename}.assets`);
+    const folderPrefix = `${folderPath}/`;
+    const currentRefs = () => new Set(this.host.getData().elements.flatMap(referencedAssetPaths));
+    const diskRefs = new Set(diskBoard.elements.flatMap(referencedAssetPaths));
+    const liveReferenced = currentRefs();
+    for (const ref of diskRefs) liveReferenced.add(ref);
+    let skipped = 0;
+    const candidates = [];
+    const seen = /* @__PURE__ */ new Set();
     for (const path of paths) {
-      const entry = this.host.app.vault.getAbstractFileByPath(path);
-      if (entry instanceof import_obsidian9.TFile) {
-        await this.host.app.vault.trash(entry, true);
-        trashed += 1;
+      if (seen.has(path)) continue;
+      seen.add(path);
+      if (!path.startsWith(folderPrefix) || liveReferenced.has(path)) {
+        skipped += 1;
+        continue;
+      }
+      candidates.push(path);
+    }
+    const listSiblingBoards = () => typeof this.host.app.vault.getFiles === "function" ? this.host.app.vault.getFiles().filter(
+      (candidate) => candidate.path !== file.path && candidate.path.toLowerCase().endsWith(`.${BOARD_EXTENSION}`)
+    ) : [];
+    const siblingStamp = (files) => files.map((entry) => {
+      var _a2, _b2, _c, _d;
+      return `${entry.path}:${(_b2 = (_a2 = entry.stat) == null ? void 0 : _a2.mtime) != null ? _b2 : ""}:${(_d = (_c = entry.stat) == null ? void 0 : _c.size) != null ? _d : ""}`;
+    }).sort().join("\n");
+    let safeCandidates = candidates;
+    const startSiblingStamp = safeCandidates.length > 0 && typeof this.host.app.vault.getFiles === "function" ? siblingStamp(listSiblingBoards()) : null;
+    if (safeCandidates.length > 0 && typeof this.host.app.vault.getFiles === "function") {
+      const otherBoards = listSiblingBoards();
+      const inUseElsewhere = /* @__PURE__ */ new Set();
+      for (const other of otherBoards) {
+        let raw;
+        try {
+          raw = typeof this.host.app.vault.cachedRead === "function" ? await this.host.app.vault.cachedRead(other) : await this.host.app.vault.read(other);
+        } catch (error) {
+          console.error("Infinite Board: aborted attachment cleanup due to unreadable board", other.path, error);
+          new import_obsidian9.Notice(t("io.trashSkippedCrossCheck"), 7e3);
+          return;
+        }
+        let parsedOther;
+        try {
+          parsedOther = parseBoard(raw);
+        } catch (error) {
+          console.error("Infinite Board: aborted attachment cleanup due to unparseable board", other.path, error);
+          new import_obsidian9.Notice(t("io.trashSkippedCrossCheck"), 7e3);
+          return;
+        }
+        if (!this.canTrashUnlinkedAttachments(session) || this.host.getData().revision.revisionId !== startRevision) {
+          new import_obsidian9.Notice(t("io.trashBlockedReadOnly"), 6e3);
+          return;
+        }
+        for (const element of parsedOther.elements) {
+          for (const ref of referencedAssetPaths(element)) inUseElsewhere.add(ref);
+        }
+      }
+      if (inUseElsewhere.size > 0) {
+        const before = safeCandidates.length;
+        safeCandidates = safeCandidates.filter((candidate) => !inUseElsewhere.has(candidate));
+        skipped += before - safeCandidates.length;
       }
     }
-    new import_obsidian9.Notice(t("io.trashed", { count: trashed }), 5e3);
+    const verifyUnchanged = async () => {
+      if (!this.canTrashUnlinkedAttachments(session) || this.host.getData().revision.revisionId !== startRevision) return false;
+      if (startSiblingStamp !== null && siblingStamp(listSiblingBoards()) !== startSiblingStamp) return false;
+      try {
+        return await this.host.app.vault.read(file) === startDiskRaw;
+      } catch (e) {
+        return false;
+      }
+    };
+    if (safeCandidates.length > 0 && !await verifyUnchanged()) {
+      new import_obsidian9.Notice(t("io.trashBlockedReadOnly"), 6e3);
+      return;
+    }
+    let trashed = 0;
+    let failed = 0;
+    for (let index = 0; index < safeCandidates.length; index += 1) {
+      const path = safeCandidates[index];
+      if (!await verifyUnchanged() || currentRefs().has(path) || diskRefs.has(path)) {
+        skipped += safeCandidates.length - index;
+        break;
+      }
+      const entry = this.host.app.vault.getAbstractFileByPath(path);
+      if (!(entry instanceof import_obsidian9.TFile)) {
+        skipped += 1;
+        continue;
+      }
+      try {
+        await this.host.app.vault.trash(entry, true);
+        trashed += 1;
+      } catch (error) {
+        console.error("Infinite Board: failed to trash unlinked attachment", path, error);
+        failed += 1;
+      }
+    }
+    if (failed > 0) {
+      new import_obsidian9.Notice(t("io.trashedPartial", { trashed, failed, skipped }), 7e3);
+    } else if (trashed === 0 && skipped > 0) {
+      new import_obsidian9.Notice(t("io.trashSkippedInUse", { count: skipped }), 6e3);
+    } else if (skipped > 0) {
+      new import_obsidian9.Notice(t("io.trashedWithSkipped", { count: trashed, skipped }), 6e3);
+    } else {
+      new import_obsidian9.Notice(t("io.trashed", { count: trashed }), 5e3);
+    }
   }
   async recoverImagePaths(paths, expectedSession) {
     const file = this.host.getFile();
@@ -10129,9 +10381,14 @@ var BoardIoController = class {
     if (!repaired) {
       throw new Error(t("io.repairInvalidJson"));
     }
-    const parent = (_b = (_a = file.parent) == null ? void 0 : _a.path) != null ? _b : "";
+    const isBackup = isProtectedBackupBoardPath(
+      file.path,
+      (manifestPath) => this.host.app.vault.getAbstractFileByPath(manifestPath) instanceof import_obsidian9.TFile
+    );
+    const parent = isBackup ? restoreCopyParentFolder(file.path) : (_b = (_a = file.parent) == null ? void 0 : _a.path) != null ? _b : "";
     const stamp = window.moment().format("YYYY-MM-DD HH-mm-ss");
-    const path = (0, import_obsidian9.normalizePath)(`${parent}/${file.basename} (${t("io.safeRepairSuffix")} ${stamp} ${makeId("fix")}).${BOARD_EXTENSION}`);
+    const prefix = parent ? `${parent}/` : "";
+    const path = (0, import_obsidian9.normalizePath)(`${prefix}${file.basename} (${t("io.safeRepairSuffix")} ${stamp} ${makeId("fix")}).${BOARD_EXTENSION}`);
     const raw = serializeBoard(repaired.board);
     const created = await this.host.app.vault.create(path, raw);
     if (await this.host.app.vault.read(created) !== raw) throw new Error(t("io.repairVerifyFailed"));
@@ -12794,33 +13051,6 @@ var BoardSaveState = class {
   }
 };
 
-// src/persistence/migration-backup.ts
-function contentKey(content) {
-  let first = 2166136261, second = 5381;
-  for (let index = 0; index < content.length; index++) {
-    first = Math.imul(first ^ content.charCodeAt(index), 16777619);
-    second = Math.imul(second, 33) ^ content.charCodeAt(index);
-  }
-  return `${content.length}-${(first >>> 0).toString(36)}-${(second >>> 0).toString(36)}`;
-}
-async function ensureMigrationBackup(storage, request) {
-  if (!isVaultRelativePath(request.filePath)) throw new Error("Invalid migration source path");
-  const folder = `${request.filePath}.backups`;
-  await storage.ensureFolder(folder);
-  const preferred = `${folder}/schema-${request.fromSchema}-${contentKey(request.raw)}.board`;
-  let path = preferred;
-  const existing = await storage.read(path);
-  if (existing === request.raw) return path;
-  if (existing !== null) path = `${folder}/schema-${request.fromSchema}-${request.createId()}.board`;
-  try {
-    await storage.create(path, request.raw);
-  } catch (error) {
-    if (await storage.read(path) !== request.raw) throw error;
-  }
-  if (await storage.read(path) !== request.raw) throw new Error("Migration backup verification failed");
-  return path;
-}
-
 // src/persistence/atomic-board-write.ts
 var WriteConflict = class extends Error {
   constructor(content) {
@@ -12854,6 +13084,9 @@ var BoardSaveCoordinator = class {
     this.sourceSchemaVersion = SCHEMA_VERSION;
   }
   async write(request) {
+    if (isProtectedBackupBoardPath(request.file.path, this.storage.hasSiblingManifest)) {
+      throw new Error("Cannot overwrite protected backup board");
+    }
     const expected = this.state.lastSavedContent;
     const sourceSchemaVersion = this.sourceSchemaVersion;
     const current = await this.storage.read(request.file);
@@ -12861,9 +13094,22 @@ var BoardSaveCoordinator = class {
     if (current !== expected) return { kind: "conflict", externalContent: current };
     if (request.inputActive()) return { kind: "deferred" };
     if (sourceSchemaVersion < request.board().schemaVersion) {
+      if (this.storage.requireBinaryBackup && (!this.storage.readBinary || !this.storage.backup.readBinary || !this.storage.backup.createBinary)) {
+        throw new Error("Binary migration backup storage is unavailable");
+      }
+      const rawBytes = this.storage.readBinary ? await this.storage.readBinary(request.file) : void 0;
+      if (!request.isCurrent()) return { kind: "stale" };
+      if (request.inputActive()) return { kind: "deferred" };
+      if (rawBytes) {
+        const decoded = new TextDecoder("utf-8", { fatal: false }).decode(new Uint8Array(rawBytes));
+        if (decoded !== expected && !(decoded.startsWith("\uFEFF") && decoded.slice(1) === expected)) {
+          return { kind: "conflict", externalContent: decoded };
+        }
+      }
       await ensureMigrationBackup(this.storage.backup, {
         filePath: request.file.path,
         raw: expected,
+        rawBytes,
         fromSchema: sourceSchemaVersion,
         createId: request.createId
       });
@@ -12913,14 +13159,21 @@ var BoardSyncController = class {
     this.saveRetry = new SaveRetryPolicy();
     this.conflictRecovery = new ConflictRecoveryState();
     this.canSave = true;
+    this.loadFailed = false;
+    this.protectedBackupPath = null;
     this.damagedRawContent = null;
     this.saveTimer = 0;
     this.externalCheckTimer = 0;
+    this.externalCheckCount = 0;
     this.visibleSaveState = "saved";
     this.boardTitleEl = null;
+    const hasFileAt = (path) => this.host.app.vault.getAbstractFileByPath(path) instanceof import_obsidian17.TFile;
     this.saveCoordinator = new BoardSaveCoordinator({
       read: (file) => this.host.app.vault.read(file),
+      readBinary: typeof this.host.app.vault.readBinary === "function" ? (file) => this.host.app.vault.readBinary(file) : void 0,
       process: (file, update) => this.host.app.vault.process(file, update),
+      hasSiblingManifest: hasFileAt,
+      requireBinaryBackup: true,
       backup: {
         ensureFolder: async (path) => {
           const existing = this.host.app.vault.getAbstractFileByPath(path);
@@ -12933,7 +13186,14 @@ var BoardSyncController = class {
         },
         create: async (path, raw) => {
           await this.host.app.vault.create(path, raw);
-        }
+        },
+        readBinary: typeof this.host.app.vault.readBinary === "function" ? async (path) => {
+          const backup = this.host.app.vault.getAbstractFileByPath(path);
+          return backup instanceof import_obsidian17.TFile ? this.host.app.vault.readBinary(backup) : null;
+        } : void 0,
+        createBinary: typeof this.host.app.vault.createBinary === "function" ? async (path, rawBytes) => {
+          await this.host.app.vault.createBinary(path, rawBytes);
+        } : void 0
       }
     });
   }
@@ -12964,7 +13224,15 @@ var BoardSyncController = class {
   get conflictDetected() {
     return this.state.conflictDetected;
   }
+  get hasPendingExternalCheck() {
+    return this.externalCheckTimer !== 0 || this.externalCheckCount > 0;
+  }
   async loadDataFromFile(file, session) {
+    const isBackup = isProtectedBackupBoardPath(
+      file.path,
+      (manifestPath) => this.host.app.vault.getAbstractFileByPath(manifestPath) instanceof import_obsidian17.TFile
+    );
+    this.protectedBackupPath = isBackup ? file.path : null;
     let raw = "";
     try {
       raw = await this.host.app.vault.read(file);
@@ -12972,16 +13240,24 @@ var BoardSyncController = class {
       const parsed = parseBoardWithSourceVersion(raw);
       this.host.setData(parsed.board);
       this.sourceSchemaVersion = parsed.sourceSchemaVersion;
+      this.loadFailed = false;
       this.damagedRawContent = null;
       this.host.rebuildSpatialIndex();
       this.host.invalidateSceneCache();
-      this.canSave = true;
       this.state.initialize(raw);
-      this.host.onSetSaveState("saved");
+      if (isBackup) {
+        this.canSave = false;
+        this.host.onSetSaveState("error", t("save.backupReadOnlyDetail"));
+        new import_obsidian17.Notice(t("save.backupReadOnlyNotice"), 7e3);
+      } else {
+        this.canSave = true;
+        this.host.onSetSaveState("saved");
+      }
     } catch (error) {
       if (!this.host.boardSession.isCurrent(session)) return;
       console.error("Infinite Board: failed to read board", error);
       this.host.setData(emptyBoard());
+      this.loadFailed = true;
       this.damagedRawContent = raw || null;
       this.host.clearSpatialIndex();
       this.host.invalidateSceneCache();
@@ -13019,11 +13295,24 @@ var BoardSyncController = class {
       return;
     }
     if (this.visibleSaveState !== "error") return;
+    if (this.protectedBackupPath && !this.loadFailed && !this.damagedRawContent) {
+      new SaveRecoveryModal(
+        this.host.app,
+        false,
+        () => {
+        },
+        async () => {
+          await this.createRecoveryCopy(t("sync.backupRestoreCopy"));
+        }
+      ).open();
+      return;
+    }
+    const isDamaged = this.loadFailed || Boolean(this.damagedRawContent);
     new SaveRecoveryModal(
       this.host.app,
-      this.canSave && !this.conflictDetected,
+      this.canSave && !this.conflictDetected && !isDamaged,
       () => void this.saveNow(),
-      async () => {
+      isDamaged ? void 0 : async () => {
         await this.createRecoveryCopy(t("sync.saveFailureRecovery"));
       },
       this.damagedRawContent ? () => this.host.createRepairCopyFromDamaged() : void 0
@@ -13068,6 +13357,10 @@ var BoardSyncController = class {
   openRenameBoardModal() {
     const currentFile = this.host.getFile();
     if (!currentFile) return;
+    if (this.protectedBackupPath) {
+      new import_obsidian17.Notice(t("save.backupReadOnlyNotice"), 5e3);
+      return;
+    }
     new RenameBoardModal(this.host.app, currentFile.basename, async (rawName) => {
       var _a, _b;
       const name = normalizedBoardName(rawName);
@@ -13168,11 +13461,15 @@ var BoardSyncController = class {
     const session = this.host.boardSession.currentForPath(file.path);
     if (!session || !current || file.path !== current.path || this.conflictDetected) return;
     window.clearTimeout(this.externalCheckTimer);
-    this.externalCheckTimer = window.setTimeout(() => void this.checkExternalModify(file, session), 120);
+    this.externalCheckTimer = window.setTimeout(() => {
+      this.externalCheckTimer = 0;
+      void this.checkExternalModify(file, session);
+    }, 120);
   }
   async checkExternalModify(file, session) {
     const current = this.host.getFile();
     if (!this.host.boardSession.isCurrent(session) || !current || file.path !== current.path || this.conflictDetected) return;
+    this.externalCheckCount += 1;
     try {
       const raw = await this.host.app.vault.read(file);
       const afterRead = this.host.getFile();
@@ -13200,6 +13497,9 @@ var BoardSyncController = class {
       }
       this.host.setData(external);
       this.sourceSchemaVersion = parsedExternal.sourceSchemaVersion;
+      this.loadFailed = false;
+      this.damagedRawContent = null;
+      this.canSave = !this.protectedBackupPath;
       this.host.rebuildSpatialIndex();
       this.state.acceptExternal(raw);
       this.host.clearHistory();
@@ -13207,12 +13507,19 @@ var BoardSyncController = class {
       this.host.clearStrokePathCache();
       this.host.invalidateSceneCache();
       this.host.releaseBoardAssets();
-      this.host.onSetSaveState("saved", t("save.syncLoaded"));
+      this.host.onSetSaveState(
+        this.protectedBackupPath ? "error" : "saved",
+        this.protectedBackupPath ? t("save.backupReadOnlyDetail") : t("save.syncLoaded")
+      );
       this.host.scheduleRender();
     } catch (error) {
       if (!this.host.boardSession.isCurrent(session)) return;
       console.error("Infinite Board: external update failed", error);
+      this.loadFailed = true;
+      this.canSave = false;
       this.host.onSetSaveState("error", t("save.syncReadFailed"));
+    } finally {
+      this.externalCheckCount = Math.max(0, this.externalCheckCount - 1);
     }
   }
   async protectConflict(reason, session, externalContent) {
@@ -13257,11 +13564,16 @@ var BoardSyncController = class {
     var _a, _b;
     const file = this.host.getFile();
     if (!file) throw new Error(t("save.recoveryClosedError"));
-    const parent = (_b = (_a = file.parent) == null ? void 0 : _a.path) != null ? _b : "";
+    const isBackup = isProtectedBackupBoardPath(
+      file.path,
+      (manifestPath) => this.host.app.vault.getAbstractFileByPath(manifestPath) instanceof import_obsidian17.TFile
+    );
+    const parent = isBackup ? restoreCopyParentFolder(file.path) : (_b = (_a = file.parent) == null ? void 0 : _a.path) != null ? _b : "";
     const stamp = window.moment().format("YYYY-MM-DD HH-mm-ss");
-    let path = (0, import_obsidian17.normalizePath)(`${parent}/${file.basename} (${label} ${stamp}).${this.boardExtension}`);
+    const prefix = parent ? `${parent}/` : "";
+    let path = (0, import_obsidian17.normalizePath)(`${prefix}${file.basename} (${label} ${stamp}).${this.boardExtension}`);
     if (this.host.app.vault.getAbstractFileByPath(path)) {
-      path = (0, import_obsidian17.normalizePath)(`${parent}/${file.basename} (${label} ${stamp} ${makeId("copy")}).${this.boardExtension}`);
+      path = (0, import_obsidian17.normalizePath)(`${prefix}${file.basename} (${label} ${stamp} ${makeId("copy")}).${this.boardExtension}`);
     }
     const snapshot = cloneBoard(this.host.getData());
     const session = this.host.boardSession.currentForFile(file);
@@ -13282,7 +13594,10 @@ var BoardSyncController = class {
   }
   resetSession() {
     this.clearTimers();
+    this.externalCheckCount = 0;
     this.boardTitleEl = null;
+    this.loadFailed = false;
+    this.protectedBackupPath = null;
     this.damagedRawContent = null;
     this.canSave = false;
     this.state.initialize("");
@@ -15159,6 +15474,10 @@ var BoardViewportController = class {
     this.lastTouchCenter = null;
     this.lastPinchDistance = 0;
   }
+  canPersistCamera() {
+    var _a, _b;
+    return this.host.canPersistCameraChange ? this.host.canPersistCameraChange() : !((_b = (_a = this.host).isReadOnlyNavigation) == null ? void 0 : _b.call(_a));
+  }
   attachZoomPill(pillEl, labelEl) {
     this.zoomPillEl = pillEl;
     this.zoomLabelEl = labelEl;
@@ -15186,7 +15505,6 @@ var BoardViewportController = class {
     this.zoomToAt(screen2, this.host.getData().camera.zoom * factor);
   }
   zoomByStep(factor) {
-    var _a, _b;
     const canvas = this.host.getCanvas();
     if (!this.host.isEditingAllowed() || !canvas) return;
     const currentZoom = this.host.getData().camera.zoom;
@@ -15195,7 +15513,7 @@ var BoardViewportController = class {
     if (Math.abs(targetZoom - currentZoom) < 1e-6) return;
     this.zoomToAt({ x: canvas.clientWidth / 2, y: canvas.clientHeight / 2 }, targetZoom);
     this.markCameraInteracting();
-    if (!((_b = (_a = this.host).isReadOnlyNavigation) == null ? void 0 : _b.call(_a))) {
+    if (this.canPersistCamera()) {
       this.host.markDirty(false);
       this.host.scheduleSave(2500);
     }
@@ -15203,7 +15521,6 @@ var BoardViewportController = class {
     this.host.scheduleRender();
   }
   fitContent() {
-    var _a, _b;
     const canvas = this.host.getCanvas();
     if (!this.host.isEditingAllowed() || !canvas) return;
     const data = this.host.getData();
@@ -15223,7 +15540,7 @@ var BoardViewportController = class {
     this.cameraSettleTimer = 0;
     this.cameraInteracting = false;
     this.host.invalidateSceneCache();
-    if (!((_b = (_a = this.host).isReadOnlyNavigation) == null ? void 0 : _b.call(_a))) this.host.queueSave();
+    if (this.canPersistCamera()) this.host.queueSave();
     this.updateZoomPill(true);
     this.host.scheduleRender();
   }
@@ -15265,7 +15582,7 @@ var BoardViewportController = class {
         const camera = this.host.getData().camera;
         camera.x += delta.x;
         camera.y += delta.y;
-        this.host.queueSave();
+        this.host.invalidateSceneCache();
       }
       canvas.width = width;
       canvas.height = height;
@@ -15284,7 +15601,6 @@ var BoardViewportController = class {
     });
   }
   onWheel(event) {
-    var _a, _b;
     if (!this.host.isEditingAllowed()) return;
     event.preventDefault();
     const point = this.eventPoint(event);
@@ -15296,7 +15612,7 @@ var BoardViewportController = class {
       camera.y -= event.deltaY;
     }
     this.markCameraInteracting();
-    if (!((_b = (_a = this.host).isReadOnlyNavigation) == null ? void 0 : _b.call(_a))) {
+    if (this.canPersistCamera()) {
       this.host.markDirty(false);
       this.host.scheduleSave(2500);
     }
@@ -15309,7 +15625,6 @@ var BoardViewportController = class {
     this.lastPinchDistance = values.length >= 2 ? this.distance(values[0], values[1]) : 0;
   }
   updateTouchGesture(touchPointers) {
-    var _a, _b;
     const values = [...touchPointers.values()];
     if (!values.length) return;
     const center = this.center(values);
@@ -15328,7 +15643,7 @@ var BoardViewportController = class {
     }
     this.lastTouchCenter = center;
     this.markCameraInteracting();
-    if (!((_b = (_a = this.host).isReadOnlyNavigation) == null ? void 0 : _b.call(_a))) this.host.markDirty(false);
+    if (this.canPersistCamera()) this.host.markDirty(false);
     this.updateZoomPill(true);
     this.host.scheduleRender();
   }
@@ -17167,6 +17482,7 @@ var InfiniteBoardView = class extends import_obsidian26.FileView {
       getData: () => this.data,
       isEditingAllowed: () => this.editingAllowed,
       isReadOnlyNavigation: () => import_obsidian26.Platform.isPhone && !this.phoneAnnotateMode,
+      canPersistCameraChange: () => this.canPersistCameraChange(),
       onZoomChanged: (percent) => this.flashPhoneZoomToast(percent),
       markDirty: (inv) => this.markDirty(inv),
       queueSave: () => this.queueSave(),
@@ -17384,6 +17700,10 @@ var InfiniteBoardView = class extends import_obsidian26.FileView {
       isEditingAllowed: () => this.editingAllowed,
       isCanSave: () => this.canSave,
       isConflictDetected: () => this.conflictDetected,
+      isReadFailed: () => this.syncController.loadFailed,
+      isProtectedBackup: () => this.syncController.protectedBackupPath !== null,
+      isSaving: () => this.syncController.isSaving,
+      hasPendingExternalCheck: () => this.syncController.hasPendingExternalCheck,
       isUnloadingSession: (session) => this.unloadingSession === session,
       getSelectedIds: () => this.selection.selectedIds,
       getSelectedElements: () => this.selectionActions.selectedElements(),
@@ -17912,16 +18232,21 @@ var InfiniteBoardView = class extends import_obsidian26.FileView {
         this.data.camera = camera;
         this.invalidateSceneCache();
         this.scheduleRender();
-        this.scheduleSave(2500);
+        if (this.canPersistCameraChange()) {
+          this.markDirty(false);
+          this.scheduleSave(2500);
+        }
       },
       panCameraCenterTo: (worldX, worldY) => {
         if (!this.canvas) return;
         this.data.camera.x = this.canvas.clientWidth / 2 - worldX * this.data.camera.zoom;
         this.data.camera.y = this.canvas.clientHeight / 2 - worldY * this.data.camera.zoom;
         this.viewport.markCameraInteracting();
-        this.markDirty(false);
         this.scheduleRender();
-        this.scheduleSave(2500);
+        if (this.canPersistCameraChange()) {
+          this.markDirty(false);
+          this.scheduleSave(2500);
+        }
       }
     });
     this.minimapView.build(this.uiEvents, () => {
@@ -19688,6 +20013,15 @@ var InfiniteBoardView = class extends import_obsidian26.FileView {
   contentBounds() {
     return unionBounds(this.data.elements);
   }
+  canPersistCameraChange() {
+    if (!this.editingAllowed) return false;
+    if (import_obsidian26.Platform.isPhone && !this.phoneAnnotateMode) return false;
+    if (this.syncController.sourceSchemaVersion < this.data.schemaVersion && !this.dirty) return false;
+    return true;
+  }
+  isActiveHandPan() {
+    return this.tool === "hand" && !this.currentStroke && (this.drawingPointer !== null || this.stylusTouchId !== null);
+  }
   queueSave() {
     this.syncController.queueSave();
   }
@@ -19695,6 +20029,10 @@ var InfiniteBoardView = class extends import_obsidian26.FileView {
     this.syncController.scheduleSave(delay);
   }
   markDirty(invalidateScene = true) {
+    if (this.isActiveHandPan() && !this.canPersistCameraChange()) {
+      if (invalidateScene) this.invalidateSceneCache();
+      return;
+    }
     this.syncController.markDirty(invalidateScene);
   }
   saveNow() {

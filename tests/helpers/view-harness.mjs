@@ -57,10 +57,11 @@ export const context = {
       normalizePath: (path) => path, setIcon: () => {}, getLanguage: () => "zh"
     };
   },
-  window: { clearTimeout, setTimeout, setInterval: () => 1, cancelAnimationFrame: () => {}, localStorage: { getItem: (key) => (key === "language" ? "zh" : null) }, moment: () => ({ format: () => "test" }) },
+  window: { clearTimeout, setTimeout, setInterval: () => 1, requestAnimationFrame: () => 0, cancelAnimationFrame: () => {}, localStorage: { getItem: (key) => (key === "language" ? "zh" : null) }, moment: () => ({ format: () => "test" }) },
   document: { visibilityState: "visible" },
   Image: ImageStub, URL: { createObjectURL: () => "blob:test", revokeObjectURL: () => {} },
-  performance, crypto: globalThis.crypto, structuredClone,
+  performance, crypto: globalThis.crypto, structuredClone, TextDecoder, TextEncoder,
+  Event: globalThis.Event ?? { CAPTURING_PHASE: 1, AT_TARGET: 2, BUBBLING_PHASE: 3 },
   console: {
     log: (...args) => console.log(...args),
     info: (...args) => console.info(...args),
@@ -106,9 +107,13 @@ export function harness() {
     b: { path: "Boards/b.board", basename: "b", parent: { path: "Boards" } }
   };
   const contents = new Map([[files.a.path, fixture("a")], [files.b.path, fixture("b")]]);
+  const binaries = new Map();
+  const trashed = [];
   const writes = [];
   const created = [];
   const binaryPaths = [];
+  const encoder = new TextEncoder();
+  const decoder = new TextDecoder("utf-8", { fatal: false });
   let delayedRead = null;
   let delayedWrite = null;
   let delayedBinary = null;
@@ -118,12 +123,21 @@ export function harness() {
       if (file === files.a && delayedRead) return delayedRead.promise;
       return contents.get(file.path);
     },
+    async cachedRead(file) {
+      return this.read(file);
+    },
+    async readBinary(file) {
+      if (binaries.has(file.path)) return binaries.get(file.path).slice(0);
+      const raw = contents.get(file.path);
+      return raw === undefined ? undefined : encoder.encode(raw).buffer;
+    },
     async modify(file, content) {
       if (file === files.a && delayedWrite) {
         delayedWrite.started.resolve();
         await delayedWrite.gate.promise;
       }
       contents.set(file.path, content);
+      binaries.delete(file.path);
       writes.push(file.path);
     },
     async process(file, update) {
@@ -134,19 +148,31 @@ export function harness() {
       // The callback sees the latest bytes inside one synchronous transaction.
       const content = update(contents.get(file.path));
       contents.set(file.path, content);
+      binaries.delete(file.path);
       writes.push(file.path);
       return content;
     },
-    async create(path, content) { created.push(path); contents.set(path, content); return Object.assign(new TestFile(), { path }); },
+    async create(path, content) { created.push(path); contents.set(path, content); binaries.delete(path); return Object.assign(new TestFile(), { path }); },
     async createFolder() {},
-    async createBinary(path) {
+    async createBinary(path, buffer) {
       if (delayedBinary) {
         delayedBinary.started.resolve();
         await delayedBinary.gate.promise;
       }
+      const copy = buffer ? new Uint8Array(buffer).slice().buffer : new ArrayBuffer(0);
+      binaries.set(path, copy);
+      created.push(path);
       binaryPaths.push(path);
+      if (path.toLowerCase().endsWith(".board")) contents.set(path, decoder.decode(new Uint8Array(copy)));
+      return Object.assign(new TestFile(), { path });
     },
-    getAbstractFileByPath: path => contents.has(path) ? Object.assign(new TestFile(), { path }) : null,
+    async trash(file) {
+      trashed.push(file.path);
+      contents.delete(file.path);
+      binaries.delete(file.path);
+    },
+    getFiles: () => [...new Set([...contents.keys(), ...binaries.keys()])].map((path) => Object.assign(new TestFile(), { path })),
+    getAbstractFileByPath: path => (contents.has(path) || binaries.has(path)) ? Object.assign(new TestFile(), { path }) : null,
     on: () => ({})
   };
   const workspace = { on: (name, callback) => {
@@ -161,7 +187,7 @@ export function harness() {
   view.queueSave = () => {};
   view.boardAssets.refresh = () => {};
   return {
-    view, files, contents, writes, created, binaryPaths, notices, loggedErrors,
+    view, files, contents, binaries, trashed, writes, created, binaryPaths, notices, loggedErrors,
     delayRead: () => (delayedRead = deferred()),
     delayWrite: () => (delayedWrite = { gate: deferred(), started: deferred() }),
     delayBinaryWrite: () => (delayedBinary = { gate: deferred(), started: deferred() }),

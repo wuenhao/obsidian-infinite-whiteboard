@@ -26,6 +26,7 @@ export interface BoardViewportHost {
   getData(): BoardData;
   isEditingAllowed(): boolean;
   isReadOnlyNavigation?: () => boolean;
+  canPersistCameraChange?: () => boolean;
   onZoomChanged?: (percent: number) => void;
   markDirty(invalidateScene?: boolean): void;
   queueSave(): void;
@@ -49,6 +50,12 @@ export class BoardViewportController {
   lastPinchDistance = 0;
 
   constructor(private readonly host: BoardViewportHost) {}
+
+  private canPersistCamera(): boolean {
+    return this.host.canPersistCameraChange
+      ? this.host.canPersistCameraChange()
+      : !this.host.isReadOnlyNavigation?.();
+  }
 
   attachZoomPill(pillEl: HTMLElement, labelEl: HTMLButtonElement): void {
     this.zoomPillEl = pillEl;
@@ -88,7 +95,7 @@ export class BoardViewportController {
     if (Math.abs(targetZoom - currentZoom) < 1e-6) return;
     this.zoomToAt({ x: canvas.clientWidth / 2, y: canvas.clientHeight / 2 }, targetZoom);
     this.markCameraInteracting();
-    if (!this.host.isReadOnlyNavigation?.()) {
+    if (this.canPersistCamera()) {
       this.host.markDirty(false);
       this.host.scheduleSave(2500);
     }
@@ -116,7 +123,7 @@ export class BoardViewportController {
     this.cameraSettleTimer = 0;
     this.cameraInteracting = false;
     this.host.invalidateSceneCache();
-    if (!this.host.isReadOnlyNavigation?.()) this.host.queueSave();
+    if (this.canPersistCamera()) this.host.queueSave();
     this.updateZoomPill(true);
     this.host.scheduleRender();
   }
@@ -162,7 +169,7 @@ export class BoardViewportController {
         const camera = this.host.getData().camera;
         camera.x += delta.x;
         camera.y += delta.y;
-        this.host.queueSave();
+        this.host.invalidateSceneCache();
       }
       canvas.width = width;
       canvas.height = height;
@@ -194,7 +201,7 @@ export class BoardViewportController {
       camera.y -= event.deltaY;
     }
     this.markCameraInteracting();
-    if (!this.host.isReadOnlyNavigation?.()) {
+    if (this.canPersistCamera()) {
       this.host.markDirty(false);
       this.host.scheduleSave(2500);
     }
@@ -227,7 +234,7 @@ export class BoardViewportController {
     }
     this.lastTouchCenter = center;
     this.markCameraInteracting();
-    if (!this.host.isReadOnlyNavigation?.()) this.host.markDirty(false);
+    if (this.canPersistCamera()) this.host.markDirty(false);
     this.updateZoomPill(true);
     this.host.scheduleRender();
   }

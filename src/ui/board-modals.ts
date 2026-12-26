@@ -94,7 +94,7 @@ export class SaveRecoveryModal extends Modal {
     app: App,
     private readonly canRetry: boolean,
     private readonly retry: () => void,
-    private readonly saveRecoveryCopy: () => Promise<void>,
+    private readonly saveRecoveryCopy?: () => Promise<void>,
     private readonly createRepairCopy?: () => Promise<void>
   ) {
     super(app);
@@ -112,8 +112,10 @@ export class SaveRecoveryModal extends Modal {
       const repair = actions.createEl("button", { cls: "mod-cta", text: t("modal.recoveryRepair"), attr: { type: "button" } });
       repair.addEventListener("click", () => void this.runAction(repair, this.createRepairCopy!));
     }
-    const backup = actions.createEl("button", { text: t("modal.recoveryBackup"), attr: { type: "button" } });
-    backup.addEventListener("click", () => void this.runAction(backup, this.saveRecoveryCopy));
+    if (this.saveRecoveryCopy) {
+      const backup = actions.createEl("button", { text: t("modal.recoveryBackup"), attr: { type: "button" } });
+      backup.addEventListener("click", () => void this.runAction(backup, this.saveRecoveryCopy!));
+    }
     if (this.canRetry) {
       const retry = actions.createEl("button", { cls: "mod-cta", text: t("modal.recoveryRetry"), attr: { type: "button" } });
       retry.addEventListener("click", () => {
@@ -181,7 +183,7 @@ export class ImageRecoveryModal extends Modal {
   constructor(
     app: App,
     private readonly health: BoardHealthSnapshot,
-    private readonly recover: () => void,
+    private readonly recover?: () => void,
     private readonly trashUnlinked?: () => Promise<void>,
     private readonly elementCounts?: { strokes: number; images: number }
   ) {
@@ -233,11 +235,11 @@ export class ImageRecoveryModal extends Modal {
         });
       });
     }
-    if (this.health.unlinkedPaths.length > 0) {
+    if (this.health.unlinkedPaths.length > 0 && this.recover) {
       const apply = actions.createEl("button", { cls: "mod-cta", text: t("modal.healthRecover", { count: this.health.unlinkedPaths.length }), attr: { type: "button" } });
       apply.addEventListener("click", () => {
         this.close();
-        this.recover();
+        this.recover!();
       });
     }
   }

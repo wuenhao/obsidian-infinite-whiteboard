@@ -3,12 +3,15 @@ import { advanceBoardRevision } from "../model/revision";
 import { BoardSaveState } from "./save-state";
 import { BoardSaveFlights } from "./board-session";
 import { serializeBoard } from "./serialization";
-import { MigrationBackupStorage, ensureMigrationBackup } from "./migration-backup";
+import { MigrationBackupStorage, ensureMigrationBackup, isProtectedBackupBoardPath } from "./migration-backup";
 import { writeBoardIfUnchanged } from "./atomic-board-write";
 
 interface SaveStorage<File> {
   read(file: File): Promise<string>;
+  readBinary?(file: File): Promise<ArrayBuffer>;
   process(file: File, update: (raw: string) => string): Promise<string>;
+  hasSiblingManifest?(manifestPath: string): boolean;
+  requireBinaryBackup?: boolean;
   backup: MigrationBackupStorage;
 }
 
@@ -33,6 +36,9 @@ export class BoardSaveCoordinator<File extends { path: string }> {
     mayCommit(): boolean;
     createId(): string;
   }): Promise<CoordinatedWriteResult> {
+    if (isProtectedBackupBoardPath(request.file.path, this.storage.hasSiblingManifest)) {
+      throw new Error("Cannot overwrite protected backup board");
+    }
     const expected = this.state.lastSavedContent;
     const sourceSchemaVersion = this.sourceSchemaVersion;
     const current = await this.storage.read(request.file);
@@ -40,8 +46,20 @@ export class BoardSaveCoordinator<File extends { path: string }> {
     if (current !== expected) return { kind: "conflict", externalContent: current };
     if (request.inputActive()) return { kind: "deferred" };
     if (sourceSchemaVersion < request.board().schemaVersion) {
+      if (this.storage.requireBinaryBackup && (!this.storage.readBinary || !this.storage.backup.readBinary || !this.storage.backup.createBinary)) {
+        throw new Error("Binary migration backup storage is unavailable");
+      }
+      const rawBytes = this.storage.readBinary ? await this.storage.readBinary(request.file) : undefined;
+      if (!request.isCurrent()) return { kind: "stale" };
+      if (request.inputActive()) return { kind: "deferred" };
+      if (rawBytes) {
+        const decoded = new TextDecoder("utf-8", { fatal: false }).decode(new Uint8Array(rawBytes));
+        if (decoded !== expected && !(decoded.startsWith("\uFEFF") && decoded.slice(1) === expected)) {
+          return { kind: "conflict", externalContent: decoded };
+        }
+      }
       await ensureMigrationBackup(this.storage.backup, {
-        filePath: request.file.path, raw: expected, fromSchema: sourceSchemaVersion, createId: request.createId
+        filePath: request.file.path, raw: expected, rawBytes, fromSchema: sourceSchemaVersion, createId: request.createId
       });
       if (!request.isCurrent()) return { kind: "stale" };
       if (request.inputActive()) return { kind: "deferred" };
