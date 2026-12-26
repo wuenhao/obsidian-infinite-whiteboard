@@ -23,19 +23,21 @@ export function clampEditorRectToVisualViewport(
   h: number,
   parentRect: EditorParentRect,
   viewport: EditorVisualViewport | null
-): { x: number; y: number; h: number } {
+): { x: number; y: number; w: number; h: number } {
   if (!viewport || parentRect.width <= 0 || parentRect.height <= 0 || viewport.height <= 0) {
-    return { x, y, h };
+    return { x, y, w, h };
   }
   const margin = 12;
   const donePillReserve = 44;
+  const maxW = Math.max(110, parentRect.width - margin * 2);
+  const clampedW = Math.min(w, maxW);
   const visibleTop = Math.max(margin, viewport.offsetTop - parentRect.top + margin);
   const visibleBottom = Math.min(parentRect.height - margin, viewport.offsetTop + viewport.height - parentRect.top - margin);
   const maxBottom = Math.max(visibleTop + 48, visibleBottom - donePillReserve);
   const clampedH = Math.min(h, Math.max(48, maxBottom - visibleTop));
   const clampedY = Math.min(Math.max(y, visibleTop), Math.max(visibleTop, maxBottom - clampedH));
-  const clampedX = Math.min(Math.max(x, margin), Math.max(margin, parentRect.width - w - margin));
-  return { x: clampedX, y: clampedY, h: clampedH };
+  const clampedX = Math.min(Math.max(x, margin), Math.max(margin, parentRect.width - clampedW - margin));
+  return { x: clampedX, y: clampedY, w: clampedW, h: clampedH };
 }
 
 export interface RejectedTextDraft {
@@ -248,7 +250,7 @@ export class TextEditorOverlay {
 
     if (isContainer) {
       const baseFs = el.labelFontSize ?? 13;
-      const w = Math.max(150, Math.min(280, el.width * camera.zoom - 24));
+      let w = Math.max(150, Math.min(280, el.width * camera.zoom - 24));
       let h = Math.max(32, Math.round(baseFs * camera.zoom * 1.75));
       let sx = camera.x + (el.x + 12) * camera.zoom;
       let sy = camera.y + (el.y + 12) * camera.zoom;
@@ -263,6 +265,7 @@ export class TextEditorOverlay {
         );
         sx = clamped.x;
         sy = clamped.y;
+        w = clamped.w;
         h = clamped.h;
       }
       wrapper.style.setProperty("--ib-editor-x", `${sx}px`);
@@ -307,24 +310,26 @@ export class TextEditorOverlay {
 
     let editorX = cx - w / 2;
     let editorY = cy - h / 2;
+    let editorW = w;
     let editorH = h;
     if (Platform.isMobile) {
       const clamped = clampEditorRectToVisualViewport(
         editorX,
         editorY,
-        w,
+        editorW,
         editorH,
         this.parent.getBoundingClientRect(),
         window.visualViewport ?? null
       );
       editorX = clamped.x;
       editorY = clamped.y;
+      editorW = clamped.w;
       editorH = clamped.h;
     }
 
     wrapper.style.setProperty("--ib-editor-x", `${editorX}px`);
     wrapper.style.setProperty("--ib-editor-y", `${editorY}px`);
-    wrapper.style.setProperty("--ib-editor-w", `${w}px`);
+    wrapper.style.setProperty("--ib-editor-w", `${editorW}px`);
     wrapper.style.setProperty("--ib-editor-h", `${editorH}px`);
     wrapper.style.setProperty("--ib-editor-rot", `${isLineLike ? 0 : el.rotation}deg`);
     wrapper.style.setProperty("--ib-editor-fs", `${fontSize}px`);

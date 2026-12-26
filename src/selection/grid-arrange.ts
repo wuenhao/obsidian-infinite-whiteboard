@@ -1,3 +1,4 @@
+import { deepClone } from "../model/clone";
 import { BoardElement } from "../model/types";
 import { elementBounds, translateElement } from "./geometry";
 
@@ -74,7 +75,7 @@ export function arrangeElementsInGrid(
       const height = item.bounds.maxY - item.bounds.minY;
       const dx = cursorX - item.bounds.minX;
       const dy = cursorY - item.bounds.minY;
-      const next = structuredClone(item.element);
+      const next = deepClone(item.element);
       translateElement(next, item.element, dx, dy);
       after.push(next);
       cursorX += width + gap;

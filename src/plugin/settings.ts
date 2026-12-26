@@ -1,3 +1,4 @@
+import { deepClone as cloneValue } from "../model/clone";
 import { DEFAULT_EXPORT_FOLDER, normalizeExportFolderPath } from "../export/board-exporter";
 import { BoardBookmark, BrushConfig, BrushKind, BrushPreset, DarkPaperTone, DEFAULT_SETTINGS, EraserMode, InkEngine, LanguageSetting, LaserConfig, PaperDensity, PaperPattern, PaperTone, PluginSettings, PressureMode, SelectionMode, ShapeBarDock, Tool, UiScale } from "../model/types";
 
@@ -53,9 +54,6 @@ function laser(loaded: Partial<LaserConfig> | undefined): LaserConfig {
 
 const BRUSH_KINDS: BrushKind[] = ["ballpoint", "pen", "highlighter"];
 
-function cloneValue<T>(value: T): T {
-  return typeof structuredClone === "function" ? structuredClone(value) : JSON.parse(JSON.stringify(value)) as T;
-}
 
 function mergeFavoriteBrushes(loaded: unknown): BrushPreset[] {
   if (!Array.isArray(loaded)) return cloneValue(DEFAULT_SETTINGS.favoriteBrushes);

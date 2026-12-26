@@ -1,3 +1,4 @@
+import { deepClone } from "../model/clone";
 import { App, Notice, Platform, TFile, TFolder, normalizePath } from "obsidian";
 import { t } from "../i18n";
 import { BoardData, BoardElement, PluginSettings, ScreenPoint } from "../model/types";
@@ -545,7 +546,7 @@ export class BoardIoController {
     drawBackground: boolean,
     allBoardElements?: readonly BoardElement[]
   ): Promise<{ blob: Blob; pixelWidth: number; pixelHeight: number; cssWidth: number; cssHeight: number } | null> {
-    const elementsSnapshot = sourceElements.map((el) => structuredClone(el));
+    const elementsSnapshot = sourceElements.map((el) => deepClone(el));
     const plan = planExportDimensions(
       elementsSnapshot,
       scale,
@@ -554,15 +555,28 @@ export class BoardIoController {
       Platform.isMobileApp ? MAX_EXPORT_PIXELS_MOBILE : MAX_EXPORT_PIXELS_DESKTOP
     );
     if (!plan) return null;
-    const orthoSource = (allBoardElements ?? this.host.getData().elements).map((el) => structuredClone(el));
+    const orthoSource = (allBoardElements ?? this.host.getData().elements).map((el) => deepClone(el));
     const orthoPolylines = orthogonalConnectorPolylines(orthoSource);
-    const settingsSnapshot = structuredClone(this.host.getSettings());
+    const settingsSnapshot = deepClone(this.host.getSettings());
     const notePreviews = new Map<string, NotePreview>();
-    const cachedImages = new Map<string, HTMLImageElement>();
     const exportStrokePathCache = new Map<string, { pointCount: number; path: Path2D }>();
 
     const tempImages = new Map<string, HTMLImageElement>();
-    const missingPaths = new Set<string>();
+    const releaseTempImage = (path: string): void => {
+      const img = tempImages.get(path);
+      if (!img) return;
+      img.onload = null;
+      img.onerror = null;
+      img.src = "";
+      tempImages.delete(path);
+    };
+    const releaseAllTempImages = (): void => {
+      for (const path of [...tempImages.keys()]) releaseTempImage(path);
+    };
+
+    const remainingImageUses = new Map<string, number>();
+    const missingImages: string[] = [];
+    const missingImageSet = new Set<string>();
     const uncachedNotePaths = new Set<string>();
     for (const element of elementsSnapshot) {
       if (element.type === "note") {
@@ -572,34 +586,18 @@ export class BoardIoController {
         continue;
       }
       if (element.type !== "image") continue;
-      const cached = this.host.boardAssets.get(element.path);
-      if (cached && cached.complete && cached.naturalWidth > 0) {
-        cachedImages.set(element.path, cached);
-      } else {
-        missingPaths.add(element.path);
+      const entry = this.host.app.vault.getAbstractFileByPath(element.path);
+      if (!(entry instanceof TFile)) {
+        if (!missingImageSet.has(element.path)) {
+          missingImageSet.add(element.path);
+          missingImages.push(element.path);
+        }
+        continue;
       }
+      remainingImageUses.set(element.path, (remainingImageUses.get(element.path) ?? 0) + 1);
     }
 
-    const missingImages: string[] = [];
     const missingNotes: string[] = [];
-    if (missingPaths.size > 0) {
-      const queue = [...missingPaths];
-      let nextIdx = 0;
-      const workers = Array.from({ length: Math.min(4, queue.length) }, async () => {
-        while (nextIdx < queue.length) {
-          const path = queue[nextIdx++];
-          const entry = this.host.app.vault.getAbstractFileByPath(path);
-          if (!(entry instanceof TFile)) {
-            missingImages.push(path);
-            continue;
-          }
-          const img = await loadTemporaryImage(this.host.app.vault.getResourcePath(entry), 5000);
-          if (img) tempImages.set(path, img);
-          else missingImages.push(path);
-        }
-      });
-      await Promise.all(workers);
-    }
     if (uncachedNotePaths.size > 0) {
       const queue = [...uncachedNotePaths];
       let nextIdx = 0;
@@ -624,12 +622,6 @@ export class BoardIoController {
       await Promise.all(workers);
     }
     if (missingImages.length > 0 || missingNotes.length > 0) {
-      for (const img of tempImages.values()) {
-        img.onload = null;
-        img.onerror = null;
-        img.src = "";
-      }
-      tempImages.clear();
       throw new Error(t("io.exportIncompleteResources", { images: missingImages.length, notes: missingNotes.length }));
     }
 
@@ -638,12 +630,6 @@ export class BoardIoController {
     exportCanvas.height = plan.pixelHeight;
     const ctx = exportCanvas.getContext("2d");
     if (!ctx) {
-      for (const img of tempImages.values()) {
-        img.onload = null;
-        img.onerror = null;
-        img.src = "";
-      }
-      tempImages.clear();
       throw new Error(t("io.canvasError"));
     }
 
@@ -672,11 +658,32 @@ export class BoardIoController {
       ctx.scale(plan.effectiveScale, plan.effectiveScale);
       ctx.translate(-plan.bounds.minX, -plan.bounds.minY);
       for (const element of elementsSnapshot) {
+        if (element.type === "image") {
+          let img = tempImages.get(element.path);
+          if (!img) {
+            const entry = this.host.app.vault.getAbstractFileByPath(element.path);
+            if (!(entry instanceof TFile)) {
+              throw new Error(t("io.exportIncompleteResources", { images: 1, notes: 0 }));
+            }
+            const loaded = await loadTemporaryImage(this.host.app.vault.getResourcePath(entry), 5000);
+            if (!loaded || !loaded.complete || loaded.naturalWidth <= 0) {
+              throw new Error(t("io.exportIncompleteResources", { images: 1, notes: 0 }));
+            }
+            img = loaded;
+            tempImages.set(element.path, img);
+          }
+          drawImageElement(ctx, element, img, img);
+          const left = (remainingImageUses.get(element.path) ?? 1) - 1;
+          if (left <= 0) {
+            remainingImageUses.delete(element.path);
+            releaseTempImage(element.path);
+          } else {
+            remainingImageUses.set(element.path, left);
+          }
+          continue;
+        }
         visitElement(element, {
-          image: image => {
-            const img = tempImages.get(image.path) ?? cachedImages.get(image.path);
-            drawImageElement(ctx, image, img, img);
-          },
+          image: () => {},
           stroke: stroke => {
             const adapted = adaptStrokeForDarkCanvas(stroke, darkCanvas);
             const brush = resolveBrushForStroke(adapted, settingsSnapshot);
@@ -697,12 +704,7 @@ export class BoardIoController {
       return { blob, pixelWidth: plan.pixelWidth, pixelHeight: plan.pixelHeight, cssWidth: plan.cssWidth, cssHeight: plan.cssHeight };
     } finally {
       exportStrokePathCache.clear();
-      for (const img of tempImages.values()) {
-        img.onload = null;
-        img.onerror = null;
-        img.src = "";
-      }
-      tempImages.clear();
+      releaseAllTempImages();
       exportCanvas.width = 1;
       exportCanvas.height = 1;
     }

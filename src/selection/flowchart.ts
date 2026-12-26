@@ -1,3 +1,4 @@
+import { deepClone } from "../model/clone";
 import { BoardElement, BoardShape, ConnectorRouting, ScreenPoint, ShapeKind } from "../model/types";
 import { Bounds, elementBounds, syncConnectorGeometry } from "./geometry";
 
@@ -166,7 +167,7 @@ export function planQuickAdd(
   const cloneSource = source.type === "shape" && source.kind !== "container";
   let node: BoardShape;
   if (cloneSource) {
-    const clone = structuredClone(source as BoardShape);
+    const clone = deepClone(source as BoardShape);
     node = {
       ...clone,
       id: nextId(),
@@ -242,8 +243,22 @@ export function planQuickAdd(
         }
       }
       if (!placed) {
-        node.x = baseX + 2 * px;
-        node.y = baseY + 2 * py;
+        outer: for (let p = 2; p <= 6; p += 1) {
+          for (const q of [0, 1, -1, 2, -2]) {
+            const cx = baseX + p * px + q * qx;
+            const cy = baseY + p * py + q * qy;
+            if (!collidesAt(cx, cy)) {
+              node.x = cx;
+              node.y = cy;
+              placed = true;
+              break outer;
+            }
+          }
+        }
+      }
+      if (!placed) {
+        node.x = baseX + 7 * px;
+        node.y = baseY + 7 * py;
       }
     }
   }

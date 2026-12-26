@@ -1,3 +1,4 @@
+import { deepClone } from "../model/clone";
 import { setIcon } from "obsidian";
 import { t } from "../i18n";
 import { BrushConfig, BrushKind, BrushPreset, EraserMode, InkEngine, PluginSettings, Point, PressureMode, SelectionMode, Tool } from "../model/types";
@@ -324,7 +325,7 @@ export class BrushSettingsPanel {
       });
       addPreset.addEventListener("click", () => {
         const id = `preset-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
-        this.settings.favoriteBrushes = [...this.settings.favoriteBrushes, { id, ...structuredClone(brush) }].slice(0, 6);
+        this.settings.favoriteBrushes = [...this.settings.favoriteBrushes, { id, ...deepClone(brush) }].slice(0, 6);
         this.actions.saveSettings();
         this.render(tool, colorOnlyRequested);
       }, { signal });

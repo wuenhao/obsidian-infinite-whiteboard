@@ -1,3 +1,4 @@
+import { deepClone } from "../model/clone";
 import { BoardElement, Point, ScreenPoint, Stroke } from "../model/types";
 import { ElementSpatialIndex } from "../rendering/spatial-index";
 import { eraseStrokeAt, eraseWholeStrokeAt } from "./stroke-eraser";
@@ -127,7 +128,7 @@ export interface HoldShapePreview {
 }
 
 export function buildSnappedStroke(rawStroke: Stroke, preview: HoldShapePreview, updatedAt = new Date().toISOString()): Stroke {
-  const nextBrush = rawStroke.brush ? structuredClone(rawStroke.brush) : undefined;
+  const nextBrush = rawStroke.brush ? deepClone(rawStroke.brush) : undefined;
   if (nextBrush?.inkEngine === "calligraphy") {
     nextBrush.taper = 0;
     nextBrush.stabilization = 0;

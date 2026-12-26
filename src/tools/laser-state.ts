@@ -1,8 +1,9 @@
+import { deepClone } from "../model/clone";
 import { LaserConfig, LaserStroke, Point } from "../model/types";
 import { makeId } from "../model/board";
 
 export function createLaserStroke(point: Point, config: LaserConfig): LaserStroke {
-  return { id: makeId("laser"), points: [point], config: structuredClone(config), completedAt: null };
+  return { id: makeId("laser"), points: [point], config: deepClone(config), completedAt: null };
 }
 
 export function appendLaserPoint(stroke: LaserStroke, point: Point, minimumDistance = 0.18): boolean {

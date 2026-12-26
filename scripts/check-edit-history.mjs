@@ -265,3 +265,43 @@ console.log("✓ undo/redo discard unfinished selection previews; completed move
 
   console.log("✓ M22 note card rename rebinds undoably on v6, preserves B01 on legacy boards, and guards stale preview reads");
 }
+
+// MAJOR-04, MAJOR-05, MAJOR-06
+{
+  const { view, files, contents, writes } = harness();
+  const baseBoard = JSON.parse(contents.get(files.a.path));
+  const now = "2026-12-26T00:00:00.000Z";
+  baseBoard.elements = [
+    { id: "m04-a", type: "shape", kind: "rectangle", createdAt: now, updatedAt: now, x: 0, y: 0, width: 100, height: 60, rotation: 0, strokeColor: "#111", strokeWidth: 2 },
+    { id: "m04-b", type: "shape", kind: "rectangle", createdAt: now, updatedAt: now, x: 140, y: 0, width: 100, height: 60, rotation: 0, strokeColor: "#111", strokeWidth: 2 },
+    { id: "m05-t", type: "text", variant: "text", createdAt: now, updatedAt: now, x: 0, y: 120, width: 160, height: 40, rotation: 0, text: "很长的未修改文本内容测试", fontSize: 18, color: "#111" }
+  ];
+  contents.set(files.a.path, JSON.stringify(baseBoard));
+  await view.onLoadFile(files.a);
+  view.plugin.saveSettings = async () => {};
+  writes.length = 0;
+
+  // MAJOR-04: group, ungroup, undo, redo must NOT dirty board or trigger board saves
+  view.selection.setSelected(["m04-a", "m04-b"]);
+  view.selectionActions.groupSelection();
+  assert.equal(view.dirty, false, "MAJOR-04: grouping must not dirty .board");
+  view.undo();
+  assert.equal(view.dirty, false, "MAJOR-04: undoing group must not dirty .board");
+  view.redo();
+  assert.equal(view.dirty, false, "MAJOR-04: redoing group must not dirty .board");
+  view.selection.setSelected(["m04-a", "m04-b"]);
+  view.selectionActions.ungroupSelection();
+  assert.equal(view.dirty, false, "MAJOR-04: ungrouping must not dirty .board");
+  assert.equal(writes.length, 0, "MAJOR-04: settings-only group commands must perform zero .board writes");
+
+  // MAJOR-05: committing unchanged text must NOT resize height or dirty board
+  const origHeight = view.data.elements[2].height;
+  assert.equal(view.selectionActions.commitTextEdit("m05-t", "很长的未修改文本内容测试"), true);
+  assert.equal(view.data.elements[2].height, origHeight, "MAJOR-05: unchanged text must not auto-grow");
+  assert.equal(view.dirty, false, "MAJOR-05: unchanged text must not dirty board");
+
+  // MAJOR-06: invalidating 100 unrelated Markdown files allocates zero entries
+  for (let i = 0; i < 100; i++) view.notePreviews.invalidate(`Notes/unrelated-${i}.md`);
+  assert.equal(view.notePreviews.pendingTokens.size, 0, "MAJOR-06: unrelated invalidations must not retain entries");
+  console.log("✓ MAJOR-04 settings-only group commands, MAJOR-05 unchanged text no-op, MAJOR-06 bounded NotePreviewCache tokens");
+}

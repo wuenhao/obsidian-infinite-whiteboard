@@ -1960,6 +1960,11 @@ function parseBoard(raw) {
   return parseBoardWithSourceVersion(raw).board;
 }
 
+// src/model/clone.ts
+function deepClone(value) {
+  return typeof globalThis.structuredClone === "function" ? globalThis.structuredClone(value) : JSON.parse(JSON.stringify(value));
+}
+
 // src/model/element-visitor.ts
 function visitElement(element, handlers) {
   switch (element.type) {
@@ -2787,9 +2792,9 @@ function syncConnectedShapes(elements, movedIds, now = (/* @__PURE__ */ new Date
     if (Math.abs(next.x - el.x) < 1e-4 && Math.abs(next.y - el.y) < 1e-4 && Math.abs(next.width - el.width) < 1e-4 && Math.abs(next.rotation - el.rotation) < 1e-4) {
       continue;
     }
-    before.push(structuredClone(el));
+    before.push(deepClone(el));
     elements[i] = next;
-    after.push(structuredClone(next));
+    after.push(deepClone(next));
   }
   return { before, after };
 }
@@ -5257,6 +5262,11 @@ function registerBoardEmbedProcessor(plugin, getSettings) {
           renderBoardPreviewToCanvas(canvas, board, getSettings(), decodedImages, notePreviews);
         } catch (e) {
           if (!stillCurrent()) return;
+          loadedBoard = null;
+          releaseEmbedImages(decodedImages);
+          notePreviews.clear();
+          canvas.width = 1;
+          canvas.height = 1;
           titleEl.setText(targetFile.basename);
           metaEl.setText(t("embed.error"));
         }
@@ -5299,6 +5309,16 @@ function registerBoardEmbedProcessor(plugin, getSettings) {
         }
       }));
       child.registerEvent(plugin.app.vault.on("delete", (file) => {
+        if (file.path === targetFile.path) {
+          loadedBoard = null;
+          releaseEmbedImages(decodedImages);
+          notePreviews.clear();
+          canvas.width = 1;
+          canvas.height = 1;
+          titleEl.setText(targetFile.basename);
+          metaEl.setText(t("embed.error"));
+          return;
+        }
         if (referencedImagePaths.has(file.path)) scheduleReload(file.path);
         else if (referencedNotePaths.has(file.path)) scheduleReload();
       }));
@@ -5452,6 +5472,9 @@ var MAX_EXPORT_PIXELS_DESKTOP = 33554432;
 var MAX_EXPORT_PIXELS_MOBILE = 16777216;
 var EXPORT_PADDING = 40;
 function planExportDimensions(elements, requestedScale, padding = EXPORT_PADDING, maxDimension = MAX_EXPORT_DIMENSION, maxTotalPixels = MAX_EXPORT_PIXELS_DESKTOP) {
+  if (!Number.isFinite(requestedScale) || requestedScale <= 0 || !Number.isFinite(maxDimension) || maxDimension < 1 || !Number.isFinite(maxTotalPixels) || maxTotalPixels < 1 || !Number.isFinite(padding) || padding < 0) {
+    return null;
+  }
   const raw = unionBounds(elements);
   if (!raw) return null;
   const bounds = {
@@ -5460,17 +5483,37 @@ function planExportDimensions(elements, requestedScale, padding = EXPORT_PADDING
     maxX: raw.maxX + padding,
     maxY: raw.maxY + padding
   };
-  const cssWidth = Math.max(1, bounds.maxX - bounds.minX);
-  const cssHeight = Math.max(1, bounds.maxY - bounds.minY);
-  const maxDimScale = Math.min(requestedScale, maxDimension / cssWidth, maxDimension / cssHeight);
-  const maxPixelScale = Math.sqrt(Math.max(1, maxTotalPixels) / Math.max(1, cssWidth * cssHeight));
-  const effectiveScale = Math.max(Number.MIN_VALUE, Math.min(maxDimScale, maxPixelScale));
+  const cssWidth = bounds.maxX - bounds.minX;
+  const cssHeight = bounds.maxY - bounds.minY;
+  if (!Number.isFinite(cssWidth) || !Number.isFinite(cssHeight) || cssWidth <= 0 || cssHeight <= 0) {
+    return null;
+  }
+  const safeCssW = Math.max(1, cssWidth);
+  const safeCssH = Math.max(1, cssHeight);
+  const safeMaxDim = Math.floor(maxDimension);
+  const safeMaxPixels = Math.floor(maxTotalPixels);
+  const maxDimScale = Math.min(requestedScale, safeMaxDim / safeCssW, safeMaxDim / safeCssH);
+  const maxPixelScale = Math.sqrt(Math.max(1, safeMaxPixels) / Math.max(1, safeCssW * safeCssH));
+  const initialScale = Math.max(Number.MIN_VALUE, Math.min(maxDimScale, maxPixelScale));
+  let pixelWidth = Math.max(1, Math.min(safeMaxDim, Math.floor(safeCssW * initialScale)));
+  let pixelHeight = Math.max(1, Math.min(safeMaxDim, Math.floor(safeCssH * initialScale)));
+  if (pixelWidth * pixelHeight > safeMaxPixels) {
+    const ratio = Math.sqrt(safeMaxPixels / (pixelWidth * pixelHeight));
+    pixelWidth = Math.max(1, Math.floor(pixelWidth * ratio));
+    pixelHeight = Math.max(1, Math.floor(pixelHeight * ratio));
+    while (pixelWidth * pixelHeight > safeMaxPixels && (pixelWidth > 1 || pixelHeight > 1)) {
+      if (pixelWidth >= pixelHeight && pixelWidth > 1) pixelWidth -= 1;
+      else if (pixelHeight > 1) pixelHeight -= 1;
+      else break;
+    }
+  }
+  const effectiveScale = Math.max(Number.MIN_VALUE, Math.min(pixelWidth / safeCssW, pixelHeight / safeCssH));
   return {
     bounds,
-    cssWidth,
-    cssHeight,
-    pixelWidth: Math.max(1, Math.min(maxDimension, Math.round(cssWidth * effectiveScale))),
-    pixelHeight: Math.max(1, Math.min(maxDimension, Math.round(cssHeight * effectiveScale))),
+    cssWidth: safeCssW,
+    cssHeight: safeCssH,
+    pixelWidth,
+    pixelHeight,
     effectiveScale
   };
 }
@@ -6329,11 +6372,8 @@ function laser(loaded) {
   };
 }
 var BRUSH_KINDS = ["ballpoint", "pen", "highlighter"];
-function cloneValue(value) {
-  return typeof structuredClone === "function" ? structuredClone(value) : JSON.parse(JSON.stringify(value));
-}
 function mergeFavoriteBrushes(loaded) {
-  if (!Array.isArray(loaded)) return cloneValue(DEFAULT_SETTINGS.favoriteBrushes);
+  if (!Array.isArray(loaded)) return deepClone(DEFAULT_SETTINGS.favoriteBrushes);
   const out = [];
   for (const item of loaded) {
     if (out.length >= 6) break;
@@ -6383,7 +6423,7 @@ function mergeSettings(loaded) {
   var _a, _b, _c, _d, _e, _f, _g, _h, _i, _j, _k, _l;
   const activeTool = (loaded == null ? void 0 : loaded.activeTool) && TOOLS.includes(loaded.activeTool) ? loaded.activeTool : DEFAULT_SETTINGS.activeTool;
   return {
-    ...cloneValue(DEFAULT_SETTINGS),
+    ...deepClone(DEFAULT_SETTINGS),
     ...loaded,
     activeTool,
     brushes: {
@@ -7003,6 +7043,12 @@ var CommandHistory = class {
       this.retainedBytes -= (_c = (_b = this.undoStack.shift()) == null ? void 0 : _b.bytes) != null ? _c : 0;
     }
   }
+  peekUndo() {
+    return this.undoStack.length ? this.undoStack[this.undoStack.length - 1].command : null;
+  }
+  peekRedo() {
+    return this.redoStack.length ? this.redoStack[this.redoStack.length - 1].command : null;
+  }
   undo(state) {
     const entry = this.undoStack.pop();
     if (!entry) return state;
@@ -7026,7 +7072,7 @@ var CommandHistory = class {
 
 // src/history/element-commands.ts
 function cloneElements(elements) {
-  return elements.map((element) => structuredClone(element));
+  return elements.map((element) => deepClone(element));
 }
 function estimatedBytes(value) {
   return JSON.stringify(value).length * 2;
@@ -7034,8 +7080,8 @@ function estimatedBytes(value) {
 var ReplaceElementsCommand = class {
   constructor(before, after, label = t("cmd.edit"), beforeCamera, afterCamera) {
     this.label = label;
-    this.before = before.map((entry) => ({ index: entry.index, element: structuredClone(entry.element) }));
-    this.after = after.map((entry) => ({ index: entry.index, element: structuredClone(entry.element) }));
+    this.before = before.map((entry) => ({ index: entry.index, element: deepClone(entry.element) }));
+    this.after = after.map((entry) => ({ index: entry.index, element: deepClone(entry.element) }));
     this.beforeCamera = beforeCamera ? { ...beforeCamera } : void 0;
     this.afterCamera = afterCamera ? { ...afterCamera } : void 0;
     this.changedIds = new Set([...this.before, ...this.after].map((entry) => entry.element.id));
@@ -7050,7 +7096,7 @@ var ReplaceElementsCommand = class {
   apply(state, entries, camera) {
     const elements = state.elements.filter((element) => !this.changedIds.has(element.id));
     for (const entry of entries) {
-      elements.splice(Math.min(entry.index, elements.length), 0, structuredClone(entry.element));
+      elements.splice(Math.min(entry.index, elements.length), 0, deepClone(entry.element));
     }
     return { ...state, elements, camera: camera ? { ...camera } : state.camera };
   }
@@ -7074,7 +7120,7 @@ var UpdateElementsCommand = class {
       ...state,
       elements: state.elements.map((element) => {
         const replacement = byId.get(element.id);
-        return replacement ? structuredClone(replacement) : element;
+        return replacement ? deepClone(replacement) : element;
       })
     };
   }
@@ -7082,7 +7128,7 @@ var UpdateElementsCommand = class {
 var DeleteElementsCommand = class {
   constructor(entries) {
     this.label = t("cmd.delete");
-    this.entries = entries.map((entry) => ({ index: entry.index, element: structuredClone(entry.element) }));
+    this.entries = entries.map((entry) => ({ index: entry.index, element: deepClone(entry.element) }));
     this.estimatedBytes = estimatedBytes(this.entries);
   }
   execute(state) {
@@ -7092,7 +7138,7 @@ var DeleteElementsCommand = class {
   undo(state) {
     const elements = [...state.elements];
     for (const entry of [...this.entries].sort((a, b) => a.index - b.index)) {
-      elements.splice(Math.min(entry.index, elements.length), 0, structuredClone(entry.element));
+      elements.splice(Math.min(entry.index, elements.length), 0, deepClone(entry.element));
     }
     return { ...state, elements };
   }
@@ -7100,14 +7146,14 @@ var DeleteElementsCommand = class {
 var InsertElementsCommand = class {
   constructor(entries, label = t("cmd.insert")) {
     this.label = label;
-    this.entries = entries.map((entry) => ({ index: entry.index, element: structuredClone(entry.element) }));
+    this.entries = entries.map((entry) => ({ index: entry.index, element: deepClone(entry.element) }));
     this.estimatedBytes = estimatedBytes(this.entries);
   }
   execute(state) {
     const existing = new Set(state.elements.map((element) => element.id));
     const elements = [...state.elements];
     for (const entry of [...this.entries].sort((a, b) => a.index - b.index)) {
-      if (!existing.has(entry.element.id)) elements.splice(Math.min(entry.index, elements.length), 0, structuredClone(entry.element));
+      if (!existing.has(entry.element.id)) elements.splice(Math.min(entry.index, elements.length), 0, deepClone(entry.element));
     }
     return { ...state, elements };
   }
@@ -7140,16 +7186,17 @@ var UpdateBoardGroupsCommand = class {
   constructor(before, after, applyGroups, label) {
     this.applyGroups = applyGroups;
     this.label = label;
-    this.before = before ? structuredClone(before) : null;
-    this.after = after ? structuredClone(after) : null;
+    this.persistsToBoard = false;
+    this.before = before ? deepClone(before) : null;
+    this.after = after ? deepClone(after) : null;
     this.estimatedBytes = estimatedBytes([this.before, this.after]);
   }
   execute(state) {
-    this.applyGroups(this.after ? structuredClone(this.after) : null);
+    this.applyGroups(this.after ? deepClone(this.after) : null);
     return { ...state };
   }
   undo(state) {
-    this.applyGroups(this.before ? structuredClone(this.before) : null);
+    this.applyGroups(this.before ? deepClone(this.before) : null);
     return { ...state };
   }
 };
@@ -7227,6 +7274,15 @@ var BoardHistory = class {
     this.pending = null;
     this.commands.record(command);
   }
+  peekUndoPersistsToBoard() {
+    if (this.pending) return true;
+    const cmd = this.commands.peekUndo();
+    return cmd ? cmd.persistsToBoard !== false : true;
+  }
+  peekRedoPersistsToBoard() {
+    const cmd = this.commands.peekRedo();
+    return cmd ? cmd.persistsToBoard !== false : true;
+  }
   undo(current) {
     this.commit(current);
     return this.commands.undo(current);
@@ -7251,6 +7307,12 @@ var BoardEditCoordinator = class {
     const next = alreadyApplied ? board : command.execute(board);
     this.history.recordApplied(command);
     return next;
+  }
+  peekUndoPersistsToBoard() {
+    return this.history.peekUndoPersistsToBoard();
+  }
+  peekRedoPersistsToBoard() {
+    return this.history.peekRedoPersistsToBoard();
   }
   undo(board) {
     if (!this.allowed()) return null;
@@ -8283,7 +8345,7 @@ function selectedEditable(elements, selectedIds) {
   return elements.filter((element) => selectedIds.has(element.id) && !element.locked && !isBoundConnector(element));
 }
 function alignElements(elements, selectedIds, alignment) {
-  const result = elements.map((element) => selectedIds.has(element.id) && !element.locked ? structuredClone(element) : element);
+  const result = elements.map((element) => selectedIds.has(element.id) && !element.locked ? deepClone(element) : element);
   const selected = selectedEditable(result, selectedIds);
   if (selected.length < 2) return result;
   const bounds = selected.map(elementBounds);
@@ -8293,12 +8355,12 @@ function alignElements(elements, selectedIds, alignment) {
     const current = alignment === "left" ? bound.minX : alignment === "right" ? bound.maxX : alignment === "top" ? bound.minY : alignment === "bottom" ? bound.maxY : alignment === "center-x" ? (bound.minX + bound.maxX) / 2 : (bound.minY + bound.maxY) / 2;
     const horizontal = alignment === "left" || alignment === "right" || alignment === "center-x";
     const delta = target - current;
-    if (Math.abs(delta) > 1e-9) translateElement(element, structuredClone(element), horizontal ? delta : 0, horizontal ? 0 : delta);
+    if (Math.abs(delta) > 1e-9) translateElement(element, deepClone(element), horizontal ? delta : 0, horizontal ? 0 : delta);
   });
   return result;
 }
 function distributeElements(elements, selectedIds, direction) {
-  const result = elements.map((element) => selectedIds.has(element.id) && !element.locked ? structuredClone(element) : element);
+  const result = elements.map((element) => selectedIds.has(element.id) && !element.locked ? deepClone(element) : element);
   const selected = selectedEditable(result, selectedIds);
   if (selected.length < 3) return result;
   const entries = selected.map((element) => ({ element, bounds: elementBounds(element) })).sort((left, right) => direction === "horizontal" ? left.bounds.minX - right.bounds.minX : left.bounds.minY - right.bounds.minY);
@@ -8311,13 +8373,13 @@ function distributeElements(elements, selectedIds, direction) {
   for (const entry of entries) {
     const current = direction === "horizontal" ? entry.bounds.minX : entry.bounds.minY;
     const delta = cursor - current;
-    if (Math.abs(delta) > 1e-9) translateElement(entry.element, structuredClone(entry.element), direction === "horizontal" ? delta : 0, direction === "vertical" ? delta : 0);
+    if (Math.abs(delta) > 1e-9) translateElement(entry.element, deepClone(entry.element), direction === "horizontal" ? delta : 0, direction === "vertical" ? delta : 0);
     cursor += (direction === "horizontal" ? entry.bounds.maxX - entry.bounds.minX : entry.bounds.maxY - entry.bounds.minY) + gap;
   }
   return result;
 }
 function rotateBox(box, degrees) {
-  const result = structuredClone(box);
+  const result = deepClone(box);
   result.rotation = ((result.rotation + degrees) % 360 + 360) % 360;
   result.updatedAt = (/* @__PURE__ */ new Date()).toISOString();
   return result;
@@ -8339,7 +8401,7 @@ function rotateBoxFromBottomHandle(box, point, options) {
   const centerY = box.y + box.height / 2;
   const rawDegrees = Math.atan2(point.y - centerY, point.x - centerX) * 180 / Math.PI - 90;
   const snapped = snapRotationAngle(rawDegrees, (options == null ? void 0 : options.shiftKey) ? { step: 15 } : { snapThreshold: 5 });
-  const result = structuredClone(box);
+  const result = deepClone(box);
   result.rotation = snapped.angle;
   result.updatedAt = (/* @__PURE__ */ new Date()).toISOString();
   return { box: result, angle: Math.round(snapped.angle) % 360, snapped: snapped.snapped };
@@ -8348,7 +8410,7 @@ function rotateBoxToPoint(box, point) {
   const centerX = box.x + box.width / 2;
   const centerY = box.y + box.height / 2;
   const degrees = Math.atan2(point.y - centerY, point.x - centerX) * 180 / Math.PI + 90;
-  const result = structuredClone(box);
+  const result = deepClone(box);
   result.rotation = (degrees % 360 + 360) % 360;
   result.updatedAt = (/* @__PURE__ */ new Date()).toISOString();
   return result;
@@ -8385,7 +8447,7 @@ function cropImage(image, margins) {
   const right = Math.min(0.9 - left, Math.max(0, margins.right));
   const top = Math.min(0.9, Math.max(0, margins.top));
   const bottom = Math.min(0.9 - top, Math.max(0, margins.bottom));
-  if (left + right + top + bottom <= 1e-9) return structuredClone(image);
+  if (left + right + top + bottom <= 1e-9) return deepClone(image);
   const widthScale = 1 - left - right;
   const heightScale = 1 - top - bottom;
   const centerX = image.x + image.width / 2;
@@ -8395,7 +8457,7 @@ function cropImage(image, margins) {
   const radians = image.rotation * Math.PI / 180;
   const shiftedCenterX = centerX + localShiftX * Math.cos(radians) - localShiftY * Math.sin(radians);
   const shiftedCenterY = centerY + localShiftX * Math.sin(radians) + localShiftY * Math.cos(radians);
-  const result = structuredClone(image);
+  const result = deepClone(image);
   result.width = image.width * widthScale;
   result.height = image.height * heightScale;
   result.x = shiftedCenterX - result.width / 2;
@@ -8410,7 +8472,7 @@ function cropImage(image, margins) {
   return result;
 }
 function resetImageCrop(image) {
-  if (image.crop.x === 0 && image.crop.y === 0 && image.crop.width === 1 && image.crop.height === 1) return structuredClone(image);
+  if (image.crop.x === 0 && image.crop.y === 0 && image.crop.width === 1 && image.crop.height === 1) return deepClone(image);
   const fullWidth = image.width / image.crop.width;
   const fullHeight = image.height / image.crop.height;
   const visibleSourceCenterX = image.crop.x + image.crop.width / 2;
@@ -8422,7 +8484,7 @@ function resetImageCrop(image) {
   const currentCenterY = image.y + image.height / 2;
   const fullCenterX = currentCenterX + localShiftX * Math.cos(radians) - localShiftY * Math.sin(radians);
   const fullCenterY = currentCenterY + localShiftX * Math.sin(radians) + localShiftY * Math.cos(radians);
-  const result = structuredClone(image);
+  const result = deepClone(image);
   result.x = fullCenterX - fullWidth / 2;
   result.y = fullCenterY - fullHeight / 2;
   result.width = fullWidth;
@@ -8507,7 +8569,7 @@ var SelectionController = class {
     if (this.drag) {
       for (const element of elements) {
         if (this.ids.has(element.id) && !this.drag.originals.has(element.id)) {
-          this.drag.originals.set(element.id, structuredClone(element));
+          this.drag.originals.set(element.id, deepClone(element));
         }
       }
       this.drag.baseSelection = new Set(this.ids);
@@ -8553,7 +8615,7 @@ var SelectionController = class {
     }
     if (this.ids.size !== 1 || hit && rotatableBox && hit.id !== rotatableBox.id) this.imageEditMode = null;
     const originals = /* @__PURE__ */ new Map();
-    for (const element of this.selected(elements)) originals.set(element.id, structuredClone(element));
+    for (const element of this.selected(elements)) originals.set(element.id, deepClone(element));
     this.drag = {
       pointerId,
       kind: imageHandle ? "crop" : rotationAnchor ? "rotate" : endpointHit ? "endpoint" : boxHandleHit || handle ? "resize" : hit ? "move" : mode === "rectangle" ? "marquee" : "lasso",
@@ -8705,8 +8767,8 @@ var SelectionController = class {
       }
     }
     return {
-      before: [...drag.originals.values()].map((element) => structuredClone(element)),
-      after: this.selected(elements).map((element) => structuredClone(element))
+      before: [...drag.originals.values()].map((element) => deepClone(element)),
+      after: this.selected(elements).map((element) => deepClone(element))
     };
   }
   cancel(elements) {
@@ -8717,7 +8779,7 @@ var SelectionController = class {
     if (!drag.changed) return false;
     for (const element of elements) {
       const original = drag.originals.get(element.id);
-      if (original) Object.assign(element, structuredClone(original));
+      if (original) Object.assign(element, deepClone(original));
     }
     return true;
   }
@@ -8843,7 +8905,7 @@ var TOOL_DEFINITIONS = [
 
 // src/tools/laser-state.ts
 function createLaserStroke(point, config) {
-  return { id: makeId("laser"), points: [point], config: structuredClone(config), completedAt: null };
+  return { id: makeId("laser"), points: [point], config: deepClone(config), completedAt: null };
 }
 function appendLaserPoint(stroke, point, minimumDistance = 0.18) {
   const previous = stroke.points[stroke.points.length - 1];
@@ -9407,7 +9469,7 @@ function applyIncrementalIndexAndCacheDiff(previous, updated, spatialIndex, stro
 var HOLD_DELAY_MS = 450;
 var STILLNESS_RADIUS_PX = 10;
 function buildSnappedStroke(rawStroke, preview, updatedAt = (/* @__PURE__ */ new Date()).toISOString()) {
-  const nextBrush = rawStroke.brush ? structuredClone(rawStroke.brush) : void 0;
+  const nextBrush = rawStroke.brush ? deepClone(rawStroke.brush) : void 0;
   if ((nextBrush == null ? void 0 : nextBrush.inkEngine) === "calligraphy") {
     nextBrush.taper = 0;
     nextBrush.stabilization = 0;
@@ -9625,6 +9687,7 @@ var ImageAssetCache = class {
     this.retryTimers = /* @__PURE__ */ new Map();
     this.inFlightLoads = /* @__PURE__ */ new Set();
     this.loadQueue = [];
+    this.deferredOverBudget = /* @__PURE__ */ new Set();
     this.visible = /* @__PURE__ */ new Set();
     this.visibilityManaged = false;
     this.decodedBytes = 0;
@@ -9654,7 +9717,18 @@ var ImageAssetCache = class {
   }
   retainVisible(paths) {
     this.visibilityManaged = true;
-    this.visible = new Set(paths);
+    const nextVisible = new Set(paths);
+    let changed = nextVisible.size !== this.visible.size;
+    if (!changed) {
+      for (const path of nextVisible) {
+        if (!this.visible.has(path)) {
+          changed = true;
+          break;
+        }
+      }
+    }
+    if (changed) this.deferredOverBudget.clear();
+    this.visible = nextVisible;
     for (const path of this.retryTimers.keys()) {
       if (!this.visible.has(path)) this.clearRetry(path);
     }
@@ -9713,7 +9787,7 @@ var ImageAssetCache = class {
     return canvas;
   }
   load(path) {
-    if (this.images.has(path) || this.retryTimers.has(path) || this.loadQueue.includes(path)) return;
+    if (this.images.has(path) || this.retryTimers.has(path) || this.deferredOverBudget.has(path) || this.loadQueue.includes(path)) return;
     if (this.inFlightLoads.size >= this.maxConcurrentLoads) {
       this.loadQueue.push(path);
       return;
@@ -9791,7 +9865,7 @@ var ImageAssetCache = class {
       this.dropMipmap(oldest);
     }
   }
-  delete(path) {
+  delete(path, preserveDeferred = false) {
     var _a;
     const image = this.images.get(path);
     if (image) {
@@ -9802,6 +9876,7 @@ var ImageAssetCache = class {
     this.inFlightLoads.delete(path);
     const queuedIdx = this.loadQueue.indexOf(path);
     if (queuedIdx >= 0) this.loadQueue.splice(queuedIdx, 1);
+    if (!preserveDeferred) this.deferredOverBudget.delete(path);
     this.dropMipmap(path);
     this.images.delete(path);
     this.decodedBytes -= (_a = this.estimatedBytes.get(path)) != null ? _a : 0;
@@ -9814,6 +9889,7 @@ var ImageAssetCache = class {
     this.retryTimers.clear();
     this.retryAttempts.clear();
     this.inFlightLoads.clear();
+    this.deferredOverBudget.clear();
     this.loadQueue.length = 0;
     this.totalMipmapBytes = 0;
     this.visible.clear();
@@ -9846,10 +9922,12 @@ var ImageAssetCache = class {
       this.delete(offscreen);
     }
     const hardLimit = this.hardMaxDecodedBytes;
-    while (this.decodedBytes > hardLimit && this.images.size > 1) {
-      const oldest = this.images.keys().next().value;
-      if (oldest === void 0) break;
-      this.delete(oldest);
+    while (this.decodedBytes > hardLimit && this.images.size > 0) {
+      const offscreen = [...this.images.keys()].find((path) => !this.visible.has(path));
+      const victim = offscreen != null ? offscreen : this.images.keys().next().value;
+      if (victim === void 0) break;
+      if (this.visible.has(victim)) this.deferredOverBudget.add(victim);
+      this.delete(victim, true);
     }
   }
 };
@@ -10913,8 +10991,8 @@ var BoardIoController = class {
     }
   }
   async renderElementsToBlob(sourceElements, scale, mime, drawBackground, allBoardElements) {
-    var _a, _b;
-    const elementsSnapshot = sourceElements.map((el) => structuredClone(el));
+    var _a, _b, _c, _d;
+    const elementsSnapshot = sourceElements.map((el) => deepClone(el));
     const plan = planExportDimensions(
       elementsSnapshot,
       scale,
@@ -10923,14 +11001,26 @@ var BoardIoController = class {
       import_obsidian9.Platform.isMobileApp ? MAX_EXPORT_PIXELS_MOBILE : MAX_EXPORT_PIXELS_DESKTOP
     );
     if (!plan) return null;
-    const orthoSource = (allBoardElements != null ? allBoardElements : this.host.getData().elements).map((el) => structuredClone(el));
+    const orthoSource = (allBoardElements != null ? allBoardElements : this.host.getData().elements).map((el) => deepClone(el));
     const orthoPolylines = orthogonalConnectorPolylines(orthoSource);
-    const settingsSnapshot = structuredClone(this.host.getSettings());
+    const settingsSnapshot = deepClone(this.host.getSettings());
     const notePreviews = /* @__PURE__ */ new Map();
-    const cachedImages = /* @__PURE__ */ new Map();
     const exportStrokePathCache = /* @__PURE__ */ new Map();
     const tempImages = /* @__PURE__ */ new Map();
-    const missingPaths = /* @__PURE__ */ new Set();
+    const releaseTempImage = (path) => {
+      const img = tempImages.get(path);
+      if (!img) return;
+      img.onload = null;
+      img.onerror = null;
+      img.src = "";
+      tempImages.delete(path);
+    };
+    const releaseAllTempImages = () => {
+      for (const path of [...tempImages.keys()]) releaseTempImage(path);
+    };
+    const remainingImageUses = /* @__PURE__ */ new Map();
+    const missingImages = [];
+    const missingImageSet = /* @__PURE__ */ new Set();
     const uncachedNotePaths = /* @__PURE__ */ new Set();
     for (const element of elementsSnapshot) {
       if (element.type === "note") {
@@ -10940,33 +11030,17 @@ var BoardIoController = class {
         continue;
       }
       if (element.type !== "image") continue;
-      const cached = this.host.boardAssets.get(element.path);
-      if (cached && cached.complete && cached.naturalWidth > 0) {
-        cachedImages.set(element.path, cached);
-      } else {
-        missingPaths.add(element.path);
-      }
-    }
-    const missingImages = [];
-    const missingNotes = [];
-    if (missingPaths.size > 0) {
-      const queue = [...missingPaths];
-      let nextIdx = 0;
-      const workers = Array.from({ length: Math.min(4, queue.length) }, async () => {
-        while (nextIdx < queue.length) {
-          const path = queue[nextIdx++];
-          const entry = this.host.app.vault.getAbstractFileByPath(path);
-          if (!(entry instanceof import_obsidian9.TFile)) {
-            missingImages.push(path);
-            continue;
-          }
-          const img = await loadTemporaryImage(this.host.app.vault.getResourcePath(entry), 5e3);
-          if (img) tempImages.set(path, img);
-          else missingImages.push(path);
+      const entry = this.host.app.vault.getAbstractFileByPath(element.path);
+      if (!(entry instanceof import_obsidian9.TFile)) {
+        if (!missingImageSet.has(element.path)) {
+          missingImageSet.add(element.path);
+          missingImages.push(element.path);
         }
-      });
-      await Promise.all(workers);
+        continue;
+      }
+      remainingImageUses.set(element.path, ((_c = remainingImageUses.get(element.path)) != null ? _c : 0) + 1);
     }
+    const missingNotes = [];
     if (uncachedNotePaths.size > 0) {
       const queue = [...uncachedNotePaths];
       let nextIdx = 0;
@@ -10989,12 +11063,6 @@ var BoardIoController = class {
       await Promise.all(workers);
     }
     if (missingImages.length > 0 || missingNotes.length > 0) {
-      for (const img of tempImages.values()) {
-        img.onload = null;
-        img.onerror = null;
-        img.src = "";
-      }
-      tempImages.clear();
       throw new Error(t("io.exportIncompleteResources", { images: missingImages.length, notes: missingNotes.length }));
     }
     const exportCanvas = document.createElement("canvas");
@@ -11002,12 +11070,6 @@ var BoardIoController = class {
     exportCanvas.height = plan.pixelHeight;
     const ctx = exportCanvas.getContext("2d");
     if (!ctx) {
-      for (const img of tempImages.values()) {
-        img.onload = null;
-        img.onerror = null;
-        img.src = "";
-      }
-      tempImages.clear();
       throw new Error(t("io.canvasError"));
     }
     try {
@@ -11033,11 +11095,32 @@ var BoardIoController = class {
       ctx.scale(plan.effectiveScale, plan.effectiveScale);
       ctx.translate(-plan.bounds.minX, -plan.bounds.minY);
       for (const element of elementsSnapshot) {
+        if (element.type === "image") {
+          let img = tempImages.get(element.path);
+          if (!img) {
+            const entry = this.host.app.vault.getAbstractFileByPath(element.path);
+            if (!(entry instanceof import_obsidian9.TFile)) {
+              throw new Error(t("io.exportIncompleteResources", { images: 1, notes: 0 }));
+            }
+            const loaded = await loadTemporaryImage(this.host.app.vault.getResourcePath(entry), 5e3);
+            if (!loaded || !loaded.complete || loaded.naturalWidth <= 0) {
+              throw new Error(t("io.exportIncompleteResources", { images: 1, notes: 0 }));
+            }
+            img = loaded;
+            tempImages.set(element.path, img);
+          }
+          drawImageElement(ctx, element, img, img);
+          const left = ((_d = remainingImageUses.get(element.path)) != null ? _d : 1) - 1;
+          if (left <= 0) {
+            remainingImageUses.delete(element.path);
+            releaseTempImage(element.path);
+          } else {
+            remainingImageUses.set(element.path, left);
+          }
+          continue;
+        }
         visitElement(element, {
-          image: (image) => {
-            var _a2;
-            const img = (_a2 = tempImages.get(image.path)) != null ? _a2 : cachedImages.get(image.path);
-            drawImageElement(ctx, image, img, img);
+          image: () => {
           },
           stroke: (stroke) => {
             const adapted = adaptStrokeForDarkCanvas(stroke, darkCanvas);
@@ -11062,12 +11145,7 @@ var BoardIoController = class {
       return { blob, pixelWidth: plan.pixelWidth, pixelHeight: plan.pixelHeight, cssWidth: plan.cssWidth, cssHeight: plan.cssHeight };
     } finally {
       exportStrokePathCache.clear();
-      for (const img of tempImages.values()) {
-        img.onload = null;
-        img.onerror = null;
-        img.src = "";
-      }
-      tempImages.clear();
+      releaseAllTempImages();
       exportCanvas.width = 1;
       exportCanvas.height = 1;
     }
@@ -11312,8 +11390,8 @@ var NotePreviewCache = class {
     this.app = app;
     this.onLoaded = onLoaded;
     this.cache = /* @__PURE__ */ new Map();
-    this.pending = /* @__PURE__ */ new Set();
-    this.pathVersions = /* @__PURE__ */ new Map();
+    this.pendingTokens = /* @__PURE__ */ new Map();
+    this.nextToken = 0;
     this.generation = 0;
     this.notifyTimer = 0;
   }
@@ -11321,10 +11399,9 @@ var NotePreviewCache = class {
     return this.cache.get(path);
   }
   ensure(path) {
-    var _a;
     const cached = this.cache.get(path);
     if (cached) return cached;
-    if (this.pending.has(path)) return void 0;
+    if (this.pendingTokens.has(path)) return void 0;
     const entry = this.app.vault.getAbstractFileByPath(path);
     if (!(entry instanceof import_obsidian10.TFile)) {
       const missing = { title: noteBaseTitle(path), excerpt: "", missing: true };
@@ -11332,13 +11409,12 @@ var NotePreviewCache = class {
       return missing;
     }
     const startGen = this.generation;
-    const startPathVer = (_a = this.pathVersions.get(path)) != null ? _a : 0;
-    this.pending.add(path);
+    const token = ++this.nextToken;
+    this.pendingTokens.set(path, token);
     void this.app.vault.cachedRead(entry).then(
       (content) => {
-        var _a2;
-        if (this.generation !== startGen || ((_a2 = this.pathVersions.get(path)) != null ? _a2 : 0) !== startPathVer) return;
-        this.pending.delete(path);
+        if (this.generation !== startGen || this.pendingTokens.get(path) !== token) return;
+        this.pendingTokens.delete(path);
         this.set(path, {
           title: entry.basename,
           excerpt: buildNoteExcerpt(content),
@@ -11347,9 +11423,8 @@ var NotePreviewCache = class {
         this.scheduleNotify();
       },
       () => {
-        var _a2;
-        if (this.generation !== startGen || ((_a2 = this.pathVersions.get(path)) != null ? _a2 : 0) !== startPathVer) return;
-        this.pending.delete(path);
+        if (this.generation !== startGen || this.pendingTokens.get(path) !== token) return;
+        this.pendingTokens.delete(path);
         this.set(path, { title: entry.basename, excerpt: "", missing: true });
         this.scheduleNotify();
       }
@@ -11357,18 +11432,15 @@ var NotePreviewCache = class {
     return void 0;
   }
   invalidate(path) {
-    var _a;
     this.cache.delete(path);
-    this.pending.delete(path);
-    this.pathVersions.set(path, ((_a = this.pathVersions.get(path)) != null ? _a : 0) + 1);
+    this.pendingTokens.delete(path);
   }
   clear() {
     this.generation += 1;
     if (this.notifyTimer) window.clearTimeout(this.notifyTimer);
     this.notifyTimer = 0;
-    this.pathVersions.clear();
     this.cache.clear();
-    this.pending.clear();
+    this.pendingTokens.clear();
   }
   set(path, preview) {
     if (this.cache.size >= MAX_CACHE_ENTRIES) {
@@ -11731,7 +11803,7 @@ var BrushSettingsPanel = class {
       });
       addPreset.addEventListener("click", () => {
         const id = `preset-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
-        this.settings.favoriteBrushes = [...this.settings.favoriteBrushes, { id, ...structuredClone(brush2) }].slice(0, 6);
+        this.settings.favoriteBrushes = [...this.settings.favoriteBrushes, { id, ...deepClone(brush2) }].slice(0, 6);
         this.actions.saveSettings();
         this.render(tool, colorOnlyRequested);
       }, { signal });
@@ -11803,17 +11875,19 @@ var InsertNoteCardModal = class extends import_obsidian12.FuzzySuggestModal {
 var import_obsidian13 = require("obsidian");
 function clampEditorRectToVisualViewport(x, y, w, h, parentRect, viewport) {
   if (!viewport || parentRect.width <= 0 || parentRect.height <= 0 || viewport.height <= 0) {
-    return { x, y, h };
+    return { x, y, w, h };
   }
   const margin = 12;
   const donePillReserve = 44;
+  const maxW = Math.max(110, parentRect.width - margin * 2);
+  const clampedW = Math.min(w, maxW);
   const visibleTop = Math.max(margin, viewport.offsetTop - parentRect.top + margin);
   const visibleBottom = Math.min(parentRect.height - margin, viewport.offsetTop + viewport.height - parentRect.top - margin);
   const maxBottom = Math.max(visibleTop + 48, visibleBottom - donePillReserve);
   const clampedH = Math.min(h, Math.max(48, maxBottom - visibleTop));
   const clampedY = Math.min(Math.max(y, visibleTop), Math.max(visibleTop, maxBottom - clampedH));
-  const clampedX = Math.min(Math.max(x, margin), Math.max(margin, parentRect.width - w - margin));
-  return { x: clampedX, y: clampedY, h: clampedH };
+  const clampedX = Math.min(Math.max(x, margin), Math.max(margin, parentRect.width - clampedW - margin));
+  return { x: clampedX, y: clampedY, w: clampedW, h: clampedH };
 }
 var TextEditorOverlay = class {
   constructor(parent, callbacks) {
@@ -11988,7 +12062,7 @@ var TextEditorOverlay = class {
     const minFs = isTouch ? 16 : 12;
     if (isContainer) {
       const baseFs2 = (_a = el.labelFontSize) != null ? _a : 13;
-      const w2 = Math.max(150, Math.min(280, el.width * camera.zoom - 24));
+      let w2 = Math.max(150, Math.min(280, el.width * camera.zoom - 24));
       let h2 = Math.max(32, Math.round(baseFs2 * camera.zoom * 1.75));
       let sx = camera.x + (el.x + 12) * camera.zoom;
       let sy = camera.y + (el.y + 12) * camera.zoom;
@@ -12003,6 +12077,7 @@ var TextEditorOverlay = class {
         );
         sx = clamped.x;
         sy = clamped.y;
+        w2 = clamped.w;
         h2 = clamped.h;
       }
       wrapper.style.setProperty("--ib-editor-x", `${sx}px`);
@@ -12029,23 +12104,25 @@ var TextEditorOverlay = class {
     const bg = el.type === "text" ? el.variant === "sticky" ? (_d = el.backgroundColor) != null ? _d : "#fff3a3" : (_e = el.backgroundColor) != null ? _e : darkCanvas ? "rgba(34,34,38,0.96)" : "rgba(255,255,255,0.96)" : isLineLike ? darkCanvas ? "rgba(44,44,48,0.98)" : "rgba(255,255,255,0.98)" : "transparent";
     let editorX = cx - w / 2;
     let editorY = cy - h / 2;
+    let editorW = w;
     let editorH = h;
     if (import_obsidian13.Platform.isMobile) {
       const clamped = clampEditorRectToVisualViewport(
         editorX,
         editorY,
-        w,
+        editorW,
         editorH,
         this.parent.getBoundingClientRect(),
         (_f = window.visualViewport) != null ? _f : null
       );
       editorX = clamped.x;
       editorY = clamped.y;
+      editorW = clamped.w;
       editorH = clamped.h;
     }
     wrapper.style.setProperty("--ib-editor-x", `${editorX}px`);
     wrapper.style.setProperty("--ib-editor-y", `${editorY}px`);
-    wrapper.style.setProperty("--ib-editor-w", `${w}px`);
+    wrapper.style.setProperty("--ib-editor-w", `${editorW}px`);
     wrapper.style.setProperty("--ib-editor-h", `${editorH}px`);
     wrapper.style.setProperty("--ib-editor-rot", `${isLineLike ? 0 : el.rotation}deg`);
     wrapper.style.setProperty("--ib-editor-fs", `${fontSize}px`);
@@ -15716,7 +15793,9 @@ var ShapePaletteBar = class {
       event.preventDefault();
     }, { signal });
     window.addEventListener("pointerup", finishDrag, { signal });
-    window.addEventListener("pointercancel", () => cancelDrag(true), { signal });
+    window.addEventListener("pointercancel", (event) => {
+      if (drag && event.pointerId === drag.pointerId) cancelDrag(true);
+    }, { signal });
     window.addEventListener("blur", () => cancelDrag(true), { signal });
     this.container.addEventListener("lostpointercapture", (event) => {
       if (drag && drag.pointerId === event.pointerId) cancelDrag(true);
@@ -17448,7 +17527,7 @@ function planQuickAdd(source, direction, now, nextId, existingElements) {
   const cloneSource = source.type === "shape" && source.kind !== "container";
   let node;
   if (cloneSource) {
-    const clone = structuredClone(source);
+    const clone = deepClone(source);
     node = {
       ...clone,
       id: nextId(),
@@ -17516,8 +17595,22 @@ function planQuickAdd(source, direction, now, nextId, existingElements) {
         }
       }
       if (!placed) {
-        node.x = baseX + 2 * px;
-        node.y = baseY + 2 * py;
+        outer: for (let p = 2; p <= 6; p += 1) {
+          for (const q of [0, 1, -1, 2, -2]) {
+            const cx = baseX + p * px + q * qx;
+            const cy = baseY + p * py + q * qy;
+            if (!collidesAt(cx, cy)) {
+              node.x = cx;
+              node.y = cy;
+              placed = true;
+              break outer;
+            }
+          }
+        }
+      }
+      if (!placed) {
+        node.x = baseX + 7 * px;
+        node.y = baseY + 7 * py;
       }
     }
   }
@@ -17573,7 +17666,7 @@ function arrangeElementsInGrid(elements, selectedIds, options = {}) {
       const height = item.bounds.maxY - item.bounds.minY;
       const dx = cursorX - item.bounds.minX;
       const dy = cursorY - item.bounds.minY;
-      const next = structuredClone(item.element);
+      const next = deepClone(item.element);
       translateElement(next, item.element, dx, dy);
       after.push(next);
       cursorX += width + gap;
@@ -17766,7 +17859,7 @@ var SelectionActionsController = class {
         const current = data.elements.find((el) => el.id === id);
         if (current) {
           before.push(orig);
-          after.push(structuredClone(current));
+          after.push(deepClone(current));
         }
       }
       committed = this.host.submitEdit(new UpdateElementsCommand(before, after), true);
@@ -17801,7 +17894,7 @@ var SelectionActionsController = class {
         if (tapStart.onRotateHandle && prev.onRotateHandle && tapStart.elementId) {
           const box = data.elements.find((el) => el.id === tapStart.elementId);
           if (box && isBoxElement(box) && !box.locked && Math.abs(box.rotation) > 0.01) {
-            const after = { ...structuredClone(box), rotation: 0, updatedAt: (/* @__PURE__ */ new Date()).toISOString() };
+            const after = { ...deepClone(box), rotation: 0, updatedAt: (/* @__PURE__ */ new Date()).toISOString() };
             this.recordSelectionUpdate([box], [after], t("cmd.resetRotation"));
             new import_obsidian25.Notice(t("selection.resetRotationNotice"), 1400);
           }
@@ -17893,7 +17986,7 @@ var SelectionActionsController = class {
   copySelection() {
     const selected = this.selectedElements();
     if (!selected.length) return;
-    this.elementClipboard = selected.map((element) => structuredClone(element));
+    this.elementClipboard = selected.map((element) => deepClone(element));
     this.pasteSequence = 0;
     new import_obsidian25.Notice(t("selection.copiedNotice", { count: selected.length }), 1800);
   }
@@ -18029,7 +18122,7 @@ var SelectionActionsController = class {
     const before = this.selectedElements();
     if (!before.length) return;
     const lock = before.some((element) => !element.locked);
-    const after = before.map((element) => ({ ...structuredClone(element), locked: lock || void 0, updatedAt: (/* @__PURE__ */ new Date()).toISOString() }));
+    const after = before.map((element) => ({ ...deepClone(element), locked: lock || void 0, updatedAt: (/* @__PURE__ */ new Date()).toISOString() }));
     this.recordSelectionUpdate(before, after, lock ? t("cmd.lock") : t("cmd.unlock"));
   }
   alignSelection(alignment) {
@@ -18498,7 +18591,7 @@ var SelectionActionsController = class {
   cloneWithOffset(sources, offset, now) {
     const idMap = /* @__PURE__ */ new Map();
     const clones = sources.map((source) => {
-      const element = structuredClone(source);
+      const element = deepClone(source);
       element.id = makeId(element.type);
       idMap.set(source.id, element.id);
       element.createdAt = now;
@@ -19158,7 +19251,7 @@ var InfiniteBoardView = class extends import_obsidian26.FileView {
             const unlocked = matching.filter((el) => !el.locked);
             if (canSafelyRebind && unlocked.length > 0) {
               const now = (/* @__PURE__ */ new Date()).toISOString();
-              const updated = unlocked.map((el) => ({ ...structuredClone(el), path: file.path, title: file.basename, updatedAt: now }));
+              const updated = unlocked.map((el) => ({ ...deepClone(el), path: file.path, title: file.basename, updatedAt: now }));
               if (this.submitEdit(new UpdateElementsCommand(unlocked, updated, t("history.rebindNote")))) {
                 this.scheduleSave();
                 this.scheduleRender();
@@ -20653,7 +20746,7 @@ var InfiniteBoardView = class extends import_obsidian26.FileView {
     this.activeStrokeCache.clear();
     this.holdShapeScheduler.clear();
     const kind = this.tool === "ballpoint" || this.tool === "highlighter" ? this.tool : "pen";
-    const brush2 = structuredClone(this.plugin.settings.brushes[kind]);
+    const brush2 = deepClone(this.plugin.settings.brushes[kind]);
     const stroke = {
       id: makeId("stroke"),
       type: "stroke",
@@ -21296,14 +21389,14 @@ var InfiniteBoardView = class extends import_obsidian26.FileView {
   submitEdit(command, alreadyApplied = false) {
     const next = this.edits.submit(this.data, command, alreadyApplied);
     if (!next) return false;
-    this.acceptCommittedEdit(next);
+    this.acceptCommittedEdit(next, command.persistsToBoard !== false);
     return true;
   }
-  acceptCommittedEdit(next) {
+  acceptCommittedEdit(next, persistsToBoard = true) {
     const previous = this.data.elements;
     this.data = next;
     applyIncrementalIndexAndCacheDiff(previous, next.elements, this.spatialIndex, this.strokePathCache);
-    this.markDirty();
+    if (persistsToBoard) this.markDirty();
   }
   undo() {
     this.replayEdit("undo");
@@ -21314,11 +21407,12 @@ var InfiniteBoardView = class extends import_obsidian26.FileView {
   replayEdit(direction) {
     if (!this.editingAllowed) return;
     this.settleInputForCommand();
+    const persistsToBoard = direction === "undo" ? this.edits.peekUndoPersistsToBoard() : this.edits.peekRedoPersistsToBoard();
     const next = this.edits[direction](this.data);
     if (!next) return;
-    this.acceptCommittedEdit(next);
+    this.acceptCommittedEdit(next, persistsToBoard);
     this.selection.clear();
-    this.scheduleSave();
+    if (persistsToBoard) this.scheduleSave();
     this.scheduleRender();
   }
   toggleMinimap() {
@@ -21496,7 +21590,7 @@ var InfiniteBoardView = class extends import_obsidian26.FileView {
 var InfiniteBoardPlugin = class extends import_obsidian28.Plugin {
   constructor() {
     super(...arguments);
-    this.settings = structuredClone(DEFAULT_SETTINGS);
+    this.settings = deepClone(DEFAULT_SETTINGS);
     this.unsavedRecovery = new UnsavedBoardRecovery();
     this.saveSettingsTimer = 0;
     this.ribbonIconEl = null;
@@ -21569,7 +21663,7 @@ var InfiniteBoardPlugin = class extends import_obsidian28.Plugin {
     await saveEmergencyUnsavedSnapshot(this.app, this.unsavedRecovery, snapshot);
   }
   enqueueSettingsWrite() {
-    const snapshot = typeof structuredClone === "function" ? structuredClone(this.settings) : JSON.parse(JSON.stringify(this.settings));
+    const snapshot = deepClone(this.settings);
     const next = this.settingsWriteChain.catch(() => void 0).then(() => this.saveData(snapshot));
     this.settingsWriteChain = next;
     return next;
@@ -21599,10 +21693,13 @@ var InfiniteBoardPlugin = class extends import_obsidian28.Plugin {
     setActiveLanguage(this.settings.language);
   }
   async setLanguage(language) {
-    var _a;
+    var _a, _b;
     this.settings.language = language;
     setActiveLanguage(language);
     (_a = this.ribbonIconEl) == null ? void 0 : _a.setAttribute("aria-label", t("app.ribbonNewBoard"));
+    if ((_b = this.ribbonIconEl) == null ? void 0 : _b.hasAttribute("title")) {
+      this.ribbonIconEl.setAttribute("title", t("app.ribbonNewBoard"));
+    }
     this.refreshOpenViewsLanguage();
     await this.saveSettings();
   }

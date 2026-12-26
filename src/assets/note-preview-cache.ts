@@ -8,8 +8,8 @@ const MAX_CACHE_ENTRIES = 64;
 
 export class NotePreviewCache {
   private readonly cache = new Map<string, NotePreview>();
-  private readonly pending = new Set<string>();
-  private readonly pathVersions = new Map<string, number>();
+  private readonly pendingTokens = new Map<string, number>();
+  private nextToken = 0;
   private generation = 0;
   private notifyTimer = 0;
 
@@ -25,7 +25,7 @@ export class NotePreviewCache {
   ensure(path: string): NotePreview | undefined {
     const cached = this.cache.get(path);
     if (cached) return cached;
-    if (this.pending.has(path)) return undefined;
+    if (this.pendingTokens.has(path)) return undefined;
     const entry = this.app.vault.getAbstractFileByPath(path);
     if (!(entry instanceof TFile)) {
       const missing: NotePreview = { title: noteBaseTitle(path), excerpt: "", missing: true };
@@ -33,12 +33,12 @@ export class NotePreviewCache {
       return missing;
     }
     const startGen = this.generation;
-    const startPathVer = this.pathVersions.get(path) ?? 0;
-    this.pending.add(path);
+    const token = ++this.nextToken;
+    this.pendingTokens.set(path, token);
     void this.app.vault.cachedRead(entry).then(
       (content) => {
-        if (this.generation !== startGen || (this.pathVersions.get(path) ?? 0) !== startPathVer) return;
-        this.pending.delete(path);
+        if (this.generation !== startGen || this.pendingTokens.get(path) !== token) return;
+        this.pendingTokens.delete(path);
         this.set(path, {
           title: entry.basename,
           excerpt: buildNoteExcerpt(content),
@@ -47,8 +47,8 @@ export class NotePreviewCache {
         this.scheduleNotify();
       },
       () => {
-        if (this.generation !== startGen || (this.pathVersions.get(path) ?? 0) !== startPathVer) return;
-        this.pending.delete(path);
+        if (this.generation !== startGen || this.pendingTokens.get(path) !== token) return;
+        this.pendingTokens.delete(path);
         this.set(path, { title: entry.basename, excerpt: "", missing: true });
         this.scheduleNotify();
       }
@@ -58,17 +58,15 @@ export class NotePreviewCache {
 
   invalidate(path: string): void {
     this.cache.delete(path);
-    this.pending.delete(path);
-    this.pathVersions.set(path, (this.pathVersions.get(path) ?? 0) + 1);
+    this.pendingTokens.delete(path);
   }
 
   clear(): void {
     this.generation += 1;
     if (this.notifyTimer) window.clearTimeout(this.notifyTimer);
     this.notifyTimer = 0;
-    this.pathVersions.clear();
     this.cache.clear();
-    this.pending.clear();
+    this.pendingTokens.clear();
   }
 
   private set(path: string, preview: NotePreview): void {

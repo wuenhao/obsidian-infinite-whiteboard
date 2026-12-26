@@ -23,7 +23,12 @@ const hasObsidian = fs.existsSync(obsidianExe);
 
 function execOutput(cmd, cmdArgs) {
   const res = spawnSync(cmd, cmdArgs, { cwd: root, encoding: "utf8" });
-  return res.status === 0 ? res.stdout.trim() : "";
+  return res.status === 0 && !res.error ? res.stdout.trim() : "";
+}
+
+function execChecked(cmd, cmdArgs) {
+  const res = spawnSync(cmd, cmdArgs, { cwd: root, encoding: "utf8" });
+  return { ok: res.status === 0 && !res.error, stdout: (res.stdout ?? "").trim(), stderr: (res.stderr ?? "").trim() };
 }
 
 function sha256File(filePath) {
@@ -92,6 +97,14 @@ runStep("Gate 1", "UI spec static contract (tokens, mobile perf, review hygiene)
 
 if (vaultPath) {
   runStep("Gate 1", "Dev/Release channel isolation check", "npm", ["run", "isolation:check", "--", vaultPath]);
+} else if (strict) {
+  results.push({
+    gate: "Gate 1",
+    label: "Dev/Release channel isolation check (--strict requires --vault)",
+    status: "FAIL",
+    durationMs: 0,
+    detail: "missing --vault <abs-path>"
+  });
 }
 
 // Gate 2: Render Pixel Compatibility
@@ -135,14 +148,15 @@ const manifest = JSON.parse(fs.readFileSync(path.join(root, "manifest.json"), "u
 const pkg = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
 const branch = execOutput("git", ["rev-parse", "--abbrev-ref", "HEAD"]) || "unknown";
 const commit = execOutput("git", ["rev-parse", "--short", "HEAD"]) || "unknown";
-const dirtyCount = execOutput("git", ["status", "--porcelain"]).split("\n").filter(Boolean).length;
+const gitStatusRes = execChecked("git", ["status", "--porcelain"]);
+const dirtyCount = gitStatusRes.ok ? gitStatusRes.stdout.split("\n").filter(Boolean).length : -1;
 if (strict) {
   results.push({
     gate: "Gate 1",
     label: "Clean git working tree (--strict)",
-    status: dirtyCount === 0 ? "PASS" : "FAIL",
+    status: gitStatusRes.ok && dirtyCount === 0 ? "PASS" : "FAIL",
     durationMs: 0,
-    detail: dirtyCount === 0 ? "clean" : `${dirtyCount} dirty files`
+    detail: !gitStatusRes.ok ? "git status failed" : dirtyCount === 0 ? "clean" : `${dirtyCount} dirty files`
   });
   results.push({
     gate: "Gate 1",

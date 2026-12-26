@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { cloneBoard, emptyBoard, parseBoard, parseBoardWithSourceVersion } from "../src/model/board";
+import { deepClone } from "../src/model/clone";
 import { repairDamagedBoard } from "../src/model/board-repair";
 import { recognizeHoldShape } from "../src/tools/hold-to-shape";
 import { arrangeElementsInGrid } from "../src/selection/grid-arrange";
@@ -3475,5 +3476,61 @@ test("BLOCKER-05 classic resampleCenterline covers full trajectory & tail loop a
       if (p.y > maxY) maxY = p.y;
     }
     assert.ok(maxY > 200 && minY < -200, `count=${count} tail loop missing: minY=${minY} maxY=${maxY}`);
+  }
+});
+
+test("MAJOR-01 oversized visible image defers without reload thrash; MAJOR-03 floors & bounds export pixels; MAJOR-08 deepClone fallback", () => {
+  // MAJOR-01
+  type MockImg = { naturalWidth: number; naturalHeight: number; src: string; onload: (() => void) | null; onerror: (() => void) | null };
+  const created: MockImg[] = [];
+  const cache = new ImageAssetCache(
+    { resourceUrl: (p) => `app://${p}`, onReady: () => {} },
+    () => {
+      const img: MockImg = { naturalWidth: 4000, naturalHeight: 4000, src: "", onload: null, onerror: null };
+      created.push(img);
+      queueMicrotask(() => img.onload?.());
+      return img as unknown as HTMLImageElement;
+    },
+    { schedule: () => 1, cancel: () => {} },
+    { maxImages: 4, maxDecodedBytes: 10 * 1024 * 1024, hardMaxDecodedBytes: 20 * 1024 * 1024 }
+  );
+  cache.retainVisible(["huge.png"]);
+  // Simulate load complete (~64 MB > 20 MB hardLimit)
+  created[0].onload?.();
+  assert.equal(cache.get("huge.png"), undefined, "MAJOR-01: single oversized image must be evicted under hard ceiling");
+  cache.retainVisible(["huge.png"]);
+  assert.equal(created.length, 1, "MAJOR-01: identical visible set must not thrash-reload deferred oversized image");
+  cache.retainVisible(["huge.png", "other.png"]);
+  assert.ok(created.length >= 2, "MAJOR-01: changing visible set resets admission");
+  cache.release();
+
+  // MAJOR-03: Codex exact 5000x4000 mobile counterexample + non-finite guards
+  const rect: BoardShape = {
+    id: "m03-exp", type: "shape", kind: "rectangle",
+    x: 0, y: 0, width: 5000 - 96, height: 4000 - 96, rotation: 0,
+    strokeColor: "#000", strokeWidth: 2,
+    createdAt: "2026-12-26T00:00:00.000Z", updatedAt: "2026-12-26T00:00:00.000Z"
+  };
+  const mobilePlan = planExportDimensions([rect], 2, 48, 8192, 16_777_216);
+  assert.ok(mobilePlan);
+  assert.ok(
+    mobilePlan.pixelWidth * mobilePlan.pixelHeight <= 16_777_216,
+    `MAJOR-03: ${mobilePlan.pixelWidth}x${mobilePlan.pixelHeight}=${mobilePlan.pixelWidth * mobilePlan.pixelHeight} exceeded 16,777,216`
+  );
+  assert.equal(planExportDimensions([rect], Number.NaN), null);
+  assert.equal(planExportDimensions([rect], -1), null);
+  assert.equal(planExportDimensions([{ ...rect, width: Number.POSITIVE_INFINITY }], 1), null);
+
+  // MAJOR-08: deepClone works when structuredClone is absent
+  const orig = (globalThis as { structuredClone?: unknown }).structuredClone;
+  (globalThis as { structuredClone?: unknown }).structuredClone = undefined;
+  try {
+    const src = { a: 1, nested: { b: [2, 3] } };
+    const copy = deepClone(src);
+    assert.deepEqual(copy, src);
+    copy.nested.b[0] = 99;
+    assert.equal(src.nested.b[0], 2);
+  } finally {
+    (globalThis as { structuredClone?: unknown }).structuredClone = orig;
   }
 });

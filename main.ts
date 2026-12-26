@@ -2,6 +2,7 @@ import * as obsidian from "obsidian";
 import { Notice, Plugin, TFile, TFolder, normalizePath } from "obsidian";
 import { setActiveLanguage, setHostLocaleReader, t } from "./src/i18n";
 import { emptyBoard } from "./src/model/board";
+import { deepClone } from "./src/model/clone";
 import { DEFAULT_SETTINGS, LanguageSetting, PluginSettings } from "./src/model/types";
 import { serializeBoard } from "./src/persistence/serialization";
 import { UnsavedBoardRecovery, UnsavedBoardSnapshot } from "./src/persistence/unsaved-recovery";
@@ -14,7 +15,7 @@ import { saveEmergencyUnsavedSnapshot, WelcomeGuideService } from "./src/plugin/
 import { BOARD_EXTENSION, InfiniteBoardView, VIEW_TYPE } from "./src/view/infinite-board-view";
 
 export default class InfiniteBoardPlugin extends Plugin {
-  settings: PluginSettings = structuredClone(DEFAULT_SETTINGS);
+  settings: PluginSettings = deepClone(DEFAULT_SETTINGS);
   readonly unsavedRecovery = new UnsavedBoardRecovery();
   private saveSettingsTimer = 0;
   private ribbonIconEl: HTMLElement | null = null;
@@ -90,9 +91,7 @@ export default class InfiniteBoardPlugin extends Plugin {
   }
 
   private enqueueSettingsWrite(): Promise<void> {
-    const snapshot = typeof structuredClone === "function"
-      ? structuredClone(this.settings)
-      : JSON.parse(JSON.stringify(this.settings)) as PluginSettings;
+    const snapshot = deepClone(this.settings);
     const next = this.settingsWriteChain.catch(() => undefined).then(() => this.saveData(snapshot));
     this.settingsWriteChain = next;
     return next;
@@ -128,6 +127,9 @@ export default class InfiniteBoardPlugin extends Plugin {
     this.settings.language = language;
     setActiveLanguage(language);
     this.ribbonIconEl?.setAttribute("aria-label", t("app.ribbonNewBoard"));
+    if (this.ribbonIconEl?.hasAttribute("title")) {
+      this.ribbonIconEl.setAttribute("title", t("app.ribbonNewBoard"));
+    }
     this.refreshOpenViewsLanguage();
     await this.saveSettings();
   }

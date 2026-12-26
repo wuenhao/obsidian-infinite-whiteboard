@@ -1,3 +1,4 @@
+import { deepClone } from "../model/clone";
 import { App, Notice, Platform, TFile } from "obsidian";
 import { t } from "../i18n";
 import { makeId } from "../model/board";
@@ -170,7 +171,7 @@ export class SelectionActionsController {
         const current = data.elements.find((el) => el.id === id);
         if (current) {
           before.push(orig);
-          after.push(structuredClone(current));
+          after.push(deepClone(current));
         }
       }
       committed = this.host.submitEdit(new UpdateElementsCommand(before, after), true);
@@ -207,7 +208,7 @@ export class SelectionActionsController {
         if (tapStart.onRotateHandle && prev.onRotateHandle && tapStart.elementId) {
           const box = data.elements.find((el) => el.id === tapStart.elementId);
           if (box && isBoxElement(box) && !box.locked && Math.abs(box.rotation) > 0.01) {
-            const after = { ...structuredClone(box), rotation: 0, updatedAt: new Date().toISOString() };
+            const after = { ...deepClone(box), rotation: 0, updatedAt: new Date().toISOString() };
             this.recordSelectionUpdate([box], [after], t("cmd.resetRotation"));
             new Notice(t("selection.resetRotationNotice"), 1400);
           }
@@ -306,7 +307,7 @@ export class SelectionActionsController {
   copySelection(): void {
     const selected = this.selectedElements();
     if (!selected.length) return;
-    this.elementClipboard = selected.map((element) => structuredClone(element));
+    this.elementClipboard = selected.map((element) => deepClone(element));
     this.pasteSequence = 0;
     new Notice(t("selection.copiedNotice", { count: selected.length }), 1800);
   }
@@ -449,7 +450,7 @@ export class SelectionActionsController {
     const before = this.selectedElements();
     if (!before.length) return;
     const lock = before.some((element) => !element.locked);
-    const after = before.map((element) => ({ ...structuredClone(element), locked: lock || undefined, updatedAt: new Date().toISOString() }));
+    const after = before.map((element) => ({ ...deepClone(element), locked: lock || undefined, updatedAt: new Date().toISOString() }));
     this.recordSelectionUpdate(before, after, lock ? t("cmd.lock") : t("cmd.unlock"));
   }
 
@@ -959,7 +960,7 @@ export class SelectionActionsController {
   private cloneWithOffset(sources: readonly BoardElement[], offset: number, now: string): BoardElement[] {
     const idMap = new Map<string, string>();
     const clones = sources.map((source): BoardElement => {
-      const element = structuredClone(source);
+      const element = deepClone(source);
       element.id = makeId(element.type);
       idMap.set(source.id, element.id);
       element.createdAt = now;

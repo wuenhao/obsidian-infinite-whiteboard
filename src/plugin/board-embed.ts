@@ -259,6 +259,11 @@ export function registerBoardEmbedProcessor(plugin: Plugin, getSettings: () => P
           renderBoardPreviewToCanvas(canvas, board, getSettings(), decodedImages, notePreviews);
         } catch {
           if (!stillCurrent()) return;
+          loadedBoard = null;
+          releaseEmbedImages(decodedImages);
+          notePreviews.clear();
+          canvas.width = 1;
+          canvas.height = 1;
           titleEl.setText(targetFile.basename);
           metaEl.setText(t("embed.error"));
         }
@@ -303,6 +308,16 @@ export function registerBoardEmbedProcessor(plugin: Plugin, getSettings: () => P
         }
       }));
       child.registerEvent(plugin.app.vault.on("delete", (file) => {
+        if (file.path === targetFile.path) {
+          loadedBoard = null;
+          releaseEmbedImages(decodedImages);
+          notePreviews.clear();
+          canvas.width = 1;
+          canvas.height = 1;
+          titleEl.setText(targetFile.basename);
+          metaEl.setText(t("embed.error"));
+          return;
+        }
         if (referencedImagePaths.has(file.path)) scheduleReload(file.path);
         else if (referencedNotePaths.has(file.path)) scheduleReload();
       }));

@@ -170,6 +170,7 @@ export class ImageAssetCache {
   private readonly retryTimers = new Map<string, number>();
   private readonly inFlightLoads = new Set<string>();
   private readonly loadQueue: string[] = [];
+  private readonly deferredOverBudget = new Set<string>();
   private visible = new Set<string>();
   private visibilityManaged = false;
   private decodedBytes = 0;
@@ -211,7 +212,18 @@ export class ImageAssetCache {
 
   retainVisible(paths: Iterable<string>): void {
     this.visibilityManaged = true;
-    this.visible = new Set(paths);
+    const nextVisible = new Set(paths);
+    let changed = nextVisible.size !== this.visible.size;
+    if (!changed) {
+      for (const path of nextVisible) {
+        if (!this.visible.has(path)) {
+          changed = true;
+          break;
+        }
+      }
+    }
+    if (changed) this.deferredOverBudget.clear();
+    this.visible = nextVisible;
     for (const path of this.retryTimers.keys()) {
       if (!this.visible.has(path)) this.clearRetry(path);
     }
@@ -275,7 +287,7 @@ export class ImageAssetCache {
   }
 
   load(path: string): void {
-    if (this.images.has(path) || this.retryTimers.has(path) || this.loadQueue.includes(path)) return;
+    if (this.images.has(path) || this.retryTimers.has(path) || this.deferredOverBudget.has(path) || this.loadQueue.includes(path)) return;
     if (this.inFlightLoads.size >= this.maxConcurrentLoads) {
       this.loadQueue.push(path);
       return;
@@ -355,7 +367,7 @@ export class ImageAssetCache {
     }
   }
 
-  delete(path: string): void {
+  delete(path: string, preserveDeferred = false): void {
     const image = this.images.get(path);
     if (image) {
       image.onload = null;
@@ -365,6 +377,7 @@ export class ImageAssetCache {
     this.inFlightLoads.delete(path);
     const queuedIdx = this.loadQueue.indexOf(path);
     if (queuedIdx >= 0) this.loadQueue.splice(queuedIdx, 1);
+    if (!preserveDeferred) this.deferredOverBudget.delete(path);
     this.dropMipmap(path);
     this.images.delete(path);
     this.decodedBytes -= this.estimatedBytes.get(path) ?? 0;
@@ -378,6 +391,7 @@ export class ImageAssetCache {
     this.retryTimers.clear();
     this.retryAttempts.clear();
     this.inFlightLoads.clear();
+    this.deferredOverBudget.clear();
     this.loadQueue.length = 0;
     this.totalMipmapBytes = 0;
     this.visible.clear();
@@ -412,10 +426,12 @@ export class ImageAssetCache {
       this.delete(offscreen);
     }
     const hardLimit = this.hardMaxDecodedBytes;
-    while (this.decodedBytes > hardLimit && this.images.size > 1) {
-      const oldest = this.images.keys().next().value;
-      if (oldest === undefined) break;
-      this.delete(oldest);
+    while (this.decodedBytes > hardLimit && this.images.size > 0) {
+      const offscreen = [...this.images.keys()].find((path) => !this.visible.has(path));
+      const victim = offscreen ?? this.images.keys().next().value;
+      if (victim === undefined) break;
+      if (this.visible.has(victim)) this.deferredOverBudget.add(victim);
+      this.delete(victim, true);
     }
   }
 }

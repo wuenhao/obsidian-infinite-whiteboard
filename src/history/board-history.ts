@@ -84,6 +84,17 @@ export class BoardHistory {
     this.commands.record(command);
   }
 
+  peekUndoPersistsToBoard(): boolean {
+    if (this.pending) return true;
+    const cmd = this.commands.peekUndo();
+    return cmd ? cmd.persistsToBoard !== false : true;
+  }
+
+  peekRedoPersistsToBoard(): boolean {
+    const cmd = this.commands.peekRedo();
+    return cmd ? cmd.persistsToBoard !== false : true;
+  }
+
   undo(current: BoardData): BoardData {
     this.commit(current);
     return this.commands.undo(current);

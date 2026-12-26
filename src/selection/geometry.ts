@@ -1,3 +1,4 @@
+import { deepClone } from "../model/clone";
 import { BoardElement, BoardImage, BoardShape, BoxElement, ScreenPoint } from "../model/types";
 
 export interface Bounds {
@@ -547,9 +548,9 @@ export function syncConnectedShapes(
     ) {
       continue;
     }
-    before.push(structuredClone(el));
+    before.push(deepClone(el));
     elements[i] = next;
-    after.push(structuredClone(next));
+    after.push(deepClone(next));
   }
   return { before, after };
 }

@@ -50,6 +50,14 @@ export function planExportDimensions(
   maxDimension = MAX_EXPORT_DIMENSION,
   maxTotalPixels = MAX_EXPORT_PIXELS_DESKTOP
 ): ExportPlan | null {
+  if (
+    !Number.isFinite(requestedScale) || requestedScale <= 0 ||
+    !Number.isFinite(maxDimension) || maxDimension < 1 ||
+    !Number.isFinite(maxTotalPixels) || maxTotalPixels < 1 ||
+    !Number.isFinite(padding) || padding < 0
+  ) {
+    return null;
+  }
   const raw = unionBounds(elements);
   if (!raw) return null;
   const bounds: Bounds = {
@@ -58,17 +66,37 @@ export function planExportDimensions(
     maxX: raw.maxX + padding,
     maxY: raw.maxY + padding
   };
-  const cssWidth = Math.max(1, bounds.maxX - bounds.minX);
-  const cssHeight = Math.max(1, bounds.maxY - bounds.minY);
-  const maxDimScale = Math.min(requestedScale, maxDimension / cssWidth, maxDimension / cssHeight);
-  const maxPixelScale = Math.sqrt(Math.max(1, maxTotalPixels) / Math.max(1, cssWidth * cssHeight));
-  const effectiveScale = Math.max(Number.MIN_VALUE, Math.min(maxDimScale, maxPixelScale));
+  const cssWidth = bounds.maxX - bounds.minX;
+  const cssHeight = bounds.maxY - bounds.minY;
+  if (!Number.isFinite(cssWidth) || !Number.isFinite(cssHeight) || cssWidth <= 0 || cssHeight <= 0) {
+    return null;
+  }
+  const safeCssW = Math.max(1, cssWidth);
+  const safeCssH = Math.max(1, cssHeight);
+  const safeMaxDim = Math.floor(maxDimension);
+  const safeMaxPixels = Math.floor(maxTotalPixels);
+  const maxDimScale = Math.min(requestedScale, safeMaxDim / safeCssW, safeMaxDim / safeCssH);
+  const maxPixelScale = Math.sqrt(Math.max(1, safeMaxPixels) / Math.max(1, safeCssW * safeCssH));
+  const initialScale = Math.max(Number.MIN_VALUE, Math.min(maxDimScale, maxPixelScale));
+  let pixelWidth = Math.max(1, Math.min(safeMaxDim, Math.floor(safeCssW * initialScale)));
+  let pixelHeight = Math.max(1, Math.min(safeMaxDim, Math.floor(safeCssH * initialScale)));
+  if (pixelWidth * pixelHeight > safeMaxPixels) {
+    const ratio = Math.sqrt(safeMaxPixels / (pixelWidth * pixelHeight));
+    pixelWidth = Math.max(1, Math.floor(pixelWidth * ratio));
+    pixelHeight = Math.max(1, Math.floor(pixelHeight * ratio));
+    while (pixelWidth * pixelHeight > safeMaxPixels && (pixelWidth > 1 || pixelHeight > 1)) {
+      if (pixelWidth >= pixelHeight && pixelWidth > 1) pixelWidth -= 1;
+      else if (pixelHeight > 1) pixelHeight -= 1;
+      else break;
+    }
+  }
+  const effectiveScale = Math.max(Number.MIN_VALUE, Math.min(pixelWidth / safeCssW, pixelHeight / safeCssH));
   return {
     bounds,
-    cssWidth,
-    cssHeight,
-    pixelWidth: Math.max(1, Math.min(maxDimension, Math.round(cssWidth * effectiveScale))),
-    pixelHeight: Math.max(1, Math.min(maxDimension, Math.round(cssHeight * effectiveScale))),
+    cssWidth: safeCssW,
+    cssHeight: safeCssH,
+    pixelWidth,
+    pixelHeight,
     effectiveScale
   };
 }

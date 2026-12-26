@@ -13,6 +13,14 @@ export class BoardEditCoordinator {
     return next;
   }
 
+  peekUndoPersistsToBoard(): boolean {
+    return this.history.peekUndoPersistsToBoard();
+  }
+
+  peekRedoPersistsToBoard(): boolean {
+    return this.history.peekRedoPersistsToBoard();
+  }
+
   undo(board: BoardData): BoardData | null {
     if (!this.allowed()) return null;
     const previous = this.history.undo(board);

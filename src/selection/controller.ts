@@ -1,3 +1,4 @@
+import { deepClone } from "../model/clone";
 import { t } from "../i18n";
 import { BoardElement, BoardShape, BoxElement, ScreenPoint, SelectionMode } from "../model/types";
 import {
@@ -143,7 +144,7 @@ export class SelectionController {
     if (this.drag) {
       for (const element of elements) {
         if (this.ids.has(element.id) && !this.drag.originals.has(element.id)) {
-          this.drag.originals.set(element.id, structuredClone(element));
+          this.drag.originals.set(element.id, deepClone(element));
         }
       }
       this.drag.baseSelection = new Set(this.ids);
@@ -201,7 +202,7 @@ export class SelectionController {
     }
     if (this.ids.size !== 1 || (hit && rotatableBox && hit.id !== rotatableBox.id)) this.imageEditMode = null;
     const originals = new Map<string, BoardElement>();
-    for (const element of this.selected(elements)) originals.set(element.id, structuredClone(element));
+    for (const element of this.selected(elements)) originals.set(element.id, deepClone(element));
     this.drag = {
       pointerId,
       kind: imageHandle ? "crop"
@@ -362,8 +363,8 @@ export class SelectionController {
       }
     }
     return {
-      before: [...drag.originals.values()].map((element) => structuredClone(element)),
-      after: this.selected(elements).map((element) => structuredClone(element))
+      before: [...drag.originals.values()].map((element) => deepClone(element)),
+      after: this.selected(elements).map((element) => deepClone(element))
     };
   }
 
@@ -375,7 +376,7 @@ export class SelectionController {
     if (!drag.changed) return false;
     for (const element of elements) {
       const original = drag.originals.get(element.id);
-      if (original) Object.assign(element, structuredClone(original));
+      if (original) Object.assign(element, deepClone(original));
     }
     return true;
   }

@@ -1,6 +1,7 @@
 export interface Command<State> {
   readonly label: string;
   readonly estimatedBytes?: number;
+  readonly persistsToBoard?: boolean;
   execute(state: State): State;
   undo(state: State): State;
 }
@@ -37,6 +38,14 @@ export class CommandHistory<State> {
     while (this.undoStack.length > 1 && (this.undoStack.length > this.limit || this.retainedBytes > this.maxBytes)) {
       this.retainedBytes -= this.undoStack.shift()?.bytes ?? 0;
     }
+  }
+
+  peekUndo(): Command<State> | null {
+    return this.undoStack.length ? this.undoStack[this.undoStack.length - 1].command : null;
+  }
+
+  peekRedo(): Command<State> | null {
+    return this.redoStack.length ? this.redoStack[this.redoStack.length - 1].command : null;
   }
 
   undo(state: State): State {

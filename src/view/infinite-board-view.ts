@@ -1,3 +1,4 @@
+import { deepClone } from "../model/clone";
 import * as obsidian from "obsidian";
 import {
   FileView,
@@ -651,7 +652,7 @@ export class InfiniteBoardView extends FileView {
             const unlocked = matching.filter((el) => !el.locked);
             if (canSafelyRebind && unlocked.length > 0) {
               const now = new Date().toISOString();
-              const updated = unlocked.map((el) => ({ ...structuredClone(el), path: file.path, title: file.basename, updatedAt: now }));
+              const updated = unlocked.map((el) => ({ ...deepClone(el), path: file.path, title: file.basename, updatedAt: now }));
               if (this.submitEdit(new UpdateElementsCommand(unlocked, updated, t("history.rebindNote")))) {
                 this.scheduleSave();
                 this.scheduleRender();
@@ -2098,7 +2099,7 @@ export class InfiniteBoardView extends FileView {
     this.activeStrokeCache.clear();
     this.holdShapeScheduler.clear();
     const kind: BrushKind = this.tool === "ballpoint" || this.tool === "highlighter" ? this.tool : "pen";
-    const brush = structuredClone(this.plugin.settings.brushes[kind]);
+    const brush = deepClone(this.plugin.settings.brushes[kind]);
     const stroke: Stroke = {
       id: makeId("stroke"),
       type: "stroke",
@@ -2767,15 +2768,15 @@ export class InfiniteBoardView extends FileView {
   private submitEdit(command: Command<BoardData>, alreadyApplied = false): boolean {
     const next = this.edits.submit(this.data, command, alreadyApplied);
     if (!next) return false;
-    this.acceptCommittedEdit(next);
+    this.acceptCommittedEdit(next, command.persistsToBoard !== false);
     return true;
   }
 
-  private acceptCommittedEdit(next: BoardData): void {
+  private acceptCommittedEdit(next: BoardData, persistsToBoard = true): void {
     const previous = this.data.elements;
     this.data = next;
     applyIncrementalIndexAndCacheDiff(previous, next.elements, this.spatialIndex, this.strokePathCache);
-    this.markDirty();
+    if (persistsToBoard) this.markDirty();
   }
 
   private undo(): void { this.replayEdit("undo"); }
@@ -2784,11 +2785,14 @@ export class InfiniteBoardView extends FileView {
   private replayEdit(direction: "undo" | "redo"): void {
     if (!this.editingAllowed) return;
     this.settleInputForCommand();
+    const persistsToBoard = direction === "undo"
+      ? this.edits.peekUndoPersistsToBoard()
+      : this.edits.peekRedoPersistsToBoard();
     const next = this.edits[direction](this.data);
     if (!next) return;
-    this.acceptCommittedEdit(next);
+    this.acceptCommittedEdit(next, persistsToBoard);
     this.selection.clear();
-    this.scheduleSave();
+    if (persistsToBoard) this.scheduleSave();
     this.scheduleRender();
   }
 

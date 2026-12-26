@@ -1,10 +1,11 @@
+import { deepClone } from "../model/clone";
 import { t } from "../i18n";
 import { BoardData, BoardElement, Camera } from "../model/types";
 import { BoardGroupsMap } from "../selection/group-store";
 import { Command } from "./command-history";
 
 function cloneElements(elements: readonly BoardElement[]): BoardElement[] {
-  return elements.map((element) => structuredClone(element));
+  return elements.map((element) => deepClone(element));
 }
 
 function estimatedBytes(value: unknown): number {
@@ -27,8 +28,8 @@ export class ReplaceElementsCommand implements Command<BoardData> {
     beforeCamera?: Camera,
     afterCamera?: Camera
   ) {
-    this.before = before.map((entry) => ({ index: entry.index, element: structuredClone(entry.element) }));
-    this.after = after.map((entry) => ({ index: entry.index, element: structuredClone(entry.element) }));
+    this.before = before.map((entry) => ({ index: entry.index, element: deepClone(entry.element) }));
+    this.after = after.map((entry) => ({ index: entry.index, element: deepClone(entry.element) }));
     this.beforeCamera = beforeCamera ? { ...beforeCamera } : undefined;
     this.afterCamera = afterCamera ? { ...afterCamera } : undefined;
     this.changedIds = new Set([...this.before, ...this.after].map((entry) => entry.element.id));
@@ -46,7 +47,7 @@ export class ReplaceElementsCommand implements Command<BoardData> {
   private apply(state: BoardData, entries: readonly IndexedElement[], camera?: Camera): BoardData {
     const elements = state.elements.filter((element) => !this.changedIds.has(element.id));
     for (const entry of entries) {
-      elements.splice(Math.min(entry.index, elements.length), 0, structuredClone(entry.element));
+      elements.splice(Math.min(entry.index, elements.length), 0, deepClone(entry.element));
     }
     return { ...state, elements, camera: camera ? { ...camera } : state.camera };
   }
@@ -79,7 +80,7 @@ export class UpdateElementsCommand implements Command<BoardData> {
       ...state,
       elements: state.elements.map((element) => {
         const replacement = byId.get(element.id);
-        return replacement ? structuredClone(replacement) : element;
+        return replacement ? deepClone(replacement) : element;
       })
     };
   }
@@ -96,7 +97,7 @@ export class DeleteElementsCommand implements Command<BoardData> {
   private readonly entries: IndexedElement[];
 
   constructor(entries: readonly IndexedElement[]) {
-    this.entries = entries.map((entry) => ({ index: entry.index, element: structuredClone(entry.element) }));
+    this.entries = entries.map((entry) => ({ index: entry.index, element: deepClone(entry.element) }));
     this.estimatedBytes = estimatedBytes(this.entries);
   }
 
@@ -108,7 +109,7 @@ export class DeleteElementsCommand implements Command<BoardData> {
   undo(state: BoardData): BoardData {
     const elements = [...state.elements];
     for (const entry of [...this.entries].sort((a, b) => a.index - b.index)) {
-      elements.splice(Math.min(entry.index, elements.length), 0, structuredClone(entry.element));
+      elements.splice(Math.min(entry.index, elements.length), 0, deepClone(entry.element));
     }
     return { ...state, elements };
   }
@@ -121,7 +122,7 @@ export class InsertElementsCommand implements Command<BoardData> {
 
   constructor(entries: readonly IndexedElement[], label = t("cmd.insert")) {
     this.label = label;
-    this.entries = entries.map((entry) => ({ index: entry.index, element: structuredClone(entry.element) }));
+    this.entries = entries.map((entry) => ({ index: entry.index, element: deepClone(entry.element) }));
     this.estimatedBytes = estimatedBytes(this.entries);
   }
 
@@ -129,7 +130,7 @@ export class InsertElementsCommand implements Command<BoardData> {
     const existing = new Set(state.elements.map((element) => element.id));
     const elements = [...state.elements];
     for (const entry of [...this.entries].sort((a, b) => a.index - b.index)) {
-      if (!existing.has(entry.element.id)) elements.splice(Math.min(entry.index, elements.length), 0, structuredClone(entry.element));
+      if (!existing.has(entry.element.id)) elements.splice(Math.min(entry.index, elements.length), 0, deepClone(entry.element));
     }
     return { ...state, elements };
   }
@@ -166,6 +167,7 @@ export class ReorderElementsCommand implements Command<BoardData> {
 
 export class UpdateBoardGroupsCommand implements Command<BoardData> {
   readonly estimatedBytes: number;
+  readonly persistsToBoard = false;
   private readonly before: BoardGroupsMap | null;
   private readonly after: BoardGroupsMap | null;
 
@@ -175,18 +177,18 @@ export class UpdateBoardGroupsCommand implements Command<BoardData> {
     private readonly applyGroups: (groups: BoardGroupsMap | null) => void,
     readonly label: string
   ) {
-    this.before = before ? structuredClone(before) : null;
-    this.after = after ? structuredClone(after) : null;
+    this.before = before ? deepClone(before) : null;
+    this.after = after ? deepClone(after) : null;
     this.estimatedBytes = estimatedBytes([this.before, this.after]);
   }
 
   execute(state: BoardData): BoardData {
-    this.applyGroups(this.after ? structuredClone(this.after) : null);
+    this.applyGroups(this.after ? deepClone(this.after) : null);
     return { ...state };
   }
 
   undo(state: BoardData): BoardData {
-    this.applyGroups(this.before ? structuredClone(this.before) : null);
+    this.applyGroups(this.before ? deepClone(this.before) : null);
     return { ...state };
   }
 }

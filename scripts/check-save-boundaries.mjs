@@ -385,6 +385,14 @@ import { harness, fixture, waitFor, TextEditorOverlay, context as harnessContext
     const h = Number.parseFloat(styles.get("--ib-editor-h"));
     assert.ok(Number.isFinite(y) && Number.isFinite(h));
     assert.ok(y + h <= 320 - 12 - 44 + 0.01, `U01: editor bottom (${y + h}) + done pill must stay above visualViewport height 320`);
+
+    // MAJOR-09: narrow 320px phone viewport clamps editor width & right edge inside viewport
+    parent.getBoundingClientRect = () => ({ top: 0, width: 320, height: 568 });
+    overlay.reposition({ x: 0, y: 0, zoom: 3 });
+    const nx = Number.parseFloat(styles.get("--ib-editor-x"));
+    const nw = Number.parseFloat(styles.get("--ib-editor-w"));
+    assert.ok(Number.isFinite(nx) && Number.isFinite(nw));
+    assert.ok(nw <= 320 - 24 + 0.01 && nx + nw <= 320 - 12 + 0.01, `MAJOR-09: narrow editor (${nx}, w=${nw}) must stay inside 320px viewport`);
     overlay.dispose();
     console.log("✓ U01 mobile TextEditorOverlay clamps above visualViewport soft keyboard");
   } finally {
