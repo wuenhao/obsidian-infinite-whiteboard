@@ -178,7 +178,7 @@ test("failed writes remain dirty and a conflict blocks all later save starts", (
   assert.equal(state.decideSave(true, false), "start");
   state.beginWrite("pending");
   state.failWrite();
-  assert.equal(state.snapshot().pendingWriteContent, "");
+  assert.equal(state.snapshot().pendingWriteContent, null);
   assert.equal(state.snapshot().dirty, true);
   assert.equal(state.finishSave(), true);
   state.detectConflict();
@@ -3037,4 +3037,89 @@ test("zoom step ladder walks preset stops cleanly and snaps arbitrary zoom level
   // Values rounding to 100% must advance past 100% instead of appearing stuck
   assert.equal(nextZoomStep(0.996, 1), 1.25);
   assert.equal(nextZoomStep(1.004, -1), 0.75);
+});
+
+test("M02 empty external file content is never ignored as a pending write", () => {
+  assert.equal(isExternalContent("", '{"schemaVersion":6}', null), true);
+  assert.equal(isExternalContent("", "", null), false);
+
+  const clean = new BoardSaveState();
+  clean.initialize('{"schemaVersion":6}');
+  assert.equal(clean.classifyExternal(""), "reload");
+
+  const dirty = new BoardSaveState();
+  dirty.initialize('{"schemaVersion":6}');
+  dirty.markDirty(true);
+  assert.equal(dirty.classifyExternal(""), "conflict");
+});
+
+test("M07 stroke serialization cache invalidates on interior point mutation or reorder", () => {
+  const board = emptyBoard();
+  const stroke: Stroke = {
+    id: "m07-stroke", type: "stroke", tool: "pen", color: "#111111", size: 3,
+    createdAt: "2026-12-26T00:00:00.000Z", updatedAt: "2026-12-26T00:00:00.000Z",
+    points: [
+      { x: 0, y: 0, pressure: 0.5, time: 0 },
+      { x: 10, y: 20, pressure: 0.5, time: 10 },
+      { x: 30, y: 40, pressure: 0.6, time: 20 },
+      { x: 100, y: 100, pressure: 0.5, time: 30 }
+    ]
+  };
+  board.elements.push(stroke);
+  const first = serializeBoard(board);
+  assert.ok(first.includes('"x":10,"y":20'));
+
+  // Mutate interior point x/y without changing updatedAt, pointCount, or endpoints
+  stroke.points[1].x = 12;
+  stroke.points[1].y = 25;
+  const second = serializeBoard(board);
+  assert.ok(second.includes('"x":12,"y":25'));
+
+  // Mutate interior point pressure & time
+  stroke.points[2].pressure = 0.9;
+  stroke.points[2].time = 25;
+  const third = serializeBoard(board);
+  assert.ok(third.includes('"pressure":0.9,"time":25'));
+
+  // Swap two interior points (sums unchanged, weighted checksum must catch!)
+  const tmp = stroke.points[1];
+  stroke.points[1] = stroke.points[2];
+  stroke.points[2] = tmp;
+  const fourth = serializeBoard(board);
+  const parsed = parseBoard(fourth);
+  const pts = (parsed.elements[0] as Stroke).points;
+  assert.equal(pts[1].x, 30);
+  assert.equal(pts[2].x, 12);
+});
+
+test("M19 eraser exact tangency and endpoint touch leave stroke intact while crossing splits cleanly", () => {
+  const stroke: Stroke = {
+    id: "m19-line", type: "stroke", tool: "pen", color: "#000000", size: 4,
+    createdAt: "2026-12-26T00:00:00.000Z", updatedAt: "2026-12-26T00:00:00.000Z",
+    points: [
+      { x: 0, y: 0, pressure: 0.5, time: 0 },
+      { x: 200, y: 0, pressure: 0.5, time: 100 }
+    ]
+  };
+  // Total radius = eraserRadius (8) + strokeRadius (2) = 10 -> exact tangency at y = 10
+  const tangent = eraseStrokeAt(stroke, { x: 100, y: 10 }, 8, () => "frag-t");
+  assert.equal(tangent.changed, false);
+  assert.equal(tangent.fragments.length, 1);
+  assert.equal(tangent.fragments[0].points.length, 2);
+  assert.equal(tangent.fragments[0].points[1].x, 200);
+
+  // Endpoint-only touch at (210, 0) with total radius 10
+  const endpoint = eraseStrokeAt(stroke, { x: 210, y: 0 }, 8, () => "frag-e");
+  assert.equal(endpoint.changed, false);
+  assert.equal(endpoint.fragments.length, 1);
+
+  // True crossing splits cleanly into two fragments [0, 90] and [110, 200]
+  let seq = 0;
+  const crossed = eraseStrokeAt(stroke, { x: 100, y: 0 }, 8, () => `frag-${++seq}`);
+  assert.equal(crossed.changed, true);
+  assert.equal(crossed.fragments.length, 2);
+  assert.equal(crossed.fragments[0].points[0].x, 0);
+  assert.ok(Math.abs(crossed.fragments[0].points[1].x - 90) < 1e-6);
+  assert.ok(Math.abs(crossed.fragments[1].points[0].x - 110) < 1e-6);
+  assert.equal(crossed.fragments[1].points[1].x, 200);
 });

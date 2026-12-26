@@ -328,11 +328,13 @@ export class ExportBoardModal extends Modal {
     private readonly onExport: (options: ExportOptions) => Promise<void>,
     initialDestination: ExportDestination = "vault",
     initialFolder: string = DEFAULT_EXPORT_FOLDER,
-    private readonly currentBoardFolder = ""
+    private readonly currentBoardFolder = "",
+    initialScope: ExportScope = "all"
   ) {
     super(app);
     this.destination = initialDestination;
     this.folderPath = normalizeExportFolderPath(initialFolder) ?? DEFAULT_EXPORT_FOLDER;
+    this.exportScope = initialScope === "selection" && hasSelection ? "selection" : "all";
   }
 
   onOpen(): void {
@@ -427,6 +429,32 @@ export class ExportBoardModal extends Modal {
         confirm.disabled = false;
         new Notice(error instanceof Error ? error.message : t("modal.exportFailed"), 6000);
       });
+    });
+  }
+
+  onClose(): void {
+    this.contentEl.empty();
+  }
+}
+
+export class ClipboardFallbackModal extends Modal {
+  constructor(
+    app: App,
+    private readonly onOpenExport: () => void
+  ) {
+    super(app);
+  }
+
+  onOpen(): void {
+    this.setTitle(t("modal.clipboardFallbackTitle"));
+    this.contentEl.createDiv({ text: t("modal.clipboardFallbackDesc") });
+    const actions = this.contentEl.createDiv({ cls: "infinite-board-crop-actions" });
+    const cancel = actions.createEl("button", { text: t("common.cancel"), attr: { type: "button" } });
+    cancel.addEventListener("click", () => this.close());
+    const confirm = actions.createEl("button", { cls: "mod-cta", text: t("modal.clipboardFallbackConfirm"), attr: { type: "button" } });
+    confirm.addEventListener("click", () => {
+      this.close();
+      this.onOpenExport();
     });
   }
 

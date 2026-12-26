@@ -502,6 +502,9 @@ export const ZH = {
   "modal.exportConfirm": "立即导出",
   "modal.exportInvalidFolder": "目标文件夹路径无效，请使用仓库相对路径（不能包含 ..、: 或 \\）。",
   "modal.exportFailed": "导出失败，请重试。",
+  "modal.clipboardFallbackTitle": "无法写入系统剪贴板",
+  "modal.clipboardFallbackDesc": "当前环境不支持或未允许直接复制图片到剪贴板，未写入任何文件。是否打开导出窗口另存为图片？",
+  "modal.clipboardFallbackConfirm": "打开导出窗口",
 
   "modal.bundleFileMissing": "备份文件不可用：{path}",
 

@@ -514,6 +514,9 @@ var EN = {
   "modal.exportConfirm": "Export",
   "modal.exportInvalidFolder": "Invalid folder path. Use a vault-relative path without .., : or \\.",
   "modal.exportFailed": "Export failed. Please try again.",
+  "modal.clipboardFallbackTitle": "Could not copy image to clipboard",
+  "modal.clipboardFallbackDesc": "Direct clipboard image write is unavailable or blocked here. No file was written to your vault. Open the export dialog to save as an image instead?",
+  "modal.clipboardFallbackConfirm": "Open export dialog",
   "modal.bundleFileMissing": "Backup file unavailable: {path}",
   // Export & IO notices
   "io.folderCreateFailed": "Could not create attachment folder; images not imported.",
@@ -1151,6 +1154,9 @@ var ZH = {
   "modal.exportConfirm": "\u7ACB\u5373\u5BFC\u51FA",
   "modal.exportInvalidFolder": "\u76EE\u6807\u6587\u4EF6\u5939\u8DEF\u5F84\u65E0\u6548\uFF0C\u8BF7\u4F7F\u7528\u4ED3\u5E93\u76F8\u5BF9\u8DEF\u5F84\uFF08\u4E0D\u80FD\u5305\u542B ..\u3001: \u6216 \\\uFF09\u3002",
   "modal.exportFailed": "\u5BFC\u51FA\u5931\u8D25\uFF0C\u8BF7\u91CD\u8BD5\u3002",
+  "modal.clipboardFallbackTitle": "\u65E0\u6CD5\u5199\u5165\u7CFB\u7EDF\u526A\u8D34\u677F",
+  "modal.clipboardFallbackDesc": "\u5F53\u524D\u73AF\u5883\u4E0D\u652F\u6301\u6216\u672A\u5141\u8BB8\u76F4\u63A5\u590D\u5236\u56FE\u7247\u5230\u526A\u8D34\u677F\uFF0C\u672A\u5199\u5165\u4EFB\u4F55\u6587\u4EF6\u3002\u662F\u5426\u6253\u5F00\u5BFC\u51FA\u7A97\u53E3\u53E6\u5B58\u4E3A\u56FE\u7247\uFF1F",
+  "modal.clipboardFallbackConfirm": "\u6253\u5F00\u5BFC\u51FA\u7A97\u53E3",
   "modal.bundleFileMissing": "\u5907\u4EFD\u6587\u4EF6\u4E0D\u53EF\u7528\uFF1A{path}",
   // Export & IO notices
   "io.folderCreateFailed": "\u65E0\u6CD5\u521B\u5EFA\u753B\u5E03\u9644\u4EF6\u76EE\u5F55\uFF0C\u56FE\u7247\u672A\u5BFC\u5165\u3002",
@@ -1978,7 +1984,12 @@ function persistentElement(element) {
       width: element2.width,
       height: element2.height,
       rotation: element2.rotation,
-      crop: { ...element2.crop }
+      crop: {
+        x: element2.crop.x,
+        y: element2.crop.y,
+        width: element2.crop.width,
+        height: element2.crop.height
+      }
     }),
     stroke: (element2) => ({
       ...base,
@@ -2058,7 +2069,20 @@ function serializeElementCached(element) {
     const first = len > 0 ? pts[0] : void 0;
     const last = len > 0 ? pts[len - 1] : void 0;
     const b = element.brush;
-    if (cached && cached.kind === "stroke" && cached.id === element.id && cached.createdAt === element.createdAt && cached.updatedAt === element.updatedAt && cached.locked === element.locked && cached.tool === element.tool && cached.color === element.color && cached.size === element.size && cached.opacity === element.opacity && cached.brushKind === (b == null ? void 0 : b.kind) && cached.brushColor === (b == null ? void 0 : b.color) && cached.brushSize === (b == null ? void 0 : b.size) && cached.brushOpacity === (b == null ? void 0 : b.opacity) && cached.brushPressure === (b == null ? void 0 : b.pressure) && cached.brushInkEngine === (b == null ? void 0 : b.inkEngine) && cached.brushStabilization === (b == null ? void 0 : b.stabilization) && cached.brushTaper === (b == null ? void 0 : b.taper) && cached.pointCount === len && cached.firstX === ((_a = first == null ? void 0 : first.x) != null ? _a : Number.NaN) && cached.firstY === ((_b = first == null ? void 0 : first.y) != null ? _b : Number.NaN) && cached.firstP === ((_c = first == null ? void 0 : first.pressure) != null ? _c : Number.NaN) && cached.firstT === ((_d = first == null ? void 0 : first.time) != null ? _d : Number.NaN) && cached.lastX === ((_e = last == null ? void 0 : last.x) != null ? _e : Number.NaN) && cached.lastY === ((_f = last == null ? void 0 : last.y) != null ? _f : Number.NaN) && cached.lastP === ((_g = last == null ? void 0 : last.pressure) != null ? _g : Number.NaN) && cached.lastT === ((_h = last == null ? void 0 : last.time) != null ? _h : Number.NaN)) {
+    let sumX = 0;
+    let sumY = 0;
+    let sumP = 0;
+    let sumT = 0;
+    let weighted = 0;
+    for (let i = 0; i < len; i++) {
+      const p = pts[i];
+      sumX += p.x;
+      sumY += p.y;
+      sumP += p.pressure;
+      sumT += p.time;
+      weighted += (p.x * 1.37 + p.y * 2.19 + p.pressure * 3.73 + p.time * 0.61) * (i + 1);
+    }
+    if (cached && cached.kind === "stroke" && cached.id === element.id && cached.createdAt === element.createdAt && cached.updatedAt === element.updatedAt && cached.locked === element.locked && cached.tool === element.tool && cached.color === element.color && cached.size === element.size && cached.opacity === element.opacity && cached.brushKind === (b == null ? void 0 : b.kind) && cached.brushColor === (b == null ? void 0 : b.color) && cached.brushSize === (b == null ? void 0 : b.size) && cached.brushOpacity === (b == null ? void 0 : b.opacity) && cached.brushPressure === (b == null ? void 0 : b.pressure) && cached.brushInkEngine === (b == null ? void 0 : b.inkEngine) && cached.brushStabilization === (b == null ? void 0 : b.stabilization) && cached.brushTaper === (b == null ? void 0 : b.taper) && cached.pointCount === len && cached.firstX === ((_a = first == null ? void 0 : first.x) != null ? _a : Number.NaN) && cached.firstY === ((_b = first == null ? void 0 : first.y) != null ? _b : Number.NaN) && cached.firstP === ((_c = first == null ? void 0 : first.pressure) != null ? _c : Number.NaN) && cached.firstT === ((_d = first == null ? void 0 : first.time) != null ? _d : Number.NaN) && cached.lastX === ((_e = last == null ? void 0 : last.x) != null ? _e : Number.NaN) && cached.lastY === ((_f = last == null ? void 0 : last.y) != null ? _f : Number.NaN) && cached.lastP === ((_g = last == null ? void 0 : last.pressure) != null ? _g : Number.NaN) && cached.lastT === ((_h = last == null ? void 0 : last.time) != null ? _h : Number.NaN) && cached.sumX === sumX && cached.sumY === sumY && cached.sumP === sumP && cached.sumT === sumT && cached.weighted === weighted) {
       return cached.json;
     }
     const json2 = JSON.stringify(persistentElement(element));
@@ -2089,7 +2113,12 @@ function serializeElementCached(element) {
       lastX: (_m = last == null ? void 0 : last.x) != null ? _m : Number.NaN,
       lastY: (_n = last == null ? void 0 : last.y) != null ? _n : Number.NaN,
       lastP: (_o = last == null ? void 0 : last.pressure) != null ? _o : Number.NaN,
-      lastT: (_p = last == null ? void 0 : last.time) != null ? _p : Number.NaN
+      lastT: (_p = last == null ? void 0 : last.time) != null ? _p : Number.NaN,
+      sumX,
+      sumY,
+      sumP,
+      sumT,
+      weighted
     });
     return json2;
   }
@@ -2213,7 +2242,7 @@ function serializeBoard(board) {
   return `{"schemaVersion":${JSON.stringify(board.schemaVersion)},"updatedAt":${JSON.stringify(board.updatedAt)},"revision":${JSON.stringify(revision)},"camera":${JSON.stringify(camera)},"elements":[${fragments.join(",")}]}`;
 }
 function isExternalContent(current, lastSaved, pendingWrite) {
-  return current !== lastSaved && current !== pendingWrite;
+  return current !== lastSaved && (pendingWrite === null || current !== pendingWrite);
 }
 
 // src/persistence/unsaved-recovery.ts
@@ -5701,7 +5730,7 @@ var ExportFolderPickerModal = class extends import_obsidian2.FuzzySuggestModal {
   }
 };
 var ExportBoardModal = class extends import_obsidian2.Modal {
-  constructor(app, hasSelection, defaultBackgroundColor, onExport, initialDestination = "vault", initialFolder = DEFAULT_EXPORT_FOLDER, currentBoardFolder = "") {
+  constructor(app, hasSelection, defaultBackgroundColor, onExport, initialDestination = "vault", initialFolder = DEFAULT_EXPORT_FOLDER, currentBoardFolder = "", initialScope = "all") {
     var _a;
     super(app);
     this.hasSelection = hasSelection;
@@ -5714,6 +5743,7 @@ var ExportBoardModal = class extends import_obsidian2.Modal {
     this.includeBackground = true;
     this.destination = initialDestination;
     this.folderPath = (_a = normalizeExportFolderPath(initialFolder)) != null ? _a : DEFAULT_EXPORT_FOLDER;
+    this.exportScope = initialScope === "selection" && hasSelection ? "selection" : "all";
   }
   onOpen() {
     this.setTitle(t("modal.exportTitle"));
@@ -5775,6 +5805,27 @@ var ExportBoardModal = class extends import_obsidian2.Modal {
         confirm.disabled = false;
         new import_obsidian2.Notice(error instanceof Error ? error.message : t("modal.exportFailed"), 6e3);
       });
+    });
+  }
+  onClose() {
+    this.contentEl.empty();
+  }
+};
+var ClipboardFallbackModal = class extends import_obsidian2.Modal {
+  constructor(app, onOpenExport) {
+    super(app);
+    this.onOpenExport = onOpenExport;
+  }
+  onOpen() {
+    this.setTitle(t("modal.clipboardFallbackTitle"));
+    this.contentEl.createDiv({ text: t("modal.clipboardFallbackDesc") });
+    const actions = this.contentEl.createDiv({ cls: "infinite-board-crop-actions" });
+    const cancel = actions.createEl("button", { text: t("common.cancel"), attr: { type: "button" } });
+    cancel.addEventListener("click", () => this.close());
+    const confirm = actions.createEl("button", { cls: "mod-cta", text: t("modal.clipboardFallbackConfirm"), attr: { type: "button" } });
+    confirm.addEventListener("click", () => {
+      this.close();
+      this.onOpenExport();
     });
   }
   onClose() {
@@ -7738,6 +7789,7 @@ var PhoneFingerController = class {
     this.reset();
   }
   cancel() {
+    var _a, _b;
     const active = this.input;
     this.host.cancelCanvasLongPress(active == null ? void 0 : active.pointerId);
     if ((active == null ? void 0 : active.started) && this.activeDrawingPointer === active.pointerId && this.host.getDrawingPointer() === active.pointerId) {
@@ -7766,6 +7818,7 @@ var PhoneFingerController = class {
       this.host.setEraserPreview(null);
       this.host.setActiveInputPersistent(true);
       this.host.scheduleRender();
+      (_b = (_a = this.host).restorePendingSaveIfDirty) == null ? void 0 : _b.call(_a);
     }
     this.reset();
   }
@@ -8632,19 +8685,22 @@ function distanceSquared(point, center) {
   const dy = point.y - center.y;
   return dx * dx + dy * dy;
 }
-function segmentCircleIntersections(start, end, center, radius) {
+function segmentCircleOverlap(start, end, center, radius) {
   const dx = end.x - start.x;
   const dy = end.y - start.y;
+  const a = dx * dx + dy * dy;
+  if (a <= Number.EPSILON) return distanceSquared(start, center) <= radius * radius ? [0, 1] : null;
   const fx = start.x - center.x;
   const fy = start.y - center.y;
-  const a = dx * dx + dy * dy;
-  if (a <= Number.EPSILON) return [];
   const b = 2 * (fx * dx + fy * dy);
   const c = fx * fx + fy * fy - radius * radius;
   const discriminant = b * b - 4 * a * c;
-  if (discriminant <= 0) return [];
+  if (discriminant <= 0) return null;
   const root = Math.sqrt(discriminant);
-  return [(-b - root) / (2 * a), (-b + root) / (2 * a)].filter((amount) => amount > 0 && amount < 1).sort((left, right) => left - right);
+  const enter = Math.max(0, (-b - root) / (2 * a));
+  const exit = Math.min(1, (-b + root) / (2 * a));
+  if (exit - enter <= 1e-9) return null;
+  return [enter, exit];
 }
 function pushDistinct(points, point) {
   const previous = points[points.length - 1];
@@ -8669,21 +8725,25 @@ function eraseStrokeAt(stroke, center, eraserRadius, makeFragmentId) {
   for (let index = 0; index < stroke.points.length - 1; index++) {
     const start = stroke.points[index];
     const end = stroke.points[index + 1];
-    const amounts = [0, ...segmentCircleIntersections(start, end, center, radius), 1];
-    for (let interval = 0; interval < amounts.length - 1; interval++) {
-      const from = amounts[interval];
-      const to = amounts[interval + 1];
-      if (to - from <= Number.EPSILON) continue;
-      const midpoint = interpolate(start, end, (from + to) / 2);
-      const outside = distanceSquared(midpoint, center) > radiusSquared;
-      if (outside) {
-        if (!current) current = [];
-        pushDistinct(current, interpolate(start, end, from));
-        pushDistinct(current, interpolate(start, end, to));
-      } else {
-        removed = true;
-        finishCurrent();
-      }
+    const overlap = segmentCircleOverlap(start, end, center, radius);
+    if (!overlap) {
+      if (!current) current = [];
+      pushDistinct(current, start);
+      pushDistinct(current, end);
+      continue;
+    }
+    const [enter, exit] = overlap;
+    if (enter > 1e-9) {
+      if (!current) current = [];
+      pushDistinct(current, start);
+      pushDistinct(current, interpolate(start, end, enter));
+    }
+    removed = true;
+    finishCurrent();
+    if (1 - exit > 1e-9) {
+      current = [];
+      pushDistinct(current, interpolate(start, end, exit));
+      pushDistinct(current, end);
     }
   }
   finishCurrent();
@@ -9930,12 +9990,18 @@ var BoardIoController = class {
     );
     return boardHealthSnapshot(file.stat.size, health);
   }
-  async importImages(files, placement) {
+  async importImages(files, placement, expectedSession) {
     var _a, _b;
     if (!this.host.isEditingAllowed()) return;
     const file = this.host.getFile();
     if (!file || files.length === 0) return;
-    const session = this.host.boardSession.currentForFile(file);
+    let session;
+    if (expectedSession) {
+      if (!this.host.boardSession.isCurrent(expectedSession) || file.path !== expectedSession.file.path) return;
+      session = expectedSession;
+    } else {
+      session = this.host.boardSession.currentForFile(file);
+    }
     if (!session) return;
     const parent = (_b = (_a = file.parent) == null ? void 0 : _a.path) != null ? _b : "";
     const folder = (0, import_obsidian9.normalizePath)(`${parent}/${file.basename}.assets`);
@@ -10245,7 +10311,7 @@ var BoardIoController = class {
       5e3
     );
   }
-  openExportModal() {
+  openExportModal(initialScope = "all") {
     var _a, _b, _c;
     const file = this.host.getFile();
     if (!file) return;
@@ -10261,7 +10327,8 @@ var BoardIoController = class {
       (options) => this.exportBoard(options),
       initialDestination,
       initialFolder,
-      currentBoardFolder
+      currentBoardFolder,
+      initialScope
     ).open();
   }
   async ensureVaultFolder(folderPath) {
@@ -10277,21 +10344,37 @@ var BoardIoController = class {
       if (!existing) await this.host.app.vault.createFolder(prefix);
     }
   }
-  async renderElementsToBlob(sourceElements, scale, mime, drawBackground) {
-    const plan = planExportDimensions(sourceElements, scale);
+  async renderElementsToBlob(sourceElements, scale, mime, drawBackground, allBoardElements) {
+    var _a, _b;
+    const elementsSnapshot = sourceElements.map((el) => structuredClone(el));
+    const plan = planExportDimensions(elementsSnapshot, scale);
     if (!plan) return null;
+    const orthoSource = (allBoardElements != null ? allBoardElements : this.host.getData().elements).map((el) => structuredClone(el));
+    const orthoPolylines = orthogonalConnectorPolylines(orthoSource);
+    const settingsSnapshot = structuredClone(this.host.getSettings());
+    const notePreviews = /* @__PURE__ */ new Map();
+    const cachedImages = /* @__PURE__ */ new Map();
+    const exportStrokePathCache = /* @__PURE__ */ new Map();
     const exportCanvas = document.createElement("canvas");
     exportCanvas.width = plan.pixelWidth;
     exportCanvas.height = plan.pixelHeight;
     const ctx = exportCanvas.getContext("2d");
     if (!ctx) throw new Error(t("io.canvasError"));
-    const settings = this.host.getSettings();
     const tempImages = /* @__PURE__ */ new Map();
     const missingPaths = /* @__PURE__ */ new Set();
-    for (const element of sourceElements) {
+    for (const element of elementsSnapshot) {
+      if (element.type === "note") {
+        const preview = (_b = (_a = this.host).getNotePreview) == null ? void 0 : _b.call(_a, element.path);
+        if (preview) notePreviews.set(element.path, preview);
+        continue;
+      }
       if (element.type !== "image") continue;
       const cached = this.host.boardAssets.get(element.path);
-      if (!cached || !cached.complete || cached.naturalWidth === 0) missingPaths.add(element.path);
+      if (cached && cached.complete && cached.naturalWidth > 0) {
+        cachedImages.set(element.path, cached);
+      } else {
+        missingPaths.add(element.path);
+      }
     }
     if (missingPaths.size > 0) {
       await Promise.all([...missingPaths].map(async (path) => {
@@ -10303,7 +10386,7 @@ var BoardIoController = class {
     }
     try {
       const obsidianDark = isObsidianDarkTheme();
-      const darkCanvas = drawBackground && isDarkPaper(settings.paper, obsidianDark);
+      const darkCanvas = drawBackground && isDarkPaper(settingsSnapshot.paper, obsidianDark);
       ctx.save();
       ctx.scale(plan.effectiveScale, plan.effectiveScale);
       if (drawBackground) {
@@ -10312,36 +10395,32 @@ var BoardIoController = class {
           plan.cssWidth,
           plan.cssHeight,
           { x: -plan.bounds.minX, y: -plan.bounds.minY, zoom: 1 },
-          settings.paper,
+          settingsSnapshot.paper,
           obsidianDark
         );
       }
       ctx.translate(-plan.bounds.minX, -plan.bounds.minY);
-      const orthoPolylines = orthogonalConnectorPolylines(this.host.getData().elements);
-      for (const element of sourceElements) {
+      for (const element of elementsSnapshot) {
         visitElement(element, {
           image: (image) => {
-            var _a;
-            const img = (_a = tempImages.get(image.path)) != null ? _a : this.host.boardAssets.get(image.path);
+            var _a2;
+            const img = (_a2 = tempImages.get(image.path)) != null ? _a2 : cachedImages.get(image.path);
             drawImageElement(ctx, image, img, img);
           },
           stroke: (stroke) => {
             const adapted = adaptStrokeForDarkCanvas(stroke, darkCanvas);
-            const brush2 = resolveBrushForStroke(adapted, settings);
+            const brush2 = resolveBrushForStroke(adapted, settingsSnapshot);
             if (isCalligraphyBrush(brush2)) {
-              drawCalligraphyStroke(ctx, adapted, brush2, true, this.host.strokePathCache, null);
+              drawCalligraphyStroke(ctx, adapted, brush2, true, exportStrokePathCache, null);
             } else {
-              drawStrokeElement(ctx, adapted, settings, true, this.host.strokePathCache, null);
+              drawStrokeElement(ctx, adapted, settingsSnapshot, true, exportStrokePathCache, null);
             }
           },
           text: (text) => drawTextElement(ctx, text, false, darkCanvas),
-          note: (note) => {
-            var _a, _b;
-            return drawNoteCardElement(ctx, note, (_b = (_a = this.host).getNotePreview) == null ? void 0 : _b.call(_a, note.path), darkCanvas);
-          },
+          note: (note) => drawNoteCardElement(ctx, note, notePreviews.get(note.path), darkCanvas),
           shape: (shape) => {
-            var _a;
-            return drawShapeElement(ctx, shape, false, (_a = orthoPolylines.get(shape.id)) != null ? _a : null, darkCanvas);
+            var _a2;
+            return drawShapeElement(ctx, shape, false, (_a2 = orthoPolylines.get(shape.id)) != null ? _a2 : null, darkCanvas);
           }
         });
       }
@@ -10350,6 +10429,7 @@ var BoardIoController = class {
       if (!blob) throw new Error(mime === "image/png" ? t("io.encodePngError") : t("io.encodePdfError"));
       return { blob, pixelWidth: plan.pixelWidth, pixelHeight: plan.pixelHeight, cssWidth: plan.cssWidth, cssHeight: plan.cssHeight };
     } finally {
+      exportStrokePathCache.clear();
       for (const img of tempImages.values()) {
         img.onload = null;
         img.onerror = null;
@@ -10361,12 +10441,16 @@ var BoardIoController = class {
     }
   }
   async copySelectionAsImage(scope = "selection") {
-    var _a;
     const file = this.host.getFile();
     if (!file) return;
     const selected = this.host.getSelectedElements();
-    const sourceElements = scope === "selection" && selected.length > 0 ? selected : this.host.getData().elements;
-    const rendered = await this.renderElementsToBlob(sourceElements, 2, "image/png", true);
+    if (scope === "selection" && selected.length === 0) {
+      new import_obsidian9.Notice(t("io.copyEmpty"), 3e3);
+      return;
+    }
+    const allElements = this.host.getData().elements;
+    const sourceElements = scope === "selection" ? selected : allElements;
+    const rendered = await this.renderElementsToBlob(sourceElements, 2, "image/png", true, allElements);
     if (!rendered) {
       new import_obsidian9.Notice(t("io.copyEmpty"), 3e3);
       return;
@@ -10378,20 +10462,16 @@ var BoardIoController = class {
         new import_obsidian9.Notice(t("io.copyDone", { width: rendered.pixelWidth, height: rendered.pixelHeight }), 3500);
         return;
       } catch (error) {
-        console.error("Infinite Board: clipboard image write failed, falling back to export file", error);
+        console.error("Infinite Board: clipboard image write failed", error);
       }
     }
-    const fallbackFolder = (_a = normalizeExportFolderPath(this.host.getSettings().exportFolder)) != null ? _a : DEFAULT_EXPORT_FOLDER;
-    await this.ensureVaultFolder(fallbackFolder);
-    const stamp = window.moment().format("YYYY-MM-DD HH-mm-ss");
-    const targetPath = (0, import_obsidian9.normalizePath)(buildExportTargetPath(fallbackFolder, `${file.basename}-${t("io.selectionSuffix")}-${stamp}.png`));
-    await this.host.app.vault.createBinary(targetPath, await rendered.blob.arrayBuffer());
-    new import_obsidian9.Notice(t("io.copyFallback", { path: targetPath }), 6e3);
+    new ClipboardFallbackModal(this.host.app, () => this.openExportModal(scope)).open();
   }
   async exportBoard(options) {
     var _a, _b, _c, _d;
     const file = this.host.getFile();
     if (!file) return;
+    const fileBasename = file.basename;
     const destination = (_a = options.destination) != null ? _a : "vault";
     let normalizedFolder = "";
     if (destination === "vault") {
@@ -10402,13 +10482,15 @@ var BoardIoController = class {
       }
       normalizedFolder = checked;
     }
-    const sourceElements = options.scope === "selection" ? this.host.getSelectedElements() : this.host.getData().elements;
+    const allElements = this.host.getData().elements;
+    const sourceElements = options.scope === "selection" ? this.host.getSelectedElements() : allElements;
     const drawBackground = options.includeBackground || options.format === "pdf";
     const rendered = await this.renderElementsToBlob(
       sourceElements,
       options.scale,
       options.format === "png" ? "image/png" : "image/jpeg",
-      drawBackground
+      drawBackground,
+      allElements
     );
     if (!rendered) {
       new import_obsidian9.Notice(t("io.exportEmpty"), 3500);
@@ -10427,7 +10509,7 @@ var BoardIoController = class {
     if (settingsChanged) void ((_d = (_c = this.host).saveSettings) == null ? void 0 : _d.call(_c));
     const stamp = window.moment().format("YYYY-MM-DD HH-mm-ss");
     const ext = options.format === "pdf" ? "pdf" : "png";
-    const fileName = `${file.basename}-${stamp}.${ext}`;
+    const fileName = `${fileBasename}-${stamp}.${ext}`;
     let bytes;
     if (options.format === "png") {
       bytes = await rendered.blob.arrayBuffer();
@@ -10454,7 +10536,7 @@ var BoardIoController = class {
     await this.ensureVaultFolder(normalizedFolder);
     let targetPath = (0, import_obsidian9.normalizePath)(buildExportTargetPath(normalizedFolder, fileName));
     if (this.host.app.vault.getAbstractFileByPath(targetPath)) {
-      const uniqueName = `${file.basename}-${stamp}-${makeId("exp").slice(-4)}.${ext}`;
+      const uniqueName = `${fileBasename}-${stamp}-${makeId("exp").slice(-4)}.${ext}`;
       targetPath = (0, import_obsidian9.normalizePath)(buildExportTargetPath(normalizedFolder, uniqueName));
     }
     await this.host.app.vault.createBinary(targetPath, bytes);
@@ -11995,6 +12077,8 @@ var CanvasPasteController = class {
   }
   async importFromClipboard() {
     if (!this.host.isEditingAllowed()) return;
+    const session = this.host.getCurrentSession();
+    if (!session) return;
     const clipboard = navigator.clipboard;
     if (!(clipboard == null ? void 0 : clipboard.read)) {
       this.showNativeTarget();
@@ -12002,19 +12086,23 @@ var CanvasPasteController = class {
     }
     try {
       const items = await clipboard.read();
+      if (!this.host.isCurrentSession(session) || !this.host.isEditingAllowed()) return;
       const files = [];
       for (const item of items) {
         for (const type of item.types.filter((value) => value.startsWith("image/"))) {
           const blob = await item.getType(type);
+          if (!this.host.isCurrentSession(session) || !this.host.isEditingAllowed()) return;
           files.push(new File([blob], `clipboard-${Date.now()}.${extensionForImageMime(type)}`, { type }));
         }
       }
+      if (!this.host.isCurrentSession(session) || !this.host.isEditingAllowed()) return;
       if (!files.length) {
         new import_obsidian15.Notice(t("paste.emptyClipboard"), 3500);
         return;
       }
-      await this.host.importImages(files);
+      await this.host.importImages(files, session);
     } catch (error) {
+      if (!this.host.isCurrentSession(session)) return;
       this.host.traceInput("clipboard-read-denied", error instanceof Error ? error.name : "unknown");
       this.showNativeTarget();
     }
@@ -12025,6 +12113,7 @@ var CanvasPasteController = class {
       event.preventDefault();
       return;
     }
+    const session = this.host.getCurrentSession();
     const pastedIntoToolbar = event.target === this.target;
     if (pastedIntoToolbar) {
       event.preventDefault();
@@ -12052,7 +12141,7 @@ var CanvasPasteController = class {
     }
     event.preventDefault();
     if (event.target === this.proxy) this.releaseProxy();
-    await this.host.importImages(files);
+    await this.host.importImages(files, session != null ? session : void 0);
     this.hide();
   }
 };
@@ -13091,7 +13180,7 @@ var BoardSaveState = class {
       saving: false,
       resaveRequested: false,
       lastSavedContent: "",
-      pendingWriteContent: "",
+      pendingWriteContent: null,
       conflictDetected: false
     };
   }
@@ -13114,7 +13203,7 @@ var BoardSaveState = class {
     return this.state.conflictDetected;
   }
   initialize(content) {
-    this.state = { ...this.state, dirty: false, saving: false, resaveRequested: false, lastSavedContent: content, pendingWriteContent: "", conflictDetected: false };
+    this.state = { ...this.state, dirty: false, saving: false, resaveRequested: false, lastSavedContent: content, pendingWriteContent: null, conflictDetected: false };
   }
   markDirty(enabled) {
     if (!enabled || this.state.conflictDetected) return false;
@@ -13144,11 +13233,11 @@ var BoardSaveState = class {
   }
   completeWrite(content, revisionAtStart) {
     this.state.lastSavedContent = content;
-    this.state.pendingWriteContent = "";
+    this.state.pendingWriteContent = null;
     this.state.dirty = this.state.revision !== revisionAtStart;
   }
   failWrite() {
-    this.state.pendingWriteContent = "";
+    this.state.pendingWriteContent = null;
     this.state.dirty = true;
   }
   finishSave() {
@@ -13589,8 +13678,9 @@ var BoardSyncController = class {
     const current = this.host.getFile();
     if (!this.host.boardSession.isCurrent(session) || !current || file.path !== current.path || this.conflictDetected) return;
     this.externalCheckCount += 1;
+    let raw = "";
     try {
-      const raw = await this.host.app.vault.read(file);
+      raw = await this.host.app.vault.read(file);
       const afterRead = this.host.getFile();
       if (!this.host.boardSession.isCurrent(session) || !afterRead || file.path !== afterRead.path || this.conflictDetected) return;
       const decision = this.state.classifyExternal(raw, Boolean((_b = (_a = this.host).hasPendingTextDraft) == null ? void 0 : _b.call(_a)));
@@ -13635,7 +13725,10 @@ var BoardSyncController = class {
     } catch (error) {
       if (!this.host.boardSession.isCurrent(session)) return;
       console.error("Infinite Board: external update failed", error);
+      window.clearTimeout(this.saveTimer);
+      this.saveTimer = 0;
       this.loadFailed = true;
+      this.damagedRawContent = raw || null;
       this.canSave = false;
       this.host.onSetSaveState("error", t("save.syncReadFailed"));
     } finally {
@@ -13681,23 +13774,23 @@ var BoardSyncController = class {
       );
     }
   }
-  async createRecoveryCopy(label) {
-    var _a, _b;
-    const file = this.host.getFile();
+  async createRecoveryCopy(label, captured) {
+    var _a, _b, _c, _d;
+    const file = (_a = captured == null ? void 0 : captured.file) != null ? _a : this.host.getFile();
     if (!file) throw new Error(t("save.recoveryClosedError"));
     const isBackup = isProtectedBackupBoardPath(
       file.path,
       (manifestPath) => this.host.app.vault.getAbstractFileByPath(manifestPath) instanceof import_obsidian17.TFile
     );
-    const parent = isBackup ? restoreCopyParentFolder(file.path) : (_b = (_a = file.parent) == null ? void 0 : _a.path) != null ? _b : "";
+    const parent = isBackup ? restoreCopyParentFolder(file.path) : (_c = (_b = file.parent) == null ? void 0 : _b.path) != null ? _c : "";
     const stamp = window.moment().format("YYYY-MM-DD HH-mm-ss");
     const prefix = parent ? `${parent}/` : "";
     let path = (0, import_obsidian17.normalizePath)(`${prefix}${file.basename} (${label} ${stamp}).${this.boardExtension}`);
     if (this.host.app.vault.getAbstractFileByPath(path)) {
       path = (0, import_obsidian17.normalizePath)(`${prefix}${file.basename} (${label} ${stamp} ${makeId("copy")}).${this.boardExtension}`);
     }
-    const snapshot = cloneBoard(this.host.getData());
-    const session = this.host.boardSession.currentForFile(file);
+    const snapshot = cloneBoard((_d = captured == null ? void 0 : captured.snapshot) != null ? _d : this.host.getData());
+    const session = captured ? captured.session : this.host.boardSession.currentForFile(file);
     const retained = session ? this.host.unsavedRecovery.list().find((entry) => entry.key === `${this.host.recoveryOwnerId}:${session.id}`) : void 0;
     snapshot.revision = createBoardRevision();
     const raw = serializeBoard(snapshot);
@@ -17702,7 +17795,9 @@ var InfiniteBoardView = class extends import_obsidian26.FileView {
       isPenActive: () => this.penPointer !== null,
       getTouchCount: () => this.touchPointers.size,
       eventPoint: (event) => this.eventPoint(event),
-      importImages: (files) => this.importImages(files),
+      getCurrentSession: () => this.file ? this.boardSession.currentForFile(this.file) : null,
+      isCurrentSession: (session) => this.boardSession.isCurrent(session),
+      importImages: (files, expectedSession) => this.importImages(files, void 0, expectedSession),
       traceInput: (event, details) => this.traceInput(event, details)
     });
     this.selectionToolbarView = new SelectionToolbarView({
@@ -17785,6 +17880,11 @@ var InfiniteBoardView = class extends import_obsidian26.FileView {
         this.strokePathCache.delete(id);
       },
       clearSaveTimer: () => window.clearTimeout(this.saveTimer),
+      restorePendingSaveIfDirty: () => {
+        if (this.dirty && this.canSave && !this.conflictDetected && !this.syncController.isSaving && !this.unloadingSession) {
+          this.scheduleSave(this.useIosTouchEvents ? 3e3 : 900);
+        }
+      },
       pushHistory: () => this.pushHistory(),
       commitHistory: () => this.history.commit(this.data),
       markDirty: (inv) => this.markDirty(inv),
@@ -18124,19 +18224,35 @@ var InfiniteBoardView = class extends import_obsidian26.FileView {
       (_a = this.textEditorOverlay) == null ? void 0 : _a.commitAndClose(true);
       this.unloadingSession = session;
       this.finishInputForBackground();
+      const unloadSnapshot = cloneBoard(this.data);
       try {
         await this.saveFlights.wait(session);
         if (this.boardSession.isCurrent(session)) {
           await this.saveNow();
-          if (this.dirty) await this.syncController.createRecoveryCopy(t("save.closeBackupLabel"));
+        }
+        if (this.boardSession.isCurrent(session) && this.dirty) {
+          await this.syncController.createRecoveryCopy(t("save.closeBackupLabel"), {
+            file,
+            session,
+            snapshot: cloneBoard(this.data)
+          });
         }
       } catch (error) {
-        this.plugin.unsavedRecovery.capture(`${this.recoveryOwnerId}:${session.id}`, file.path, serializeBoard(this.data));
-        this.unloadingSession = null;
-        this.setSaveState("error", t("save.closeBackupFailed"));
+        const snapshotForRecovery = this.boardSession.isCurrent(session) ? this.data : unloadSnapshot;
+        this.plugin.unsavedRecovery.capture(`${this.recoveryOwnerId}:${session.id}`, file.path, serializeBoard(snapshotForRecovery));
+        if (this.unloadingSession === session) this.unloadingSession = null;
+        if (this.boardSession.isCurrent(session)) {
+          this.setSaveState("error", t("save.closeBackupFailed"));
+        }
         new import_obsidian26.Notice(t("save.closeUnsavedNotice"), 15e3);
         throw error;
       }
+    }
+    const shouldTeardownView = session ? this.boardSession.isCurrent(session) : this.file === file || !this.file;
+    if (!shouldTeardownView) {
+      this.boardSession.end(session);
+      if (this.unloadingSession === session) this.unloadingSession = null;
+      return;
     }
     this.uiEvents.unload();
     (_b = this.toolbarUi) == null ? void 0 : _b.dispose();
@@ -18719,6 +18835,9 @@ var InfiniteBoardView = class extends import_obsidian26.FileView {
   }
   traceInput(event, details) {
     this.diagnostics.traceInput(event, details);
+    if (event === "input-finished" && details.includes("savedLater=0") && this.dirty && this.canSave && !this.conflictDetected && !this.syncController.isSaving && !this.unloadingSession) {
+      this.scheduleSave(this.useIosTouchEvents ? 3e3 : 900);
+    }
   }
   traceMove(event, details) {
     this.diagnostics.traceMove(event, details);
@@ -20175,8 +20294,8 @@ var InfiniteBoardView = class extends import_obsidian26.FileView {
     }
     void this.importImages(files, this.screenToWorld(this.eventPoint(event)));
   }
-  async importImages(files, placement) {
-    await this.ioController.importImages(files, placement);
+  async importImages(files, placement, expectedSession) {
+    await this.ioController.importImages(files, placement, expectedSession);
   }
   cancelImageImports(session) {
     this.ioController.cancelImports(session);

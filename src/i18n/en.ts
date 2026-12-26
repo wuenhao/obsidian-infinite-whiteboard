@@ -504,6 +504,9 @@ export const EN: Record<MessageKey, string> = {
   "modal.exportConfirm": "Export",
   "modal.exportInvalidFolder": "Invalid folder path. Use a vault-relative path without .., : or \\.",
   "modal.exportFailed": "Export failed. Please try again.",
+  "modal.clipboardFallbackTitle": "Could not copy image to clipboard",
+  "modal.clipboardFallbackDesc": "Direct clipboard image write is unavailable or blocked here. No file was written to your vault. Open the export dialog to save as an image instead?",
+  "modal.clipboardFallbackConfirm": "Open export dialog",
 
   "modal.bundleFileMissing": "Backup file unavailable: {path}",
 

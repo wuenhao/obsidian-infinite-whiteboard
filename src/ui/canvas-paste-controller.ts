@@ -2,6 +2,7 @@ import { Component, Notice, Platform, setIcon } from "obsidian";
 import { t } from "../i18n";
 import { ScreenPoint } from "../model/types";
 import { extensionForImageMime } from "../assets/image-assets";
+import { BoardSessionToken } from "../persistence/board-session";
 import { isStylusPointer } from "../platform/stylus";
 import { pasteMenuPointFromClient, pasteMenuPosition, useSystemPasteTarget } from "./canvas-paste-position";
 
@@ -14,7 +15,9 @@ export interface CanvasPasteHost {
   isPenActive(): boolean;
   getTouchCount(): number;
   eventPoint(event: PointerEvent): ScreenPoint;
-  importImages(files: File[]): Promise<void>;
+  getCurrentSession(): BoardSessionToken | null;
+  isCurrentSession(session: BoardSessionToken): boolean;
+  importImages(files: File[], expectedSession?: BoardSessionToken): Promise<void>;
   traceInput(event: string, details: string): void;
 }
 
@@ -264,6 +267,8 @@ export class CanvasPasteController {
 
   async importFromClipboard(): Promise<void> {
     if (!this.host.isEditingAllowed()) return;
+    const session = this.host.getCurrentSession();
+    if (!session) return;
     const clipboard = navigator.clipboard as Clipboard & { read?: () => Promise<ClipboardItem[]> };
     if (!clipboard?.read) {
       this.showNativeTarget();
@@ -271,19 +276,23 @@ export class CanvasPasteController {
     }
     try {
       const items = await clipboard.read();
+      if (!this.host.isCurrentSession(session) || !this.host.isEditingAllowed()) return;
       const files: File[] = [];
       for (const item of items) {
         for (const type of item.types.filter((value) => value.startsWith("image/"))) {
           const blob = await item.getType(type);
+          if (!this.host.isCurrentSession(session) || !this.host.isEditingAllowed()) return;
           files.push(new File([blob], `clipboard-${Date.now()}.${extensionForImageMime(type)}`, { type }));
         }
       }
+      if (!this.host.isCurrentSession(session) || !this.host.isEditingAllowed()) return;
       if (!files.length) {
         new Notice(t("paste.emptyClipboard"), 3500);
         return;
       }
-      await this.host.importImages(files);
+      await this.host.importImages(files, session);
     } catch (error) {
+      if (!this.host.isCurrentSession(session)) return;
       this.host.traceInput("clipboard-read-denied", error instanceof Error ? error.name : "unknown");
       this.showNativeTarget();
     }
@@ -291,6 +300,7 @@ export class CanvasPasteController {
 
   async onPaste(event: ClipboardEvent): Promise<void> {
     if (!this.host.isEditingAllowed()) { event.preventDefault(); return; }
+    const session = this.host.getCurrentSession();
     const pastedIntoToolbar = event.target === this.target;
     if (pastedIntoToolbar) {
       event.preventDefault();
@@ -318,7 +328,7 @@ export class CanvasPasteController {
     }
     event.preventDefault();
     if (event.target === this.proxy) this.releaseProxy();
-    await this.host.importImages(files);
+    await this.host.importImages(files, session ?? undefined);
     this.hide();
   }
 }

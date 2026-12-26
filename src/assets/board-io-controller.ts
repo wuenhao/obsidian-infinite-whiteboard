@@ -17,14 +17,14 @@ import { boardHealthSnapshot, BoardHealthSnapshot } from "./board-health";
 import { ImageImportService } from "./image-import-service";
 import { ImageImportTask } from "./image-import-task";
 import { prepareImageRecovery } from "./image-recovery-service";
-import { buildExportTargetPath, buildSinglePagePdfFromJpeg, DEFAULT_EXPORT_FOLDER, ExportDestination, ExportOptions, normalizeExportFolderPath, planExportDimensions } from "../export/board-exporter";
+import { buildExportTargetPath, buildSinglePagePdfFromJpeg, DEFAULT_EXPORT_FOLDER, ExportDestination, ExportOptions, ExportScope, normalizeExportFolderPath, planExportDimensions } from "../export/board-exporter";
 import { drawImageElement, drawStrokeElement, resolveBrushForStroke } from "../rendering/canvas-painter";
 import { drawCalligraphyStroke, isCalligraphyBrush } from "../rendering/ink-engine";
 import { drawNoteCardElement, drawShapeElement, drawTextElement } from "../rendering/element-painter";
 import { adaptStrokeForDarkCanvas } from "../rendering/dark-theme-colors";
 import { drawPaperBackground, isDarkPaper, isObsidianDarkTheme, paperBackgroundColor } from "../rendering/paper-background";
 import { orthogonalConnectorPolylines } from "../selection/geometry";
-import { bundleStorage, ExportBoardModal, ImageRecoveryModal } from "../ui/board-modals";
+import { bundleStorage, ClipboardFallbackModal, ExportBoardModal, ImageRecoveryModal } from "../ui/board-modals";
 
 const BOARD_EXTENSION = "board";
 
@@ -86,11 +86,17 @@ export class BoardIoController {
     return boardHealthSnapshot(file.stat.size, health);
   }
 
-  async importImages(files: File[], placement?: ScreenPoint): Promise<void> {
+  async importImages(files: File[], placement?: ScreenPoint, expectedSession?: BoardSessionToken): Promise<void> {
     if (!this.host.isEditingAllowed()) return;
     const file = this.host.getFile();
     if (!file || files.length === 0) return;
-    const session = this.host.boardSession.currentForFile(file);
+    let session: BoardSessionToken | null;
+    if (expectedSession) {
+      if (!this.host.boardSession.isCurrent(expectedSession) || file.path !== expectedSession.file.path) return;
+      session = expectedSession;
+    } else {
+      session = this.host.boardSession.currentForFile(file);
+    }
     if (!session) return;
     const parent = file.parent?.path ?? "";
     const folder = normalizePath(`${parent}/${file.basename}.assets`);
@@ -430,7 +436,7 @@ export class BoardIoController {
     );
   }
 
-  openExportModal(): void {
+  openExportModal(initialScope: ExportScope = "all"): void {
     const file = this.host.getFile();
     if (!file) return;
     const hasSelection = this.host.getSelectedIds().size > 0;
@@ -445,7 +451,8 @@ export class BoardIoController {
       (options) => this.exportBoard(options),
       initialDestination,
       initialFolder,
-      currentBoardFolder
+      currentBoardFolder,
+      initialScope
     ).open();
   }
 
@@ -467,23 +474,40 @@ export class BoardIoController {
     sourceElements: readonly BoardElement[],
     scale: number,
     mime: "image/png" | "image/jpeg",
-    drawBackground: boolean
+    drawBackground: boolean,
+    allBoardElements?: readonly BoardElement[]
   ): Promise<{ blob: Blob; pixelWidth: number; pixelHeight: number; cssWidth: number; cssHeight: number } | null> {
-    const plan = planExportDimensions(sourceElements, scale);
+    const elementsSnapshot = sourceElements.map((el) => structuredClone(el));
+    const plan = planExportDimensions(elementsSnapshot, scale);
     if (!plan) return null;
+    const orthoSource = (allBoardElements ?? this.host.getData().elements).map((el) => structuredClone(el));
+    const orthoPolylines = orthogonalConnectorPolylines(orthoSource);
+    const settingsSnapshot = structuredClone(this.host.getSettings());
+    const notePreviews = new Map<string, NotePreview>();
+    const cachedImages = new Map<string, HTMLImageElement>();
+    const exportStrokePathCache = new Map<string, { pointCount: number; path: Path2D }>();
+
     const exportCanvas = document.createElement("canvas");
     exportCanvas.width = plan.pixelWidth;
     exportCanvas.height = plan.pixelHeight;
     const ctx = exportCanvas.getContext("2d");
     if (!ctx) throw new Error(t("io.canvasError"));
 
-    const settings = this.host.getSettings();
     const tempImages = new Map<string, HTMLImageElement>();
     const missingPaths = new Set<string>();
-    for (const element of sourceElements) {
+    for (const element of elementsSnapshot) {
+      if (element.type === "note") {
+        const preview = this.host.getNotePreview?.(element.path);
+        if (preview) notePreviews.set(element.path, preview);
+        continue;
+      }
       if (element.type !== "image") continue;
       const cached = this.host.boardAssets.get(element.path);
-      if (!cached || !cached.complete || cached.naturalWidth === 0) missingPaths.add(element.path);
+      if (cached && cached.complete && cached.naturalWidth > 0) {
+        cachedImages.set(element.path, cached);
+      } else {
+        missingPaths.add(element.path);
+      }
     }
     if (missingPaths.size > 0) {
       await Promise.all([...missingPaths].map(async (path) => {
@@ -496,7 +520,7 @@ export class BoardIoController {
 
     try {
       const obsidianDark = isObsidianDarkTheme();
-      const darkCanvas = drawBackground && isDarkPaper(settings.paper, obsidianDark);
+      const darkCanvas = drawBackground && isDarkPaper(settingsSnapshot.paper, obsidianDark);
       ctx.save();
       ctx.scale(plan.effectiveScale, plan.effectiveScale);
       if (drawBackground) {
@@ -505,29 +529,28 @@ export class BoardIoController {
           plan.cssWidth,
           plan.cssHeight,
           { x: -plan.bounds.minX, y: -plan.bounds.minY, zoom: 1 },
-          settings.paper,
+          settingsSnapshot.paper,
           obsidianDark
         );
       }
       ctx.translate(-plan.bounds.minX, -plan.bounds.minY);
-      const orthoPolylines = orthogonalConnectorPolylines(this.host.getData().elements);
-      for (const element of sourceElements) {
+      for (const element of elementsSnapshot) {
         visitElement(element, {
           image: image => {
-            const img = tempImages.get(image.path) ?? this.host.boardAssets.get(image.path);
+            const img = tempImages.get(image.path) ?? cachedImages.get(image.path);
             drawImageElement(ctx, image, img, img);
           },
           stroke: stroke => {
             const adapted = adaptStrokeForDarkCanvas(stroke, darkCanvas);
-            const brush = resolveBrushForStroke(adapted, settings);
+            const brush = resolveBrushForStroke(adapted, settingsSnapshot);
             if (isCalligraphyBrush(brush)) {
-              drawCalligraphyStroke(ctx, adapted, brush, true, this.host.strokePathCache, null);
+              drawCalligraphyStroke(ctx, adapted, brush, true, exportStrokePathCache, null);
             } else {
-              drawStrokeElement(ctx, adapted, settings, true, this.host.strokePathCache, null);
+              drawStrokeElement(ctx, adapted, settingsSnapshot, true, exportStrokePathCache, null);
             }
           },
           text: text => drawTextElement(ctx, text, false, darkCanvas),
-          note: note => drawNoteCardElement(ctx, note, this.host.getNotePreview?.(note.path), darkCanvas),
+          note: note => drawNoteCardElement(ctx, note, notePreviews.get(note.path), darkCanvas),
           shape: shape => drawShapeElement(ctx, shape, false, orthoPolylines.get(shape.id) ?? null, darkCanvas)
         });
       }
@@ -536,6 +559,7 @@ export class BoardIoController {
       if (!blob) throw new Error(mime === "image/png" ? t("io.encodePngError") : t("io.encodePdfError"));
       return { blob, pixelWidth: plan.pixelWidth, pixelHeight: plan.pixelHeight, cssWidth: plan.cssWidth, cssHeight: plan.cssHeight };
     } finally {
+      exportStrokePathCache.clear();
       for (const img of tempImages.values()) {
         img.onload = null;
         img.onerror = null;
@@ -551,8 +575,13 @@ export class BoardIoController {
     const file = this.host.getFile();
     if (!file) return;
     const selected = this.host.getSelectedElements();
-    const sourceElements = scope === "selection" && selected.length > 0 ? selected : this.host.getData().elements;
-    const rendered = await this.renderElementsToBlob(sourceElements, 2, "image/png", true);
+    if (scope === "selection" && selected.length === 0) {
+      new Notice(t("io.copyEmpty"), 3000);
+      return;
+    }
+    const allElements = this.host.getData().elements;
+    const sourceElements = scope === "selection" ? selected : allElements;
+    const rendered = await this.renderElementsToBlob(sourceElements, 2, "image/png", true, allElements);
     if (!rendered) {
       new Notice(t("io.copyEmpty"), 3000);
       return;
@@ -564,20 +593,16 @@ export class BoardIoController {
         new Notice(t("io.copyDone", { width: rendered.pixelWidth, height: rendered.pixelHeight }), 3500);
         return;
       } catch (error) {
-        console.error("Infinite Board: clipboard image write failed, falling back to export file", error);
+        console.error("Infinite Board: clipboard image write failed", error);
       }
     }
-    const fallbackFolder = normalizeExportFolderPath(this.host.getSettings().exportFolder) ?? DEFAULT_EXPORT_FOLDER;
-    await this.ensureVaultFolder(fallbackFolder);
-    const stamp = window.moment().format("YYYY-MM-DD HH-mm-ss");
-    const targetPath = normalizePath(buildExportTargetPath(fallbackFolder, `${file.basename}-${t("io.selectionSuffix")}-${stamp}.png`));
-    await this.host.app.vault.createBinary(targetPath, await rendered.blob.arrayBuffer());
-    new Notice(t("io.copyFallback", { path: targetPath }), 6000);
+    new ClipboardFallbackModal(this.host.app, () => this.openExportModal(scope)).open();
   }
 
   private async exportBoard(options: ExportOptions): Promise<void> {
     const file = this.host.getFile();
     if (!file) return;
+    const fileBasename = file.basename;
     const destination: ExportDestination = options.destination ?? "vault";
     let normalizedFolder = "";
     if (destination === "vault") {
@@ -591,13 +616,15 @@ export class BoardIoController {
       normalizedFolder = checked;
     }
 
-    const sourceElements = options.scope === "selection" ? this.host.getSelectedElements() : this.host.getData().elements;
+    const allElements = this.host.getData().elements;
+    const sourceElements = options.scope === "selection" ? this.host.getSelectedElements() : allElements;
     const drawBackground = options.includeBackground || options.format === "pdf";
     const rendered = await this.renderElementsToBlob(
       sourceElements,
       options.scale,
       options.format === "png" ? "image/png" : "image/jpeg",
-      drawBackground
+      drawBackground,
+      allElements
     );
     if (!rendered) {
       new Notice(t("io.exportEmpty"), 3500);
@@ -618,7 +645,7 @@ export class BoardIoController {
 
     const stamp = window.moment().format("YYYY-MM-DD HH-mm-ss");
     const ext = options.format === "pdf" ? "pdf" : "png";
-    const fileName = `${file.basename}-${stamp}.${ext}`;
+    const fileName = `${fileBasename}-${stamp}.${ext}`;
 
     let bytes: ArrayBuffer;
     if (options.format === "png") {
@@ -648,7 +675,7 @@ export class BoardIoController {
     await this.ensureVaultFolder(normalizedFolder);
     let targetPath = normalizePath(buildExportTargetPath(normalizedFolder, fileName));
     if (this.host.app.vault.getAbstractFileByPath(targetPath)) {
-      const uniqueName = `${file.basename}-${stamp}-${makeId("exp").slice(-4)}.${ext}`;
+      const uniqueName = `${fileBasename}-${stamp}-${makeId("exp").slice(-4)}.${ext}`;
       targetPath = normalizePath(buildExportTargetPath(normalizedFolder, uniqueName));
     }
     await this.host.app.vault.createBinary(targetPath, bytes);

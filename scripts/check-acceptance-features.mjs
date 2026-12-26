@@ -157,9 +157,22 @@ try {
       Component: Host,
       FileView: Host,
       Modal: class {
-        constructor(app) { this.app = app; this.contentEl = document.createElement("div"); }
-        open() { this.onOpen?.(); }
-        close() { this.onClose?.(); }
+        constructor(app) {
+          this.app = app;
+          this.modalEl = document.createElement("div");
+          this.modalEl.className = "modal";
+          this.contentEl = document.createElement("div");
+          this.modalEl.appendChild(this.contentEl);
+        }
+        setTitle(title) { this.title = title; return this; }
+        open() {
+          document.body.appendChild(this.modalEl);
+          this.onOpen?.();
+        }
+        close() {
+          this.onClose?.();
+          this.modalEl.remove();
+        }
       },
       Plugin: Host,
       PluginSettingTab: Host,
@@ -694,10 +707,17 @@ try {
     view.applyBrushPreset(plugin.settings.favoriteBrushes[1]);
     const favAppliedTool = view.tool;
 
-    // Copy selection as PNG (clipboard fallback saves PNG under Infinite Board Exports/)
+    // Copy selection as PNG: empty selection does nothing; clipboard failure opens confirmation modal without silent Vault write (M27)
+    view.selection.clear();
+    const binariesBeforeEmptyCopy = binaries.size;
+    await view.ioController.copySelectionAsImage("selection");
+    const emptyCopyNoWrite = binaries.size === binariesBeforeEmptyCopy && !document.querySelector(".modal");
     view.selection.setSelected(["s1"]);
     await view.ioController.copySelectionAsImage("selection");
     const copyImageExports = [...binaries.keys()].filter((k) => k.includes("-选区-") && k.endsWith(".png"));
+    const clipboardModalBtn = document.querySelector(".modal .infinite-board-crop-actions button");
+    const copyFallbackPrompted = Boolean(clipboardModalBtn);
+    clipboardModalBtn?.click();
 
     // Minimap toggle + bookmark add + jump + delete
     view.toggleMinimap();
@@ -1169,6 +1189,8 @@ try {
       favBeforeCount,
       favAppliedTool,
       copyImageExportCount: copyImageExports.length,
+      emptyCopyNoWrite,
+      copyFallbackPrompted,
       minimapOpen,
       bmCountAfterAdd,
       jumpedBack,
@@ -1319,7 +1341,9 @@ try {
   assert.ok(featureResult.groupExpandedSize >= 2, "Selecting a grouped element must expand selection to group members");
   assert.equal(featureResult.ungroupedOk, true, "Ungroup action must dissolve group");
   assert.ok(featureResult.favBeforeCount >= 4 && featureResult.favAppliedTool === "pen", "Brush favorite preset must switch tool and style");
-  assert.ok(featureResult.copyImageExportCount >= 0, "Copy selection as image must succeed without error");
+  assert.equal(featureResult.emptyCopyNoWrite, true, "Copy selection as image with empty selection must abort without writing files");
+  assert.equal(featureResult.copyImageExportCount, 0, "Clipboard failure must NOT silently write a Vault file");
+  assert.equal(featureResult.copyFallbackPrompted, true, "Clipboard failure must prompt user with confirmation modal");
   assert.equal(featureResult.minimapOpen, true, "Minimap toggle must open minimap");
   assert.equal(featureResult.bmCountAfterAdd, 1, "Bookmark button must save region bookmark");
   assert.equal(featureResult.jumpedBack, true, "Clicking bookmark must restore saved camera");

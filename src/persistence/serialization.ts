@@ -29,6 +29,11 @@ interface CachedStrokeEntry {
   lastY: number;
   lastP: number;
   lastT: number;
+  sumX: number;
+  sumY: number;
+  sumP: number;
+  sumT: number;
+  weighted: number;
 }
 
 interface CachedImageEntry {
@@ -132,7 +137,12 @@ function persistentElement(element: BoardElement): BoardElement {
       width: element.width,
       height: element.height,
       rotation: element.rotation,
-      crop: { ...element.crop }
+      crop: {
+        x: element.crop.x,
+        y: element.crop.y,
+        width: element.crop.width,
+        height: element.crop.height
+      }
     }),
     stroke: element => ({
       ...base,
@@ -209,6 +219,19 @@ function serializeElementCached(element: BoardElement): string {
     const first = len > 0 ? pts[0] : undefined;
     const last = len > 0 ? pts[len - 1] : undefined;
     const b = element.brush;
+    let sumX = 0;
+    let sumY = 0;
+    let sumP = 0;
+    let sumT = 0;
+    let weighted = 0;
+    for (let i = 0; i < len; i++) {
+      const p = pts[i];
+      sumX += p.x;
+      sumY += p.y;
+      sumP += p.pressure;
+      sumT += p.time;
+      weighted += (p.x * 1.37 + p.y * 2.19 + p.pressure * 3.73 + p.time * 0.61) * (i + 1);
+    }
     if (
       cached &&
       cached.kind === "stroke" &&
@@ -236,7 +259,12 @@ function serializeElementCached(element: BoardElement): string {
       cached.lastX === (last?.x ?? Number.NaN) &&
       cached.lastY === (last?.y ?? Number.NaN) &&
       cached.lastP === (last?.pressure ?? Number.NaN) &&
-      cached.lastT === (last?.time ?? Number.NaN)
+      cached.lastT === (last?.time ?? Number.NaN) &&
+      cached.sumX === sumX &&
+      cached.sumY === sumY &&
+      cached.sumP === sumP &&
+      cached.sumT === sumT &&
+      cached.weighted === weighted
     ) {
       return cached.json;
     }
@@ -268,7 +296,12 @@ function serializeElementCached(element: BoardElement): string {
       lastX: last?.x ?? Number.NaN,
       lastY: last?.y ?? Number.NaN,
       lastP: last?.pressure ?? Number.NaN,
-      lastT: last?.time ?? Number.NaN
+      lastT: last?.time ?? Number.NaN,
+      sumX,
+      sumY,
+      sumP,
+      sumT,
+      weighted
     });
     return json;
   }
@@ -468,6 +501,6 @@ export function serializeBoard(board: BoardData): string {
   return `{"schemaVersion":${JSON.stringify(board.schemaVersion)},"updatedAt":${JSON.stringify(board.updatedAt)},"revision":${JSON.stringify(revision)},"camera":${JSON.stringify(camera)},"elements":[${fragments.join(",")}]}`;
 }
 
-export function isExternalContent(current: string, lastSaved: string, pendingWrite: string): boolean {
-  return current !== lastSaved && current !== pendingWrite;
+export function isExternalContent(current: string, lastSaved: string, pendingWrite: string | null): boolean {
+  return current !== lastSaved && (pendingWrite === null || current !== pendingWrite);
 }

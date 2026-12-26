@@ -21,6 +21,7 @@ export interface PhoneFingerHost {
   getSpatialIndex(): ElementSpatialIndex;
   deleteStrokePathCache(id: string): void;
   clearSaveTimer(): void;
+  restorePendingSaveIfDirty?(): void;
   pushHistory(): void;
   commitHistory(): void;
   markDirty(invalidateScene?: boolean): void;
@@ -135,6 +136,7 @@ export class PhoneFingerController {
       this.host.setEraserPreview(null);
       this.host.setActiveInputPersistent(true);
       this.host.scheduleRender();
+      this.host.restorePendingSaveIfDirty?.();
     }
     this.reset();
   }

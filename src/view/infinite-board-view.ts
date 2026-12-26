@@ -6,7 +6,7 @@ import {
   TFile,
   WorkspaceLeaf
 } from "obsidian";
-import { makeId } from "../model/board";
+import { cloneBoard, makeId } from "../model/board";
 import { visitElement } from "../model/element-visitor";
 import {
   BoardData,
@@ -436,7 +436,9 @@ export class InfiniteBoardView extends FileView {
       isPenActive: () => this.penPointer !== null,
       getTouchCount: () => this.touchPointers.size,
       eventPoint: (event) => this.eventPoint(event),
-      importImages: (files) => this.importImages(files),
+      getCurrentSession: () => (this.file ? this.boardSession.currentForFile(this.file) : null),
+      isCurrentSession: (session) => this.boardSession.isCurrent(session),
+      importImages: (files, expectedSession) => this.importImages(files, undefined, expectedSession),
       traceInput: (event, details) => this.traceInput(event, details)
     });
 
@@ -500,6 +502,11 @@ export class InfiniteBoardView extends FileView {
       getSpatialIndex: () => this.spatialIndex,
       deleteStrokePathCache: (id) => { this.strokePathCache.delete(id); },
       clearSaveTimer: () => window.clearTimeout(this.saveTimer),
+      restorePendingSaveIfDirty: () => {
+        if (this.dirty && this.canSave && !this.conflictDetected && !this.syncController.isSaving && !this.unloadingSession) {
+          this.scheduleSave(this.useIosTouchEvents ? 3000 : 900);
+        }
+      },
       pushHistory: () => this.pushHistory(),
       commitHistory: () => this.history.commit(this.data),
       markDirty: (inv) => this.markDirty(inv),
@@ -707,19 +714,35 @@ export class InfiniteBoardView extends FileView {
       this.textEditorOverlay?.commitAndClose(true);
       this.unloadingSession = session;
       this.finishInputForBackground();
+      const unloadSnapshot = cloneBoard(this.data);
       try {
         await this.saveFlights.wait(session);
         if (this.boardSession.isCurrent(session)) {
           await this.saveNow();
-          if (this.dirty) await this.syncController.createRecoveryCopy(t("save.closeBackupLabel"));
+        }
+        if (this.boardSession.isCurrent(session) && this.dirty) {
+          await this.syncController.createRecoveryCopy(t("save.closeBackupLabel"), {
+            file,
+            session,
+            snapshot: cloneBoard(this.data)
+          });
         }
       } catch (error) {
-        this.plugin.unsavedRecovery.capture(`${this.recoveryOwnerId}:${session.id}`, file.path, serializeBoard(this.data));
-        this.unloadingSession = null;
-        this.setSaveState("error", t("save.closeBackupFailed"));
+        const snapshotForRecovery = this.boardSession.isCurrent(session) ? this.data : unloadSnapshot;
+        this.plugin.unsavedRecovery.capture(`${this.recoveryOwnerId}:${session.id}`, file.path, serializeBoard(snapshotForRecovery));
+        if (this.unloadingSession === session) this.unloadingSession = null;
+        if (this.boardSession.isCurrent(session)) {
+          this.setSaveState("error", t("save.closeBackupFailed"));
+        }
         new Notice(t("save.closeUnsavedNotice"), 15000);
         throw error;
       }
+    }
+    const shouldTeardownView = session ? this.boardSession.isCurrent(session) : (this.file === file || !this.file);
+    if (!shouldTeardownView) {
+      this.boardSession.end(session);
+      if (this.unloadingSession === session) this.unloadingSession = null;
+      return;
     }
     this.uiEvents.unload();
     this.toolbarUi?.dispose();
@@ -1225,7 +1248,20 @@ export class InfiniteBoardView extends FileView {
   private scheduleDiagnostics(): void { this.diagnostics.scheduleUpdate(); }
   private buildDiagnosticsPanel(): void { this.diagnostics.buildPanel(this.diagnosticsEl, this.uiEvents); }
   private updateDiagnostics(): void { this.diagnostics.update(); }
-  private traceInput(event: string, details: string): void { this.diagnostics.traceInput(event, details); }
+  private traceInput(event: string, details: string): void {
+    this.diagnostics.traceInput(event, details);
+    if (
+      event === "input-finished"
+      && details.includes("savedLater=0")
+      && this.dirty
+      && this.canSave
+      && !this.conflictDetected
+      && !this.syncController.isSaving
+      && !this.unloadingSession
+    ) {
+      this.scheduleSave(this.useIosTouchEvents ? 3000 : 900);
+    }
+  }
   private traceMove(event: string, details: string): void { this.diagnostics.traceMove(event, details); }
   private pointerDetails(event: PointerEvent): string { return this.diagnostics.pointerDetails(event); }
   private touchDetails(event: TouchEvent): string { return this.diagnostics.touchDetails(event); }
@@ -2722,7 +2758,7 @@ export class InfiniteBoardView extends FileView {
     void this.importImages(files, this.screenToWorld(this.eventPoint(event)));
   }
 
-  private async importImages(files: File[], placement?: ScreenPoint): Promise<void> { await this.ioController.importImages(files, placement); }
+  private async importImages(files: File[], placement?: ScreenPoint, expectedSession?: BoardSessionToken): Promise<void> { await this.ioController.importImages(files, placement, expectedSession); }
   private cancelImageImports(session?: BoardSessionToken): void { this.ioController.cancelImports(session); }
   async inspectAndRecoverImages(): Promise<void> { await this.ioController.inspectAndRecoverImages(); }
   async recoverImagePaths(paths: readonly string[], expectedSession?: BoardSessionToken): Promise<void> { await this.ioController.recoverImagePaths(paths, expectedSession); }

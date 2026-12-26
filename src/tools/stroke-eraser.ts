@@ -36,21 +36,22 @@ function distanceSquared(point: Point, center: ScreenPoint): number {
   return dx * dx + dy * dy;
 }
 
-function segmentCircleIntersections(start: Point, end: Point, center: ScreenPoint, radius: number): number[] {
+function segmentCircleOverlap(start: Point, end: Point, center: ScreenPoint, radius: number): [number, number] | null {
   const dx = end.x - start.x;
   const dy = end.y - start.y;
+  const a = dx * dx + dy * dy;
+  if (a <= Number.EPSILON) return distanceSquared(start, center) <= radius * radius ? [0, 1] : null;
   const fx = start.x - center.x;
   const fy = start.y - center.y;
-  const a = dx * dx + dy * dy;
-  if (a <= Number.EPSILON) return [];
   const b = 2 * (fx * dx + fy * dy);
   const c = fx * fx + fy * fy - radius * radius;
   const discriminant = b * b - 4 * a * c;
-  if (discriminant <= 0) return [];
+  if (discriminant <= 0) return null;
   const root = Math.sqrt(discriminant);
-  return [(-b - root) / (2 * a), (-b + root) / (2 * a)]
-    .filter((amount) => amount > 0 && amount < 1)
-    .sort((left, right) => left - right);
+  const enter = Math.max(0, (-b - root) / (2 * a));
+  const exit = Math.min(1, (-b + root) / (2 * a));
+  if (exit - enter <= 1e-9) return null;
+  return [enter, exit];
 }
 
 function pushDistinct(points: Point[], point: Point): void {
@@ -83,21 +84,25 @@ export function eraseStrokeAt(
   for (let index = 0; index < stroke.points.length - 1; index++) {
     const start = stroke.points[index];
     const end = stroke.points[index + 1];
-    const amounts = [0, ...segmentCircleIntersections(start, end, center, radius), 1];
-    for (let interval = 0; interval < amounts.length - 1; interval++) {
-      const from = amounts[interval];
-      const to = amounts[interval + 1];
-      if (to - from <= Number.EPSILON) continue;
-      const midpoint = interpolate(start, end, (from + to) / 2);
-      const outside = distanceSquared(midpoint, center) > radiusSquared;
-      if (outside) {
-        if (!current) current = [];
-        pushDistinct(current, interpolate(start, end, from));
-        pushDistinct(current, interpolate(start, end, to));
-      } else {
-        removed = true;
-        finishCurrent();
-      }
+    const overlap = segmentCircleOverlap(start, end, center, radius);
+    if (!overlap) {
+      if (!current) current = [];
+      pushDistinct(current, start);
+      pushDistinct(current, end);
+      continue;
+    }
+    const [enter, exit] = overlap;
+    if (enter > 1e-9) {
+      if (!current) current = [];
+      pushDistinct(current, start);
+      pushDistinct(current, interpolate(start, end, enter));
+    }
+    removed = true;
+    finishCurrent();
+    if (1 - exit > 1e-9) {
+      current = [];
+      pushDistinct(current, interpolate(start, end, exit));
+      pushDistinct(current, end);
     }
   }
   finishCurrent();

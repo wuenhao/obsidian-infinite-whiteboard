@@ -363,8 +363,9 @@ export class BoardSyncController {
     const current = this.host.getFile();
     if (!this.host.boardSession.isCurrent(session) || !current || file.path !== current.path || this.conflictDetected) return;
     this.externalCheckCount += 1;
+    let raw = "";
     try {
-      const raw = await this.host.app.vault.read(file);
+      raw = await this.host.app.vault.read(file);
       const afterRead = this.host.getFile();
       if (!this.host.boardSession.isCurrent(session) || !afterRead || file.path !== afterRead.path || this.conflictDetected) return;
       const decision = this.state.classifyExternal(raw, Boolean(this.host.hasPendingTextDraft?.()));
@@ -410,7 +411,10 @@ export class BoardSyncController {
     } catch (error) {
       if (!this.host.boardSession.isCurrent(session)) return;
       console.error("Infinite Board: external update failed", error);
+      window.clearTimeout(this.saveTimer);
+      this.saveTimer = 0;
       this.loadFailed = true;
+      this.damagedRawContent = raw || null;
       this.canSave = false;
       this.host.onSetSaveState("error", t("save.syncReadFailed"));
     } finally {
@@ -457,8 +461,11 @@ export class BoardSyncController {
     }
   }
 
-  async createRecoveryCopy(label: string): Promise<string> {
-    const file = this.host.getFile();
+  async createRecoveryCopy(
+    label: string,
+    captured?: { file: TFile; session: BoardSessionToken | null; snapshot: BoardData }
+  ): Promise<string> {
+    const file = captured?.file ?? this.host.getFile();
     if (!file) throw new Error(t("save.recoveryClosedError"));
     const isBackup = isProtectedBackupBoardPath(
       file.path,
@@ -471,8 +478,8 @@ export class BoardSyncController {
     if (this.host.app.vault.getAbstractFileByPath(path)) {
       path = normalizePath(`${prefix}${file.basename} (${label} ${stamp} ${makeId("copy")}).${this.boardExtension}`);
     }
-    const snapshot = cloneBoard(this.host.getData());
-    const session = this.host.boardSession.currentForFile(file);
+    const snapshot = cloneBoard(captured?.snapshot ?? this.host.getData());
+    const session = captured ? captured.session : this.host.boardSession.currentForFile(file);
     const retained = session ? this.host.unsavedRecovery.list().find((entry) => entry.key === `${this.host.recoveryOwnerId}:${session.id}`) : undefined;
     snapshot.revision = createBoardRevision();
     const raw = serializeBoard(snapshot);
