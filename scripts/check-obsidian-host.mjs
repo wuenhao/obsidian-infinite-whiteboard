@@ -332,11 +332,25 @@ try {
     const readingView = await page.evaluate(() => {
       const cards = document.querySelectorAll(".markdown-preview-view .infinite-board-embed-host .infinite-board-embed-card");
       const canvas = cards[0].querySelector("canvas.infinite-board-embed-canvas");
-      return { cardCount: cards.length, width: canvas.width, height: canvas.height };
+      const meta = cards[0].querySelector(".infinite-board-embed-meta")?.textContent ?? "";
+      const ctx = canvas.getContext("2d");
+      const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+      let nonZeroAlpha = 0;
+      let minLuma = 255;
+      let maxLuma = 0;
+      for (let i = 0; i < pixels.length; i += 64) {
+        if (pixels[i + 3] > 0) nonZeroAlpha += 1;
+        const luma = Math.round(0.299 * pixels[i] + 0.587 * pixels[i + 1] + 0.114 * pixels[i + 2]);
+        if (luma < minLuma) minLuma = luma;
+        if (luma > maxLuma) maxLuma = luma;
+      }
+      return { cardCount: cards.length, width: canvas.width, height: canvas.height, meta, nonZeroAlpha, lumaSpread: maxLuma - minLuma };
     });
     assert.equal(readingView.cardCount, 1, "Reading View must render exactly 1 .board embed card");
-    assert.ok(readingView.width > 0 && readingView.height > 0, "Reading View canvas must have dimensions");
-    console.log(`✓ actual Obsidian Reading View renders ![[EmbedTarget.board]] (${readingView.width}x${readingView.height})`);
+    assert.ok(readingView.width > 10 && readingView.height > 10, `Reading View canvas must exceed 1x1 error canvas (got ${readingView.width}x${readingView.height})`);
+    assert.ok(readingView.nonZeroAlpha > 0 && readingView.lumaSpread > 0, `Reading View canvas must contain non-blank pixels: ${JSON.stringify(readingView)}`);
+    assert.ok(!/无法加载|Unable to load|失败/.test(readingView.meta), `Reading View meta must not report an error (got ${readingView.meta})`);
+    console.log(`✓ actual Obsidian Reading View renders ![[EmbedTarget.board]] (${readingView.width}x${readingView.height}, lumaSpread=${readingView.lumaSpread})`);
 
     // Host check 1: live modify refresh updates the open embedded board card automatically
     const liveRefresh = await page.evaluate(async (boardPath) => {
@@ -370,6 +384,7 @@ try {
       { timeout: 10000 }
     );
     const updatedMeta = await page.evaluate(() => document.querySelector(".markdown-preview-view .infinite-board-embed-meta")?.textContent ?? "");
+    assert.ok(updatedMeta.includes("3") && !/无法加载|Unable to load|失败/.test(updatedMeta), `Live refresh must reflect 3 strokes without error (got ${updatedMeta})`);
     await page.evaluate(async ({ boardPath, raw }) => {
       await app.vault.modify(app.vault.getAbstractFileByPath(boardPath), raw);
     }, { boardPath: embedBoardPath, raw: liveRefresh.origRaw });
@@ -443,11 +458,25 @@ try {
     }, { cPath: canvasPath, boardPath: embedBoardPath });
     await page.waitForSelector(".canvas-node .infinite-board-canvas, .canvas-node .infinite-board-embed-card canvas.infinite-board-embed-canvas", { timeout: 10000 });
     const canvasNodeInfo = await page.evaluate(() => {
-      const el = document.querySelector(".canvas-node .infinite-board-canvas, .canvas-node .infinite-board-embed-card canvas.infinite-board-embed-canvas");
-      return { tag: el?.tagName ?? "", width: el?.width ?? 0, height: el?.height ?? 0, cls: el?.className ?? "" };
+      const el = document.querySelector(".canvas-node .infinite-board-embed-card canvas.infinite-board-embed-canvas, .canvas-node .infinite-board-canvas");
+      const ctx = el?.getContext?.("2d");
+      let nonZeroAlpha = 0;
+      let minLuma = 255;
+      let maxLuma = 0;
+      if (ctx && el.width > 0 && el.height > 0) {
+        const pixels = ctx.getImageData(0, 0, el.width, el.height).data;
+        for (let i = 0; i < pixels.length; i += 64) {
+          if (pixels[i + 3] > 0) nonZeroAlpha += 1;
+          const luma = Math.round(0.299 * pixels[i] + 0.587 * pixels[i + 1] + 0.114 * pixels[i + 2]);
+          if (luma < minLuma) minLuma = luma;
+          if (luma > maxLuma) maxLuma = luma;
+        }
+      }
+      return { tag: el?.tagName ?? "", width: el?.width ?? 0, height: el?.height ?? 0, cls: el?.className ?? "", nonZeroAlpha, lumaSpread: maxLuma - minLuma };
     });
-    assert.ok(canvasNodeInfo.width > 0 && canvasNodeInfo.height > 0, `Canvas board node must render a non-empty canvas: ${JSON.stringify(canvasNodeInfo)}`);
-    console.log(`✓ Obsidian Canvas node renders EmbedTarget.board (${canvasNodeInfo.cls} ${canvasNodeInfo.width}x${canvasNodeInfo.height})`);
+    assert.ok(canvasNodeInfo.width > 10 && canvasNodeInfo.height > 10, `Canvas board node must exceed 1x1 error canvas: ${JSON.stringify(canvasNodeInfo)}`);
+    assert.ok(canvasNodeInfo.nonZeroAlpha > 0 && canvasNodeInfo.lumaSpread > 0, `Canvas board node must contain non-blank pixels: ${JSON.stringify(canvasNodeInfo)}`);
+    console.log(`✓ Obsidian Canvas node renders EmbedTarget.board (${canvasNodeInfo.cls} ${canvasNodeInfo.width}x${canvasNodeInfo.height}, lumaSpread=${canvasNodeInfo.lumaSpread})`);
     await page.evaluate(async ({ cPath, boardPath }) => {
       window.canvasCheckLeaf?.detach();
       delete window.canvasCheckLeaf;
@@ -585,10 +614,14 @@ try {
         await leaf.openFile(app.vault.getAbstractFileByPath("Synthetic.board"));
         window.hotReloadLeaf = leaf;
       });
-      await page.locator(".infinite-board-canvas").first().waitFor({ state: "visible", timeout: 10000 });
-      await page.evaluate(() => {
+      await page.waitForFunction(() => {
+        const el = window.hotReloadLeaf?.view?.containerEl?.querySelector(".infinite-board-canvas");
+        return Boolean(el && el.width > 10 && el.height > 10);
+      }, null, { timeout: 10000 });
+      await page.evaluate(async () => {
         window.hotReloadLeaf?.detach();
         delete window.hotReloadLeaf;
+        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
       });
       assert.equal(hotReloadErrors.length, 0, `Hot-reload must emit 0 uncaught page errors: ${hotReloadErrors.join("; ")}`);
       console.log("✓ 2-cycle plugin disable/re-enable hot-reload leaves zero duplicate commands, ribbons or embed leaks");

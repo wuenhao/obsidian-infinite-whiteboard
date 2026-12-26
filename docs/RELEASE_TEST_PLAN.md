@@ -25,27 +25,28 @@
 
 ## 二、7 层发布测试门禁（Gate 1 → Gate 7）
 
-### Gate 1：静态契约、红线与安全规范（自动化，~15s）
-- **命令**：`npm run check`、`npm run test:ui-spec`、`npm run isolation:check -- "<Vault路径>"`
+### Gate 1：静态契约、红线与 17 组核心数据安全回归（自动化，~30s）
+- **命令**：`npm run check`、`npm run test:ui-spec`、`npm run isolation:check -- "<Vault路径>"`（严格对齐 `scripts/run-acceptance.mjs` 的 Gate 1）
 - **必过标准**：
   - `tsc --noEmit` 零报错、`esbuild` 生产构建通过、`src/` 对 `main.ts` 零循环依赖。
   - `release:check`：`manifest.json` / `package.json` 版本一致、`isDesktopOnly: false`、**Apple Pencil 冻结块 SHA-256 零变动**。
   - `test:ui-spec`：源码零 `innerHTML` / `outerHTML` / `insertAdjacentHTML` / `cssText` / 内联 `<style>` / `eval` / `navigator.userAgent`；`styles.css` 零 `--interactive-accent`；20 个明暗主题 token 与移动端性能规则完整。
   - `isolation:check`：开发版 `infinite-board-dev` 与正式版 `infinite-board` 严格隔离；`--strict` 模式下工作树必须完全干净。
+  - **17 组核心数据安全与状态机脚本（`scripts/check-foundation.mjs`）**：
+    - **格式迁移与备份**：`v1`–`v6` 无损迁移、升级前原字节备份校验、损坏画板只读修复副本（`check-format-migrations.mjs`、`check-migration-backup.mjs`）。
+    - **保存与同步边界**：冲突双副本保留、输入期延迟保存、IME 组合态保护、外部读取失败恢复（`check-save-boundaries.mjs`、`check-session-race.mjs`、`check-document-isolation.mjs`）。
+    - **崩溃恢复全集（`CR01`–`CR75`）**：修订号严格绑定、后台转存与显式丢弃分离、预初始化孤儿迁移保留保护状态、读取异常不误删、连续失败不重复镜像、卸载共享身份、草稿与 Pencil 双期限分离（`check-crash-recovery.mjs`）。
+    - **附件清理防误删**：IDB 不可用 fail-closed、跨视图在途导入保护、逐文件 `TFile` 身份复检（防止 Sync 同路径同 stat 替换误删）。
+    - **嵌入契约（`CR76`）**：原生 `embedRegistry` 注册/刷新/点击打开/归属保护卸载、图片失效立即使在途解码失效、首屏加载去重，以及不支持时平滑回退 `registerMarkdownPostProcessor`（`check-board-embed.mjs`）。
 
-### Gate 2：核心数据安全与状态机回归（自动化，~20s）
-- **入口**：`scripts/check-foundation.mjs`（17 组核心脚本）
-- **必过矩阵**：
-  - **格式迁移与备份**：`v1`–`v6` 无损迁移、升级前原字节备份校验、损坏画板只读修复副本（`check-format-migrations.mjs`、`check-migration-backup.mjs`）。
-  - **保存与同步边界**：冲突双副本保留、输入期延迟保存、IME 组合态保护、外部读取失败恢复（`check-save-boundaries.mjs`、`check-session-race.mjs`、`check-document-isolation.mjs`）。
-  - **崩溃恢复全集（`CR01`–`CR70`）**：修订号严格绑定、异步晋升期间保留独立孤儿草稿、同一弹窗原地复制与丢弃、预初始化队列双上限（16 条 / 16 MiB）与退出清理、ACK 水位防在途失败回灌与排队复活、内存镜像丢弃阻断后台重试、草稿与 Pencil 双期限分离（`check-crash-recovery.mjs`）。
-  - **附件清理防误删**：IDB 不可用 fail-closed、跨视图在途导入保护、逐文件 `TFile` 身份复检（防止 Sync 同路径同 stat 替换误删）。
-  - **嵌入契约**：原生 `embedRegistry` 注册/刷新/点击打开/归属保护卸载，以及 `embedRegistry` 缺失或抛错时平滑回退 `registerMarkdownPostProcessor`（`check-board-embed.mjs`）。
-
-### Gate 3：双引擎渲染像素与多端 UI 回归（Chrome + WebKit，~20s）
-- **命令**：`npm run test:render`、`npm run test:ui`（双引擎各跑一遍）
+### Gate 2：双引擎渲染像素兼容性（Chrome + WebKit，~5s）
+- **命令**：`npm run test:render`（Chrome 与 WebKit 各跑一遍）
 - **必过标准**：
   - 笔画压感曲线、荧光笔与裁剪旋转图片输出像素哈希严格匹配基线。
+
+### Gate 3：跨端 UI 布局回归（Chrome + WebKit，~15s）
+- **命令**：`npm run test:ui`（Chrome 与 WebKit 各跑一遍）
+- **必过标准**：
   - Desktop / Tablet / Phone 三形态工具栏、色板、滑条拖拽、粘贴浮条与手机只读双指缩放无回归。
 
 ### Gate 4：功能 E2E、明暗 HMI 与真实 IndexedDB（Chrome + WebKit，~15s）
