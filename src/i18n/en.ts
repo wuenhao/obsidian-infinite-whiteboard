@@ -400,6 +400,10 @@ export const EN: Record<MessageKey, string> = {
   "diag.cacheSummary": "{rate} (B:{builds}/H:{hits})",
   "diag.imagesSummary": "{entries} · Miss:{missing}",
   "diag.dualSummary": "P{pen}/T{touch} · R{recover}",
+  "diag.toolShortPen": "Pen",
+  "diag.toolShortBallpoint": "Ball",
+  "diag.toolShortHighlighter": "Hi",
+  "diag.toolShortLaser": "Las",
   "diag.copiedNotice": "Diagnostics copied. Paste and send it to me.",
   "diag.copyFailedNotice": "Auto-copy failed; opened manual copy dialog.",
   "diag.inputSwitched": "iPad input switched to {mode}.",
@@ -676,5 +680,9 @@ export const EN: Record<MessageKey, string> = {
   "phone.annotate": "Annotate",
   "phone.closeAnnotate": "Close markup",
   "phone.annotateBarAria": "Quick annotate toolbar",
-  "phone.readerDockAria": "Canvas reading controls"
+  "phone.readerDockAria": "Canvas reading controls",
+  "phone.colorBlack": "Black",
+  "phone.colorRed": "Red",
+  "phone.colorBlue": "Blue",
+  "phone.colorYellow": "Yellow"
 };

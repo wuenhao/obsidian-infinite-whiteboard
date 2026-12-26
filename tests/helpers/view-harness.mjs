@@ -50,10 +50,11 @@ export const context = {
         addDropdown() { return this; }
         addToggle() { return this; }
         addButton() { return this; }
+        setHeading() { return this; }
       }, Notice: class {
         constructor(message) { notices.push(message); }
       },
-      TFile: TestFile, TFolder: TestFolder, Platform: { isIosApp: false },
+      TFile: TestFile, TFolder: TestFolder, Platform: context.platform ?? (context.platform = { isIosApp: false }),
       normalizePath: (path) => path, setIcon: () => {}, getLanguage: () => "zh"
     };
   },

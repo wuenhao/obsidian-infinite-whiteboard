@@ -398,6 +398,10 @@ export const ZH = {
   "diag.cacheSummary": "{rate}（建{builds}/命{hits}）",
   "diag.imagesSummary": "{entries}张 · 缺{missing}",
   "diag.dualSummary": "P{pen}/T{touch} · 回{recover}",
+  "diag.toolShortPen": "钢",
+  "diag.toolShortBallpoint": "圆",
+  "diag.toolShortHighlighter": "荧",
+  "diag.toolShortLaser": "激",
   "diag.copiedNotice": "完整诊断日志已复制，请直接粘贴发给我。",
   "diag.copyFailedNotice": "自动复制失败，已打开可手动复制的日志。",
   "diag.inputSwitched": "iPad 输入已切换为 {mode}。",
@@ -674,7 +678,11 @@ export const ZH = {
   "phone.annotate": "批注",
   "phone.closeAnnotate": "关闭画笔",
   "phone.annotateBarAria": "轻批注工具条",
-  "phone.readerDockAria": "画布浏览控制"
+  "phone.readerDockAria": "画布浏览控制",
+  "phone.colorBlack": "黑色",
+  "phone.colorRed": "红色",
+  "phone.colorBlue": "蓝色",
+  "phone.colorYellow": "黄色"
 } as const;
 
 export type MessageKey = keyof typeof ZH;

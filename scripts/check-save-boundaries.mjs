@@ -324,3 +324,72 @@ import { harness, fixture, waitFor, TextEditorOverlay, context as harnessContext
     harnessContext.window = origWin;
   }
 }
+
+// U01: mobile soft-keyboard visualViewport clamping keeps inline editor & done pill visible above keyboard
+{
+  function makeStyleMockNode(tag, styles = new Map()) {
+    const listeners = new Map();
+    return {
+      tag, value: "", rows: 1, styles,
+      style: { setProperty(k, v) { styles.set(k, v); } },
+      classList: { add() {} },
+      addEventListener(type, fn) {
+        if (!listeners.has(type)) listeners.set(type, []);
+        listeners.get(type).push(fn);
+      },
+      dispatch(type, extra = {}) {
+        for (const fn of [...(listeners.get(type) ?? [])]) {
+          fn({ preventDefault() {}, stopPropagation() {}, ...extra });
+        }
+      },
+      createEl(childTag) { return makeStyleMockNode(childTag); },
+      focus() {}, blur() {}, setSelectionRange() {}, remove() {}
+    };
+  }
+  const origDoc = harnessContext.document;
+  const origWin = harnessContext.window;
+  const origMobile = harnessContext.platform.isMobile;
+  const vpListeners = new Map();
+  const mockViewport = {
+    offsetTop: 0,
+    height: 320,
+    addEventListener(type, fn) {
+      if (!vpListeners.has(type)) vpListeners.set(type, []);
+      vpListeners.get(type).push(fn);
+    },
+    removeEventListener() {}
+  };
+  harnessContext.platform.isMobile = true;
+  harnessContext.document = { ...origDoc, activeElement: null };
+  harnessContext.window = {
+    ...origWin,
+    visualViewport: mockViewport,
+    setTimeout: () => 0,
+    requestAnimationFrame: (cb) => { cb(); return 0; }
+  };
+  try {
+    const styles = new Map();
+    const parent = {
+      createDiv: () => makeStyleMockNode("div", styles),
+      getBoundingClientRect: () => ({ top: 0, width: 390, height: 844 })
+    };
+    const overlay = new TextEditorOverlay(parent, { onCommit: () => {}, onCancel: () => {} });
+    const textEl = {
+      id: "u01-t", type: "text", variant: "text", text: "Hello", x: 50, y: 600, width: 200, height: 80,
+      fontSize: 18, color: "#111111", rotation: 0,
+      createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z"
+    };
+    overlay.open(textEl, { x: 0, y: 0, zoom: 1 });
+    overlay.reposition({ x: 0, y: 0, zoom: 1 });
+    const y = Number.parseFloat(styles.get("--ib-editor-y"));
+    const h = Number.parseFloat(styles.get("--ib-editor-h"));
+    assert.ok(Number.isFinite(y) && Number.isFinite(h));
+    assert.ok(y + h <= 320 - 12 - 44 + 0.01, `U01: editor bottom (${y + h}) + done pill must stay above visualViewport height 320`);
+    overlay.dispose();
+    console.log("✓ U01 mobile TextEditorOverlay clamps above visualViewport soft keyboard");
+  } finally {
+    harnessContext.platform.isMobile = origMobile;
+    harnessContext.document = origDoc;
+    harnessContext.window = origWin;
+  }
+}

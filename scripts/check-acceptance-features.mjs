@@ -330,10 +330,12 @@ try {
     mockLeaf.className = "workspace-leaf-content";
     mockLeaf.setAttribute("data-type", "infinite-board-view");
     const mockActions = mockLeaf.createDiv({ cls: "view-actions" });
-    const mockMore = mockActions.createEl("button", { cls: "view-action" });
+    const mockMore = mockActions.createEl("button", { cls: "view-action", attr: { "aria-label": "More options" } });
+    const mockThirdParty = mockActions.createEl("button", { cls: "view-action", attr: { "aria-label": "Third-party action" } });
     const mockOurs = mockActions.createEl("button", { cls: "view-action infinite-board-header-action" });
     document.body.appendChild(mockLeaf);
     const moreHidden = getComputedStyle(mockMore).display === "none";
+    const thirdPartyVisible = getComputedStyle(mockThirdParty).display !== "none";
     const oursVisible = getComputedStyle(mockOurs).display !== "none";
     mockLeaf.remove();
     view.hideBoardMenu();
@@ -1161,7 +1163,7 @@ try {
 
     return {
       paperAfterClick,
-      newBoardCheck: { createdBoardFolder, moreHidden, oursVisible },
+      newBoardCheck: { createdBoardFolder, moreHidden, thirdPartyVisible, oursVisible },
       darkInkCheck: { darkActive, rawStrokeColor, dkBg, brightPixels, exportIsDark },
       inkQualityCheck,
       snappedLineKind: snappedLine?.kind ?? null,
@@ -1293,6 +1295,7 @@ try {
   assert.ok(featureResult.paperAfterClick.savedSettingsCount >= 3);
   assert.equal(featureResult.newBoardCheck.createdBoardFolder, "Boards", "BoardMenuPanel 新建无限画布 must pass active board folder");
   assert.equal(featureResult.newBoardCheck.moreHidden, true, "built-in more-options (...) button must be hidden on infinite board views");
+  assert.equal(featureResult.newBoardCheck.thirdPartyVisible, true, "third-party view-action buttons must remain visible on infinite board views");
   assert.equal(featureResult.newBoardCheck.oursVisible, true, "custom infinite-board header actions must remain visible");
   assert.equal(featureResult.darkInkCheck.darkActive, true, "theme-dark must activate is-dark-canvas");
   assert.equal(featureResult.darkInkCheck.rawStrokeColor, "#111111", "dark wallpaper must NEVER mutate stored .board stroke color");
@@ -1593,6 +1596,10 @@ try {
             barBottom: barBox.bottom,
             tools: barEl?.querySelectorAll("[data-phone-tool]").length ?? 0,
             colors: barEl?.querySelectorAll("[data-phone-color]").length ?? 0,
+            colorLabelsLocalized: [...(barEl?.querySelectorAll("[data-phone-color]") ?? [])].every((el) => {
+              const label = el.getAttribute("aria-label") || "";
+              return label.length > 0 && !label.startsWith("#");
+            }),
             closeButtons: barEl?.querySelectorAll('[data-phone-action="close"]').length ?? 0,
             insertButtons: barEl?.querySelectorAll('[data-phone-action="insert"]').length ?? 0
           };
@@ -1945,6 +1952,7 @@ try {
         assert.ok(pr.annotate.barHeight <= 48 && pr.annotate.barBottom <= vp.height - 110, `${theme}/phone annotate bar must be compact and clear 101pt navbar: ${JSON.stringify(pr)}`);
         assert.equal(pr.annotate.tools, 3, `${theme}/phone annotate bar must have 3 quick tools`);
         assert.equal(pr.annotate.colors, 4, `${theme}/phone annotate bar must have 4 quick colors`);
+        assert.equal(pr.annotate.colorLabelsLocalized, true, `${theme}/phone annotate swatch aria-labels must be localized color names (not raw hex)`);
         assert.equal(pr.annotate.closeButtons, 1, `${theme}/phone annotate bar must include 1 close button`);
         assert.equal(pr.annotate.insertButtons, 0, `${theme}/phone annotate bar must NOT include insert button`);
         assert.equal(pr.titlePresent, true, `${theme}/phone must render inline title below header`);

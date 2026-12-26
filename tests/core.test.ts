@@ -1444,7 +1444,7 @@ test("tool input metrics aggregate starts, completions and recoveries without tr
 
   metrics.reset();
   assert.equal(metrics.snapshot().pen.starts, 0);
-  assert.equal(metrics.compactSummary(), "钢 0/0 · 圆 0/0 · 荧 0/0 · 激 0/0");
+  assert.equal(metrics.compactSummary(), `${t("diag.toolShortPen")} 0/0 · ${t("diag.toolShortBallpoint")} 0/0 · ${t("diag.toolShortHighlighter")} 0/0 · ${t("diag.toolShortLaser")} 0/0`);
 });
 
 function imageElement(id: string, x: number): BoardImage {
@@ -3359,4 +3359,60 @@ test("N06 monotonic scaling never reverses out-of-range valid sizes and N09 reor
   const unlockedIds = new Set(["n09-a"]);
   const reordered = reorderElements([a, locked, c], unlockedIds, "front").map((e) => e.id);
   assert.deepEqual(reordered, ["n09-l", "n09-c", "n09-a"]);
+});
+
+test("U02 planQuickAdd avoids overlapping existing nodes and preserves 4-arg behavior", () => {
+  const now = "2026-12-26T00:00:00.000Z";
+  let seq = 0;
+  const nextId = () => `u02-${++seq}`;
+  const source = createShapeElement("rectangle", { x: 100, y: 100 }, now, "u02-src");
+  const unblocked = planQuickAdd(source, "right", now, nextId);
+  assert.ok(unblocked);
+  const blocker = createShapeElement("rectangle", {
+    x: unblocked.node.x + unblocked.node.width / 2,
+    y: unblocked.node.y + unblocked.node.height / 2
+  }, now, "u02-blocker");
+  blocker.width = unblocked.node.width;
+  blocker.height = unblocked.node.height;
+
+  const avoided = planQuickAdd(source, "right", now, nextId, [source, blocker]);
+  assert.ok(avoided);
+  const a = avoided.node;
+  const b = blocker;
+  const pad = 12;
+  const overlaps =
+    a.x < b.x + b.width + pad &&
+    a.x + a.width > b.x - pad &&
+    a.y < b.y + b.height + pad &&
+    a.y + a.height > b.y - pad;
+  assert.equal(overlaps, false, "quick-add node must not overlap existing blocker");
+  assert.equal(avoided.connector.endElementId, avoided.node.id);
+  assert.equal(avoided.connector.startElementId, source.id);
+});
+
+test("N15 InputToolMetrics.compactSummary localizes short labels for zh and en", () => {
+  const metrics = new InputToolMetrics();
+  const pen = metrics.recordStart("pen", "pointer");
+  metrics.recordCompletion(pen);
+  metrics.recordStart("ballpoint", "pointer");
+  metrics.recordStart("highlighter", "touch");
+  metrics.recordStart("laser", "pointer");
+  try {
+    setActiveLanguage("zh");
+    const zhSummary = metrics.compactSummary();
+    assert.ok(zhSummary.includes("钢 1/1"));
+    assert.ok(zhSummary.includes("圆 1/0"));
+    assert.ok(zhSummary.includes("荧 1/0"));
+    assert.ok(zhSummary.includes("激 1/0"));
+
+    setActiveLanguage("en");
+    const enSummary = metrics.compactSummary();
+    assert.ok(enSummary.includes("Pen 1/1"));
+    assert.ok(enSummary.includes("Ball 1/0"));
+    assert.ok(enSummary.includes("Hi 1/0"));
+    assert.ok(enSummary.includes("Las 1/0"));
+    assert.equal(/[\u4e00-\u9fff]/.test(enSummary), false, "English compactSummary must not contain CJK characters");
+  } finally {
+    setActiveLanguage("auto");
+  }
 });

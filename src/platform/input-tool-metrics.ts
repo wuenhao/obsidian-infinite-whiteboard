@@ -1,3 +1,4 @@
+import { t } from "../i18n";
 import { BrushKind, Tool } from "../model/types";
 
 export type TrackedInputTool = BrushKind | "laser";
@@ -60,7 +61,12 @@ export class InputToolMetrics {
   }
 
   compactSummary(): string {
-    const labels: Record<TrackedInputTool, string> = { pen: "钢", ballpoint: "圆", highlighter: "荧", laser: "激" };
+    const labels: Record<TrackedInputTool, string> = {
+      pen: t("diag.toolShortPen"),
+      ballpoint: t("diag.toolShortBallpoint"),
+      highlighter: t("diag.toolShortHighlighter"),
+      laser: t("diag.toolShortLaser")
+    };
     return TRACKED_TOOLS.map((tool) => `${labels[tool]} ${this.metrics[tool].starts}/${this.metrics[tool].completions}`).join(" · ");
   }
 

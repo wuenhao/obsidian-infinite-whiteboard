@@ -5,6 +5,39 @@ import { adaptInkColorForCanvas, isLightColor } from "../rendering/dark-theme-co
 
 export type EditableTextElement = BoardText | BoardShape;
 
+export interface EditorParentRect {
+  top: number;
+  width: number;
+  height: number;
+}
+
+export interface EditorVisualViewport {
+  offsetTop: number;
+  height: number;
+}
+
+export function clampEditorRectToVisualViewport(
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  parentRect: EditorParentRect,
+  viewport: EditorVisualViewport | null
+): { x: number; y: number; h: number } {
+  if (!viewport || parentRect.width <= 0 || parentRect.height <= 0 || viewport.height <= 0) {
+    return { x, y, h };
+  }
+  const margin = 12;
+  const donePillReserve = 44;
+  const visibleTop = Math.max(margin, viewport.offsetTop - parentRect.top + margin);
+  const visibleBottom = Math.min(parentRect.height - margin, viewport.offsetTop + viewport.height - parentRect.top - margin);
+  const maxBottom = Math.max(visibleTop + 48, visibleBottom - donePillReserve);
+  const clampedH = Math.min(h, Math.max(48, maxBottom - visibleTop));
+  const clampedY = Math.min(Math.max(y, visibleTop), Math.max(visibleTop, maxBottom - clampedH));
+  const clampedX = Math.min(Math.max(x, margin), Math.max(margin, parentRect.width - w - margin));
+  return { x: clampedX, y: clampedY, h: clampedH };
+}
+
 export interface TextEditorCallbacks {
   onCommit(elementId: string, nextText: string): void;
   onCancel(elementId: string): void;
@@ -22,6 +55,7 @@ export class TextEditorOverlay {
   private controller: AbortController | null = null;
   private activeElement: EditableTextElement | null = null;
   private anchorWorld: ScreenPoint | null = null;
+  private lastCamera: Camera | null = null;
   private darkCanvas = false;
   private composing = false;
   private pendingCommitAfterComposition = false;
@@ -165,6 +199,13 @@ export class TextEditorOverlay {
     }, { signal });
 
     this.autoSizeTextarea();
+    const onViewportChange = () => {
+      if (!this.closed && this.lastCamera) {
+        this.reposition(this.lastCamera, this.anchorWorld, this.darkCanvas);
+      }
+    };
+    window.visualViewport?.addEventListener("resize", onViewportChange, { signal });
+    window.visualViewport?.addEventListener("scroll", onViewportChange, { signal });
     this.callbacks.onChange?.();
     textarea.focus({ preventScroll: true });
     textarea.setSelectionRange(textarea.value.length, textarea.value.length);
@@ -180,6 +221,7 @@ export class TextEditorOverlay {
     const el = this.activeElement;
     const wrapper = this.wrapper;
     if (!el || !wrapper) return;
+    this.lastCamera = { ...camera };
     this.darkCanvas = darkCanvas;
     const isContainer = el.type === "shape" && el.kind === "container";
     const isLineLike = el.type === "shape" && (el.kind === "line" || el.kind === "arrow");
@@ -190,9 +232,22 @@ export class TextEditorOverlay {
     if (isContainer) {
       const baseFs = el.labelFontSize ?? 13;
       const w = Math.max(150, Math.min(280, el.width * camera.zoom - 24));
-      const h = Math.max(32, Math.round(baseFs * camera.zoom * 1.75));
-      const sx = camera.x + (el.x + 12) * camera.zoom;
-      const sy = camera.y + (el.y + 12) * camera.zoom;
+      let h = Math.max(32, Math.round(baseFs * camera.zoom * 1.75));
+      let sx = camera.x + (el.x + 12) * camera.zoom;
+      let sy = camera.y + (el.y + 12) * camera.zoom;
+      if (Platform.isMobile) {
+        const clamped = clampEditorRectToVisualViewport(
+          sx,
+          sy,
+          w,
+          h,
+          this.parent.getBoundingClientRect(),
+          window.visualViewport ?? null
+        );
+        sx = clamped.x;
+        sy = clamped.y;
+        h = clamped.h;
+      }
       wrapper.style.setProperty("--ib-editor-x", `${sx}px`);
       wrapper.style.setProperty("--ib-editor-y", `${sy}px`);
       wrapper.style.setProperty("--ib-editor-w", `${w}px`);
@@ -233,10 +288,27 @@ export class TextEditorOverlay {
         ? (darkCanvas ? "rgba(44,44,48,0.98)" : "rgba(255,255,255,0.98)")
         : "transparent";
 
-    wrapper.style.setProperty("--ib-editor-x", `${cx - w / 2}px`);
-    wrapper.style.setProperty("--ib-editor-y", `${cy - h / 2}px`);
+    let editorX = cx - w / 2;
+    let editorY = cy - h / 2;
+    let editorH = h;
+    if (Platform.isMobile) {
+      const clamped = clampEditorRectToVisualViewport(
+        editorX,
+        editorY,
+        w,
+        editorH,
+        this.parent.getBoundingClientRect(),
+        window.visualViewport ?? null
+      );
+      editorX = clamped.x;
+      editorY = clamped.y;
+      editorH = clamped.h;
+    }
+
+    wrapper.style.setProperty("--ib-editor-x", `${editorX}px`);
+    wrapper.style.setProperty("--ib-editor-y", `${editorY}px`);
     wrapper.style.setProperty("--ib-editor-w", `${w}px`);
-    wrapper.style.setProperty("--ib-editor-h", `${h}px`);
+    wrapper.style.setProperty("--ib-editor-h", `${editorH}px`);
     wrapper.style.setProperty("--ib-editor-rot", `${isLineLike ? 0 : el.rotation}deg`);
     wrapper.style.setProperty("--ib-editor-fs", `${fontSize}px`);
     wrapper.style.setProperty("--ib-editor-color", color);
@@ -296,6 +368,7 @@ export class TextEditorOverlay {
     this.initialValue = "";
     this.activeElement = null;
     this.anchorWorld = null;
+    this.lastCamera = null;
     this.controller?.abort();
     this.controller = null;
     this.textarea = null;

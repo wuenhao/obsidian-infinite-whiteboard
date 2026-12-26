@@ -24,7 +24,7 @@ export class InfiniteBoardSettingTab extends PluginSettingTab {
     containerEl.empty();
     containerEl.createEl("h2", { text: t("settings.title") });
 
-    containerEl.createEl("h3", { text: t("settings.langSection") });
+    new Setting(containerEl).setName(t("settings.langSection")).setHeading();
     new Setting(containerEl)
       .setName(t("settings.langName"))
       .setDesc(t("settings.langDesc"))
@@ -46,7 +46,7 @@ export class InfiniteBoardSettingTab extends PluginSettingTab {
           this.display();
         }));
 
-    containerEl.createEl("h3", { text: t("settings.guideSection") });
+    new Setting(containerEl).setName(t("settings.guideSection")).setHeading();
     new Setting(containerEl)
       .setName(t("settings.guideName"))
       .setDesc(t("settings.guideDesc"))
@@ -62,7 +62,7 @@ export class InfiniteBoardSettingTab extends PluginSettingTab {
         .setButtonText(t("settings.guideFreshBtn"))
         .onClick(() => { void this.plugin.createFreshWelcomeGuide(); }));
 
-    containerEl.createEl("h3", { text: t("settings.paperSection") });
+    new Setting(containerEl).setName(t("settings.paperSection")).setHeading();
     new Setting(containerEl)
       .setName(t("settings.patternName"))
       .setDesc(t("settings.patternDesc"))
@@ -114,7 +114,7 @@ export class InfiniteBoardSettingTab extends PluginSettingTab {
         });
       });
 
-    containerEl.createEl("h3", { text: t("settings.assistSection") });
+    new Setting(containerEl).setName(t("settings.assistSection")).setHeading();
     new Setting(containerEl)
       .setName(t("settings.holdName"))
       .setDesc(t("settings.holdDesc"))
@@ -125,7 +125,7 @@ export class InfiniteBoardSettingTab extends PluginSettingTab {
           await this.plugin.saveSettings();
         }));
 
-    containerEl.createEl("h3", { text: t("settings.feedbackSection") });
+    new Setting(containerEl).setName(t("settings.feedbackSection")).setHeading();
     new Setting(containerEl)
       .setName(t("settings.feedbackName", { email: FEEDBACK_EMAIL }))
       .setDesc(t("settings.feedbackDesc"))

@@ -1,9 +1,15 @@
 import { setIcon } from "obsidian";
-import { t } from "../i18n";
+import { MessageKey, t } from "../i18n";
 import { Tool } from "../model/types";
 import { isNearBlackNeutral } from "../rendering/dark-theme-colors";
 
 export const PHONE_QUICK_COLORS = ["#1c1c1e", "#ff3b30", "#007aff", "#ffcc00"] as const;
+const PHONE_COLOR_LABEL_KEYS: Record<string, MessageKey> = {
+  "#1c1c1e": "phone.colorBlack",
+  "#ff3b30": "phone.colorRed",
+  "#007aff": "phone.colorBlue",
+  "#ffcc00": "phone.colorYellow"
+};
 export type PhoneAnnotateTool = "pen" | "highlighter" | "eraser";
 
 export interface PhoneAnnotateBarActions {
@@ -69,13 +75,16 @@ export class PhoneAnnotateBar {
     });
 
     for (const color of PHONE_QUICK_COLORS) {
+      const labelKey = PHONE_COLOR_LABEL_KEYS[color];
+      const label = labelKey ? t(labelKey) : color;
       const btn = this.container.createEl("button", {
         cls: "infinite-board-phone-swatch",
         attr: {
           type: "button",
           "data-phone-color": color,
-          "aria-label": color,
-          "aria-pressed": "false"
+          "aria-label": label,
+          "aria-pressed": "false",
+          title: label
         }
       });
       const dot = btn.createSpan({ cls: "infinite-board-phone-swatch-dot" });
@@ -134,6 +143,13 @@ export class PhoneAnnotateBar {
     for (const [key, btn] of this.toolButtons) {
       btn.setAttribute("aria-label", labels[key]);
       btn.setAttribute("title", labels[key]);
+    }
+    for (const [color, btn] of this.swatchButtons) {
+      const labelKey = PHONE_COLOR_LABEL_KEYS[color];
+      if (!labelKey) continue;
+      const label = t(labelKey);
+      btn.setAttribute("aria-label", label);
+      btn.setAttribute("title", label);
     }
     if (this.closeButton) {
       this.closeButton.setAttribute("aria-label", t("phone.closeAnnotate"));

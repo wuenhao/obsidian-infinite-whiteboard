@@ -107,6 +107,45 @@ export function flipConnectorDirection(connector: BoardShape, now: string): Boar
   };
 }
 
+const QUICK_ADD_COLLISION_PAD = 12;
+const QUICK_ADD_PERP_GAP = 36;
+const QUICK_ADD_FALLBACK_OFFSETS: ReadonlyArray<readonly [number, number]> = [
+  [0, 1],
+  [0, -1],
+  [0, 2],
+  [0, -2],
+  [1, 0],
+  [1, 1],
+  [1, -1],
+  [1, 2],
+  [1, -2],
+  [2, 0]
+];
+
+function isQuickAddObstacle(element: BoardElement, sourceId: string): boolean {
+  if (element.id === sourceId || element.type === "stroke") return false;
+  if (element.type === "shape" && (element.kind === "container" || element.kind === "line" || element.kind === "arrow")) {
+    return false;
+  }
+  return true;
+}
+
+function rectsOverlapPadded(
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  other: { minX: number; minY: number; maxX: number; maxY: number },
+  pad: number
+): boolean {
+  return (
+    x < other.maxX + pad &&
+    x + width > other.minX - pad &&
+    y < other.maxY + pad &&
+    y + height > other.minY - pad
+  );
+}
+
 /**
  * Plan one quick-add gesture: a neighbour node in the requested direction plus
  * a smart orthogonal arrow back to the source. Both are inserted by a single
@@ -116,7 +155,8 @@ export function planQuickAdd(
   source: BoardElement,
   direction: QuickAddDirection,
   now: string,
-  nextId: () => string
+  nextId: () => string,
+  existingElements?: readonly BoardElement[]
 ): QuickAddPlan | null {
   if (source.locked) return null;
   if (source.type === "shape" && (source.kind === "line" || source.kind === "arrow")) return null;
@@ -145,18 +185,67 @@ export function planQuickAdd(
     node.height = DEFAULT_FLOW_NODE_HEIGHT;
   }
 
+  let baseX: number;
+  let baseY: number;
   if (direction === "right") {
-    node.x = bounds.maxX + QUICK_ADD_GAP;
-    node.y = centerY - node.height / 2;
+    baseX = bounds.maxX + QUICK_ADD_GAP;
+    baseY = centerY - node.height / 2;
   } else if (direction === "left") {
-    node.x = bounds.minX - QUICK_ADD_GAP - node.width;
-    node.y = centerY - node.height / 2;
+    baseX = bounds.minX - QUICK_ADD_GAP - node.width;
+    baseY = centerY - node.height / 2;
   } else if (direction === "bottom") {
-    node.x = centerX - node.width / 2;
-    node.y = bounds.maxY + QUICK_ADD_GAP;
+    baseX = centerX - node.width / 2;
+    baseY = bounds.maxY + QUICK_ADD_GAP;
   } else {
-    node.x = centerX - node.width / 2;
-    node.y = bounds.minY - QUICK_ADD_GAP - node.height;
+    baseX = centerX - node.width / 2;
+    baseY = bounds.minY - QUICK_ADD_GAP - node.height;
+  }
+
+  node.x = baseX;
+  node.y = baseY;
+
+  if (existingElements?.length) {
+    const obstacleBounds = existingElements
+      .filter((element) => isQuickAddObstacle(element, source.id))
+      .map((element) => visualBounds(element));
+    const collidesAt = (cx: number, cy: number): boolean =>
+      obstacleBounds.some((other) => rectsOverlapPadded(cx, cy, node.width, node.height, other, QUICK_ADD_COLLISION_PAD));
+
+    if (obstacleBounds.length && collidesAt(baseX, baseY)) {
+      let px = 0;
+      let py = 0;
+      let qx = 0;
+      let qy = 0;
+      if (direction === "right") {
+        px = node.width + QUICK_ADD_GAP;
+        qy = node.height + QUICK_ADD_PERP_GAP;
+      } else if (direction === "left") {
+        px = -(node.width + QUICK_ADD_GAP);
+        qy = node.height + QUICK_ADD_PERP_GAP;
+      } else if (direction === "bottom") {
+        py = node.height + QUICK_ADD_GAP;
+        qx = node.width + QUICK_ADD_PERP_GAP;
+      } else {
+        py = -(node.height + QUICK_ADD_GAP);
+        qx = node.width + QUICK_ADD_PERP_GAP;
+      }
+
+      let placed = false;
+      for (const [p, q] of QUICK_ADD_FALLBACK_OFFSETS) {
+        const cx = baseX + p * px + q * qx;
+        const cy = baseY + p * py + q * qy;
+        if (!collidesAt(cx, cy)) {
+          node.x = cx;
+          node.y = cy;
+          placed = true;
+          break;
+        }
+      }
+      if (!placed) {
+        node.x = baseX + 2 * px;
+        node.y = baseY + 2 * py;
+      }
+    }
   }
 
   const connector = createConnectorElement(source, node, "orthogonal", now, nextId());

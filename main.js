@@ -421,6 +421,10 @@ var EN = {
   "diag.cacheSummary": "{rate} (B:{builds}/H:{hits})",
   "diag.imagesSummary": "{entries} \xB7 Miss:{missing}",
   "diag.dualSummary": "P{pen}/T{touch} \xB7 R{recover}",
+  "diag.toolShortPen": "Pen",
+  "diag.toolShortBallpoint": "Ball",
+  "diag.toolShortHighlighter": "Hi",
+  "diag.toolShortLaser": "Las",
   "diag.copiedNotice": "Diagnostics copied. Paste and send it to me.",
   "diag.copyFailedNotice": "Auto-copy failed; opened manual copy dialog.",
   "diag.inputSwitched": "iPad input switched to {mode}.",
@@ -677,7 +681,11 @@ var EN = {
   "phone.annotate": "Annotate",
   "phone.closeAnnotate": "Close markup",
   "phone.annotateBarAria": "Quick annotate toolbar",
-  "phone.readerDockAria": "Canvas reading controls"
+  "phone.readerDockAria": "Canvas reading controls",
+  "phone.colorBlack": "Black",
+  "phone.colorRed": "Red",
+  "phone.colorBlue": "Blue",
+  "phone.colorYellow": "Yellow"
 };
 
 // src/i18n/zh.ts
@@ -1066,6 +1074,10 @@ var ZH = {
   "diag.cacheSummary": "{rate}\uFF08\u5EFA{builds}/\u547D{hits}\uFF09",
   "diag.imagesSummary": "{entries}\u5F20 \xB7 \u7F3A{missing}",
   "diag.dualSummary": "P{pen}/T{touch} \xB7 \u56DE{recover}",
+  "diag.toolShortPen": "\u94A2",
+  "diag.toolShortBallpoint": "\u5706",
+  "diag.toolShortHighlighter": "\u8367",
+  "diag.toolShortLaser": "\u6FC0",
   "diag.copiedNotice": "\u5B8C\u6574\u8BCA\u65AD\u65E5\u5FD7\u5DF2\u590D\u5236\uFF0C\u8BF7\u76F4\u63A5\u7C98\u8D34\u53D1\u7ED9\u6211\u3002",
   "diag.copyFailedNotice": "\u81EA\u52A8\u590D\u5236\u5931\u8D25\uFF0C\u5DF2\u6253\u5F00\u53EF\u624B\u52A8\u590D\u5236\u7684\u65E5\u5FD7\u3002",
   "diag.inputSwitched": "iPad \u8F93\u5165\u5DF2\u5207\u6362\u4E3A {mode}\u3002",
@@ -1322,7 +1334,11 @@ var ZH = {
   "phone.annotate": "\u6279\u6CE8",
   "phone.closeAnnotate": "\u5173\u95ED\u753B\u7B14",
   "phone.annotateBarAria": "\u8F7B\u6279\u6CE8\u5DE5\u5177\u6761",
-  "phone.readerDockAria": "\u753B\u5E03\u6D4F\u89C8\u63A7\u5236"
+  "phone.readerDockAria": "\u753B\u5E03\u6D4F\u89C8\u63A7\u5236",
+  "phone.colorBlack": "\u9ED1\u8272",
+  "phone.colorRed": "\u7EA2\u8272",
+  "phone.colorBlue": "\u84DD\u8272",
+  "phone.colorYellow": "\u9EC4\u8272"
 };
 
 // src/i18n/index.ts
@@ -6400,7 +6416,7 @@ var InfiniteBoardSettingTab = class extends import_obsidian5.PluginSettingTab {
     const { containerEl } = this;
     containerEl.empty();
     containerEl.createEl("h2", { text: t("settings.title") });
-    containerEl.createEl("h3", { text: t("settings.langSection") });
+    new import_obsidian5.Setting(containerEl).setName(t("settings.langSection")).setHeading();
     new import_obsidian5.Setting(containerEl).setName(t("settings.langName")).setDesc(t("settings.langDesc")).addDropdown((dropdown) => {
       var _a;
       return dropdown.addOption("auto", t("settings.langAuto")).addOption("zh", t("settings.langZh")).addOption("en", t("settings.langEn")).setValue((_a = this.plugin.settings.language) != null ? _a : "auto").onChange(async (value) => {
@@ -6417,12 +6433,12 @@ var InfiniteBoardSettingTab = class extends import_obsidian5.PluginSettingTab {
         this.display();
       });
     });
-    containerEl.createEl("h3", { text: t("settings.guideSection") });
+    new import_obsidian5.Setting(containerEl).setName(t("settings.guideSection")).setHeading();
     new import_obsidian5.Setting(containerEl).setName(t("settings.guideName")).setDesc(t("settings.guideDesc")).addButton((button) => button.setButtonText(t("settings.guideBtn")).setCta().onClick(() => this.plugin.openWelcomeGuide()));
     new import_obsidian5.Setting(containerEl).setName(t("settings.guideFreshName")).setDesc(t("settings.guideFreshDesc")).addButton((button) => button.setButtonText(t("settings.guideFreshBtn")).onClick(() => {
       void this.plugin.createFreshWelcomeGuide();
     }));
-    containerEl.createEl("h3", { text: t("settings.paperSection") });
+    new import_obsidian5.Setting(containerEl).setName(t("settings.paperSection")).setHeading();
     new import_obsidian5.Setting(containerEl).setName(t("settings.patternName")).setDesc(t("settings.patternDesc")).addDropdown((dropdown) => {
       for (const key of PAPER_PATTERN_ORDER) dropdown.addOption(key, paperPatternLabel(key));
       dropdown.setValue(this.plugin.settings.paper.pattern).onChange(async (value) => {
@@ -6458,12 +6474,12 @@ var InfiniteBoardSettingTab = class extends import_obsidian5.PluginSettingTab {
         this.plugin.refreshOpenViews();
       });
     });
-    containerEl.createEl("h3", { text: t("settings.assistSection") });
+    new import_obsidian5.Setting(containerEl).setName(t("settings.assistSection")).setHeading();
     new import_obsidian5.Setting(containerEl).setName(t("settings.holdName")).setDesc(t("settings.holdDesc")).addToggle((toggle) => toggle.setValue(this.plugin.settings.holdToShape).onChange(async (value) => {
       this.plugin.settings.holdToShape = value;
       await this.plugin.saveSettings();
     }));
-    containerEl.createEl("h3", { text: t("settings.feedbackSection") });
+    new import_obsidian5.Setting(containerEl).setName(t("settings.feedbackSection")).setHeading();
     new import_obsidian5.Setting(containerEl).setName(t("settings.feedbackName", { email: FEEDBACK_EMAIL })).setDesc(t("settings.feedbackDesc")).addButton((button) => button.setButtonText(t("settings.copyEmailBtn")).onClick(() => {
       var _a;
       void ((_a = navigator.clipboard) == null ? void 0 : _a.writeText(FEEDBACK_EMAIL).then(
@@ -11617,6 +11633,20 @@ var InsertNoteCardModal = class extends import_obsidian12.FuzzySuggestModal {
 
 // src/ui/text-editor-overlay.ts
 var import_obsidian13 = require("obsidian");
+function clampEditorRectToVisualViewport(x, y, w, h, parentRect, viewport) {
+  if (!viewport || parentRect.width <= 0 || parentRect.height <= 0 || viewport.height <= 0) {
+    return { x, y, h };
+  }
+  const margin = 12;
+  const donePillReserve = 44;
+  const visibleTop = Math.max(margin, viewport.offsetTop - parentRect.top + margin);
+  const visibleBottom = Math.min(parentRect.height - margin, viewport.offsetTop + viewport.height - parentRect.top - margin);
+  const maxBottom = Math.max(visibleTop + 48, visibleBottom - donePillReserve);
+  const clampedH = Math.min(h, Math.max(48, maxBottom - visibleTop));
+  const clampedY = Math.min(Math.max(y, visibleTop), Math.max(visibleTop, maxBottom - clampedH));
+  const clampedX = Math.min(Math.max(x, margin), Math.max(margin, parentRect.width - w - margin));
+  return { x: clampedX, y: clampedY, h: clampedH };
+}
 var TextEditorOverlay = class {
   constructor(parent, callbacks) {
     this.parent = parent;
@@ -11626,6 +11656,7 @@ var TextEditorOverlay = class {
     this.controller = null;
     this.activeElement = null;
     this.anchorWorld = null;
+    this.lastCamera = null;
     this.darkCanvas = false;
     this.composing = false;
     this.pendingCommitAfterComposition = false;
@@ -11652,7 +11683,7 @@ var TextEditorOverlay = class {
     return { id: this.activeElement.id, text: this.textarea.value };
   }
   open(element, camera, anchorWorld = null, darkCanvas = false) {
-    var _a, _b, _c, _d, _e;
+    var _a, _b, _c, _d, _e, _f, _g;
     if (this.activeElement && this.activeElement.id !== element.id) {
       this.commitAndClose(true);
     } else if (((_a = this.activeElement) == null ? void 0 : _a.id) === element.id) {
@@ -11749,7 +11780,14 @@ var TextEditorOverlay = class {
       this.commitAndClose(false);
     }, { signal });
     this.autoSizeTextarea();
-    (_e = (_d = this.callbacks).onChange) == null ? void 0 : _e.call(_d);
+    const onViewportChange = () => {
+      if (!this.closed && this.lastCamera) {
+        this.reposition(this.lastCamera, this.anchorWorld, this.darkCanvas);
+      }
+    };
+    (_d = window.visualViewport) == null ? void 0 : _d.addEventListener("resize", onViewportChange, { signal });
+    (_e = window.visualViewport) == null ? void 0 : _e.addEventListener("scroll", onViewportChange, { signal });
+    (_g = (_f = this.callbacks).onChange) == null ? void 0 : _g.call(_f);
     textarea.focus({ preventScroll: true });
     textarea.setSelectionRange(textarea.value.length, textarea.value.length);
     window.setTimeout(() => {
@@ -11760,10 +11798,11 @@ var TextEditorOverlay = class {
     }, 0);
   }
   reposition(camera, anchorWorld = this.anchorWorld, darkCanvas = this.darkCanvas) {
-    var _a, _b, _c, _d;
+    var _a, _b, _c, _d, _e, _f;
     const el = this.activeElement;
     const wrapper = this.wrapper;
     if (!el || !wrapper) return;
+    this.lastCamera = { ...camera };
     this.darkCanvas = darkCanvas;
     const isContainer = el.type === "shape" && el.kind === "container";
     const isLineLike = el.type === "shape" && (el.kind === "line" || el.kind === "arrow");
@@ -11773,9 +11812,22 @@ var TextEditorOverlay = class {
     if (isContainer) {
       const baseFs2 = (_a = el.labelFontSize) != null ? _a : 13;
       const w2 = Math.max(150, Math.min(280, el.width * camera.zoom - 24));
-      const h2 = Math.max(32, Math.round(baseFs2 * camera.zoom * 1.75));
-      const sx = camera.x + (el.x + 12) * camera.zoom;
-      const sy = camera.y + (el.y + 12) * camera.zoom;
+      let h2 = Math.max(32, Math.round(baseFs2 * camera.zoom * 1.75));
+      let sx = camera.x + (el.x + 12) * camera.zoom;
+      let sy = camera.y + (el.y + 12) * camera.zoom;
+      if (import_obsidian13.Platform.isMobile) {
+        const clamped = clampEditorRectToVisualViewport(
+          sx,
+          sy,
+          w2,
+          h2,
+          this.parent.getBoundingClientRect(),
+          (_b = window.visualViewport) != null ? _b : null
+        );
+        sx = clamped.x;
+        sy = clamped.y;
+        h2 = clamped.h;
+      }
       wrapper.style.setProperty("--ib-editor-x", `${sx}px`);
       wrapper.style.setProperty("--ib-editor-y", `${sy}px`);
       wrapper.style.setProperty("--ib-editor-w", `${w2}px`);
@@ -11787,7 +11839,7 @@ var TextEditorOverlay = class {
       this.autoSizeTextarea();
       return;
     }
-    const baseFs = el.type === "text" ? el.fontSize : (_b = el.labelFontSize) != null ? _b : 14;
+    const baseFs = el.type === "text" ? el.fontSize : (_c = el.labelFontSize) != null ? _c : 14;
     const worldCx = anchorWorld ? anchorWorld.x : el.x + el.width / 2;
     const cylinderOffset = isCylinder ? Math.max(6, Math.min(el.height * 0.15, el.width * 0.16)) : 0;
     const worldCy = (anchorWorld ? anchorWorld.y : el.y + el.height / 2) + cylinderOffset;
@@ -11797,11 +11849,27 @@ var TextEditorOverlay = class {
     const h = isLineLike ? Math.max(34, Math.round(baseFs * camera.zoom * 1.75)) : Math.max(48, el.height * camera.zoom - (isCylinder ? cylinderOffset * camera.zoom : 0));
     const fontSize = Math.max(minFs, Math.min(96, baseFs * camera.zoom));
     const color2 = el.type === "text" ? el.variant === "sticky" ? el.color : el.backgroundColor ? isLightColor(el.backgroundColor) ? el.color : adaptInkColorForCanvas(el.color, true) : adaptInkColorForCanvas(el.color, darkCanvas) : isLineLike ? darkCanvas ? "#f2f2f7" : "#1c1c1e" : el.fillColor && isLightColor(el.fillColor) ? "#1c1c1e" : darkCanvas ? "#f2f2f7" : "#1c1c1e";
-    const bg = el.type === "text" ? el.variant === "sticky" ? (_c = el.backgroundColor) != null ? _c : "#fff3a3" : (_d = el.backgroundColor) != null ? _d : darkCanvas ? "rgba(34,34,38,0.96)" : "rgba(255,255,255,0.96)" : isLineLike ? darkCanvas ? "rgba(44,44,48,0.98)" : "rgba(255,255,255,0.98)" : "transparent";
-    wrapper.style.setProperty("--ib-editor-x", `${cx - w / 2}px`);
-    wrapper.style.setProperty("--ib-editor-y", `${cy - h / 2}px`);
+    const bg = el.type === "text" ? el.variant === "sticky" ? (_d = el.backgroundColor) != null ? _d : "#fff3a3" : (_e = el.backgroundColor) != null ? _e : darkCanvas ? "rgba(34,34,38,0.96)" : "rgba(255,255,255,0.96)" : isLineLike ? darkCanvas ? "rgba(44,44,48,0.98)" : "rgba(255,255,255,0.98)" : "transparent";
+    let editorX = cx - w / 2;
+    let editorY = cy - h / 2;
+    let editorH = h;
+    if (import_obsidian13.Platform.isMobile) {
+      const clamped = clampEditorRectToVisualViewport(
+        editorX,
+        editorY,
+        w,
+        editorH,
+        this.parent.getBoundingClientRect(),
+        (_f = window.visualViewport) != null ? _f : null
+      );
+      editorX = clamped.x;
+      editorY = clamped.y;
+      editorH = clamped.h;
+    }
+    wrapper.style.setProperty("--ib-editor-x", `${editorX}px`);
+    wrapper.style.setProperty("--ib-editor-y", `${editorY}px`);
     wrapper.style.setProperty("--ib-editor-w", `${w}px`);
-    wrapper.style.setProperty("--ib-editor-h", `${h}px`);
+    wrapper.style.setProperty("--ib-editor-h", `${editorH}px`);
     wrapper.style.setProperty("--ib-editor-rot", `${isLineLike ? 0 : el.rotation}deg`);
     wrapper.style.setProperty("--ib-editor-fs", `${fontSize}px`);
     wrapper.style.setProperty("--ib-editor-color", color2);
@@ -11860,6 +11928,7 @@ var TextEditorOverlay = class {
     this.initialValue = "";
     this.activeElement = null;
     this.anchorWorld = null;
+    this.lastCamera = null;
     (_a = this.controller) == null ? void 0 : _a.abort();
     this.controller = null;
     this.textarea = null;
@@ -15017,6 +15086,12 @@ var InsertMenuPanel = class {
 // src/ui/phone-annotate-bar.ts
 var import_obsidian22 = require("obsidian");
 var PHONE_QUICK_COLORS = ["#1c1c1e", "#ff3b30", "#007aff", "#ffcc00"];
+var PHONE_COLOR_LABEL_KEYS = {
+  "#1c1c1e": "phone.colorBlack",
+  "#ff3b30": "phone.colorRed",
+  "#007aff": "phone.colorBlue",
+  "#ffcc00": "phone.colorYellow"
+};
 var PhoneAnnotateBar = class {
   constructor(container, actions) {
     this.container = container;
@@ -15063,13 +15138,16 @@ var PhoneAnnotateBar = class {
       attr: { role: "separator", "aria-hidden": "true" }
     });
     for (const color2 of PHONE_QUICK_COLORS) {
+      const labelKey = PHONE_COLOR_LABEL_KEYS[color2];
+      const label = labelKey ? t(labelKey) : color2;
       const btn = this.container.createEl("button", {
         cls: "infinite-board-phone-swatch",
         attr: {
           type: "button",
           "data-phone-color": color2,
-          "aria-label": color2,
-          "aria-pressed": "false"
+          "aria-label": label,
+          "aria-pressed": "false",
+          title: label
         }
       });
       const dot = btn.createSpan({ cls: "infinite-board-phone-swatch-dot" });
@@ -15125,6 +15203,13 @@ var PhoneAnnotateBar = class {
     for (const [key, btn] of this.toolButtons) {
       btn.setAttribute("aria-label", labels[key]);
       btn.setAttribute("title", labels[key]);
+    }
+    for (const [color2, btn] of this.swatchButtons) {
+      const labelKey = PHONE_COLOR_LABEL_KEYS[color2];
+      if (!labelKey) continue;
+      const label = t(labelKey);
+      btn.setAttribute("aria-label", label);
+      btn.setAttribute("title", label);
     }
     if (this.closeButton) {
       this.closeButton.setAttribute("aria-label", t("phone.closeAnnotate"));
@@ -16620,7 +16705,12 @@ var InputToolMetrics = class {
     };
   }
   compactSummary() {
-    const labels = { pen: "\u94A2", ballpoint: "\u5706", highlighter: "\u8367", laser: "\u6FC0" };
+    const labels = {
+      pen: t("diag.toolShortPen"),
+      ballpoint: t("diag.toolShortBallpoint"),
+      highlighter: t("diag.toolShortHighlighter"),
+      laser: t("diag.toolShortLaser")
+    };
     return TRACKED_TOOLS.map((tool) => `${labels[tool]} ${this.metrics[tool].starts}/${this.metrics[tool].completions}`).join(" \xB7 ");
   }
   reportSummary() {
@@ -17093,7 +17183,31 @@ function flipConnectorDirection(connector, now) {
     updatedAt: now
   };
 }
-function planQuickAdd(source, direction, now, nextId) {
+var QUICK_ADD_COLLISION_PAD = 12;
+var QUICK_ADD_PERP_GAP = 36;
+var QUICK_ADD_FALLBACK_OFFSETS = [
+  [0, 1],
+  [0, -1],
+  [0, 2],
+  [0, -2],
+  [1, 0],
+  [1, 1],
+  [1, -1],
+  [1, 2],
+  [1, -2],
+  [2, 0]
+];
+function isQuickAddObstacle(element, sourceId) {
+  if (element.id === sourceId || element.type === "stroke") return false;
+  if (element.type === "shape" && (element.kind === "container" || element.kind === "line" || element.kind === "arrow")) {
+    return false;
+  }
+  return true;
+}
+function rectsOverlapPadded(x, y, width, height, other, pad) {
+  return x < other.maxX + pad && x + width > other.minX - pad && y < other.maxY + pad && y + height > other.minY - pad;
+}
+function planQuickAdd(source, direction, now, nextId, existingElements) {
   if (source.locked) return null;
   if (source.type === "shape" && (source.kind === "line" || source.kind === "arrow")) return null;
   const bounds = visualBounds(source);
@@ -17120,18 +17234,60 @@ function planQuickAdd(source, direction, now, nextId) {
     node.width = DEFAULT_FLOW_NODE_WIDTH;
     node.height = DEFAULT_FLOW_NODE_HEIGHT;
   }
+  let baseX;
+  let baseY;
   if (direction === "right") {
-    node.x = bounds.maxX + QUICK_ADD_GAP;
-    node.y = centerY - node.height / 2;
+    baseX = bounds.maxX + QUICK_ADD_GAP;
+    baseY = centerY - node.height / 2;
   } else if (direction === "left") {
-    node.x = bounds.minX - QUICK_ADD_GAP - node.width;
-    node.y = centerY - node.height / 2;
+    baseX = bounds.minX - QUICK_ADD_GAP - node.width;
+    baseY = centerY - node.height / 2;
   } else if (direction === "bottom") {
-    node.x = centerX - node.width / 2;
-    node.y = bounds.maxY + QUICK_ADD_GAP;
+    baseX = centerX - node.width / 2;
+    baseY = bounds.maxY + QUICK_ADD_GAP;
   } else {
-    node.x = centerX - node.width / 2;
-    node.y = bounds.minY - QUICK_ADD_GAP - node.height;
+    baseX = centerX - node.width / 2;
+    baseY = bounds.minY - QUICK_ADD_GAP - node.height;
+  }
+  node.x = baseX;
+  node.y = baseY;
+  if (existingElements == null ? void 0 : existingElements.length) {
+    const obstacleBounds = existingElements.filter((element) => isQuickAddObstacle(element, source.id)).map((element) => visualBounds(element));
+    const collidesAt = (cx, cy) => obstacleBounds.some((other) => rectsOverlapPadded(cx, cy, node.width, node.height, other, QUICK_ADD_COLLISION_PAD));
+    if (obstacleBounds.length && collidesAt(baseX, baseY)) {
+      let px = 0;
+      let py = 0;
+      let qx = 0;
+      let qy = 0;
+      if (direction === "right") {
+        px = node.width + QUICK_ADD_GAP;
+        qy = node.height + QUICK_ADD_PERP_GAP;
+      } else if (direction === "left") {
+        px = -(node.width + QUICK_ADD_GAP);
+        qy = node.height + QUICK_ADD_PERP_GAP;
+      } else if (direction === "bottom") {
+        py = node.height + QUICK_ADD_GAP;
+        qx = node.width + QUICK_ADD_PERP_GAP;
+      } else {
+        py = -(node.height + QUICK_ADD_GAP);
+        qx = node.width + QUICK_ADD_PERP_GAP;
+      }
+      let placed = false;
+      for (const [p, q] of QUICK_ADD_FALLBACK_OFFSETS) {
+        const cx = baseX + p * px + q * qx;
+        const cy = baseY + p * py + q * qy;
+        if (!collidesAt(cx, cy)) {
+          node.x = cx;
+          node.y = cy;
+          placed = true;
+          break;
+        }
+      }
+      if (!placed) {
+        node.x = baseX + 2 * px;
+        node.y = baseY + 2 * py;
+      }
+    }
   }
   const connector = createConnectorElement(source, node, "orthogonal", now, nextId());
   return { node, connector };
@@ -17939,7 +18095,7 @@ var SelectionActionsController = class {
     if (source.locked || !supportsQuickAddHandles(source)) return null;
     this.host.settleInputForCommand();
     const now = (/* @__PURE__ */ new Date()).toISOString();
-    const plan = planQuickAdd(source, direction, now, () => makeId("shape"));
+    const plan = planQuickAdd(source, direction, now, () => makeId("shape"), this.host.getData().elements);
     if (!plan) return null;
     const startIndex = this.host.getData().elements.length;
     const command = new InsertElementsCommand([
@@ -21036,6 +21192,7 @@ var InfiniteBoardPlugin = class extends import_obsidian28.Plugin {
     this.settings = structuredClone(DEFAULT_SETTINGS);
     this.unsavedRecovery = new UnsavedBoardRecovery();
     this.saveSettingsTimer = 0;
+    this.ribbonIconEl = null;
     this.pendingSettingsSave = null;
     this.resolvePendingSettingsSave = null;
     this.rejectPendingSettingsSave = null;
@@ -21073,7 +21230,7 @@ var InfiniteBoardPlugin = class extends import_obsidian28.Plugin {
         });
       }
     }));
-    this.addRibbonIcon("pen-tool", t("app.ribbonNewBoard"), () => void this.createBoard());
+    this.ribbonIconEl = this.addRibbonIcon("pen-tool", t("app.ribbonNewBoard"), () => void this.createBoard());
     registerPluginCommands(this, () => this.app.workspace.getActiveViewOfType(InfiniteBoardView));
     registerBoardEmbedProcessor(this, () => this.settings);
     this.addSettingTab(new InfiniteBoardSettingTab(this.app, this));
@@ -21135,8 +21292,10 @@ var InfiniteBoardPlugin = class extends import_obsidian28.Plugin {
     setActiveLanguage(this.settings.language);
   }
   async setLanguage(language) {
+    var _a;
     this.settings.language = language;
     setActiveLanguage(language);
+    (_a = this.ribbonIconEl) == null ? void 0 : _a.setAttribute("aria-label", t("app.ribbonNewBoard"));
     this.refreshOpenViewsLanguage();
     await this.saveSettings();
   }

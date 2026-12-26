@@ -772,7 +772,7 @@ export class SelectionActionsController {
     if (source.locked || !supportsQuickAddHandles(source)) return null;
     this.host.settleInputForCommand();
     const now = new Date().toISOString();
-    const plan = planQuickAdd(source, direction, now, () => makeId("shape"));
+    const plan = planQuickAdd(source, direction, now, () => makeId("shape"), this.host.getData().elements);
     if (!plan) return null;
     const startIndex = this.host.getData().elements.length;
     const command = new InsertElementsCommand([

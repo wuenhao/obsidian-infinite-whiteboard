@@ -17,6 +17,7 @@ export default class InfiniteBoardPlugin extends Plugin {
   settings: PluginSettings = structuredClone(DEFAULT_SETTINGS);
   readonly unsavedRecovery = new UnsavedBoardRecovery();
   private saveSettingsTimer = 0;
+  private ribbonIconEl: HTMLElement | null = null;
   private pendingSettingsSave: Promise<void> | null = null;
   private resolvePendingSettingsSave: (() => void) | null = null;
   private rejectPendingSettingsSave: ((error: unknown) => void) | null = null;
@@ -54,7 +55,7 @@ export default class InfiniteBoardPlugin extends Plugin {
         });
       }
     }));
-    this.addRibbonIcon("pen-tool", t("app.ribbonNewBoard"), () => void this.createBoard());
+    this.ribbonIconEl = this.addRibbonIcon("pen-tool", t("app.ribbonNewBoard"), () => void this.createBoard());
     registerPluginCommands(this, () => this.app.workspace.getActiveViewOfType(InfiniteBoardView));
     registerBoardEmbedProcessor(this, () => this.settings);
     this.addSettingTab(new InfiniteBoardSettingTab(this.app, this));
@@ -126,6 +127,7 @@ export default class InfiniteBoardPlugin extends Plugin {
   async setLanguage(language: LanguageSetting): Promise<void> {
     this.settings.language = language;
     setActiveLanguage(language);
+    this.ribbonIconEl?.setAttribute("aria-label", t("app.ribbonNewBoard"));
     this.refreshOpenViewsLanguage();
     await this.saveSettings();
   }
