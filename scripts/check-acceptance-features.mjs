@@ -840,9 +840,10 @@ try {
     const connectorAfterUndo = view.data.elements.find((e) => e.id === connector?.id);
     const connectorUndoOk = Boolean(connectorAfterUndo && Math.abs(connectorAfterUndo.rotation - connectorRotBefore) < 0.01);
 
-    // Markdown embed preview renders all 5 element types cleanly
+    // Markdown embed preview renders all 5 element types cleanly (including notePreviews map for M23)
     const embedCanvas = document.createElement("canvas");
-    const embedRendered = window.Helpers.renderBoardPreviewToCanvas(embedCanvas, view.data, plugin.settings);
+    const embedNotePreviews = new Map([[noteCard.path, { title: "Demo", excerpt: "Live embed excerpt", missing: false }]]);
+    const embedRendered = window.Helpers.renderBoardPreviewToCanvas(embedCanvas, view.data, plugin.settings, new Map(), embedNotePreviews);
     const embedHasPixels = embedRendered && embedCanvas.width > 0 && embedCanvas.height > 0;
 
     // Verify compact primary bar + mutually exclusive popovers + mixed font-size adjustment

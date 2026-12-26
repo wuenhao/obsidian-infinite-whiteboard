@@ -4,6 +4,7 @@ import { makeId } from "../model/board";
 import { BoardData, BoardElement, BoardNoteCard, BoardShape, BoardText, ConnectorRouting, ScreenPoint, SelectionMode, ShapeKind, ShapeLineStyle, TextVariant } from "../model/types";
 import { Command } from "../history/command-history";
 import { DeleteElementsCommand, InsertElementsCommand, ReorderElementsCommand, UpdateBoardGroupsCommand, UpdateElementsCommand } from "../history/element-commands";
+import { measureTextElementRequiredHeight } from "../rendering/element-painter";
 import { ElementSpatialIndex } from "../rendering/spatial-index";
 import { ImageEditMode, SelectionController } from "../selection/controller";
 import { Bounds, hitTestElement, isBoxElement, isLineLikeShape, pointBounds, supportsQuickAddHandles, syncConnectedShapes, translateElement } from "../selection/geometry";
@@ -852,8 +853,10 @@ export class SelectionActionsController {
     if (!target || target.locked) return;
     const now = new Date().toISOString();
     if (target.type === "text") {
-      if (target.text === nextText) return;
-      const updated: BoardText = { ...target, text: nextText, updatedAt: now };
+      const requiredHeight = measureTextElementRequiredHeight(target, nextText);
+      const nextHeight = Math.max(target.height, requiredHeight);
+      if (target.text === nextText && nextHeight === target.height) return;
+      const updated: BoardText = { ...target, text: nextText, height: nextHeight, updatedAt: now };
       this.recordSelectionUpdate([target], [updated], t("history.editText"));
     } else if (target.type === "shape") {
       const normalized = nextText.trim() || undefined;

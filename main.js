@@ -643,6 +643,7 @@ var EN = {
   "history.holdToShape": "Hold to shape",
   "history.group": "Group elements",
   "history.ungroup": "Ungroup elements",
+  "history.rebindNote": "Update note link",
   // File suffixes, repair warnings & input host labels
   "io.selectionSuffix": "selection",
   "io.safeRepairSuffix": "Safe Repair",
@@ -1285,6 +1286,7 @@ var ZH = {
   "history.holdToShape": "\u957F\u6309\u89C4\u6574\u56FE\u5F62",
   "history.group": "\u7EC4\u5408\u5143\u7D20",
   "history.ungroup": "\u53D6\u6D88\u7EC4\u5408",
+  "history.rebindNote": "\u66F4\u65B0\u7B14\u8BB0\u94FE\u63A5",
   // File suffixes, repair warnings & input host labels
   "io.selectionSuffix": "\u9009\u533A",
   "io.safeRepairSuffix": "\u5B89\u5168\u4FEE\u590D",
@@ -2279,6 +2281,20 @@ function runtimeMatchesManifest(manifestVersion) {
 
 // src/plugin/board-embed.ts
 var import_obsidian = require("obsidian");
+
+// src/assets/note-excerpt.ts
+var MAX_EXCERPT_LENGTH = 260;
+function buildNoteExcerpt(content) {
+  const withoutFrontmatter = content.replace(/^---[\s\S]*?---(?:\r?\n|$)/, "");
+  const cleaned = withoutFrontmatter.replace(/!\[[^\]]*\]\([^)]+\)/g, "").replace(/!\[\[[^\]]+\]\]/g, "").replace(/\[\[([^\]|]+)\|([^\]]+)\]\]/g, "$2").replace(/\[\[([^\]]+)\]\]/g, "$1").replace(/\[([^\]]+)\]\([^)]+\)/g, "$1").replace(/```[\s\S]*?```/g, "").replace(/`([^`]+)`/g, "$1").replace(/^#{1,6}\s+/gm, "").replace(/^>\s*/gm, "").replace(/^[-*+]\s+/gm, "\u2022 ").replace(/[*_~]+/g, "").replace(/\r?\n{2,}/g, "\n").trim();
+  if (cleaned.length <= MAX_EXCERPT_LENGTH) return cleaned;
+  return `${cleaned.slice(0, MAX_EXCERPT_LENGTH).trimEnd()}\u2026`;
+}
+function noteBaseTitle(path) {
+  var _a;
+  const name = (_a = path.split("/").pop()) != null ? _a : path;
+  return name.endsWith(".md") ? name.slice(0, -3) : name;
+}
 
 // src/selection/geometry.ts
 function isBoxElement(element) {
@@ -4152,20 +4168,6 @@ function drawSelectionOverlay(ctx, selected, bounds, editMode, dragView, zoom, e
   ctx.restore();
 }
 
-// src/assets/note-excerpt.ts
-var MAX_EXCERPT_LENGTH = 260;
-function buildNoteExcerpt(content) {
-  const withoutFrontmatter = content.replace(/^---[\s\S]*?---(?:\r?\n|$)/, "");
-  const cleaned = withoutFrontmatter.replace(/!\[[^\]]*\]\([^)]+\)/g, "").replace(/!\[\[[^\]]+\]\]/g, "").replace(/\[\[([^\]|]+)\|([^\]]+)\]\]/g, "$2").replace(/\[\[([^\]]+)\]\]/g, "$1").replace(/\[([^\]]+)\]\([^)]+\)/g, "$1").replace(/```[\s\S]*?```/g, "").replace(/`([^`]+)`/g, "$1").replace(/^#{1,6}\s+/gm, "").replace(/^>\s*/gm, "").replace(/^[-*+]\s+/gm, "\u2022 ").replace(/[*_~]+/g, "").replace(/\r?\n{2,}/g, "\n").trim();
-  if (cleaned.length <= MAX_EXCERPT_LENGTH) return cleaned;
-  return `${cleaned.slice(0, MAX_EXCERPT_LENGTH).trimEnd()}\u2026`;
-}
-function noteBaseTitle(path) {
-  var _a;
-  const name = (_a = path.split("/").pop()) != null ? _a : path;
-  return name.endsWith(".md") ? name.slice(0, -3) : name;
-}
-
 // src/rendering/dark-theme-colors.ts
 var DARK_INK_ADAPTED = "#f2f2f7";
 function parseHexColor(color2) {
@@ -4319,6 +4321,66 @@ function wrapCanvasText(ctx, text, maxWidth, maxLines = 24) {
     if (current && lines.length < maxLines) lines.push(current);
   }
   return lines;
+}
+var cachedMeasureCtx;
+function getTextMeasureContext() {
+  if (cachedMeasureCtx !== void 0) return cachedMeasureCtx;
+  if (typeof document === "undefined") {
+    cachedMeasureCtx = null;
+    return null;
+  }
+  try {
+    const canvas = document.createElement("canvas");
+    cachedMeasureCtx = canvas.getContext("2d");
+  } catch (e) {
+    cachedMeasureCtx = null;
+  }
+  return cachedMeasureCtx;
+}
+function estimateWrapLineCount(text, maxWidth, fontSize, maxLines) {
+  const safeMax = Math.max(12, maxWidth);
+  const paragraphs = text.replace(/\r\n/g, "\n").split("\n");
+  let lines = 0;
+  for (const para of paragraphs) {
+    if (lines >= maxLines) break;
+    if (para.length === 0) {
+      lines += 1;
+      continue;
+    }
+    let width = 0;
+    let hasChar = false;
+    for (let i = 0; i < para.length; i++) {
+      const ch = para[i];
+      const cw = ch.charCodeAt(0) > 11904 ? fontSize : fontSize * 0.58;
+      if (hasChar && width + cw > safeMax) {
+        lines += 1;
+        if (lines >= maxLines) break;
+        width = cw;
+      } else {
+        width += cw;
+        hasChar = true;
+      }
+    }
+    if (hasChar && lines < maxLines) lines += 1;
+  }
+  return Math.max(1, lines);
+}
+function measureTextElementRequiredHeight(item, text, ctx) {
+  if (!text.trim()) return item.height;
+  const isSticky = item.variant === "sticky";
+  const pad = isSticky ? 18 : 8;
+  const fontSize = Math.max(10, Math.min(96, item.fontSize));
+  const lineHeight = fontSize * (isSticky ? 1.48 : 1.42);
+  const innerW = Math.max(12, item.width - pad * 2);
+  const measureCtx = ctx !== void 0 ? ctx : getTextMeasureContext();
+  let lineCount;
+  if (measureCtx) {
+    measureCtx.font = `${isSticky ? "500" : "400"} ${fontSize}px ${CANVAS_FONT_FAMILY}`;
+    lineCount = Math.max(1, wrapCanvasText(measureCtx, text, innerW, 400).length);
+  } else {
+    lineCount = estimateWrapLineCount(text, innerW, fontSize, 400);
+  }
+  return Math.min(4e3, Math.ceil(pad * 2 + lineCount * lineHeight));
 }
 function drawTextElement(ctx, item, hideTextForEditor = false, darkCanvas = false) {
   var _a;
@@ -4972,6 +5034,51 @@ function loadEmbedImage(app, path) {
     img.src = app.vault.getResourcePath(file);
   });
 }
+var EMBED_MAX_IMAGES = 64;
+var EMBED_MAX_NOTES = 64;
+var EMBED_CONCURRENCY = 4;
+async function runBounded(items, concurrency, worker, shouldContinue) {
+  let nextIndex = 0;
+  const workerCount = Math.min(Math.max(1, concurrency), items.length);
+  const runners = Array.from({ length: workerCount }, async () => {
+    while (shouldContinue()) {
+      const idx = nextIndex;
+      if (idx >= items.length) return;
+      nextIndex += 1;
+      await worker(items[idx]);
+    }
+  });
+  await Promise.all(runners);
+}
+async function loadEmbedNotePreviews(app, paths, shouldContinue) {
+  const result = /* @__PURE__ */ new Map();
+  const unique = [...new Set(paths)].slice(0, EMBED_MAX_NOTES);
+  await runBounded(unique, EMBED_CONCURRENCY, async (path) => {
+    const entry = app.vault.getAbstractFileByPath(path);
+    if (!(entry instanceof import_obsidian.TFile)) {
+      result.set(path, { title: noteBaseTitle(path), excerpt: "", missing: true });
+      return;
+    }
+    try {
+      const content = await app.vault.cachedRead(entry);
+      if (!shouldContinue()) return;
+      result.set(path, { title: entry.basename, excerpt: buildNoteExcerpt(content), missing: false });
+    } catch (e) {
+      if (!shouldContinue()) return;
+      result.set(path, { title: entry.basename, excerpt: "", missing: true });
+    }
+  }, shouldContinue);
+  return result;
+}
+function releaseEmbedImage(img) {
+  img.onload = null;
+  img.onerror = null;
+  img.src = "";
+}
+function releaseEmbedImages(map) {
+  for (const img of map.values()) releaseEmbedImage(img);
+  map.clear();
+}
 function registerBoardEmbedProcessor(plugin, getSettings) {
   plugin.registerMarkdownPostProcessor((el, ctx) => {
     const embeds = el.querySelectorAll(".internal-embed");
@@ -5006,54 +5113,129 @@ function registerBoardEmbedProcessor(plugin, getSettings) {
       embed.empty();
       embed.appendChild(card);
       const child = new import_obsidian.MarkdownRenderChild(card);
-      const decodedImages = /* @__PURE__ */ new Map();
+      const targetFile = target;
+      let decodedImages = /* @__PURE__ */ new Map();
+      let notePreviews = /* @__PURE__ */ new Map();
+      let referencedImagePaths = /* @__PURE__ */ new Set();
+      let referencedNotePaths = /* @__PURE__ */ new Set();
       let loadedBoard = null;
+      let loadSeq = 0;
+      let reloadTimer = 0;
       let disposed = false;
+      const reload = async () => {
+        const seq = ++loadSeq;
+        const stillCurrent = () => !disposed && seq === loadSeq;
+        try {
+          const raw = await plugin.app.vault.read(targetFile);
+          if (!stillCurrent()) return;
+          const board = parseBoard(raw);
+          loadedBoard = board;
+          titleEl.setText(targetFile.basename);
+          const strokeCount = board.elements.filter((e) => e.type === "stroke").length;
+          const imageElements = board.elements.filter((e) => e.type === "image");
+          const noteElements = board.elements.filter((e) => e.type === "note");
+          const cardCount = board.elements.filter((e) => e.type === "text" || e.type === "note" || e.type === "shape").length;
+          referencedImagePaths = new Set(imageElements.map((e) => e.path));
+          referencedNotePaths = new Set(noteElements.map((e) => e.path));
+          metaEl.setText(cardCount > 0 ? t("embed.metaFull", { strokes: strokeCount, images: imageElements.length, cards: cardCount }) : t("embed.metaBasic", { strokes: strokeCount, images: imageElements.length }));
+          renderBoardPreviewToCanvas(canvas, board, getSettings(), decodedImages, notePreviews);
+          const uniqueImagePaths = [...referencedImagePaths].slice(0, EMBED_MAX_IMAGES);
+          const uniqueNotePaths = [...referencedNotePaths].slice(0, EMBED_MAX_NOTES);
+          const nextImages = /* @__PURE__ */ new Map();
+          const newlyLoaded = [];
+          const imageTask = runBounded(uniqueImagePaths, EMBED_CONCURRENCY, async (path) => {
+            const existing = decodedImages.get(path);
+            if (existing && existing.complete && existing.naturalWidth > 0) {
+              nextImages.set(path, existing);
+              return;
+            }
+            const img = await loadEmbedImage(plugin.app, path);
+            if (!img) return;
+            if (!stillCurrent()) {
+              releaseEmbedImage(img);
+              return;
+            }
+            newlyLoaded.push(img);
+            nextImages.set(path, img);
+          }, stillCurrent);
+          const noteTask = uniqueNotePaths.length > 0 ? loadEmbedNotePreviews(plugin.app, uniqueNotePaths, stillCurrent) : Promise.resolve(/* @__PURE__ */ new Map());
+          const [, nextNotes] = await Promise.all([imageTask, noteTask]);
+          if (!stillCurrent()) {
+            for (const img of newlyLoaded) releaseEmbedImage(img);
+            return;
+          }
+          for (const [oldPath, oldImg] of decodedImages) {
+            if (nextImages.get(oldPath) !== oldImg) releaseEmbedImage(oldImg);
+          }
+          decodedImages = nextImages;
+          notePreviews = nextNotes;
+          renderBoardPreviewToCanvas(canvas, board, getSettings(), decodedImages, notePreviews);
+        } catch (e) {
+          if (!stillCurrent()) return;
+          titleEl.setText(targetFile.basename);
+          metaEl.setText(t("embed.error"));
+        }
+      };
+      const scheduleReload = (evictImagePath) => {
+        if (disposed) return;
+        if (evictImagePath) {
+          const oldImg = decodedImages.get(evictImagePath);
+          if (oldImg) {
+            releaseEmbedImage(oldImg);
+            decodedImages.delete(evictImagePath);
+          }
+        }
+        if (reloadTimer) window.clearTimeout(reloadTimer);
+        reloadTimer = window.setTimeout(() => {
+          reloadTimer = 0;
+          void reload();
+        }, 180);
+      };
       child.registerEvent(plugin.app.workspace.on("css-change", () => {
         if (!disposed && loadedBoard) {
-          renderBoardPreviewToCanvas(canvas, loadedBoard, getSettings(), decodedImages);
+          renderBoardPreviewToCanvas(canvas, loadedBoard, getSettings(), decodedImages, notePreviews);
+        }
+      }));
+      child.registerEvent(plugin.app.vault.on("modify", (file) => {
+        if (file.path === targetFile.path || referencedNotePaths.has(file.path)) {
+          scheduleReload();
+        } else if (referencedImagePaths.has(file.path)) {
+          scheduleReload(file.path);
+        }
+      }));
+      child.registerEvent(plugin.app.vault.on("rename", (file, oldPath) => {
+        if (file === targetFile) {
+          titleEl.setText(targetFile.basename);
+          scheduleReload();
+        } else if (referencedImagePaths.has(oldPath) || referencedImagePaths.has(file.path)) {
+          scheduleReload(oldPath);
+        } else if (referencedNotePaths.has(oldPath) || referencedNotePaths.has(file.path)) {
+          scheduleReload();
+        }
+      }));
+      child.registerEvent(plugin.app.vault.on("delete", (file) => {
+        if (referencedImagePaths.has(file.path)) scheduleReload(file.path);
+        else if (referencedNotePaths.has(file.path)) scheduleReload();
+      }));
+      child.registerEvent(plugin.app.vault.on("create", (file) => {
+        if (referencedImagePaths.has(file.path) || referencedNotePaths.has(file.path)) {
+          scheduleReload();
         }
       }));
       child.register(() => {
         disposed = true;
+        if (reloadTimer) window.clearTimeout(reloadTimer);
+        reloadTimer = 0;
         loadedBoard = null;
-        for (const img of decodedImages.values()) {
-          img.onload = null;
-          img.onerror = null;
-          img.src = "";
-        }
-        decodedImages.clear();
+        releaseEmbedImages(decodedImages);
+        notePreviews.clear();
+        referencedImagePaths.clear();
+        referencedNotePaths.clear();
         canvas.width = 1;
         canvas.height = 1;
       });
       ctx.addChild(child);
-      void (async () => {
-        try {
-          const raw = await plugin.app.vault.read(target);
-          if (disposed) return;
-          const board = parseBoard(raw);
-          loadedBoard = board;
-          const strokeCount = board.elements.filter((e) => e.type === "stroke").length;
-          const imageElements = board.elements.filter((e) => e.type === "image");
-          const cardCount = board.elements.filter((e) => e.type === "text" || e.type === "note" || e.type === "shape").length;
-          metaEl.setText(cardCount > 0 ? t("embed.metaFull", { strokes: strokeCount, images: imageElements.length, cards: cardCount }) : t("embed.metaBasic", { strokes: strokeCount, images: imageElements.length }));
-          renderBoardPreviewToCanvas(canvas, board, getSettings(), decodedImages);
-          const uniquePaths = [...new Set(imageElements.map((e) => e.path))].slice(0, 12);
-          if (uniquePaths.length > 0) {
-            await Promise.all(uniquePaths.map(async (path) => {
-              const img = await loadEmbedImage(plugin.app, path);
-              if (img && !disposed) decodedImages.set(path, img);
-            }));
-            if (!disposed && decodedImages.size > 0) {
-              renderBoardPreviewToCanvas(canvas, board, getSettings(), decodedImages);
-            }
-          }
-        } catch (e) {
-          if (disposed) return;
-          titleEl.setText(target.basename);
-          metaEl.setText(t("embed.error"));
-        }
-      })();
+      void reload();
     }
   });
 }
@@ -10701,12 +10883,15 @@ var NotePreviewCache = class {
     this.onLoaded = onLoaded;
     this.cache = /* @__PURE__ */ new Map();
     this.pending = /* @__PURE__ */ new Set();
+    this.pathVersions = /* @__PURE__ */ new Map();
+    this.generation = 0;
     this.notifyTimer = 0;
   }
   get(path) {
     return this.cache.get(path);
   }
   ensure(path) {
+    var _a;
     const cached = this.cache.get(path);
     if (cached) return cached;
     if (this.pending.has(path)) return void 0;
@@ -10716,9 +10901,13 @@ var NotePreviewCache = class {
       this.set(path, missing);
       return missing;
     }
+    const startGen = this.generation;
+    const startPathVer = (_a = this.pathVersions.get(path)) != null ? _a : 0;
     this.pending.add(path);
     void this.app.vault.cachedRead(entry).then(
       (content) => {
+        var _a2;
+        if (this.generation !== startGen || ((_a2 = this.pathVersions.get(path)) != null ? _a2 : 0) !== startPathVer) return;
         this.pending.delete(path);
         this.set(path, {
           title: entry.basename,
@@ -10728,6 +10917,8 @@ var NotePreviewCache = class {
         this.scheduleNotify();
       },
       () => {
+        var _a2;
+        if (this.generation !== startGen || ((_a2 = this.pathVersions.get(path)) != null ? _a2 : 0) !== startPathVer) return;
         this.pending.delete(path);
         this.set(path, { title: entry.basename, excerpt: "", missing: true });
         this.scheduleNotify();
@@ -10736,11 +10927,16 @@ var NotePreviewCache = class {
     return void 0;
   }
   invalidate(path) {
+    var _a;
     this.cache.delete(path);
+    this.pending.delete(path);
+    this.pathVersions.set(path, ((_a = this.pathVersions.get(path)) != null ? _a : 0) + 1);
   }
   clear() {
+    this.generation += 1;
     if (this.notifyTimer) window.clearTimeout(this.notifyTimer);
     this.notifyTimer = 0;
+    this.pathVersions.clear();
     this.cache.clear();
     this.pending.clear();
   }
@@ -17512,8 +17708,10 @@ var SelectionActionsController = class {
     if (!target || target.locked) return;
     const now = (/* @__PURE__ */ new Date()).toISOString();
     if (target.type === "text") {
-      if (target.text === nextText) return;
-      const updated = { ...target, text: nextText, updatedAt: now };
+      const requiredHeight = measureTextElementRequiredHeight(target, nextText);
+      const nextHeight = Math.max(target.height, requiredHeight);
+      if (target.text === nextText && nextHeight === target.height) return;
+      const updated = { ...target, text: nextText, height: nextHeight, updatedAt: now };
       this.recordSelectionUpdate([target], [updated], t("history.editText"));
     } else if (target.type === "shape") {
       const normalized = nextText.trim() || void 0;
@@ -18216,7 +18414,50 @@ var InfiniteBoardView = class extends import_obsidian26.FileView {
       }
     }));
     this.registerEvent(this.app.vault.on("create", (file) => {
-      if (file instanceof import_obsidian26.TFile) this.boardAssets.onVaultFile(file.path, this.data.elements);
+      if (file instanceof import_obsidian26.TFile) {
+        this.boardAssets.onVaultFile(file.path, this.data.elements);
+        if (file.extension === "md") {
+          this.notePreviews.invalidate(file.path);
+          if (this.data.elements.some((el) => el.type === "note" && el.path === file.path)) {
+            this.invalidateSceneCache();
+            this.scheduleRender();
+          }
+        }
+      }
+    }));
+    this.registerEvent(this.app.vault.on("delete", (file) => {
+      if (file instanceof import_obsidian26.TFile && file.extension === "md") {
+        this.notePreviews.invalidate(file.path);
+        if (this.data.elements.some((el) => el.type === "note" && el.path === file.path)) {
+          this.invalidateSceneCache();
+          this.scheduleRender();
+        }
+      }
+    }));
+    this.registerEvent(this.app.vault.on("rename", (file, oldPath) => {
+      if (file instanceof import_obsidian26.TFile) {
+        this.boardAssets.onVaultFile(file.path, this.data.elements);
+        if (file.extension === "md") {
+          this.notePreviews.invalidate(oldPath);
+          this.notePreviews.invalidate(file.path);
+          const matching = this.data.elements.filter((el) => el.type === "note" && el.path === oldPath);
+          if (matching.length > 0) {
+            const canSafelyRebind = this.editingAllowed && (this.syncController.sourceSchemaVersion >= SCHEMA_VERSION || this.dirty);
+            const unlocked = matching.filter((el) => !el.locked);
+            if (canSafelyRebind && unlocked.length > 0) {
+              const now = (/* @__PURE__ */ new Date()).toISOString();
+              const updated = unlocked.map((el) => ({ ...structuredClone(el), path: file.path, title: file.basename, updatedAt: now }));
+              if (this.submitEdit(new UpdateElementsCommand(unlocked, updated, t("history.rebindNote")))) {
+                this.scheduleSave();
+                this.scheduleRender();
+                return;
+              }
+            }
+            this.invalidateSceneCache();
+            this.scheduleRender();
+          }
+        }
+      }
     }));
     this.registerEvent(this.app.workspace.on("active-leaf-change", (leaf) => {
       if (leaf !== this.leaf) this.cancelImageImports();

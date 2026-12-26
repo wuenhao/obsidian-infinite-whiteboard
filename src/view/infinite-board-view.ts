@@ -608,7 +608,50 @@ export class InfiniteBoardView extends FileView {
       }
     }));
     this.registerEvent(this.app.vault.on("create", (file) => {
-      if (file instanceof TFile) this.boardAssets.onVaultFile(file.path, this.data.elements);
+      if (file instanceof TFile) {
+        this.boardAssets.onVaultFile(file.path, this.data.elements);
+        if (file.extension === "md") {
+          this.notePreviews.invalidate(file.path);
+          if (this.data.elements.some((el) => el.type === "note" && el.path === file.path)) {
+            this.invalidateSceneCache();
+            this.scheduleRender();
+          }
+        }
+      }
+    }));
+    this.registerEvent(this.app.vault.on("delete", (file) => {
+      if (file instanceof TFile && file.extension === "md") {
+        this.notePreviews.invalidate(file.path);
+        if (this.data.elements.some((el) => el.type === "note" && el.path === file.path)) {
+          this.invalidateSceneCache();
+          this.scheduleRender();
+        }
+      }
+    }));
+    this.registerEvent(this.app.vault.on("rename", (file, oldPath) => {
+      if (file instanceof TFile) {
+        this.boardAssets.onVaultFile(file.path, this.data.elements);
+        if (file.extension === "md") {
+          this.notePreviews.invalidate(oldPath);
+          this.notePreviews.invalidate(file.path);
+          const matching = this.data.elements.filter((el): el is BoardNoteCard => el.type === "note" && el.path === oldPath);
+          if (matching.length > 0) {
+            const canSafelyRebind = this.editingAllowed && (this.syncController.sourceSchemaVersion >= SCHEMA_VERSION || this.dirty);
+            const unlocked = matching.filter((el) => !el.locked);
+            if (canSafelyRebind && unlocked.length > 0) {
+              const now = new Date().toISOString();
+              const updated = unlocked.map((el) => ({ ...structuredClone(el), path: file.path, title: file.basename, updatedAt: now }));
+              if (this.submitEdit(new UpdateElementsCommand(unlocked, updated, t("history.rebindNote")))) {
+                this.scheduleSave();
+                this.scheduleRender();
+                return;
+              }
+            }
+            this.invalidateSceneCache();
+            this.scheduleRender();
+          }
+        }
+      }
     }));
     this.registerEvent(this.app.workspace.on("active-leaf-change", (leaf) => {
       if (leaf !== this.leaf) this.cancelImageImports();

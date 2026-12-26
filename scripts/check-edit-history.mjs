@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { harness, imageFile, TestView } from "../tests/helpers/view-harness.mjs";
+import { harness, imageFile, TestFile, TestView } from "../tests/helpers/view-harness.mjs";
 
 const { view, files, contents } = harness();
 view.scheduleSave = () => {};
@@ -192,4 +192,76 @@ console.log("✓ undo/redo discard unfinished selection previews; completed move
   assert.equal(view.quickAddView, null);
   assert.equal(view.phoneAnnotateBarView, null);
   console.log("✓ M15 onUnloadFile disposes shapeBarView, quickAddView, and phoneAnnotateBarView");
+}
+
+{
+  // M21: commitTextEdit auto-grows text height atomically with text in one undoable command
+  const { view, files } = harness();
+  view.scheduleSave = () => {};
+  view.queueSave = TestView.prototype.queueSave.bind(view);
+  await view.onLoadFile(files.a);
+  const now = "2026-12-26T00:00:00.000Z";
+  const textEl = { id: "m21-text", type: "text", variant: "text", createdAt: now, updatedAt: now, x: 10, y: 10, width: 240, height: 68, rotation: 0, text: "Hi", fontSize: 16, color: "#111" };
+  view.data.elements.push(textEl);
+  view.spatialIndex.rebuild(view.data.elements);
+  const longText = Array.from({ length: 8 }, (_, i) => `Line ${i + 1}: Long note content that should expand box height`).join("\n");
+  view.selectionActions.commitTextEdit("m21-text", longText);
+  const grown = view.data.elements[0];
+  assert.equal(grown.text, longText);
+  assert.ok(grown.height > 150, `M21: text height must grow past 150, got ${grown.height}`);
+  view.undo();
+  assert.equal(view.data.elements[0].text, "Hi");
+  assert.equal(view.data.elements[0].height, 68, "M21: undo must restore original height 68");
+  console.log("✓ M21 commitTextEdit auto-grows long text height in a single undoable command");
+}
+
+{
+  // M22: vault rename rebinds unlocked note card on writable v6 board, leaves legacy unedited board untouched (B01)
+  const { view, files, contents, writes } = harness();
+  view.scheduleSave = () => {};
+  view.queueSave = TestView.prototype.queueSave.bind(view);
+  const listeners = new Map();
+  view.app.vault.on = (name, cb) => { listeners.set(name, cb); return {}; };
+  await view.onOpen();
+  await view.onLoadFile(files.a);
+  const now = "2026-12-26T00:00:00.000Z";
+  view.data.elements.push({ id: "nc-1", type: "note", createdAt: now, updatedAt: now, path: "Notes/old.md", title: "old", x: 0, y: 0, width: 260, height: 156, rotation: 0 });
+  const renamedMd = Object.assign(new TestFile(), { path: "Notes/new.md", basename: "new", extension: "md" });
+  listeners.get("rename")(renamedMd, "Notes/old.md");
+  assert.equal(view.data.elements[0].path, "Notes/new.md");
+  assert.equal(view.data.elements[0].title, "new");
+  view.undo();
+  assert.equal(view.data.elements[0].path, "Notes/old.md");
+  assert.equal(view.data.elements[0].title, "old");
+
+  // Unedited legacy board (sourceSchemaVersion < SCHEMA_VERSION) must NOT be mutated or written on external rename (B01)
+  view.syncController.sourceSchemaVersion = 5;
+  view.syncController.state.initialize(contents.get(files.a.path));
+  writes.length = 0;
+  listeners.get("rename")(renamedMd, "Notes/old.md");
+  assert.equal(view.data.elements[0].path, "Notes/old.md", "M22/B01: unedited legacy board must not mutate on external rename");
+  assert.equal(view.dirty, false);
+  assert.equal(writes.length, 0);
+
+  // Also verify NotePreviewCache discards stale in-flight reads after invalidate and clear
+  const noteFile = Object.assign(new TestFile(), { path: "Notes/stale.md", basename: "stale", extension: "md" });
+  const resolvers = [];
+  let notifyCount = 0;
+  view.notePreviews.onLoaded = () => { notifyCount += 1; };
+  view.app.vault.getAbstractFileByPath = (p) => (p === "Notes/stale.md" ? noteFile : null);
+  view.app.vault.cachedRead = () => new Promise((resolve) => { resolvers.push(resolve); });
+  assert.equal(view.notePreviews.ensure("Notes/stale.md"), undefined);
+  view.notePreviews.invalidate("Notes/stale.md");
+  resolvers[0]("stale after invalidate");
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(view.notePreviews.get("Notes/stale.md"), undefined, "M22: stale read after invalidate must be discarded");
+  assert.equal(notifyCount, 0);
+  assert.equal(view.notePreviews.ensure("Notes/stale.md"), undefined);
+  view.notePreviews.clear();
+  resolvers[1]("stale after clear");
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(view.notePreviews.get("Notes/stale.md"), undefined, "M22: stale read after clear must be discarded");
+  assert.equal(notifyCount, 0);
+
+  console.log("✓ M22 note card rename rebinds undoably on v6, preserves B01 on legacy boards, and guards stale preview reads");
 }

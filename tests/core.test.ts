@@ -31,6 +31,7 @@ import { BoardImage, BoardNoteCard, BoardShape, BoardText, Stroke } from "../src
 import { alignElements, cropImage, cropImageFromHandle, distributeElements, reorderElements, resetImageCrop, rotateBoxFromBottomHandle, rotateBoxToPoint, rotateImage, rotateImageToPoint, snapRotationAngle } from "../src/selection/operations";
 import { handleBoardKeyDown } from "../src/view/board-keyboard-shortcuts";
 import { buildNoteExcerpt } from "../src/assets/note-excerpt";
+import { measureTextElementRequiredHeight } from "../src/rendering/element-painter";
 import { findStylusTouch, isStylusOnlyTouchList, isStylusPointer, shouldRecoverMissingStylus, shouldRecoverPenPointerMove, shouldStartStylusTouchFallback, usesCanvasPointerCapture, usesNativeStylusTouch } from "../src/platform/stylus";
 import { IosViewportResyncController, resetAncestorScrollOffsets } from "../src/platform/ios-viewport-resync";
 import { SelectionController } from "../src/selection/controller";
@@ -3197,4 +3198,17 @@ test("M17 UpdateBoardGroupsCommand participates in BoardHistory undo/redo", () =
   const redone = coordinator.redo(undone);
   assert.ok(redone !== null);
   assert.deepEqual(groups, { g1: ["a", "b"] });
+});
+
+test("M21 measureTextElementRequiredHeight grows long CJK and multiline text without shrinking", () => {
+  const shortBox = { width: 240, height: 68, fontSize: 16, variant: "text" as const };
+  assert.equal(measureTextElementRequiredHeight(shortBox, "", null), 68);
+  assert.ok(measureTextElementRequiredHeight(shortBox, "Hello", null) <= 68);
+
+  const largeBox = { width: 240, height: 300, fontSize: 16, variant: "text" as const };
+  assert.ok(measureTextElementRequiredHeight(largeBox, "Short line", null) < largeBox.height);
+
+  const longText = Array.from({ length: 10 }, (_, i) => `第${i + 1}行：这是一段比较长的中文说明文字用于验证自动扩高逻辑`).join("\n");
+  const required = measureTextElementRequiredHeight(shortBox, longText, null);
+  assert.ok(required > 200, `expected long text height > 200, got ${required}`);
 });

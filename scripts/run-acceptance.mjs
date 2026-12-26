@@ -7,8 +7,14 @@ import { chromium, webkit } from "playwright";
 const args = process.argv.slice(2);
 const skipHost = args.includes("--skip-host");
 const quick = args.includes("--quick");
+const strict = args.includes("--strict");
 const vaultFlagIdx = args.indexOf("--vault");
 const vaultPath = vaultFlagIdx >= 0 ? args[vaultFlagIdx + 1] : null;
+
+if (strict && (quick || skipHost)) {
+  console.error("Error: --strict cannot be combined with --quick or --skip-host");
+  process.exit(1);
+}
 
 const root = process.cwd();
 const hasWebKit = fs.existsSync(webkit.executablePath());
@@ -126,13 +132,32 @@ if (skipHost || quick) {
 
 // Gather metadata & generate report
 const manifest = JSON.parse(fs.readFileSync(path.join(root, "manifest.json"), "utf8"));
+const pkg = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
 const branch = execOutput("git", ["rev-parse", "--abbrev-ref", "HEAD"]) || "unknown";
 const commit = execOutput("git", ["rev-parse", "--short", "HEAD"]) || "unknown";
 const dirtyCount = execOutput("git", ["status", "--porcelain"]).split("\n").filter(Boolean).length;
+if (strict) {
+  results.push({
+    gate: "Gate 1",
+    label: "Clean git working tree (--strict)",
+    status: dirtyCount === 0 ? "PASS" : "FAIL",
+    durationMs: 0,
+    detail: dirtyCount === 0 ? "clean" : `${dirtyCount} dirty files`
+  });
+  results.push({
+    gate: "Gate 1",
+    label: "manifest.json / package.json version match (--strict)",
+    status: manifest.version === pkg.version ? "PASS" : "FAIL",
+    durationMs: 0,
+    detail: manifest.version === pkg.version ? manifest.version : `${manifest.version} !== ${pkg.version}`
+  });
+}
 const mainSha = sha256File(path.join(root, "main.js"));
 const failed = results.filter((r) => r.status === "FAIL");
 const skipped = results.filter((r) => r.status === "SKIPPED");
 const passed = results.filter((r) => r.status === "PASS");
+const strictBlockedBySkip = strict && skipped.length > 0;
+const overallPass = g1Build && failed.length === 0 && !strictBlockedBySkip;
 
 const reportDir = path.join(root, "acceptance-reports");
 fs.mkdirSync(reportDir, { recursive: true });
@@ -155,11 +180,12 @@ const perfBlock = perfSummary
 const report = `# Release Acceptance Report (${stamp})
 
 ## Build Fingerprint
+- **Mode**: \`${strict ? "strict-release" : (quick ? "quick" : "dev")}\`
 - **Plugin version**: \`${manifest.version}\`
 - **Branch / Commit**: \`${branch}\` @ \`${commit}\` (dirty files: ${dirtyCount})
 - **main.js SHA-256**: \`${mainSha}\`
 - **Pencil Freeze**: ${pencilFreezeNote}
-- **Overall**: ${failed.length === 0 ? "**PASS**" : "**FAIL**"} (${passed.length} passed, ${failed.length} failed, ${skipped.length} skipped)
+- **Overall**: ${overallPass ? "**PASS**" : "**FAIL**"} (${passed.length} passed, ${failed.length} failed, ${skipped.length} skipped${strictBlockedBySkip ? " — strict mode rejects skipped gates" : ""})
 
 ## Gate Results
 
@@ -182,8 +208,8 @@ ${perfBlock}
 fs.writeFileSync(reportPath, report, "utf8");
 
 console.log("\n========================================");
-console.log(`ACCEPTANCE ${failed.length === 0 ? "PASSED" : "FAILED"}: ${passed.length} passed, ${failed.length} failed, ${skipped.length} skipped`);
+console.log(`ACCEPTANCE ${overallPass ? "PASSED" : "FAILED"}: ${passed.length} passed, ${failed.length} failed, ${skipped.length} skipped${strictBlockedBySkip ? " (strict mode forbids SKIPPED)" : ""}`);
 console.log(`Report: ${reportPath}`);
 console.log("========================================");
 
-if (!g1Build || failed.length > 0) process.exit(1);
+if (!overallPass) process.exit(1);

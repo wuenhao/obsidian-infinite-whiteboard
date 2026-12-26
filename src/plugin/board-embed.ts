@@ -1,5 +1,6 @@
 import { App, MarkdownRenderChild, Plugin, TFile } from "obsidian";
 import { t } from "../i18n";
+import { buildNoteExcerpt, noteBaseTitle } from "../assets/note-excerpt";
 import { NotePreview } from "../assets/note-preview-cache";
 import { parseBoard } from "../model/board";
 import { visitElement } from "../model/element-visitor";
@@ -97,6 +98,65 @@ function loadEmbedImage(app: App, path: string): Promise<HTMLImageElement | null
   });
 }
 
+const EMBED_MAX_IMAGES = 64;
+const EMBED_MAX_NOTES = 64;
+const EMBED_CONCURRENCY = 4;
+
+async function runBounded<T>(
+  items: readonly T[],
+  concurrency: number,
+  worker: (item: T) => Promise<void>,
+  shouldContinue: () => boolean
+): Promise<void> {
+  let nextIndex = 0;
+  const workerCount = Math.min(Math.max(1, concurrency), items.length);
+  const runners = Array.from({ length: workerCount }, async () => {
+    while (shouldContinue()) {
+      const idx = nextIndex;
+      if (idx >= items.length) return;
+      nextIndex += 1;
+      await worker(items[idx]);
+    }
+  });
+  await Promise.all(runners);
+}
+
+async function loadEmbedNotePreviews(
+  app: App,
+  paths: readonly string[],
+  shouldContinue: () => boolean
+): Promise<Map<string, NotePreview>> {
+  const result = new Map<string, NotePreview>();
+  const unique = [...new Set(paths)].slice(0, EMBED_MAX_NOTES);
+  await runBounded(unique, EMBED_CONCURRENCY, async (path) => {
+    const entry = app.vault.getAbstractFileByPath(path);
+    if (!(entry instanceof TFile)) {
+      result.set(path, { title: noteBaseTitle(path), excerpt: "", missing: true });
+      return;
+    }
+    try {
+      const content = await app.vault.cachedRead(entry);
+      if (!shouldContinue()) return;
+      result.set(path, { title: entry.basename, excerpt: buildNoteExcerpt(content), missing: false });
+    } catch {
+      if (!shouldContinue()) return;
+      result.set(path, { title: entry.basename, excerpt: "", missing: true });
+    }
+  }, shouldContinue);
+  return result;
+}
+
+function releaseEmbedImage(img: HTMLImageElement): void {
+  img.onload = null;
+  img.onerror = null;
+  img.src = "";
+}
+
+function releaseEmbedImages(map: Map<string, HTMLImageElement>): void {
+  for (const img of map.values()) releaseEmbedImage(img);
+  map.clear();
+}
+
 export function registerBoardEmbedProcessor(plugin: Plugin, getSettings: () => PluginSettings): void {
   plugin.registerMarkdownPostProcessor((el, ctx) => {
     const embeds = el.querySelectorAll<HTMLElement>(".internal-embed");
@@ -133,56 +193,139 @@ export function registerBoardEmbedProcessor(plugin: Plugin, getSettings: () => P
       embed.appendChild(card);
 
       const child = new MarkdownRenderChild(card);
-      const decodedImages = new Map<string, HTMLImageElement>();
+      const targetFile = target;
+      let decodedImages = new Map<string, HTMLImageElement>();
+      let notePreviews = new Map<string, NotePreview>();
+      let referencedImagePaths = new Set<string>();
+      let referencedNotePaths = new Set<string>();
       let loadedBoard: BoardData | null = null;
+      let loadSeq = 0;
+      let reloadTimer = 0;
       let disposed = false;
+
+      const reload = async (): Promise<void> => {
+        const seq = ++loadSeq;
+        const stillCurrent = (): boolean => !disposed && seq === loadSeq;
+        try {
+          const raw = await plugin.app.vault.read(targetFile);
+          if (!stillCurrent()) return;
+          const board = parseBoard(raw);
+          loadedBoard = board;
+          titleEl.setText(targetFile.basename);
+          const strokeCount = board.elements.filter((e) => e.type === "stroke").length;
+          const imageElements = board.elements.filter((e) => e.type === "image");
+          const noteElements = board.elements.filter((e) => e.type === "note");
+          const cardCount = board.elements.filter((e) => e.type === "text" || e.type === "note" || e.type === "shape").length;
+          referencedImagePaths = new Set(imageElements.map((e) => e.path));
+          referencedNotePaths = new Set(noteElements.map((e) => e.path));
+          metaEl.setText(cardCount > 0 ? t("embed.metaFull", { strokes: strokeCount, images: imageElements.length, cards: cardCount }) : t("embed.metaBasic", { strokes: strokeCount, images: imageElements.length }));
+          renderBoardPreviewToCanvas(canvas, board, getSettings(), decodedImages, notePreviews);
+
+          const uniqueImagePaths = [...referencedImagePaths].slice(0, EMBED_MAX_IMAGES);
+          const uniqueNotePaths = [...referencedNotePaths].slice(0, EMBED_MAX_NOTES);
+          const nextImages = new Map<string, HTMLImageElement>();
+          const newlyLoaded: HTMLImageElement[] = [];
+
+          const imageTask = runBounded(uniqueImagePaths, EMBED_CONCURRENCY, async (path) => {
+            const existing = decodedImages.get(path);
+            if (existing && existing.complete && existing.naturalWidth > 0) {
+              nextImages.set(path, existing);
+              return;
+            }
+            const img = await loadEmbedImage(plugin.app, path);
+            if (!img) return;
+            if (!stillCurrent()) {
+              releaseEmbedImage(img);
+              return;
+            }
+            newlyLoaded.push(img);
+            nextImages.set(path, img);
+          }, stillCurrent);
+
+          const noteTask = uniqueNotePaths.length > 0
+            ? loadEmbedNotePreviews(plugin.app, uniqueNotePaths, stillCurrent)
+            : Promise.resolve(new Map<string, NotePreview>());
+
+          const [, nextNotes] = await Promise.all([imageTask, noteTask]);
+          if (!stillCurrent()) {
+            for (const img of newlyLoaded) releaseEmbedImage(img);
+            return;
+          }
+          for (const [oldPath, oldImg] of decodedImages) {
+            if (nextImages.get(oldPath) !== oldImg) releaseEmbedImage(oldImg);
+          }
+          decodedImages = nextImages;
+          notePreviews = nextNotes;
+          renderBoardPreviewToCanvas(canvas, board, getSettings(), decodedImages, notePreviews);
+        } catch {
+          if (!stillCurrent()) return;
+          titleEl.setText(targetFile.basename);
+          metaEl.setText(t("embed.error"));
+        }
+      };
+
+      const scheduleReload = (evictImagePath?: string): void => {
+        if (disposed) return;
+        if (evictImagePath) {
+          const oldImg = decodedImages.get(evictImagePath);
+          if (oldImg) {
+            releaseEmbedImage(oldImg);
+            decodedImages.delete(evictImagePath);
+          }
+        }
+        if (reloadTimer) window.clearTimeout(reloadTimer);
+        reloadTimer = window.setTimeout(() => {
+          reloadTimer = 0;
+          void reload();
+        }, 180);
+      };
+
       child.registerEvent(plugin.app.workspace.on("css-change", () => {
         if (!disposed && loadedBoard) {
-          renderBoardPreviewToCanvas(canvas, loadedBoard, getSettings(), decodedImages);
+          renderBoardPreviewToCanvas(canvas, loadedBoard, getSettings(), decodedImages, notePreviews);
+        }
+      }));
+      child.registerEvent(plugin.app.vault.on("modify", (file) => {
+        if (file.path === targetFile.path || referencedNotePaths.has(file.path)) {
+          scheduleReload();
+        } else if (referencedImagePaths.has(file.path)) {
+          scheduleReload(file.path);
+        }
+      }));
+      child.registerEvent(plugin.app.vault.on("rename", (file, oldPath) => {
+        if (file === targetFile) {
+          titleEl.setText(targetFile.basename);
+          scheduleReload();
+        } else if (referencedImagePaths.has(oldPath) || referencedImagePaths.has(file.path)) {
+          scheduleReload(oldPath);
+        } else if (referencedNotePaths.has(oldPath) || referencedNotePaths.has(file.path)) {
+          scheduleReload();
+        }
+      }));
+      child.registerEvent(plugin.app.vault.on("delete", (file) => {
+        if (referencedImagePaths.has(file.path)) scheduleReload(file.path);
+        else if (referencedNotePaths.has(file.path)) scheduleReload();
+      }));
+      child.registerEvent(plugin.app.vault.on("create", (file) => {
+        if (referencedImagePaths.has(file.path) || referencedNotePaths.has(file.path)) {
+          scheduleReload();
         }
       }));
       child.register(() => {
         disposed = true;
+        if (reloadTimer) window.clearTimeout(reloadTimer);
+        reloadTimer = 0;
         loadedBoard = null;
-        for (const img of decodedImages.values()) {
-          img.onload = null;
-          img.onerror = null;
-          img.src = "";
-        }
-        decodedImages.clear();
+        releaseEmbedImages(decodedImages);
+        notePreviews.clear();
+        referencedImagePaths.clear();
+        referencedNotePaths.clear();
         canvas.width = 1;
         canvas.height = 1;
       });
       ctx.addChild(child);
 
-      void (async () => {
-        try {
-          const raw = await plugin.app.vault.read(target);
-          if (disposed) return;
-          const board = parseBoard(raw);
-          loadedBoard = board;
-          const strokeCount = board.elements.filter((e) => e.type === "stroke").length;
-          const imageElements = board.elements.filter((e) => e.type === "image");
-          const cardCount = board.elements.filter((e) => e.type === "text" || e.type === "note" || e.type === "shape").length;
-          metaEl.setText(cardCount > 0 ? t("embed.metaFull", { strokes: strokeCount, images: imageElements.length, cards: cardCount }) : t("embed.metaBasic", { strokes: strokeCount, images: imageElements.length }));
-          renderBoardPreviewToCanvas(canvas, board, getSettings(), decodedImages);
-
-          const uniquePaths = [...new Set(imageElements.map((e) => e.path))].slice(0, 12);
-          if (uniquePaths.length > 0) {
-            await Promise.all(uniquePaths.map(async (path) => {
-              const img = await loadEmbedImage(plugin.app, path);
-              if (img && !disposed) decodedImages.set(path, img);
-            }));
-            if (!disposed && decodedImages.size > 0) {
-              renderBoardPreviewToCanvas(canvas, board, getSettings(), decodedImages);
-            }
-          }
-        } catch {
-          if (disposed) return;
-          titleEl.setText(target.basename);
-          metaEl.setText(t("embed.error"));
-        }
-      })();
+      void reload();
     }
   });
 }

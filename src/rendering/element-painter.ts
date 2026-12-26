@@ -53,6 +53,73 @@ export function wrapCanvasText(
   return lines;
 }
 
+let cachedMeasureCtx: CanvasRenderingContext2D | null | undefined;
+function getTextMeasureContext(): CanvasRenderingContext2D | null {
+  if (cachedMeasureCtx !== undefined) return cachedMeasureCtx;
+  if (typeof document === "undefined") {
+    cachedMeasureCtx = null;
+    return null;
+  }
+  try {
+    const canvas = document.createElement("canvas");
+    cachedMeasureCtx = canvas.getContext("2d");
+  } catch {
+    cachedMeasureCtx = null;
+  }
+  return cachedMeasureCtx;
+}
+
+function estimateWrapLineCount(text: string, maxWidth: number, fontSize: number, maxLines: number): number {
+  const safeMax = Math.max(12, maxWidth);
+  const paragraphs = text.replace(/\r\n/g, "\n").split("\n");
+  let lines = 0;
+  for (const para of paragraphs) {
+    if (lines >= maxLines) break;
+    if (para.length === 0) {
+      lines += 1;
+      continue;
+    }
+    let width = 0;
+    let hasChar = false;
+    for (let i = 0; i < para.length; i++) {
+      const ch = para[i];
+      const cw = ch.charCodeAt(0) > 0x2e80 ? fontSize : fontSize * 0.58;
+      if (hasChar && width + cw > safeMax) {
+        lines += 1;
+        if (lines >= maxLines) break;
+        width = cw;
+      } else {
+        width += cw;
+        hasChar = true;
+      }
+    }
+    if (hasChar && lines < maxLines) lines += 1;
+  }
+  return Math.max(1, lines);
+}
+
+export function measureTextElementRequiredHeight(
+  item: Pick<BoardText, "width" | "height" | "fontSize" | "variant">,
+  text: string,
+  ctx?: CanvasRenderingContext2D | null
+): number {
+  if (!text.trim()) return item.height;
+  const isSticky = item.variant === "sticky";
+  const pad = isSticky ? 18 : 8;
+  const fontSize = Math.max(10, Math.min(96, item.fontSize));
+  const lineHeight = fontSize * (isSticky ? 1.48 : 1.42);
+  const innerW = Math.max(12, item.width - pad * 2);
+  const measureCtx = ctx !== undefined ? ctx : getTextMeasureContext();
+  let lineCount: number;
+  if (measureCtx) {
+    measureCtx.font = `${isSticky ? "500" : "400"} ${fontSize}px ${CANVAS_FONT_FAMILY}`;
+    lineCount = Math.max(1, wrapCanvasText(measureCtx, text, innerW, 400).length);
+  } else {
+    lineCount = estimateWrapLineCount(text, innerW, fontSize, 400);
+  }
+  return Math.min(4000, Math.ceil(pad * 2 + lineCount * lineHeight));
+}
+
 export function drawTextElement(
   ctx: CanvasRenderingContext2D,
   item: BoardText,

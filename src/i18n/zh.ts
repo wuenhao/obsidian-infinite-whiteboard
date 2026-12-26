@@ -638,6 +638,7 @@ export const ZH = {
   "history.holdToShape": "长按规整图形",
   "history.group": "组合元素",
   "history.ungroup": "取消组合",
+  "history.rebindNote": "更新笔记链接",
 
   // File suffixes, repair warnings & input host labels
   "io.selectionSuffix": "选区",

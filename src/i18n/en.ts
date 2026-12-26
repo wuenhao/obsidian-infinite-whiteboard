@@ -640,6 +640,7 @@ export const EN: Record<MessageKey, string> = {
   "history.holdToShape": "Hold to shape",
   "history.group": "Group elements",
   "history.ungroup": "Ungroup elements",
+  "history.rebindNote": "Update note link",
 
   // File suffixes, repair warnings & input host labels
   "io.selectionSuffix": "selection",
