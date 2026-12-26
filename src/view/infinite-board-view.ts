@@ -926,18 +926,22 @@ export class InfiniteBoardView extends FileView {
           }
         }
       } catch (error) {
+        let capturedEmergency = false;
         if (this.boardSession.isCurrent(session)) {
           const { snapshot: recoverySnap, draftApplied } = this.applyDraftToBoardSnapshotWithStatus(this.data, this.preservedUncommittedDraft);
           const recoveryRaw = serializeBoard(recoverySnap);
-          this.plugin.unsavedRecovery.capture(recoveryKey, file.path, recoveryRaw, {
+          capturedEmergency = this.plugin.unsavedRecovery.capture(recoveryKey, file.path, recoveryRaw, {
             draft: draftApplied ? undefined : (this.buildRecoveryDraft() ?? unloadRecoveryDraft),
             editRevision: this.syncController.revision
           });
         } else {
-          this.plugin.unsavedRecovery.capture(recoveryKey, file.path, detachedRaw, {
+          capturedEmergency = this.plugin.unsavedRecovery.capture(recoveryKey, file.path, detachedRaw, {
             draft: detachedDraftApplied ? undefined : unloadRecoveryDraft,
             editRevision: editRevisionAtUnload
           });
+        }
+        if (!capturedEmergency) {
+          console.warn("Infinite Board: unload emergency capture skipped because a newer snapshot already exists", file.path);
         }
         if (this.unloadingSession === session) this.unloadingSession = null;
         if (this.boardSession.isCurrent(session)) {

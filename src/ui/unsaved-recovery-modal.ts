@@ -248,19 +248,21 @@ export class UnsavedRecoveryModal extends Modal {
           new Notice(t("modal.unsavedFailed"), 10000);
         });
       });
-      if (snapshot.draft) {
-        const draftText = snapshot.draft.text;
-        const copyBtn = actions.createEl("button", { text: t("modal.recoveryCopyDraftBtn"), attr: { type: "button" } });
-        copyBtn.addEventListener("click", () => {
-          if (typeof navigator?.clipboard?.writeText !== "function") {
-            renderMemoryOrphanDraft(draftText);
-            return;
-          }
-          void navigator.clipboard.writeText(draftText).then(
-            () => { new Notice(t("modal.recoveryDraftCopied"), 3000); },
-            () => { renderMemoryOrphanDraft(draftText); }
-          );
-        });
+      if (snapshot.draft || snapshot.boardCopyVerified) {
+        if (snapshot.draft) {
+          const draftText = snapshot.draft.text;
+          const copyBtn = actions.createEl("button", { text: t("modal.recoveryCopyDraftBtn"), attr: { type: "button" } });
+          copyBtn.addEventListener("click", () => {
+            if (typeof navigator?.clipboard?.writeText !== "function") {
+              renderMemoryOrphanDraft(draftText);
+              return;
+            }
+            void navigator.clipboard.writeText(draftText).then(
+              () => { new Notice(t("modal.recoveryDraftCopied"), 3000); },
+              () => { renderMemoryOrphanDraft(draftText); }
+            );
+          });
+        }
         let armed = false;
         const discardBtn = actions.createEl("button", {
           cls: "infinite-board-recovery-discard",
@@ -273,7 +275,10 @@ export class UnsavedRecoveryModal extends Modal {
             discardBtn.setText(t("modal.recoveryDiscardConfirm"));
             return;
           }
-          this.recovery.complete(snapshot);
+          if (!this.recovery.complete(snapshot)) {
+            new Notice(t("modal.unsavedFailed"), 7000);
+            return;
+          }
           row.remove();
           if (!listEl.children.length) this.close();
         });

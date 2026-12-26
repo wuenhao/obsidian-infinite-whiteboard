@@ -976,10 +976,12 @@ function makeBoardJson(docId, markerId, imagePath) {
   });
   assert.equal(mem.size, 1, "CR52: createRecoveryCopy with pending draft must keep emergency draft");
   assert.equal(mem.list()[0].boardCopyVerified, true);
-  // 3) Draft-less capture retry must NOT overwrite verified orphan draft
-  const overwritten = mem.capture(key, h.files.a.path, M.serializeBoard(h.view.data), { editRevision: 99 });
-  assert.equal(overwritten, false, "CR52: draft-less retry must never overwrite verified orphan draft");
-  assert.equal(mem.list()[0].draft?.text, "孤儿内存草稿-CR52");
+  // 3) B5-01: newer draft-less board snapshot V99 MUST succeed in active slot while orphan D3 stays intact
+  const capturedNew = mem.capture(key, h.files.a.path, M.serializeBoard(h.view.data), { editRevision: 99 });
+  assert.equal(capturedNew, true, "CR52 (B5-01): newer board snapshot V99 must not be blocked by orphan draft D3");
+  assert.equal(mem.size, 2, "CR52 (B5-01): both orphan draft D3 and newer board V99 must coexist");
+  assert.ok(mem.list().some((s) => s.boardCopyVerified && s.draft?.text === "孤儿内存草稿-CR52"));
+  assert.ok(mem.list().some((s) => !s.boardCopyVerified && s.editRevision === 99));
   coord.dispose();
   console.log("✓ CR52 (B4-02) orphan emergency draft survives normal save, recovery copy & draft-less retry");
 }
