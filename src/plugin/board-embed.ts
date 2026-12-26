@@ -152,8 +152,21 @@ function releaseEmbedImage(img: HTMLImageElement): void {
   img.src = "";
 }
 
-function releaseEmbedImages(map: Map<string, HTMLImageElement>): void {
-  for (const img of map.values()) releaseEmbedImage(img);
+interface CachedEmbedImage {
+  readonly img: HTMLImageElement;
+  readonly file: TFile;
+  readonly mtime: number;
+  readonly size: number;
+}
+
+function toEmbedImageMap(cache: ReadonlyMap<string, CachedEmbedImage>): Map<string, HTMLImageElement> {
+  const out = new Map<string, HTMLImageElement>();
+  for (const [path, entry] of cache) out.set(path, entry.img);
+  return out;
+}
+
+function releaseEmbedImages(map: Map<string, CachedEmbedImage>): void {
+  for (const entry of map.values()) releaseEmbedImage(entry.img);
   map.clear();
 }
 
@@ -193,12 +206,13 @@ export class BoardEmbedComponent extends MarkdownRenderChild implements Obsidian
   private canvasEl: HTMLCanvasElement | null = null;
   private titleEl: HTMLSpanElement | null = null;
   private metaEl: HTMLSpanElement | null = null;
-  private decodedImages = new Map<string, HTMLImageElement>();
+  private decodedImages = new Map<string, CachedEmbedImage>();
   private notePreviews = new Map<string, NotePreview>();
   private referencedImagePaths = new Set<string>();
   private referencedNotePaths = new Set<string>();
   private loadedBoard: BoardData | null = null;
   private loadSeq = 0;
+  private initialLoadPromise: Promise<void> | null = null;
   private reloadTimer = 0;
   private disposed = false;
   private mounted = false;
@@ -256,7 +270,7 @@ export class BoardEmbedComponent extends MarkdownRenderChild implements Obsidian
     this.ensureDom();
     this.registerEvent(this.app.workspace.on("css-change", () => {
       if (!this.disposed && this.loadedBoard && this.canvasEl) {
-        renderBoardPreviewToCanvas(this.canvasEl, this.loadedBoard, this.getSettings(), this.decodedImages, this.notePreviews);
+        renderBoardPreviewToCanvas(this.canvasEl, this.loadedBoard, this.getSettings(), toEmbedImageMap(this.decodedImages), this.notePreviews);
       }
     }));
     this.registerEvent(this.app.vault.on("modify", (file) => {
@@ -303,23 +317,28 @@ export class BoardEmbedComponent extends MarkdownRenderChild implements Obsidian
         this.scheduleReload();
       }
     }));
-    if (this.loadSeq === 0) {
-      void this.reload();
+    if (!this.initialLoadPromise) {
+      this.initialLoadPromise = this.reload();
     }
   }
 
   loadFile(): Promise<void> {
     if (this.disposed) return Promise.resolve();
     this.ensureDom();
-    return this.reload();
+    if (!this.initialLoadPromise) {
+      this.initialLoadPromise = this.reload();
+    }
+    return this.initialLoadPromise;
   }
 
   private scheduleReload(evictImagePath?: string): void {
     if (this.disposed) return;
+    // M7-04: immediately invalidate any in-flight reload so stale decodes can never commit back into cache.
+    this.loadSeq += 1;
     if (evictImagePath) {
-      const oldImg = this.decodedImages.get(evictImagePath);
-      if (oldImg) {
-        releaseEmbedImage(oldImg);
+      const oldEntry = this.decodedImages.get(evictImagePath);
+      if (oldEntry) {
+        releaseEmbedImage(oldEntry.img);
         this.decodedImages.delete(evictImagePath);
       }
     }
@@ -354,16 +373,27 @@ export class BoardEmbedComponent extends MarkdownRenderChild implements Obsidian
           ? t("embed.metaFull", { strokes: strokeCount, images: imageElements.length, cards: cardCount })
           : t("embed.metaBasic", { strokes: strokeCount, images: imageElements.length })
       );
-      renderBoardPreviewToCanvas(canvas, board, this.getSettings(), this.decodedImages, this.notePreviews);
+      renderBoardPreviewToCanvas(canvas, board, this.getSettings(), toEmbedImageMap(this.decodedImages), this.notePreviews);
 
       const uniqueImagePaths = [...this.referencedImagePaths].slice(0, EMBED_MAX_IMAGES);
       const uniqueNotePaths = [...this.referencedNotePaths].slice(0, EMBED_MAX_NOTES);
-      const nextImages = new Map<string, HTMLImageElement>();
+      const nextImages = new Map<string, CachedEmbedImage>();
       const newlyLoaded: HTMLImageElement[] = [];
 
       const imageTask = runBounded(uniqueImagePaths, EMBED_CONCURRENCY, async (path) => {
+        const entry = this.app.vault.getAbstractFileByPath(path);
+        if (!(entry instanceof TFile)) return;
+        const mtime = entry.stat?.mtime ?? 0;
+        const size = entry.stat?.size ?? 0;
         const existing = this.decodedImages.get(path);
-        if (existing && existing.complete && existing.naturalWidth > 0) {
+        if (
+          existing &&
+          existing.file === entry &&
+          existing.mtime === mtime &&
+          existing.size === size &&
+          existing.img.complete &&
+          existing.img.naturalWidth > 0
+        ) {
           nextImages.set(path, existing);
           return;
         }
@@ -374,7 +404,7 @@ export class BoardEmbedComponent extends MarkdownRenderChild implements Obsidian
           return;
         }
         newlyLoaded.push(img);
-        nextImages.set(path, img);
+        nextImages.set(path, { img, file: entry, mtime, size });
       }, stillCurrent);
 
       const noteTask = uniqueNotePaths.length > 0
@@ -386,12 +416,12 @@ export class BoardEmbedComponent extends MarkdownRenderChild implements Obsidian
         for (const img of newlyLoaded) releaseEmbedImage(img);
         return;
       }
-      for (const [oldPath, oldImg] of this.decodedImages) {
-        if (nextImages.get(oldPath) !== oldImg) releaseEmbedImage(oldImg);
+      for (const [oldPath, oldEntry] of this.decodedImages) {
+        if (nextImages.get(oldPath)?.img !== oldEntry.img) releaseEmbedImage(oldEntry.img);
       }
       this.decodedImages = nextImages;
       this.notePreviews = nextNotes;
-      renderBoardPreviewToCanvas(canvas, board, this.getSettings(), this.decodedImages, this.notePreviews);
+      renderBoardPreviewToCanvas(canvas, board, this.getSettings(), toEmbedImageMap(this.decodedImages), this.notePreviews);
     } catch {
       if (!stillCurrent()) return;
       this.loadedBoard = null;
@@ -421,6 +451,7 @@ export class BoardEmbedComponent extends MarkdownRenderChild implements Obsidian
     this.canvasEl = null;
     this.titleEl = null;
     this.metaEl = null;
+    this.initialLoadPromise = null;
     this.mounted = false;
     delete this.containerEl.dataset.infiniteBoardRendered;
     this.containerEl.removeClass("infinite-board-embed-host");
@@ -430,7 +461,14 @@ export class BoardEmbedComponent extends MarkdownRenderChild implements Obsidian
 
 export function registerBoardEmbedProcessor(plugin: Plugin, getSettings: () => PluginSettings): void {
   const registry = (plugin.app as unknown as { embedRegistry?: ObsidianEmbedRegistry }).embedRegistry;
-  if (registry && typeof registry.registerExtension === "function") {
+  // MIN7-02: require visible embedByExtension map + unregisterExtension so unload can strictly prove ownership.
+  if (
+    registry &&
+    typeof registry.registerExtension === "function" &&
+    typeof registry.unregisterExtension === "function" &&
+    registry.embedByExtension &&
+    typeof registry.embedByExtension === "object"
+  ) {
     const creator: ObsidianEmbedCreator = (ctx, file, subpath) =>
       new BoardEmbedComponent(ctx, file, subpath, getSettings);
     let registered = false;
@@ -442,7 +480,7 @@ export function registerBoardEmbedProcessor(plugin: Plugin, getSettings: () => P
     }
     if (registered) {
       plugin.register(() => {
-        if (!registry.embedByExtension || registry.embedByExtension["board"] === creator) {
+        if (registry.embedByExtension?.["board"] === creator) {
           registry.unregisterExtension?.("board");
         }
       });

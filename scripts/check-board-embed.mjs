@@ -112,8 +112,10 @@ function makeMockEl(tag = "div", spec = {}) {
         save() {},
         restore() {},
         translate() {},
+        rotate() {},
         scale() {},
         fillRect() {},
+        strokeRect() {},
         clearRect() {},
         beginPath() {},
         moveTo() {},
@@ -124,6 +126,7 @@ function makeMockEl(tag = "div", spec = {}) {
         stroke() {},
         fill() {},
         arc() {},
+        ellipse() {},
         rect() {},
         roundRect() {},
         clip() {},
@@ -132,6 +135,7 @@ function makeMockEl(tag = "div", spec = {}) {
         fillText() {},
         measureText: (t) => ({ width: String(t).length * 8 }),
         createPattern: () => null,
+        createLinearGradient: () => ({ addColorStop() {} }),
         strokeStyle: "",
         fillStyle: "",
         lineWidth: 1,
@@ -182,6 +186,14 @@ const ctx = {
     body: { classList: { contains: () => false } },
     createElement: (tag) => makeMockEl(tag)
   },
+  Path2D: class {
+    moveTo() {}
+    lineTo() {}
+    quadraticCurveTo() {}
+    bezierCurveTo() {}
+    closePath() {}
+  },
+  HTMLCanvasElement: class {},
   console
 };
 vm.runInNewContext(bundled.outputFiles[0].text, ctx);
@@ -368,4 +380,122 @@ function makeBoardRaw(strokeId = "s1") {
     assert.equal(vaultEmitter.count("modify"), 0);
   }
   console.log("✓ embedRegistry missing/throwing falls back cleanly to registerMarkdownPostProcessor");
+}
+
+// Test 3 (CR76 / M7-04 / MIN7-02 / MIN7-04):
+// - Stale in-flight image decode is invalidated immediately on replace/delete while note cachedRead is pending
+// - load() + loadFile() only read the board once (MIN7-04)
+// - Missing embedByExtension falls back to registerMarkdownPostProcessor (MIN7-02)
+{
+  const createdImages = [];
+  class MockImage {
+    constructor() {
+      this.naturalWidth = 100;
+      this.naturalHeight = 80;
+      this.complete = false;
+      this.onload = null;
+      this.onerror = null;
+      this._src = "";
+      createdImages.push(this);
+    }
+    set src(v) {
+      this._src = v;
+      if (v) {
+        queueMicrotask(() => {
+          this.complete = true;
+          this.onload?.();
+        });
+      }
+    }
+    get src() { return this._src; }
+  }
+  const prevImg = ctx.Image;
+  ctx.Image = MockImage;
+  try {
+    const wsEmitter = makeEmitter();
+    const vaultEmitter = makeEmitter();
+    const boardFile = new TestFile("Boards/ImgRace.board");
+    const noteFile = new TestFile("Notes/Slow.md");
+    let imgFile = Object.assign(new TestFile("Boards/ImgRace.assets/a.png"), { stat: { mtime: 1, size: 10 } });
+    const now = "2026-01-01T00:00:00.000Z";
+    const board = M.emptyBoard();
+    board.elements.push(
+      { id: "i1", type: "image", path: imgFile.path, x: 0, y: 0, width: 100, height: 80, rotation: 0, crop: { x: 0, y: 0, width: 1, height: 1 }, createdAt: now, updatedAt: now },
+      { id: "n1", type: "note", path: noteFile.path, x: 120, y: 0, width: 180, height: 100, rotation: 0, createdAt: now, updatedAt: now }
+    );
+    const boardRaw = M.serializeBoard(board);
+    let boardReads = 0;
+    let releaseNote;
+    let noteEntered;
+    const noteEnteredP = new Promise((r) => { noteEntered = r; });
+    const appFiles = new Map([[boardFile.path, boardFile], [noteFile.path, noteFile], [imgFile.path, imgFile]]);
+    const app = {
+      vault: {
+        on: (...args) => vaultEmitter.on(...args),
+        getAbstractFileByPath: (p) => appFiles.get(p) ?? null,
+        getResourcePath: (f) => `app://local/${f.path}?v=${f.stat?.mtime ?? 0}`,
+        read: async () => { boardReads += 1; return boardRaw; },
+        cachedRead: async () => {
+          noteEntered();
+          if (releaseNote === "immediate") return "# note";
+          await new Promise((r) => { releaseNote = r; });
+          return "# slow note";
+        }
+      },
+      workspace: {
+        on: (...args) => wsEmitter.on(...args),
+        getLeaf: () => ({ openFile: async () => {} })
+      },
+      metadataCache: { getFirstLinkpathDest: () => boardFile },
+      embedRegistry: {
+        embedByExtension: {},
+        registerExtension(ext, creator) { this.embedByExtension[ext] = creator; },
+        unregisterExtension(ext) { delete this.embedByExtension[ext]; }
+      }
+    };
+    const host = makeMockEl("span", { cls: "internal-embed" });
+    const comp = new M.BoardEmbedComponent({ app, containerEl: host, sourcePath: "Note.md" }, boardFile, "", () => M.DEFAULT_SETTINGS);
+    // MIN7-04: calling load() and loadFile() sequentially performs ONLY 1 initial board read
+    comp.load();
+    const firstLoadP = comp.loadFile();
+    await noteEnteredP;
+    assert.equal(boardReads, 1, "MIN7-04: load() + loadFile() must coalesce into 1 initial board read");
+    assert.equal(createdImages.length, 1);
+    const staleImg = createdImages[0];
+
+    // M7-04 Part A: Replace image A with a new TFile (mtime=2) while note cachedRead is still pending
+    imgFile = Object.assign(new TestFile("Boards/ImgRace.assets/a.png"), { stat: { mtime: 2, size: 20 } });
+    appFiles.set(imgFile.path, imgFile);
+    vaultEmitter.emit("modify", imgFile);
+    releaseNote();
+    await firstLoadP;
+    assert.equal(staleImg.src, "", "CR76 (M7-04): invalidated in-flight stale image MUST be released");
+    assert.equal(comp.decodedImages.size, 0, "CR76 (M7-04): stale image MUST NOT enter decodedImages cache");
+    releaseNote = "immediate";
+    await new Promise((r) => setTimeout(r, 230));
+    assert.equal(createdImages.length, 2, "CR76 (M7-04): debounced reload must fetch fresh replacement image");
+    assert.ok(createdImages[1].src.includes("v=2"), `CR76: expected v=2 src, got ${JSON.stringify(createdImages.map((i) => i.src))}`);
+
+    // M7-04 Part B: Delete image A -> must evict cache and NOT keep deleted image
+    appFiles.delete(imgFile.path);
+    vaultEmitter.emit("delete", imgFile);
+    await new Promise((r) => setTimeout(r, 230));
+    assert.equal(comp.decodedImages.size, 0, "CR76 (M7-04): deleted image must stay evicted from cache");
+    comp.unload();
+
+    // MIN7-02: embedRegistry missing embedByExtension falls back cleanly to post-processor
+    let fallbackRegistered = false;
+    M.registerBoardEmbedProcessor({
+      app: {
+        ...app,
+        embedRegistry: { registerExtension() {}, unregisterExtension() {} }
+      },
+      register() {},
+      registerMarkdownPostProcessor() { fallbackRegistered = true; }
+    }, () => M.DEFAULT_SETTINGS);
+    assert.equal(fallbackRegistered, true, "MIN7-02: invisible embedByExtension must fall back to post-processor");
+  } finally {
+    ctx.Image = prevImg;
+  }
+  console.log("✓ CR76 (M7-04/MIN7-02/MIN7-04) stale decode invalidated, initial load coalesced & opaque registry falls back");
 }
