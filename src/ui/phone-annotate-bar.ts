@@ -9,18 +9,16 @@ export type PhoneAnnotateTool = "pen" | "highlighter" | "eraser";
 export interface PhoneAnnotateBarActions {
   selectTool(tool: PhoneAnnotateTool): void;
   selectColor(color: string): void;
-  openInsert(): void;
 }
 
 /**
- * Compact 48px single-row floating annotate bar for phones.
- * Only shown when the user taps the Annotate button in phone Reader Mode.
+ * Minimal 46px single-row quick-markup pill for phones.
+ * 3 tools (pen / highlighter / eraser) + 4 high-contrast ink colors.
  */
 export class PhoneAnnotateBar {
   private listenerController: AbortController | null = null;
   private toolButtons = new Map<PhoneAnnotateTool, HTMLButtonElement>();
   private swatchButtons = new Map<string, HTMLButtonElement>();
-  private insertButton: HTMLButtonElement | null = null;
 
   constructor(
     private readonly container: HTMLElement,
@@ -83,24 +81,6 @@ export class PhoneAnnotateBar {
       btn.addEventListener("click", () => this.actions.selectColor(color), { signal });
       this.swatchButtons.set(color.toLowerCase(), btn);
     }
-
-    this.container.createSpan({
-      cls: "infinite-board-phone-bar-sep",
-      attr: { role: "separator", "aria-hidden": "true" }
-    });
-
-    const insertBtn = this.container.createEl("button", {
-      cls: "infinite-board-phone-tool infinite-board-phone-insert",
-      attr: {
-        type: "button",
-        "data-phone-action": "insert",
-        "aria-label": t("phone.quickInsert"),
-        title: t("phone.quickInsert")
-      }
-    });
-    setIcon(insertBtn, "plus");
-    insertBtn.addEventListener("click", () => this.actions.openInsert(), { signal });
-    this.insertButton = insertBtn;
   }
 
   sync(tool: Tool, activeColor: string | null, darkCanvas: boolean): void {
@@ -134,10 +114,6 @@ export class PhoneAnnotateBar {
     for (const [key, btn] of this.toolButtons) {
       btn.setAttribute("aria-label", labels[key]);
       btn.setAttribute("title", labels[key]);
-    }
-    if (this.insertButton) {
-      this.insertButton.setAttribute("aria-label", t("phone.quickInsert"));
-      this.insertButton.setAttribute("title", t("phone.quickInsert"));
     }
   }
 

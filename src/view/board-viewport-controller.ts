@@ -37,12 +37,12 @@ export class BoardViewportController {
     this.lastZoomPercent = Math.round(this.host.getData().camera.zoom * 100);
   }
 
-  updateZoomPill(): void {
+  updateZoomPill(notify = false): void {
     const percent = Math.round(this.host.getData().camera.zoom * 100);
     if (percent === this.lastZoomPercent) return;
     this.lastZoomPercent = percent;
     if (this.zoomLabelEl) this.zoomLabelEl.textContent = `${percent}%`;
-    this.host.onZoomChanged?.(percent);
+    if (notify) this.host.onZoomChanged?.(percent);
   }
 
   zoomAt(screen: ScreenPoint, factor: number): void {
@@ -65,6 +65,7 @@ export class BoardViewportController {
       this.host.markDirty(false);
       this.host.scheduleSave(2500);
     }
+    this.updateZoomPill(true);
     this.host.scheduleRender();
   }
 
@@ -89,6 +90,7 @@ export class BoardViewportController {
     this.cameraInteracting = false;
     this.host.invalidateSceneCache();
     if (!this.host.isReadOnlyNavigation?.()) this.host.queueSave();
+    this.updateZoomPill(true);
     this.host.scheduleRender();
   }
 
@@ -169,6 +171,7 @@ export class BoardViewportController {
       this.host.markDirty(false);
       this.host.scheduleSave(2500);
     }
+    this.updateZoomPill(true);
     this.host.scheduleRender();
   }
 
@@ -198,6 +201,7 @@ export class BoardViewportController {
     this.lastTouchCenter = center;
     this.markCameraInteracting();
     if (!this.host.isReadOnlyNavigation?.()) this.host.markDirty(false);
+    this.updateZoomPill(true);
     this.host.scheduleRender();
   }
 

@@ -152,15 +152,19 @@ const output = fs.mkdtempSync(path.join(os.tmpdir(), 'infinite-board-ui-'));
           assert.equal(await readerDock.locator('[data-fit-content="true"]').isVisible(), true, 'phone reader dock includes fit button');
           assert.equal(await readerDock.locator('.infinite-board-minimap-toggle').isVisible(), true, 'phone reader dock includes minimap toggle');
 
-          // Board menu opens and exposes Paper & Background
+          // Dedicated minimal PhoneMenuPanel (inline paper tones + patterns + export + feedback, zero desktop bloat)
           await page.evaluate(() => window.ui.toggleBoardMenu());
           const boardMenu = page.locator('.infinite-board-canvas-menu[aria-label="画板设置"]');
-          assert.equal(await boardMenu.isVisible(), true, 'phone board menu opens');
-          const paperEntry = boardMenu.locator('[data-action="open-paper"]');
-          assert.equal(await paperEntry.isVisible(), true, 'phone board menu exposes Paper & Background');
-          await paperEntry.click();
-          assert.equal(await page.locator('.infinite-board-paper-menu').isVisible(), true, 'clicking paper entry opens paper menu');
-          await page.evaluate(() => window.ui.hidePaperMenu());
+          assert.equal(await boardMenu.isVisible(), true, 'phone reading menu opens');
+          assert.equal(await boardMenu.locator('[data-paper-tone]').count(), 5, 'phone menu shows 5 inline wallpaper tones');
+          assert.equal(await boardMenu.locator('[data-paper-pattern]').count(), 4, 'phone menu shows 4 inline paper patterns');
+          assert.equal(await boardMenu.locator('[data-ui-scale]').count(), 0, 'phone menu hides desktop UI scale setting');
+          assert.equal(await boardMenu.locator('[data-language]').count(), 0, 'phone menu hides desktop language setting');
+          const menuText = await boardMenu.textContent();
+          assert.ok(menuText.includes('导出画板') && menuText.includes('wuenhao@hotmail.com'), 'phone menu keeps export and feedback');
+          assert.equal(menuText.includes('停顿自动拉直'), false, 'phone menu hides desktop hold-to-shape toggle');
+          assert.equal(menuText.includes('新建无限画布'), false, 'phone menu hides desktop new-board action');
+          await page.evaluate(() => window.ui.hideBoardMenu());
 
           // Read-only pinch zoom must NOT dirty the board and should flash zoom toast
           if (!baseline && engine === chromium) {
@@ -174,29 +178,26 @@ const output = fs.mkdtempSync(path.join(os.tmpdir(), 'infinite-board-ui-'));
             const dirtyAfterPinch = await page.evaluate(() => window.ui.syncController.dirty);
             assert.ok(after > before * 1.8, `phone pinch: ${before} -> ${after}`);
             assert.equal(dirtyAfterPinch, false, 'phone read-only pinch zoom must NOT mark board dirty');
-            await page.evaluate(() => window.ui.updateZoomPill());
             assert.equal(await page.locator('.infinite-board-phone-zoom-toast.is-visible').isVisible(), true, 'zoom toast flashes after pinch');
             await cdp.detach();
             console.log(`phone reader pinch: ${before} -> ${after}; clean read-only passed`);
           }
 
-          // 2. Quick Annotate Mode (1A)
+          // 2. Light Markup Mode (3 tools + 4 colors, zero insert/brush bloat)
           await page.evaluate(() => window.ui.setPhoneAnnotateMode(true));
           assert.deepEqual(await liveLabels(), ['完成', '重做', '撤销'], 'phone Annotate Mode shows Undo/Redo/Done in header');
           assert.equal(await readerDock.isVisible(), false, 'reader dock hides during Annotate Mode');
           const annotateBar = page.locator('.infinite-board-phone-annotate-bar');
           assert.equal(await annotateBar.isVisible(), true, 'compact single-row annotate bar appears');
           const barBox = await annotateBar.boundingBox();
-          assert.ok(barBox && barBox.height <= 52 && barBox.y + barBox.height <= 820 - 110, `annotate bar must be compact and clear 101pt navbar: ${JSON.stringify(barBox)}`);
+          assert.ok(barBox && barBox.height <= 48 && barBox.y + barBox.height <= 820 - 110, `annotate bar must be compact and clear 101pt navbar: ${JSON.stringify(barBox)}`);
           assert.equal(await annotateBar.locator('[data-phone-tool]').count(), 3, 'annotate bar has 3 quick tools');
           assert.equal(await annotateBar.locator('[data-phone-color]').count(), 4, 'annotate bar has 4 quick colors');
+          assert.equal(await annotateBar.locator('[data-phone-action="insert"]').count(), 0, 'phone markup bar has no insert button');
           await annotateBar.locator('[data-phone-tool="highlighter"]').click();
           assert.equal(await page.evaluate(() => window.ui.tool), 'highlighter', 'clicking highlighter activates it');
           await annotateBar.locator('[data-phone-color="#ff3b30"]').click();
           assert.equal(await page.evaluate(() => window.ui.plugin.settings.brushes.highlighter.color), '#ff3b30', 'clicking color updates active brush');
-          await annotateBar.locator('[data-phone-action="insert"]').click();
-          assert.equal(await page.locator('.infinite-board-insert-menu').isVisible(), true, 'quick insert button opens InsertMenuPanel');
-          await page.evaluate(() => window.ui.hideInsertMenu());
 
           // Exiting Annotate Mode restores Reader Mode cleanly
           await page.evaluate(() => window.ui.setPhoneAnnotateMode(false));

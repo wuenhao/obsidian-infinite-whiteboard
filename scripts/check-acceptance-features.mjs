@@ -1500,10 +1500,21 @@ try {
             barHeight: barBox.height,
             barBottom: barBox.bottom,
             tools: barEl?.querySelectorAll("[data-phone-tool]").length ?? 0,
-            colors: barEl?.querySelectorAll("[data-phone-color]").length ?? 0
+            colors: barEl?.querySelectorAll("[data-phone-color]").length ?? 0,
+            insertButtons: barEl?.querySelectorAll('[data-phone-action="insert"]').length ?? 0
           };
           view.setPhoneAnnotateMode(false);
         }
+        const phoneTitlePresent = Boolean(document.querySelector(".infinite-board-phone-title"));
+        const phoneMenuCheck = phoneReaderDock ? (() => {
+          const m = document.querySelector('.infinite-board-canvas-menu[aria-label="画板设置"]');
+          return {
+            tones: m?.querySelectorAll("[data-paper-tone]").length ?? 0,
+            patterns: m?.querySelectorAll("[data-paper-pattern]").length ?? 0,
+            uiScale: m?.querySelectorAll("[data-ui-scale]").length ?? 0,
+            language: m?.querySelectorAll("[data-language]").length ?? 0
+          };
+        })() : null;
         const lightChromeLum = {
           zoom: lum(document.querySelector(".infinite-board-zoom-pill")),
           status: lum(document.querySelector(".infinite-board-save-status")),
@@ -1746,6 +1757,8 @@ try {
             dockBox: { width: phoneReaderDockBox.width, height: phoneReaderDockBox.height, bottom: phoneReaderDockBox.bottom },
             fitFound: phoneFitFound,
             saveHiddenWhenSaved: phoneSaveHiddenWhenSaved,
+            titlePresent: phoneTitlePresent,
+            menuCheck: phoneMenuCheck,
             annotate: phoneAnnotateCheck
           },
           zoomSvgs,
@@ -1838,9 +1851,12 @@ try {
         assert.ok(pr.annotate && pr.annotate.headerCountReader === 2 && pr.annotate.headerCountAnnotate === 3, `${theme}/phone header icons must be 2 in Reader / 3 in Annotate: ${JSON.stringify(pr)}`);
         assert.equal(pr.annotate.dockHiddenInAnnotate, true, `${theme}/phone reader dock must hide in Annotate Mode`);
         assert.equal(pr.annotate.barVisible, true, `${theme}/phone annotate bar must show in Annotate Mode`);
-        assert.ok(pr.annotate.barHeight <= 52 && pr.annotate.barBottom <= vp.height - 110, `${theme}/phone annotate bar must be compact and clear 101pt navbar: ${JSON.stringify(pr)}`);
+        assert.ok(pr.annotate.barHeight <= 48 && pr.annotate.barBottom <= vp.height - 110, `${theme}/phone annotate bar must be compact and clear 101pt navbar: ${JSON.stringify(pr)}`);
         assert.equal(pr.annotate.tools, 3, `${theme}/phone annotate bar must have 3 quick tools`);
         assert.equal(pr.annotate.colors, 4, `${theme}/phone annotate bar must have 4 quick colors`);
+        assert.equal(pr.annotate.insertButtons, 0, `${theme}/phone annotate bar must NOT include insert button`);
+        assert.equal(pr.titlePresent, true, `${theme}/phone must render inline title below header`);
+        assert.deepEqual(pr.menuCheck, { tones: 5, patterns: 4, uiScale: 0, language: 0 }, `${theme}/phone minimal menu check mismatch: ${JSON.stringify(pr.menuCheck)}`);
         if (theme === "theme-light") {
           const dc = check.darkCanvasChrome;
           assert.equal(dc.darkCanvasActive, true, "dark paper in theme-light must activate is-dark-canvas");

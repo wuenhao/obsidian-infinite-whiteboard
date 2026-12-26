@@ -657,7 +657,8 @@ export const ZH = {
   "phone.done": "完成",
   "phone.annotateBarAria": "轻批注工具条",
   "phone.readerDockAria": "画布浏览控制",
-  "phone.quickInsert": "插入便签或图片"
+  "phone.menuTitle": "阅读设置",
+  "phone.bgSection": "阅读背景"
 } as const;
 
 export type MessageKey = keyof typeof ZH;

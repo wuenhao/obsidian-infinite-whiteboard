@@ -68,7 +68,6 @@ import { NotePreviewCache } from "../assets/note-preview-cache";
 import { ColorSource, inferredColorSource, isColorTool } from "../ui/creative-toolbar";
 import { CreativeToolbarView } from "../ui/creative-toolbar-view";
 import { BrushSettingsPanel, isConfigurableTool } from "../ui/brush-settings-panel";
-import { BoardMenuPanel } from "../ui/board-menu-panel";
 import { PaperMenuPanel } from "../ui/paper-menu-panel";
 import { InsertMenuPanel } from "../ui/insert-menu-panel";
 import { InsertNoteCardModal } from "../ui/note-picker-modal";
@@ -135,13 +134,14 @@ export class InfiniteBoardView extends FileView {
   private brushPanel!: HTMLElement;
   private brushPanelView: BrushSettingsPanel | null = null;
   private boardMenuEl!: HTMLElement;
-  private boardMenuView: BoardMenuPanel | null = null;
+  private boardMenuView: { render(): void; dispose(): void } | null = null;
   private paperMenuEl!: HTMLElement;
   private paperMenuView: PaperMenuPanel | null = null;
   private insertMenuEl!: HTMLElement;
   private insertMenuView: InsertMenuPanel | null = null;
   private phoneAnnotateMode = false;
   private phoneLastTool: PhoneAnnotateTool = "pen";
+  private phoneTitleEl: HTMLElement | null = null;
   private phoneReaderDockEl: HTMLElement | null = null;
   private phoneZoomToastEl: HTMLElement | null = null;
   private phoneZoomToastTimer = 0;
@@ -769,6 +769,7 @@ export class InfiniteBoardView extends FileView {
       settings: this.plugin.settings,
       getTool: () => this.tool,
       getZoom: () => this.data.camera.zoom,
+      getDisplayTitle: () => this.getDisplayText(),
       isEditingAllowed: () => this.editingAllowed,
       isPenActive: () => this.penPointer !== null,
       isPhoneFingerActive: () => this.phoneFingerDrawingPointer !== null,
@@ -890,6 +891,7 @@ export class InfiniteBoardView extends FileView {
     this.toolbarUi = refs.toolbarUi;
     this.toolbar = refs.toolbar;
     this.palette = refs.palette;
+    this.phoneTitleEl = refs.phoneTitleEl;
     this.phoneReaderDockEl = refs.phoneReaderDockEl;
     this.phoneZoomToastEl = refs.phoneZoomToastEl;
     this.phoneAnnotateBarEl = refs.phoneAnnotateBarEl;
@@ -990,6 +992,8 @@ export class InfiniteBoardView extends FileView {
       this.phoneAnnotateMode = false;
       this.contentEl.toggleClass("is-phone-reader", true);
       this.contentEl.toggleClass("is-phone-annotate", false);
+      this.contentEl.toggleClass("is-phone-menu-open", false);
+      if (this.phoneTitleEl) this.phoneTitleEl.textContent = this.getDisplayText();
       if (this.phoneAnnotateBarEl) this.phoneAnnotateBarEl.hidden = true;
       this.setTool("hand", false);
     }
@@ -1133,6 +1137,7 @@ export class InfiniteBoardView extends FileView {
       phoneFit?.setAttribute("aria-label", t("zoom.fit"));
       phoneFit?.setAttribute("title", t("zoom.fitTooltip"));
     }
+    if (this.phoneTitleEl) this.phoneTitleEl.textContent = this.getDisplayText();
     this.phoneAnnotateBarView?.refreshLabels();
     this.minimapView?.refreshLanguage();
     this.pasteController.refreshLabels();
@@ -1385,6 +1390,7 @@ export class InfiniteBoardView extends FileView {
     if (this.data.camera.zoom < 1.15) {
       this.viewport.zoomAt(screen, 1.6 / Math.max(0.1, this.data.camera.zoom));
       this.viewport.markCameraInteracting();
+      this.viewport.updateZoomPill(true);
       this.scheduleRender();
     } else {
       this.viewport.fitContent();
@@ -1404,6 +1410,7 @@ export class InfiniteBoardView extends FileView {
     this.brushPanelView?.dispose();
     this.updateToolButtons();
     this.boardMenuEl.hidden = false;
+    this.contentEl?.toggleClass("is-phone-menu-open", true);
     this.boardMenuView?.render();
     this.syncHeaderActionStates();
   }
@@ -1411,6 +1418,7 @@ export class InfiniteBoardView extends FileView {
   private hideBoardMenu(): void {
     if (!this.boardMenuEl || this.boardMenuEl.hidden) return;
     this.boardMenuEl.hidden = true;
+    this.contentEl?.toggleClass("is-phone-menu-open", false);
     this.boardMenuView?.dispose();
     this.syncHeaderActionStates();
   }

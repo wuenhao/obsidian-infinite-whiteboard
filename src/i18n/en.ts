@@ -659,5 +659,6 @@ export const EN: Record<MessageKey, string> = {
   "phone.done": "Done",
   "phone.annotateBarAria": "Quick annotate toolbar",
   "phone.readerDockAria": "Canvas reading controls",
-  "phone.quickInsert": "Insert note or image"
+  "phone.menuTitle": "Reading",
+  "phone.bgSection": "Reading Paper"
 };
