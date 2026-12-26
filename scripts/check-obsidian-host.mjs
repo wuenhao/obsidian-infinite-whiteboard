@@ -256,15 +256,29 @@ try {
   await diagnostics.detach();
   console.log("✓ actual repeated board switching releases old UI trees and event listeners after GC");
   {
+    const embedBoardPath = "EmbedTarget.board";
     const embedMdPath = "EmbedPreviewCheck.md";
-    await page.evaluate(async (mdPath) => {
-      const existing = app.vault.getAbstractFileByPath(mdPath);
-      if (existing) await app.vault.delete(existing);
-      const mdFile = await app.vault.create(mdPath, "![[Synthetic.board]]\n");
+    const canvasPath = "CanvasEmbedCheck.canvas";
+    await page.evaluate(async ({ mdPath, boardPath }) => {
+      const existingMd = app.vault.getAbstractFileByPath(mdPath);
+      if (existingMd) await app.vault.delete(existingMd);
+      const existingBoard = app.vault.getAbstractFileByPath(boardPath);
+      if (existingBoard) await app.vault.delete(existingBoard);
+      const srcRaw = await app.vault.read(app.vault.getAbstractFileByPath("Synthetic.board"));
+      const srcBoard = JSON.parse(srcRaw);
+      srcBoard.revision = {
+        documentId: "embed-target-doc",
+        revisionId: "embed-target-rev-0",
+        parentRevisionId: null,
+        ancestors: [],
+        generation: 0
+      };
+      await app.vault.create(boardPath, JSON.stringify(srcBoard));
+      const mdFile = await app.vault.create(mdPath, "![[EmbedTarget.board]]\n\n[[EmbedTarget.board]]\n");
       const leaf = app.workspace.getLeaf("tab");
       await leaf.openFile(mdFile, { state: { mode: "source", source: false } });
       window.embedCheckLeaf = leaf;
-    }, embedMdPath);
+    }, { mdPath: embedMdPath, boardPath: embedBoardPath });
 
     await page.waitForSelector(".infinite-board-embed-host .infinite-board-embed-card canvas.infinite-board-embed-canvas", { timeout: 10000 });
     await page.waitForFunction(() => {
@@ -301,8 +315,8 @@ try {
     assert.equal(livePreview.cardCount, 1, "Live Preview must render exactly 1 .board embed card");
     assert.ok(livePreview.width > 0 && livePreview.height > 0, "Live Preview canvas must have dimensions");
     assert.ok(livePreview.nonZeroAlpha > 0 && livePreview.lumaSpread > 0, `Live Preview canvas must contain non-blank pixels: ${JSON.stringify(livePreview)}`);
-    assert.ok(livePreview.title.includes("Synthetic"), `Live Preview title must include Synthetic (got ${livePreview.title})`);
-    console.log(`✓ actual Obsidian Live Preview renders ![[Synthetic.board]] (${livePreview.width}x${livePreview.height}, lumaSpread=${livePreview.lumaSpread})`);
+    assert.ok(livePreview.title.includes("EmbedTarget"), `Live Preview title must include EmbedTarget (got ${livePreview.title})`);
+    console.log(`✓ actual Obsidian Live Preview renders ![[EmbedTarget.board]] (${livePreview.width}x${livePreview.height}, lumaSpread=${livePreview.lumaSpread})`);
 
     await page.evaluate(async () => {
       const leaf = window.embedCheckLeaf;
@@ -322,15 +336,86 @@ try {
     });
     assert.equal(readingView.cardCount, 1, "Reading View must render exactly 1 .board embed card");
     assert.ok(readingView.width > 0 && readingView.height > 0, "Reading View canvas must have dimensions");
-    console.log(`✓ actual Obsidian Reading View renders ![[Synthetic.board]] (${readingView.width}x${readingView.height})`);
+    console.log(`✓ actual Obsidian Reading View renders ![[EmbedTarget.board]] (${readingView.width}x${readingView.height})`);
 
-    await page.locator(".markdown-preview-view .infinite-board-embed-open").click();
-    await page.waitForFunction(() =>
-      app.workspace.getLeavesOfType("infinite-board-view").some((leaf) => leaf.view.file?.path === "Synthetic.board"),
-      null,
+    // Host check 1: live modify refresh updates the open embedded board card automatically
+    const liveRefresh = await page.evaluate(async (boardPath) => {
+      const metaEl = document.querySelector(".markdown-preview-view .infinite-board-embed-meta");
+      const beforeMeta = metaEl?.textContent ?? "";
+      const file = app.vault.getAbstractFileByPath(boardPath);
+      const origRaw = await app.vault.read(file);
+      const parsed = JSON.parse(origRaw);
+      const now = new Date().toISOString();
+      parsed.elements.push({
+        id: "embed-live-refresh-stroke",
+        type: "stroke",
+        tool: "pen",
+        color: "#007aff",
+        size: 4,
+        opacity: 1,
+        createdAt: now,
+        updatedAt: now,
+        brush: { kind: "pen", color: "#007aff", size: 4, opacity: 1, pressure: "off" },
+        points: [{ x: 40, y: 40, pressure: 0.5, time: 0 }, { x: 120, y: 80, pressure: 0.5, time: 16 }]
+      });
+      await app.vault.modify(file, JSON.stringify(parsed));
+      return { beforeMeta, origRaw };
+    }, embedBoardPath);
+    await page.waitForFunction(
+      (prev) => {
+        const meta = document.querySelector(".markdown-preview-view .infinite-board-embed-meta")?.textContent ?? "";
+        return meta && meta !== prev && !meta.includes("加载") && !meta.toLowerCase().includes("loading");
+      },
+      liveRefresh.beforeMeta,
       { timeout: 10000 }
     );
-    console.log("✓ clicking Open on the embedded board card opens Synthetic.board in InfiniteBoardView");
+    const updatedMeta = await page.evaluate(() => document.querySelector(".markdown-preview-view .infinite-board-embed-meta")?.textContent ?? "");
+    await page.evaluate(async ({ boardPath, raw }) => {
+      await app.vault.modify(app.vault.getAbstractFileByPath(boardPath), raw);
+    }, { boardPath: embedBoardPath, raw: liveRefresh.origRaw });
+    await page.waitForFunction(
+      (prev) => (document.querySelector(".markdown-preview-view .infinite-board-embed-meta")?.textContent ?? "") === prev,
+      liveRefresh.beforeMeta,
+      { timeout: 10000 }
+    );
+    console.log(`✓ embedded .board card refreshes live on save (${liveRefresh.beforeMeta} -> ${updatedMeta} -> restored)`);
+
+    // Host check 2: Page Preview (hover preview) renders ![[EmbedTarget.board]] inside popover
+    const hoverInfo = await page.evaluate(({ mdPath, boardPath }) => {
+      const linkEl = document.querySelector(".markdown-preview-view a.internal-link");
+      if (!linkEl) return { found: false };
+      app.workspace.trigger("hover-link", {
+        event: new MouseEvent("mouseover", { bubbles: true, cancelable: true }),
+        source: "preview",
+        hoverParent: window.embedCheckLeaf.view,
+        targetEl: linkEl,
+        linktext: boardPath,
+        sourcePath: mdPath
+      });
+      return { found: true };
+    }, { mdPath: embedMdPath, boardPath: embedBoardPath });
+    assert.equal(hoverInfo.found, true, "Reading View must expose internal link for hover preview");
+    await page.waitForFunction(() => {
+      const c = document.querySelector(".popover.hover-popover .infinite-board-embed-card canvas.infinite-board-embed-canvas");
+      const meta = document.querySelector(".popover.hover-popover .infinite-board-embed-meta")?.textContent ?? "";
+      return Boolean(c && c.width > 10 && c.height > 10 && meta && !meta.includes("加载") && !meta.toLowerCase().includes("loading"));
+    }, null, { timeout: 10000 });
+    const hoverCanvas = await page.evaluate(() => {
+      const c = document.querySelector(".popover.hover-popover .infinite-board-embed-card canvas.infinite-board-embed-canvas");
+      return { width: c?.width ?? 0, height: c?.height ?? 0 };
+    });
+    assert.ok(hoverCanvas.width > 0 && hoverCanvas.height > 0, "Hover preview popover must render a non-empty canvas");
+    await page.keyboard.press("Escape");
+    await page.evaluate(() => document.querySelectorAll(".popover.hover-popover").forEach((el) => el.remove()));
+    console.log(`✓ Obsidian Page Preview hover popover renders EmbedTarget.board (${hoverCanvas.width}x${hoverCanvas.height})`);
+
+    await page.locator(".markdown-preview-view .infinite-board-embed-open").click();
+    await page.waitForFunction((boardPath) =>
+      app.workspace.getLeavesOfType("infinite-board-view").some((leaf) => leaf.view.file?.path === boardPath),
+      embedBoardPath,
+      { timeout: 10000 }
+    );
+    console.log("✓ clicking Open on the embedded board card opens EmbedTarget.board in InfiniteBoardView");
 
     await page.evaluate(async (mdPath) => {
       const embedLeaf = window.embedCheckLeaf;
@@ -342,6 +427,35 @@ try {
       if (mdFile) await app.vault.delete(mdFile);
       delete window.embedCheckLeaf;
     }, embedMdPath);
+
+    // Host check 3: Obsidian Canvas file node referencing EmbedTarget.board renders cleanly
+    await page.evaluate(async ({ cPath, boardPath }) => {
+      const existing = app.vault.getAbstractFileByPath(cPath);
+      if (existing) await app.vault.delete(existing);
+      const doc = {
+        nodes: [{ id: "board-node-1", type: "file", file: boardPath, x: 0, y: 0, width: 640, height: 360 }],
+        edges: []
+      };
+      const cFile = await app.vault.create(cPath, JSON.stringify(doc, null, 2));
+      const leaf = app.workspace.getLeaf("tab");
+      await leaf.openFile(cFile);
+      window.canvasCheckLeaf = leaf;
+    }, { cPath: canvasPath, boardPath: embedBoardPath });
+    await page.waitForSelector(".canvas-node .infinite-board-canvas, .canvas-node .infinite-board-embed-card canvas.infinite-board-embed-canvas", { timeout: 10000 });
+    const canvasNodeInfo = await page.evaluate(() => {
+      const el = document.querySelector(".canvas-node .infinite-board-canvas, .canvas-node .infinite-board-embed-card canvas.infinite-board-embed-canvas");
+      return { tag: el?.tagName ?? "", width: el?.width ?? 0, height: el?.height ?? 0, cls: el?.className ?? "" };
+    });
+    assert.ok(canvasNodeInfo.width > 0 && canvasNodeInfo.height > 0, `Canvas board node must render a non-empty canvas: ${JSON.stringify(canvasNodeInfo)}`);
+    console.log(`✓ Obsidian Canvas node renders EmbedTarget.board (${canvasNodeInfo.cls} ${canvasNodeInfo.width}x${canvasNodeInfo.height})`);
+    await page.evaluate(async ({ cPath, boardPath }) => {
+      window.canvasCheckLeaf?.detach();
+      delete window.canvasCheckLeaf;
+      const cFile = app.vault.getAbstractFileByPath(cPath);
+      if (cFile) await app.vault.delete(cFile);
+      const bFile = app.vault.getAbstractFileByPath(boardPath);
+      if (bFile) await app.vault.delete(bFile);
+    }, { cPath: canvasPath, boardPath: embedBoardPath });
   }
   if (prepared) {
     await page.evaluate(async () => {
@@ -432,6 +546,55 @@ try {
     assert.equal(recovered.count, 1, "CR49: exactly one new recovery file must be created");
     assert.equal(recovered.x, 876, "CR49: must recover the exact target snapshotId (876), never the same-path same-sessionId decoy (111)");
     console.log("✓ forced tab closure retains an actionable plugin-session snapshot and CR49 exact snapshotId selection saves it");
+  }
+  // Host check 4: 2-cycle plugin disable -> re-enable hot-reload safety (no duplicate ribbons/commands/embed leaks)
+  {
+    const hotReloadErrors = [];
+    const onPageError = (err) => hotReloadErrors.push(err?.stack ? String(err.stack) : String(err));
+    page.on("pageerror", onPageError);
+    try {
+      const countRibbons = () =>
+        document.querySelectorAll('.side-dock-ribbon-action[aria-label="新建无限画布"], .side-dock-ribbon-action[aria-label="New Infinite Board"]').length;
+      for (let cycle = 1; cycle <= 2; cycle += 1) {
+        const disabled = await page.evaluate(async (ribbonFnSrc) => {
+          const getRibbons = eval(`(${ribbonFnSrc})`);
+          await app.plugins.disablePlugin("infinite-board-dev");
+          return {
+            hasPlugin: Boolean(app.plugins.plugins["infinite-board-dev"]),
+            hasEmbed: Boolean(app.embedRegistry?.embedByExtension?.board),
+            hasCmd: Boolean(app.commands.commands["infinite-board-dev:open-welcome-guide"]),
+            ribbons: getRibbons()
+          };
+        }, countRibbons.toString());
+        assert.deepEqual(disabled, { hasPlugin: false, hasEmbed: false, hasCmd: false, ribbons: 0 }, `Hot-reload cycle ${cycle} disable must leave zero plugin/embed/command/ribbon residue`);
+
+        const enabled = await page.evaluate(async (ribbonFnSrc) => {
+          const getRibbons = eval(`(${ribbonFnSrc})`);
+          await app.plugins.enablePlugin("infinite-board-dev");
+          return {
+            hasPlugin: Boolean(app.plugins.plugins["infinite-board-dev"]),
+            embedType: typeof app.embedRegistry?.embedByExtension?.board,
+            hasCmd: Boolean(app.commands.commands["infinite-board-dev:open-welcome-guide"]),
+            ribbons: getRibbons()
+          };
+        }, countRibbons.toString());
+        assert.deepEqual(enabled, { hasPlugin: true, embedType: "function", hasCmd: true, ribbons: 1 }, `Hot-reload cycle ${cycle} enable must restore exactly 1 plugin/embed/command/ribbon`);
+      }
+      await page.evaluate(async () => {
+        const leaf = app.workspace.getLeaf("tab");
+        await leaf.openFile(app.vault.getAbstractFileByPath("Synthetic.board"));
+        window.hotReloadLeaf = leaf;
+      });
+      await page.locator(".infinite-board-canvas").first().waitFor({ state: "visible", timeout: 10000 });
+      await page.evaluate(() => {
+        window.hotReloadLeaf?.detach();
+        delete window.hotReloadLeaf;
+      });
+      assert.equal(hotReloadErrors.length, 0, `Hot-reload must emit 0 uncaught page errors: ${hotReloadErrors.join("; ")}`);
+      console.log("✓ 2-cycle plugin disable/re-enable hot-reload leaves zero duplicate commands, ribbons or embed leaks");
+    } finally {
+      page.off("pageerror", onPageError);
+    }
   }
   console.log(JSON.stringify({ isolatedProfile: profile, vault, url: page.url(), title: await page.title(), text: (await page.locator("body").innerText()).slice(0, 1000) }, null, 2));
 } finally {
