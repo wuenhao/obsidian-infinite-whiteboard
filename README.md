@@ -33,7 +33,7 @@ Real corner-safe calligraphy stabilization and speed taper. Pause half a second 
 
 ### Native to Obsidian · 笔记变卡片，画板嵌笔记
 
-Drop any note onto a board as a live excerpt card. Embed any board back inside Markdown with `![[Your Board.board]]` — live theme-aware preview, zero extra PNG clutter.
+Drop any note onto a board as a live excerpt card. Embed any board back inside Markdown with `![[Your Board.board]]` — rendered natively in **Live Preview, Reading View, Page Preview hover, and Obsidian Canvas**, refreshing automatically on save with theme-aware ink inversion and zero extra PNG clutter.
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/wuenhao/obsidian-infinite-whiteboard/HEAD/docs/screenshots/showcase-obsidian-native.png" alt="Linked note cards and live Markdown embed preview" width="100%">
@@ -61,7 +61,8 @@ Full **Chinese & English** UI (follows Obsidian automatically), adaptive toolbar
 ## Built to Protect Your Notes · 绝不丢笔记
 
 - **100% Local-First** — No servers, no accounts, no telemetry, no network requests.
-- **Zero Legacy Damage** — `.board` files use schema v6 with continuous v1–v5 migration, immutable pre-migration backups, and locked legacy stroke rendering.
+- **Zero Legacy Damage** — Opening legacy `.board` files performs zero writes. Schema v6 keeps continuous v1–v5 migration, immutable pre-migration backups, and locked legacy stroke rendering. *If you use Obsidian Sync, please update all devices before editing boards with new schema v6 elements.*
+- **Local Crash Recovery** — Local IndexedDB checkpoints and emergency session recovery protect unsaved strokes and uncommitted text drafts across crashes, forced closes, or disk write errors, saving verified recovery copies without ever overwriting original boards.
 - **Sync Conflict Protection** — Parallel edits across devices are preserved as conflict copies instead of being silently overwritten.
 
 ## Quick Start · 3 步上手

@@ -35,7 +35,7 @@
   - **17 组核心数据安全与状态机脚本（`scripts/check-foundation.mjs`）**：
     - **格式迁移与备份**：`v1`–`v6` 无损迁移、升级前原字节备份校验、损坏画板只读修复副本（`check-format-migrations.mjs`、`check-migration-backup.mjs`）。
     - **保存与同步边界**：冲突双副本保留、输入期延迟保存、IME 组合态保护、外部读取失败恢复（`check-save-boundaries.mjs`、`check-session-race.mjs`、`check-document-isolation.mjs`）。
-    - **崩溃恢复全集（`CR01`–`CR75`）**：修订号严格绑定、后台转存与显式丢弃分离、预初始化孤儿迁移保留保护状态、读取异常不误删、连续失败不重复镜像、卸载共享身份、草稿与 Pencil 双期限分离（`check-crash-recovery.mjs`）。
+    - **崩溃恢复全集（`CR01`–`CR86`）**：修订号严格绑定、后台转存与显式丢弃分离、预初始化孤儿独立队列与开库失败内存兜底、活跃槽位被替换时的直接孤儿保留、排队与 `stale` 同内容 alias 关联、弹窗保存/丢弃行级互斥、精确 ACK 提交后清理与仅重试 ACK、预初始化 16 条 / 16 MiB 统一预算、全局 alias 上限、读取异常不误删、连续失败不重复镜像、卸载共享身份、草稿与 Pencil 双期限分离（`check-crash-recovery.mjs`）。
     - **附件清理防误删**：IDB 不可用 fail-closed、跨视图在途导入保护、逐文件 `TFile` 身份复检（防止 Sync 同路径同 stat 替换误删）。
     - **嵌入契约（`CR76`）**：原生 `embedRegistry` 注册/刷新/点击打开/归属保护卸载、图片失效立即使在途解码失效、首屏加载去重，以及不支持时平滑回退 `registerMarkdownPostProcessor`（`check-board-embed.mjs`）。
 
@@ -53,7 +53,7 @@
 - **命令**：`node scripts/check-acceptance-features.mjs`、`node scripts/check-indexeddb-recovery.mjs`（双引擎）
 - **必过标准**：
   - 5 类元素（笔画/图片/文字便利贴/笔记卡片/图形连线）、4×5 纸张底纹、Hold-to-Shape、PNG/PDF 导出、旋转文本框完成按钮位于 `visualViewport` 内且可点击、设置页与 Light/Dark × 3 形态无报错无溢出。
-  - 真实浏览器 IndexedDB：重载恢复、同 scope 并发胜出、配额上限保护、事务回滚与重载前零未捕获异常。
+  - 真实浏览器 IndexedDB：重载恢复、同 scope 并发胜出、配额上限保护、事务回滚、已验证孤儿整页重载存活（`CR77-IDB`）与重载前零未捕获异常。
 
 ### Gate 5：大规模性能与包体积预算（自动化，~5s）
 - **命令**：`node scripts/check-perf-budget.mjs`
@@ -61,7 +61,7 @@
   - `parseMs ≤ 80 ms`、`serializeWarmMs ≤ 15 ms`、`serializeMutatedMs ≤ 15 ms`、`indexMs ≤ 25 ms`、`queryMs ≤ 5 ms`。
   - `main.js ≤ 1,415,577 B`（`1.35 MiB` 硬上限）。
 - **包体积预警线（黄牌治理）**：
-  - 剩余预算 **< 100 KiB** 时触发黄牌预警（当前余量约 `91.5 KiB`）：大版本合入新功能前必须评估体积增量，必要时先做瘦身或模块治理，禁止临发版调高预算上限。
+  - 剩余预算 **< 100 KiB** 时触发黄牌预警（当前 `1,348,615 / 1,415,577 B`，余量约 `65.4 KiB`）：大版本合入新功能前必须评估体积增量，必要时先做瘦身或模块治理，禁止临发版调高预算上限。
 
 ### Gate 6：真实隔离 Obsidian 宿主 E2E（自动化，~15–20s）
 - **命令**：`OBSIDIAN_CHECK_WELCOME=upgrade node scripts/check-obsidian-host.mjs`（独立临时 Vault + 独立 Profile，绝不触碰日常库）
