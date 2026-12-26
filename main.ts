@@ -1,5 +1,6 @@
 import * as obsidian from "obsidian";
 import { Notice, Platform, Plugin, TFile, TFolder, normalizePath } from "obsidian";
+import { InFlightAssetRegistry } from "./src/assets/in-flight-asset-registry";
 import { setActiveLanguage, setHostLocaleReader, t } from "./src/i18n";
 import { emptyBoard } from "./src/model/board";
 import { deepClone } from "./src/model/clone";
@@ -22,6 +23,7 @@ export default class InfiniteBoardPlugin extends Plugin {
   settings: PluginSettings = deepClone(DEFAULT_SETTINGS);
   readonly unsavedRecovery = new UnsavedBoardRecovery();
   readonly recoveryCoordinator = new BoardRecoveryCoordinator(this.unsavedRecovery);
+  readonly inFlightAssets = new InFlightAssetRegistry();
   private saveSettingsTimer = 0;
   private ribbonIconEl: HTMLElement | null = null;
   private pendingSettingsSave: Promise<void> | null = null;

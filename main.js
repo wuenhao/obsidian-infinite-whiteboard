@@ -35,6 +35,54 @@ module.exports = __toCommonJS(main_exports);
 var obsidian2 = __toESM(require("obsidian"));
 var import_obsidian30 = require("obsidian");
 
+// src/assets/in-flight-asset-registry.ts
+var InFlightAssetRegistry = class {
+  constructor() {
+    this.activeTokens = /* @__PURE__ */ new Set();
+    this.pathRefCounts = /* @__PURE__ */ new Map();
+    this.mutVersion = 0;
+  }
+  get version() {
+    return this.mutVersion;
+  }
+  beginImport() {
+    const token = Symbol("in-flight-import");
+    this.activeTokens.add(token);
+    this.mutVersion += 1;
+    return token;
+  }
+  endImport(token) {
+    if (this.activeTokens.delete(token)) {
+      this.mutVersion += 1;
+    }
+  }
+  protectPath(path) {
+    var _a;
+    this.pathRefCounts.set(path, ((_a = this.pathRefCounts.get(path)) != null ? _a : 0) + 1);
+    this.mutVersion += 1;
+    let released = false;
+    return () => {
+      var _a2;
+      if (released) return;
+      released = true;
+      const next = ((_a2 = this.pathRefCounts.get(path)) != null ? _a2 : 1) - 1;
+      if (next <= 0) this.pathRefCounts.delete(path);
+      else this.pathRefCounts.set(path, next);
+      this.mutVersion += 1;
+    };
+  }
+  hasActiveImports() {
+    return this.activeTokens.size > 0;
+  }
+  isProtected(path) {
+    var _a;
+    return ((_a = this.pathRefCounts.get(path)) != null ? _a : 0) > 0;
+  }
+  snapshotPaths() {
+    return new Set(this.pathRefCounts.keys());
+  }
+};
+
 // src/i18n/en.ts
 var EN = {
   // General & common
@@ -2201,6 +2249,203 @@ function toRecoveryMetadata(snapshot) {
   };
 }
 
+// src/persistence/recovery-store.ts
+function buildReferenceFingerprint(metas, heads) {
+  const metaParts = metas.map((m) => {
+    var _a;
+    return `${m.snapshotId}:${m.scopeKey}:${m.sequence}:${(_a = m.draftRevision) != null ? _a : 0}:${m.boardCopyVerified ? 1 : 0}:${m.capturedAt}:${[...m.assetPaths].sort().join(",")}`;
+  }).sort();
+  const headParts = heads.map((h) => {
+    var _a, _b;
+    return `${h.scopeKey}:${h.latestSequence}:${(_a = h.latestDraftRevision) != null ? _a : 0}:${h.ackedSequence}:${(_b = h.ackedDraftRevision) != null ? _b : 0}:${h.updatedAt}`;
+  }).sort();
+  return `${metaParts.join("|")}#${headParts.join("|")}`;
+}
+var MemoryRecoveryStore = class {
+  constructor() {
+    this.mode = "memory-fallback";
+    this.snapshots = /* @__PURE__ */ new Map();
+    this.metadata = /* @__PURE__ */ new Map();
+    this.heads = /* @__PURE__ */ new Map();
+  }
+  async putIfNewer(snapshot, quota) {
+    var _a, _b, _c, _d, _e, _f, _g, _h;
+    if (snapshot.byteLength > quota.hardBytes) {
+      return { stored: false, reason: "oversized" };
+    }
+    const existingHead = this.heads.get(snapshot.scopeKey);
+    const incomingDraftRev = (_b = (_a = snapshot.draft) == null ? void 0 : _a.draftRevision) != null ? _b : 0;
+    if (existingHead) {
+      const olderThanLatest = snapshot.sequence < existingHead.latestSequence || snapshot.sequence === existingHead.latestSequence && incomingDraftRev <= ((_c = existingHead.latestDraftRevision) != null ? _c : 0);
+      const olderThanAcked = snapshot.sequence <= existingHead.ackedSequence && !(snapshot.draft && incomingDraftRev > ((_d = existingHead.ackedDraftRevision) != null ? _d : 0));
+      if (olderThanLatest || olderThanAcked) {
+        return { stored: false, reason: "stale" };
+      }
+    }
+    const scopeRecords = [...this.metadata.values()].filter(
+      (m) => m.vaultScope === snapshot.vaultScope && m.channel === snapshot.channel
+    );
+    const { evictIds, canFit } = selectEvictableSnapshotIds(
+      scopeRecords,
+      this.heads,
+      { scopeKey: snapshot.scopeKey, byteLength: snapshot.byteLength },
+      snapshot.capturedAt,
+      quota
+    );
+    if (!canFit) {
+      return { stored: false, reason: "quota", evictedCount: 0 };
+    }
+    for (const id of evictIds) {
+      this.snapshots.delete(id);
+      this.metadata.delete(id);
+    }
+    const meta = toRecoveryMetadata(snapshot);
+    this.snapshots.set(snapshot.snapshotId, snapshot);
+    this.metadata.set(snapshot.snapshotId, meta);
+    this.heads.set(snapshot.scopeKey, {
+      scopeKey: snapshot.scopeKey,
+      vaultScope: snapshot.vaultScope,
+      channel: snapshot.channel,
+      latestSnapshotId: snapshot.snapshotId,
+      latestSequence: Math.max((_e = existingHead == null ? void 0 : existingHead.latestSequence) != null ? _e : -1, snapshot.sequence),
+      latestDraftRevision: Math.max((_f = existingHead == null ? void 0 : existingHead.latestDraftRevision) != null ? _f : 0, incomingDraftRev),
+      ackedSequence: (_g = existingHead == null ? void 0 : existingHead.ackedSequence) != null ? _g : -1,
+      ackedDraftRevision: (_h = existingHead == null ? void 0 : existingHead.ackedDraftRevision) != null ? _h : 0,
+      updatedAt: snapshot.capturedAt
+    });
+    const sameScope = [...this.metadata.values()].filter((m) => m.scopeKey === snapshot.scopeKey).sort(compareRecoveryOrder);
+    for (let i = 2; i < sameScope.length; i += 1) {
+      const candidate = sameScope[i];
+      if (candidate.boardCopyVerified && candidate.hasDraft) continue;
+      this.snapshots.delete(candidate.snapshotId);
+      this.metadata.delete(candidate.snapshotId);
+    }
+    return { stored: true, evictedCount: evictIds.length };
+  }
+  async acknowledge(scopeKey, sequence, snapshotId, ackedDraftRevision) {
+    var _a, _b, _c, _d, _e, _f;
+    if (snapshotId) {
+      const target = this.metadata.get(snapshotId);
+      if (!target || target.scopeKey !== scopeKey || target.sequence > sequence) return false;
+      this.metadata.delete(snapshotId);
+      this.snapshots.delete(snapshotId);
+      const hasRemainingForScope = [...this.metadata.values()].some((m) => m.scopeKey === scopeKey);
+      const existingHead2 = this.heads.get(scopeKey);
+      if (existingHead2 && !hasRemainingForScope) {
+        this.heads.set(scopeKey, {
+          ...existingHead2,
+          ackedSequence: Math.max(existingHead2.ackedSequence, sequence),
+          ackedDraftRevision: Math.max((_a = existingHead2.ackedDraftRevision) != null ? _a : 0, (_b = ackedDraftRevision != null ? ackedDraftRevision : target.draftRevision) != null ? _b : 0),
+          updatedAt: Date.now()
+        });
+      }
+      return true;
+    }
+    const existingHead = this.heads.get(scopeKey);
+    const hasScopeMetas = [...this.metadata.values()].some((m) => m.scopeKey === scopeKey);
+    if (!existingHead && !hasScopeMetas) {
+      return false;
+    }
+    const nextAckedSeq = Math.max((_c = existingHead == null ? void 0 : existingHead.ackedSequence) != null ? _c : -1, sequence);
+    const nextAckedDraftRev = ackedDraftRevision !== void 0 ? Math.max((_d = existingHead == null ? void 0 : existingHead.ackedDraftRevision) != null ? _d : 0, ackedDraftRevision) : (_e = existingHead == null ? void 0 : existingHead.ackedDraftRevision) != null ? _e : 0;
+    const nextHead = existingHead ? {
+      ...existingHead,
+      latestSequence: Math.max(existingHead.latestSequence, nextAckedSeq),
+      ackedSequence: nextAckedSeq,
+      ackedDraftRevision: nextAckedDraftRev,
+      updatedAt: Date.now()
+    } : void 0;
+    if (nextHead) {
+      this.heads.set(scopeKey, nextHead);
+    }
+    let removed = false;
+    for (const [id, meta] of [...this.metadata.entries()]) {
+      if (meta.scopeKey !== scopeKey) continue;
+      if (nextHead && !isSnapshotUnresolved(meta, nextHead)) {
+        this.metadata.delete(id);
+        this.snapshots.delete(id);
+        removed = true;
+      } else if (!nextHead && meta.sequence <= nextAckedSeq && !(meta.boardCopyVerified && meta.hasDraft) && !(meta.hasDraft && ((_f = meta.draftRevision) != null ? _f : 0) > nextAckedDraftRev)) {
+        this.metadata.delete(id);
+        this.snapshots.delete(id);
+        removed = true;
+      }
+    }
+    return removed;
+  }
+  async listPendingMetadata(vaultScope, channel) {
+    const out = [];
+    for (const meta of this.metadata.values()) {
+      if (meta.vaultScope !== vaultScope || meta.channel !== channel) continue;
+      if (!isSnapshotUnresolved(meta, this.heads.get(meta.scopeKey))) continue;
+      out.push(meta);
+    }
+    return out.sort((a, b) => {
+      if (a.scopeKey === b.scopeKey) return compareRecoveryOrder(a, b);
+      return b.capturedAt - a.capturedAt;
+    });
+  }
+  async readSnapshot(snapshotId) {
+    var _a;
+    return (_a = this.snapshots.get(snapshotId)) != null ? _a : null;
+  }
+  async markBoardRecoveredKeepDraft(snapshotId) {
+    const snap = this.snapshots.get(snapshotId);
+    const meta = this.metadata.get(snapshotId);
+    if (!snap || !meta) return false;
+    this.snapshots.set(snapshotId, { ...snap, boardCopyVerified: true });
+    this.metadata.set(snapshotId, { ...meta, boardCopyVerified: true });
+    return true;
+  }
+  async deleteSnapshot(snapshotId) {
+    var _a, _b;
+    const meta = this.metadata.get(snapshotId);
+    const hadMeta = this.metadata.delete(snapshotId);
+    const hadSnap = this.snapshots.delete(snapshotId);
+    if (meta) {
+      const hasRemaining = [...this.metadata.values()].some((m) => m.scopeKey === meta.scopeKey);
+      const head = this.heads.get(meta.scopeKey);
+      if (head && !hasRemaining) {
+        this.heads.set(meta.scopeKey, {
+          ...head,
+          ackedSequence: Math.max(head.ackedSequence, meta.sequence),
+          ackedDraftRevision: Math.max((_a = head.ackedDraftRevision) != null ? _a : 0, (_b = meta.draftRevision) != null ? _b : 0),
+          updatedAt: Date.now()
+        });
+      }
+    }
+    return hadMeta || hadSnap;
+  }
+  async listProtectedAssetPaths(vaultScope, channel) {
+    const refs = /* @__PURE__ */ new Set();
+    const pending = await this.listPendingMetadata(vaultScope, channel);
+    for (const meta of pending) {
+      for (const path of meta.assetPaths) refs.add(path);
+    }
+    return refs;
+  }
+  async listProtectedAssetPathsForVault(vaultScope) {
+    return (await this.readVaultReferenceState(vaultScope)).refs;
+  }
+  async readVaultReferenceState(vaultScope) {
+    const metas = [];
+    const heads = [];
+    const refs = /* @__PURE__ */ new Set();
+    for (const h of this.heads.values()) {
+      if (h.vaultScope === vaultScope) heads.push(h);
+    }
+    for (const meta of this.metadata.values()) {
+      if (meta.vaultScope !== vaultScope) continue;
+      metas.push(meta);
+      if (!isSnapshotUnresolved(meta, this.heads.get(meta.scopeKey))) continue;
+      for (const path of meta.assetPaths) refs.add(path);
+    }
+    return { refs, fingerprint: buildReferenceFingerprint(metas, heads) };
+  }
+  close() {
+  }
+};
+
 // src/persistence/recovery-validation.ts
 var textEncoder = new TextEncoder();
 function utf8ByteLength(text) {
@@ -2277,7 +2522,7 @@ function validateRecoverySnapshot(record2, expectedVaultScope, expectedChannel, 
 
 // src/persistence/indexeddb-recovery-store.ts
 var DB_NAME = "infinite-board-recovery-v1";
-var DB_VERSION = 2;
+var DB_VERSION = 3;
 var STORE_SNAPSHOTS = "snapshots";
 var STORE_METADATA = "metadata";
 var STORE_HEADS = "heads";
@@ -2344,6 +2589,9 @@ var IndexedDbRecoveryStore = class _IndexedDbRecoveryStore {
         }
         if (!heads.indexNames.contains("byVaultChannel")) {
           heads.createIndex("byVaultChannel", ["vaultScope", "channel"], { unique: false });
+        }
+        if (!heads.indexNames.contains("byVaultScope")) {
+          heads.createIndex("byVaultScope", "vaultScope", { unique: false });
         }
       };
       req.onsuccess = () => {
@@ -2618,208 +2866,59 @@ var IndexedDbRecoveryStore = class _IndexedDbRecoveryStore {
    * recovery-referenced attachments, without ever exposing snapshot bodies.
    */
   async listProtectedAssetPathsForVault(vaultScope) {
+    return (await this.readVaultReferenceState(vaultScope)).refs;
+  }
+  async readVaultReferenceState(vaultScope) {
     const tx = this.db.transaction([STORE_METADATA, STORE_HEADS], "readonly");
     const done = transactionDone(tx);
-    const metaStore = tx.objectStore(STORE_METADATA);
-    const rawMetas = await requestToPromise(
-      metaStore.indexNames.contains("byVaultScope") ? metaStore.index("byVaultScope").getAll(vaultScope) : metaStore.getAll()
-    );
-    const rawHeads = await requestToPromise(tx.objectStore(STORE_HEADS).getAll());
-    await done;
-    const headMap = /* @__PURE__ */ new Map();
-    for (const h of rawHeads) {
-      if (h && typeof h.scopeKey === "string") headMap.set(h.scopeKey, h);
+    done.catch(() => {
+    });
+    try {
+      const metaStore = tx.objectStore(STORE_METADATA);
+      const headStore = tx.objectStore(STORE_HEADS);
+      const rawMetas = await requestToPromise(
+        metaStore.indexNames.contains("byVaultScope") ? metaStore.index("byVaultScope").getAll(vaultScope) : metaStore.getAll()
+      );
+      const rawHeads = await requestToPromise(
+        headStore.indexNames.contains("byVaultScope") ? headStore.index("byVaultScope").getAll(vaultScope) : headStore.getAll()
+      );
+      await done;
+      const metas = [];
+      for (const raw of rawMetas) {
+        if (!isValidRecoveryMetadata(raw)) {
+          throw new Error("Corrupt recovery metadata detected; refusing attachment cleanup");
+        }
+        if (raw.vaultScope === vaultScope) metas.push(raw);
+      }
+      const heads = [];
+      const headMap = /* @__PURE__ */ new Map();
+      for (const h of rawHeads) {
+        if (h && typeof h.scopeKey === "string" && h.vaultScope === vaultScope) {
+          heads.push(h);
+          headMap.set(h.scopeKey, h);
+        }
+      }
+      const refs = /* @__PURE__ */ new Set();
+      for (const meta of metas) {
+        if (!isSnapshotUnresolved(meta, headMap.get(meta.scopeKey))) continue;
+        for (const path of meta.assetPaths) refs.add(path);
+      }
+      return { refs, fingerprint: buildReferenceFingerprint(metas, heads) };
+    } catch (error) {
+      try {
+        tx.abort();
+      } catch (e) {
+      }
+      await done.catch(() => {
+      });
+      throw error;
     }
-    const refs = /* @__PURE__ */ new Set();
-    for (const raw of rawMetas) {
-      if (!isValidRecoveryMetadata(raw) || raw.vaultScope !== vaultScope) continue;
-      if (!isSnapshotUnresolved(raw, headMap.get(raw.scopeKey))) continue;
-      for (const path of raw.assetPaths) refs.add(path);
-    }
-    return refs;
   }
   close() {
     try {
       this.db.close();
     } catch (e) {
     }
-  }
-};
-
-// src/persistence/recovery-store.ts
-var MemoryRecoveryStore = class {
-  constructor() {
-    this.mode = "memory-fallback";
-    this.snapshots = /* @__PURE__ */ new Map();
-    this.metadata = /* @__PURE__ */ new Map();
-    this.heads = /* @__PURE__ */ new Map();
-  }
-  async putIfNewer(snapshot, quota) {
-    var _a, _b, _c, _d, _e, _f, _g, _h;
-    if (snapshot.byteLength > quota.hardBytes) {
-      return { stored: false, reason: "oversized" };
-    }
-    const existingHead = this.heads.get(snapshot.scopeKey);
-    const incomingDraftRev = (_b = (_a = snapshot.draft) == null ? void 0 : _a.draftRevision) != null ? _b : 0;
-    if (existingHead) {
-      const olderThanLatest = snapshot.sequence < existingHead.latestSequence || snapshot.sequence === existingHead.latestSequence && incomingDraftRev <= ((_c = existingHead.latestDraftRevision) != null ? _c : 0);
-      const olderThanAcked = snapshot.sequence <= existingHead.ackedSequence && !(snapshot.draft && incomingDraftRev > ((_d = existingHead.ackedDraftRevision) != null ? _d : 0));
-      if (olderThanLatest || olderThanAcked) {
-        return { stored: false, reason: "stale" };
-      }
-    }
-    const scopeRecords = [...this.metadata.values()].filter(
-      (m) => m.vaultScope === snapshot.vaultScope && m.channel === snapshot.channel
-    );
-    const { evictIds, canFit } = selectEvictableSnapshotIds(
-      scopeRecords,
-      this.heads,
-      { scopeKey: snapshot.scopeKey, byteLength: snapshot.byteLength },
-      snapshot.capturedAt,
-      quota
-    );
-    if (!canFit) {
-      return { stored: false, reason: "quota", evictedCount: 0 };
-    }
-    for (const id of evictIds) {
-      this.snapshots.delete(id);
-      this.metadata.delete(id);
-    }
-    const meta = toRecoveryMetadata(snapshot);
-    this.snapshots.set(snapshot.snapshotId, snapshot);
-    this.metadata.set(snapshot.snapshotId, meta);
-    this.heads.set(snapshot.scopeKey, {
-      scopeKey: snapshot.scopeKey,
-      vaultScope: snapshot.vaultScope,
-      channel: snapshot.channel,
-      latestSnapshotId: snapshot.snapshotId,
-      latestSequence: Math.max((_e = existingHead == null ? void 0 : existingHead.latestSequence) != null ? _e : -1, snapshot.sequence),
-      latestDraftRevision: Math.max((_f = existingHead == null ? void 0 : existingHead.latestDraftRevision) != null ? _f : 0, incomingDraftRev),
-      ackedSequence: (_g = existingHead == null ? void 0 : existingHead.ackedSequence) != null ? _g : -1,
-      ackedDraftRevision: (_h = existingHead == null ? void 0 : existingHead.ackedDraftRevision) != null ? _h : 0,
-      updatedAt: snapshot.capturedAt
-    });
-    const sameScope = [...this.metadata.values()].filter((m) => m.scopeKey === snapshot.scopeKey).sort(compareRecoveryOrder);
-    for (let i = 2; i < sameScope.length; i += 1) {
-      const candidate = sameScope[i];
-      if (candidate.boardCopyVerified && candidate.hasDraft) continue;
-      this.snapshots.delete(candidate.snapshotId);
-      this.metadata.delete(candidate.snapshotId);
-    }
-    return { stored: true, evictedCount: evictIds.length };
-  }
-  async acknowledge(scopeKey, sequence, snapshotId, ackedDraftRevision) {
-    var _a, _b, _c, _d, _e, _f;
-    if (snapshotId) {
-      const target = this.metadata.get(snapshotId);
-      if (!target || target.scopeKey !== scopeKey || target.sequence > sequence) return false;
-      this.metadata.delete(snapshotId);
-      this.snapshots.delete(snapshotId);
-      const hasRemainingForScope = [...this.metadata.values()].some((m) => m.scopeKey === scopeKey);
-      const existingHead2 = this.heads.get(scopeKey);
-      if (existingHead2 && !hasRemainingForScope) {
-        this.heads.set(scopeKey, {
-          ...existingHead2,
-          ackedSequence: Math.max(existingHead2.ackedSequence, sequence),
-          ackedDraftRevision: Math.max((_a = existingHead2.ackedDraftRevision) != null ? _a : 0, (_b = ackedDraftRevision != null ? ackedDraftRevision : target.draftRevision) != null ? _b : 0),
-          updatedAt: Date.now()
-        });
-      }
-      return true;
-    }
-    const existingHead = this.heads.get(scopeKey);
-    const hasScopeMetas = [...this.metadata.values()].some((m) => m.scopeKey === scopeKey);
-    if (!existingHead && !hasScopeMetas) {
-      return false;
-    }
-    const nextAckedSeq = Math.max((_c = existingHead == null ? void 0 : existingHead.ackedSequence) != null ? _c : -1, sequence);
-    const nextAckedDraftRev = ackedDraftRevision !== void 0 ? Math.max((_d = existingHead == null ? void 0 : existingHead.ackedDraftRevision) != null ? _d : 0, ackedDraftRevision) : (_e = existingHead == null ? void 0 : existingHead.ackedDraftRevision) != null ? _e : 0;
-    const nextHead = existingHead ? {
-      ...existingHead,
-      latestSequence: Math.max(existingHead.latestSequence, nextAckedSeq),
-      ackedSequence: nextAckedSeq,
-      ackedDraftRevision: nextAckedDraftRev,
-      updatedAt: Date.now()
-    } : void 0;
-    if (nextHead) {
-      this.heads.set(scopeKey, nextHead);
-    }
-    let removed = false;
-    for (const [id, meta] of [...this.metadata.entries()]) {
-      if (meta.scopeKey !== scopeKey) continue;
-      if (nextHead && !isSnapshotUnresolved(meta, nextHead)) {
-        this.metadata.delete(id);
-        this.snapshots.delete(id);
-        removed = true;
-      } else if (!nextHead && meta.sequence <= nextAckedSeq && !(meta.boardCopyVerified && meta.hasDraft) && !(meta.hasDraft && ((_f = meta.draftRevision) != null ? _f : 0) > nextAckedDraftRev)) {
-        this.metadata.delete(id);
-        this.snapshots.delete(id);
-        removed = true;
-      }
-    }
-    return removed;
-  }
-  async listPendingMetadata(vaultScope, channel) {
-    const out = [];
-    for (const meta of this.metadata.values()) {
-      if (meta.vaultScope !== vaultScope || meta.channel !== channel) continue;
-      if (!isSnapshotUnresolved(meta, this.heads.get(meta.scopeKey))) continue;
-      out.push(meta);
-    }
-    return out.sort((a, b) => {
-      if (a.scopeKey === b.scopeKey) return compareRecoveryOrder(a, b);
-      return b.capturedAt - a.capturedAt;
-    });
-  }
-  async readSnapshot(snapshotId) {
-    var _a;
-    return (_a = this.snapshots.get(snapshotId)) != null ? _a : null;
-  }
-  async markBoardRecoveredKeepDraft(snapshotId) {
-    const snap = this.snapshots.get(snapshotId);
-    const meta = this.metadata.get(snapshotId);
-    if (!snap || !meta) return false;
-    this.snapshots.set(snapshotId, { ...snap, boardCopyVerified: true });
-    this.metadata.set(snapshotId, { ...meta, boardCopyVerified: true });
-    return true;
-  }
-  async deleteSnapshot(snapshotId) {
-    var _a, _b;
-    const meta = this.metadata.get(snapshotId);
-    const hadMeta = this.metadata.delete(snapshotId);
-    const hadSnap = this.snapshots.delete(snapshotId);
-    if (meta) {
-      const hasRemaining = [...this.metadata.values()].some((m) => m.scopeKey === meta.scopeKey);
-      const head = this.heads.get(meta.scopeKey);
-      if (head && !hasRemaining) {
-        this.heads.set(meta.scopeKey, {
-          ...head,
-          ackedSequence: Math.max(head.ackedSequence, meta.sequence),
-          ackedDraftRevision: Math.max((_a = head.ackedDraftRevision) != null ? _a : 0, (_b = meta.draftRevision) != null ? _b : 0),
-          updatedAt: Date.now()
-        });
-      }
-    }
-    return hadMeta || hadSnap;
-  }
-  async listProtectedAssetPaths(vaultScope, channel) {
-    const refs = /* @__PURE__ */ new Set();
-    const pending = await this.listPendingMetadata(vaultScope, channel);
-    for (const meta of pending) {
-      for (const path of meta.assetPaths) refs.add(path);
-    }
-    return refs;
-  }
-  async listProtectedAssetPathsForVault(vaultScope) {
-    const refs = /* @__PURE__ */ new Set();
-    for (const meta of this.metadata.values()) {
-      if (meta.vaultScope !== vaultScope) continue;
-      if (!isSnapshotUnresolved(meta, this.heads.get(meta.scopeKey))) continue;
-      for (const path of meta.assetPaths) refs.add(path);
-    }
-    return refs;
-  }
-  close() {
   }
 };
 
@@ -3439,21 +3538,34 @@ var BoardRecoveryCoordinator = class {
     }
     return unresolved;
   }
-  async listProtectedAssetPaths() {
+  async listProtectedAssetState() {
     var _a;
+    if (!this.initialized || this.disposed) {
+      throw new Error("Recovery coordinator not initialized; refusing attachment cleanup");
+    }
     if (this.degradedReason === "indexeddb-open-failed") {
       throw new Error("Persistent recovery store unavailable; refusing attachment cleanup");
     }
     const refs = /* @__PURE__ */ new Set();
+    let storeFingerprint = "";
     if (this.vaultScope) {
       try {
-        const persisted = await this.store.listProtectedAssetPathsForVault(this.vaultScope);
-        for (const p of persisted) refs.add(p);
-      } catch (e) {
-        throw new Error("Failed to read persisted recovery asset references");
+        if (typeof this.store.readVaultReferenceState === "function") {
+          const state = await this.store.readVaultReferenceState(this.vaultScope);
+          for (const p of state.refs) refs.add(p);
+          storeFingerprint = state.fingerprint;
+        } else {
+          const persisted = await this.store.listProtectedAssetPathsForVault(this.vaultScope);
+          for (const p of persisted) refs.add(p);
+          storeFingerprint = [...persisted].sort().join(",");
+        }
+      } catch (error) {
+        throw error instanceof Error ? error : new Error("Failed to read persisted recovery asset references");
       }
     }
-    for (const queued of this.queuedByScope.values()) {
+    const queuedParts = [];
+    for (const [k, queued] of this.queuedByScope.entries()) {
+      queuedParts.push(`${k}:${queued.token}:${queued.params.editRevision}`);
       const board = (_a = queued.params.board) != null ? _a : queued.params.raw ? parseBoard(queued.params.raw) : null;
       if (board) {
         for (const el of board.elements) {
@@ -3461,7 +3573,9 @@ var BoardRecoveryCoordinator = class {
         }
       }
     }
+    const memParts = [];
     for (const snapshot of this.sessionMemory.list()) {
+      memParts.push(`${snapshot.key}:${snapshot.capturedAt}`);
       try {
         const parsed = parseBoard(snapshot.raw);
         for (const el of parsed.elements) {
@@ -3471,7 +3585,11 @@ var BoardRecoveryCoordinator = class {
         throw new Error("Unparseable in-memory recovery snapshot");
       }
     }
-    return refs;
+    const fingerprint = `${storeFingerprint}::m=${this.mutationVersion}::q=${queuedParts.sort().join(",")}::s=${memParts.sort().join(",")}`;
+    return { refs, fingerprint };
+  }
+  async listProtectedAssetPaths() {
+    return (await this.listProtectedAssetState()).refs;
   }
   dispose() {
     this.disposed = true;
@@ -11845,8 +11963,22 @@ function collectOpenViewAssetRefs(app, viewType, excludeView) {
         for (const ref of referencedAssetPaths(element)) refs.add(ref);
       }
     }
+    if (typeof view.getInFlightAssetRefs === "function") {
+      for (const ref of view.getInFlightAssetRefs()) refs.add(ref);
+    }
   }
   return refs;
+}
+function hasAnyOpenViewActiveImport(app, viewType) {
+  var _a;
+  const leaves = typeof ((_a = app.workspace) == null ? void 0 : _a.getLeavesOfType) === "function" ? app.workspace.getLeavesOfType(viewType) : [];
+  for (const leaf of leaves) {
+    const view = leaf == null ? void 0 : leaf.view;
+    if (typeof (view == null ? void 0 : view.hasActiveAssetOperations) === "function" && view.hasActiveAssetOperations()) {
+      return true;
+    }
+  }
+  return false;
 }
 function collectRecoverySnapshotAssetRefs(recovery) {
   const refs = /* @__PURE__ */ new Set();
@@ -11924,7 +12056,7 @@ var ImageImportService = class {
     this.dimensions = dimensions;
   }
   async import(request) {
-    var _a;
+    var _a, _b;
     const images = [];
     const failures = [];
     const writtenPaths = [];
@@ -11942,6 +12074,7 @@ var ImageImportService = class {
         const extension = (extensionFromName || extensionForImageMime(file.type)).replace(/[^a-z0-9]/g, "") || "png";
         const path = `${request.folderPath}/${request.createId("image")}.${extension}`;
         const dimensions = await this.dimensions(file);
+        (_b = request.onBeforeWritePath) == null ? void 0 : _b.call(request, path);
         await this.storage.writeBinary(path, await file.arrayBuffer());
         writtenPaths.push(path);
         const scale = Math.min(1, 720 / Math.max(1, dimensions.width));
@@ -12047,7 +12180,7 @@ var BoardIoController = class {
     return boardHealthSnapshot(file.stat.size, health);
   }
   async importImages(files, placement, expectedSession) {
-    var _a, _b;
+    var _a, _b, _c, _d;
     if (!this.host.isEditingAllowed()) return;
     const file = this.host.getFile();
     if (!file || files.length === 0) return;
@@ -12075,50 +12208,62 @@ var BoardIoController = class {
     })();
     const task = new ImageImportTask(this.host.boardSession, session, file, folder, center);
     this.host.imageImportTasks.add(task);
+    const importToken = (_c = this.host.inFlightAssets) == null ? void 0 : _c.beginImport();
+    const pathDisposers = [];
     let result;
     try {
-      result = await importer.import({
-        files,
-        folderPath: task.folderPath,
-        placement: task.placement,
-        createId: makeId,
-        now: () => (/* @__PURE__ */ new Date()).toISOString(),
-        shouldContinue: () => task.active && this.host.isEditingAllowed()
-      });
-    } catch (error) {
-      if (!task.active) {
-        this.notifyInterruptedImport(task, 0);
+      try {
+        result = await importer.import({
+          files,
+          folderPath: task.folderPath,
+          placement: task.placement,
+          createId: makeId,
+          now: () => (/* @__PURE__ */ new Date()).toISOString(),
+          shouldContinue: () => task.active && this.host.isEditingAllowed(),
+          onBeforeWritePath: (path) => {
+            if (this.host.inFlightAssets) {
+              pathDisposers.push(this.host.inFlightAssets.protectPath(path));
+            }
+          }
+        });
+      } catch (error) {
+        if (!task.active) {
+          this.notifyInterruptedImport(task, 0);
+          return;
+        }
+        console.error("Infinite Board: failed to create attachment folder", error);
+        new import_obsidian11.Notice(t("io.folderCreateFailed"), 5e3);
+        return;
+      } finally {
+        this.host.imageImportTasks.delete(task);
+      }
+      if (!task.active || result.cancelled || !this.host.isEditingAllowed()) {
+        this.notifyInterruptedImport(task, result.writtenPaths.length);
         return;
       }
-      console.error("Infinite Board: failed to create attachment folder", error);
-      new import_obsidian11.Notice(t("io.folderCreateFailed"), 5e3);
-      return;
+      if (files.length > 1) new import_obsidian11.Notice(t("io.importing", { count: files.length }), 2500);
+      for (const failure of result.failures) console.error("Infinite Board: image import failed", failure.file.name, failure.error);
+      if (result.images.length > 0) {
+        this.host.settleInputForCommand();
+        const startIndex = this.host.getData().elements.length;
+        const command = new InsertElementsCommand(
+          result.images.map((element, index) => ({ index: startIndex + index, element })),
+          t("cmd.importImages")
+        );
+        if (!this.host.submitEdit(command)) return;
+        this.host.setSelected(result.images.map((image) => image.id));
+        for (const image of result.images) this.host.boardAssets.refresh(image.path);
+        this.host.setToolSelect();
+        this.host.scheduleSave();
+        this.host.scheduleRender();
+        const failed = result.failures.length ? t("io.importedFailedSuffix", { count: result.failures.length }) : "";
+        new import_obsidian11.Notice(t("io.imported", { count: result.images.length, failed }), 4e3);
+      } else {
+        new import_obsidian11.Notice(t("io.importFailed"), 5e3);
+      }
     } finally {
-      this.host.imageImportTasks.delete(task);
-    }
-    if (!task.active || result.cancelled || !this.host.isEditingAllowed()) {
-      this.notifyInterruptedImport(task, result.writtenPaths.length);
-      return;
-    }
-    if (files.length > 1) new import_obsidian11.Notice(t("io.importing", { count: files.length }), 2500);
-    for (const failure of result.failures) console.error("Infinite Board: image import failed", failure.file.name, failure.error);
-    if (result.images.length > 0) {
-      this.host.settleInputForCommand();
-      const startIndex = this.host.getData().elements.length;
-      const command = new InsertElementsCommand(
-        result.images.map((element, index) => ({ index: startIndex + index, element })),
-        t("cmd.importImages")
-      );
-      if (!this.host.submitEdit(command)) return;
-      this.host.setSelected(result.images.map((image) => image.id));
-      for (const image of result.images) this.host.boardAssets.refresh(image.path);
-      this.host.setToolSelect();
-      this.host.scheduleSave();
-      this.host.scheduleRender();
-      const failed = result.failures.length ? t("io.importedFailedSuffix", { count: result.failures.length }) : "";
-      new import_obsidian11.Notice(t("io.imported", { count: result.images.length, failed }), 4e3);
-    } else {
-      new import_obsidian11.Notice(t("io.importFailed"), 5e3);
+      for (const release of pathDisposers) release();
+      if (importToken !== void 0) (_d = this.host.inFlightAssets) == null ? void 0 : _d.endImport(importToken);
     }
   }
   cancelImports(session) {
@@ -12137,10 +12282,10 @@ var BoardIoController = class {
     new import_obsidian11.Notice(t("io.importStoppedSome", { path: task.file.path, count: writtenCount, folder: task.folderPath, hint }), 1e4);
   }
   canTrashUnlinkedAttachments(session) {
-    var _a, _b, _c, _d, _e, _f, _g, _h;
+    var _a, _b, _c, _d, _e, _f, _g, _h, _i, _j;
     const file = this.host.getFile();
     return Boolean(
-      file && file.path === session.file.path && this.host.boardSession.isCurrent(session) && !this.host.isUnloadingSession(session) && this.host.isEditingAllowed() && this.host.isCanSave() && !this.host.isConflictDetected() && !((_b = (_a = this.host).isReadFailed) == null ? void 0 : _b.call(_a)) && !((_d = (_c = this.host).isProtectedBackup) == null ? void 0 : _d.call(_c)) && !((_f = (_e = this.host).isSaving) == null ? void 0 : _f.call(_e)) && !((_h = (_g = this.host).hasPendingExternalCheck) == null ? void 0 : _h.call(_g)) && this.host.imageImportTasks.size === 0 && this.host.imageRecoverySessions.size === 0 && this.host.getDamagedRawContent() === null
+      file && file.path === session.file.path && this.host.boardSession.isCurrent(session) && !this.host.isUnloadingSession(session) && this.host.isEditingAllowed() && this.host.isCanSave() && !this.host.isConflictDetected() && !((_b = (_a = this.host).isReadFailed) == null ? void 0 : _b.call(_a)) && !((_d = (_c = this.host).isProtectedBackup) == null ? void 0 : _d.call(_c)) && !((_f = (_e = this.host).isSaving) == null ? void 0 : _f.call(_e)) && !((_h = (_g = this.host).hasPendingExternalCheck) == null ? void 0 : _h.call(_g)) && this.host.imageImportTasks.size === 0 && this.host.imageRecoverySessions.size === 0 && !((_i = this.host.inFlightAssets) == null ? void 0 : _i.hasActiveImports()) && !hasAnyOpenViewActiveImport(this.host.app, (_j = this.host.viewType) != null ? _j : "infinite-board-view") && this.host.getDamagedRawContent() === null
     );
   }
   async inspectAndRecoverImages() {
@@ -12184,7 +12329,7 @@ var BoardIoController = class {
     }
   }
   async trashUnlinkedAttachmentsInner(paths, session) {
-    var _a, _b, _c, _d, _e, _f, _g, _h, _i;
+    var _a, _b, _c, _d, _e, _f, _g, _h, _i, _j, _k, _l, _m, _n;
     const file = this.host.getFile();
     let startDiskRaw;
     try {
@@ -12221,7 +12366,24 @@ var BoardIoController = class {
     }
     let extraProtectedRefs = /* @__PURE__ */ new Set();
     let startExtraVersion = (_f = (_e = (_d = this.host).getAdditionalProtectedRefsVersion) == null ? void 0 : _e.call(_d)) != null ? _f : 0;
-    if (this.host.getAdditionalProtectedRefs) {
+    let startExtraFingerprint = null;
+    const startInFlightVersion = (_h = (_g = this.host.inFlightAssets) == null ? void 0 : _g.version) != null ? _h : 0;
+    if (this.host.getAdditionalProtectedRefsState) {
+      try {
+        const state = await this.host.getAdditionalProtectedRefsState();
+        extraProtectedRefs = state.refs;
+        startExtraFingerprint = state.fingerprint;
+      } catch (error) {
+        console.error("Infinite Board: aborted attachment cleanup due to extra reference state failure", error);
+        new import_obsidian11.Notice(t("io.trashSkippedCrossCheck"), 7e3);
+        return;
+      }
+      if (!this.canTrashUnlinkedAttachments(session) || this.host.getData().revision.revisionId !== startRevision) {
+        new import_obsidian11.Notice(t("io.trashBlockedReadOnly"), 6e3);
+        return;
+      }
+      startExtraVersion = (_k = (_j = (_i = this.host).getAdditionalProtectedRefsVersion) == null ? void 0 : _j.call(_i)) != null ? _k : startExtraVersion;
+    } else if (this.host.getAdditionalProtectedRefs) {
       try {
         extraProtectedRefs = await this.host.getAdditionalProtectedRefs();
       } catch (error) {
@@ -12233,7 +12395,7 @@ var BoardIoController = class {
         new import_obsidian11.Notice(t("io.trashBlockedReadOnly"), 6e3);
         return;
       }
-      startExtraVersion = (_i = (_h = (_g = this.host).getAdditionalProtectedRefsVersion) == null ? void 0 : _h.call(_g)) != null ? _i : startExtraVersion;
+      startExtraVersion = (_n = (_m = (_l = this.host).getAdditionalProtectedRefsVersion) == null ? void 0 : _m.call(_l)) != null ? _n : startExtraVersion;
     }
     let skipped = 0;
     const candidates = [];
@@ -12290,7 +12452,9 @@ var BoardIoController = class {
       }
     }
     const verifySyncInvariants = (targetPath) => {
+      var _a2, _b2, _c2;
       if (!this.canTrashUnlinkedAttachments(session) || this.host.getData().revision.revisionId !== startRevision) return false;
+      if (((_b2 = (_a2 = this.host.inFlightAssets) == null ? void 0 : _a2.version) != null ? _b2 : 0) !== startInFlightVersion) return false;
       if (startSiblingStamp !== null && computeSiblingBoardStamp(listSiblingBoardFiles(this.host.app, file.path, BOARD_EXTENSION)) !== startSiblingStamp) {
         return false;
       }
@@ -12301,6 +12465,7 @@ var BoardIoController = class {
       if (!recoveryNow.ok) return false;
       if (targetPath !== void 0) {
         if (currentRefs().has(targetPath) || diskRefs.has(targetPath)) return false;
+        if ((_c2 = this.host.inFlightAssets) == null ? void 0 : _c2.isProtected(targetPath)) return false;
         if (recoveryNow.refs.has(targetPath)) return false;
         if (extraProtectedRefs.has(targetPath)) return false;
         if (collectOpenViewAssetRefs(this.host.app, viewType, this.host.ownerView).has(targetPath)) return false;
@@ -12309,17 +12474,8 @@ var BoardIoController = class {
       return true;
     };
     const verifyUnchanged = async (targetPath) => {
-      var _a2, _b2, _c2;
+      var _a2, _b2, _c2, _d2, _e2, _f2;
       if (!verifySyncInvariants(targetPath)) return false;
-      if (this.host.getAdditionalProtectedRefs) {
-        try {
-          extraProtectedRefs = await this.host.getAdditionalProtectedRefs();
-          startExtraVersion = (_c2 = (_b2 = (_a2 = this.host).getAdditionalProtectedRefsVersion) == null ? void 0 : _b2.call(_a2)) != null ? _c2 : startExtraVersion;
-        } catch (e) {
-          return false;
-        }
-        if (targetPath !== void 0 && extraProtectedRefs.has(targetPath)) return false;
-      }
       let freshDiskRaw;
       try {
         freshDiskRaw = await this.host.app.vault.read(file);
@@ -12327,6 +12483,27 @@ var BoardIoController = class {
         return false;
       }
       if (freshDiskRaw !== startDiskRaw) return false;
+      if (this.host.getAdditionalProtectedRefsState) {
+        try {
+          const freshState = await this.host.getAdditionalProtectedRefsState();
+          if (startExtraFingerprint !== null && freshState.fingerprint !== startExtraFingerprint) {
+            return false;
+          }
+          extraProtectedRefs = freshState.refs;
+          startExtraVersion = (_c2 = (_b2 = (_a2 = this.host).getAdditionalProtectedRefsVersion) == null ? void 0 : _b2.call(_a2)) != null ? _c2 : startExtraVersion;
+        } catch (e) {
+          return false;
+        }
+        if (targetPath !== void 0 && extraProtectedRefs.has(targetPath)) return false;
+      } else if (this.host.getAdditionalProtectedRefs) {
+        try {
+          extraProtectedRefs = await this.host.getAdditionalProtectedRefs();
+          startExtraVersion = (_f2 = (_e2 = (_d2 = this.host).getAdditionalProtectedRefsVersion) == null ? void 0 : _e2.call(_d2)) != null ? _f2 : startExtraVersion;
+        } catch (e) {
+          return false;
+        }
+        if (targetPath !== void 0 && extraProtectedRefs.has(targetPath)) return false;
+      }
       return verifySyncInvariants(targetPath);
     };
     if (safeCandidates.length > 0 && !await verifyUnchanged()) {
@@ -12371,16 +12548,19 @@ var BoardIoController = class {
     }
   }
   async recoverImagePaths(paths, expectedSession) {
+    var _a, _b;
     const file = this.host.getFile();
     const session = expectedSession != null ? expectedSession : file ? this.host.boardSession.currentForFile(file) : null;
     if (!paths.length || !session || !this.host.boardSession.isCurrent(session) || this.host.imageRecoverySessions.has(session)) return;
     this.host.imageRecoverySessions.add(session);
+    const recoveryToken = (_a = this.host.inFlightAssets) == null ? void 0 : _a.beginImport();
     try {
       await this.recoverImagesInSession(paths, session);
     } catch (error) {
       console.error("Infinite Board: image recovery failed", error);
       if (this.host.boardSession.isCurrent(session)) new import_obsidian11.Notice(t("io.recoveryFailed"), 5e3);
     } finally {
+      if (recoveryToken !== void 0) (_b = this.host.inFlightAssets) == null ? void 0 : _b.endImport(recoveryToken);
       this.host.imageRecoverySessions.delete(session);
     }
   }
@@ -20653,10 +20833,12 @@ var InfiniteBoardView = class extends import_obsidian28.FileView {
       imageRecoverySessions: this.imageRecoverySessions,
       strokePathCache: this.strokePathCache,
       unsavedRecovery: this.plugin.unsavedRecovery,
+      inFlightAssets: this.plugin.inFlightAssets,
       getAdditionalProtectedRefs: () => {
         var _a, _b;
         return (_b = (_a = this.plugin.recoveryCoordinator) == null ? void 0 : _a.listProtectedAssetPaths()) != null ? _b : Promise.resolve(/* @__PURE__ */ new Set());
       },
+      getAdditionalProtectedRefsState: this.plugin.recoveryCoordinator ? () => this.plugin.recoveryCoordinator.listProtectedAssetState() : void 0,
       getAdditionalProtectedRefsVersion: () => {
         var _a, _b;
         return (_b = (_a = this.plugin.recoveryCoordinator) == null ? void 0 : _a.refMutationVersion) != null ? _b : 0;
@@ -20927,7 +21109,17 @@ var InfiniteBoardView = class extends import_obsidian28.FileView {
     for (const element of this.data.elements) {
       if (element.type === "image") refs.push(element.path);
     }
+    if (this.plugin.inFlightAssets) {
+      for (const path of this.plugin.inFlightAssets.snapshotPaths()) refs.push(path);
+    }
     return refs;
+  }
+  getInFlightAssetRefs() {
+    return this.plugin.inFlightAssets ? [...this.plugin.inFlightAssets.snapshotPaths()] : [];
+  }
+  hasActiveAssetOperations() {
+    var _a;
+    return this.imageImportTasks.size > 0 || this.imageRecoverySessions.size > 0 || Boolean((_a = this.plugin.inFlightAssets) == null ? void 0 : _a.hasActiveImports());
   }
   registerBoardTitleRename() {
     this.syncController.registerBoardTitleRename(this.containerEl, this.uiEvents);
@@ -23399,6 +23591,7 @@ var InfiniteBoardPlugin = class extends import_obsidian30.Plugin {
     this.settings = deepClone(DEFAULT_SETTINGS);
     this.unsavedRecovery = new UnsavedBoardRecovery();
     this.recoveryCoordinator = new BoardRecoveryCoordinator(this.unsavedRecovery);
+    this.inFlightAssets = new InFlightAssetRegistry();
     this.saveSettingsTimer = 0;
     this.ribbonIconEl = null;
     this.pendingSettingsSave = null;

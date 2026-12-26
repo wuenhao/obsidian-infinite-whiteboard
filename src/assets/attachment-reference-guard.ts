@@ -55,6 +55,7 @@ export function collectOpenViewAssetRefs(
   for (const leaf of leaves) {
     const view = leaf?.view as {
       getLiveAssetRefs?: () => Iterable<string>;
+      getInFlightAssetRefs?: () => Iterable<string>;
       data?: BoardData;
     } | undefined;
     if (!view || view === excludeView) continue;
@@ -65,8 +66,24 @@ export function collectOpenViewAssetRefs(
         for (const ref of referencedAssetPaths(element)) refs.add(ref);
       }
     }
+    if (typeof view.getInFlightAssetRefs === "function") {
+      for (const ref of view.getInFlightAssetRefs()) refs.add(ref);
+    }
   }
   return refs;
+}
+
+export function hasAnyOpenViewActiveImport(app: App, viewType: string): boolean {
+  const leaves = typeof app.workspace?.getLeavesOfType === "function"
+    ? app.workspace.getLeavesOfType(viewType)
+    : [];
+  for (const leaf of leaves) {
+    const view = leaf?.view as { hasActiveAssetOperations?: () => boolean } | undefined;
+    if (typeof view?.hasActiveAssetOperations === "function" && view.hasActiveAssetOperations()) {
+      return true;
+    }
+  }
+  return false;
 }
 
 export function collectRecoverySnapshotAssetRefs(

@@ -1,5 +1,5 @@
 import { compareRecoveryOrder, isSnapshotUnresolved, RecoveryQuotaConfig, selectEvictableSnapshotIds } from "./recovery-retention";
-import { RecoveryStore } from "./recovery-store";
+import { buildReferenceFingerprint, RecoveryStore, VaultReferenceState } from "./recovery-store";
 import {
   RecoveryHeadRecord,
   RecoveryMetadata,
@@ -11,7 +11,7 @@ import {
 import { isValidRecoveryMetadata } from "./recovery-validation";
 
 const DB_NAME = "infinite-board-recovery-v1";
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 const STORE_SNAPSHOTS = "snapshots";
 const STORE_METADATA = "metadata";
 const STORE_HEADS = "heads";
@@ -72,6 +72,9 @@ export class IndexedDbRecoveryStore implements RecoveryStore {
         }
         if (!heads.indexNames.contains("byVaultChannel")) {
           heads.createIndex("byVaultChannel", ["vaultScope", "channel"], { unique: false });
+        }
+        if (!heads.indexNames.contains("byVaultScope")) {
+          heads.createIndex("byVaultScope", "vaultScope", { unique: false });
         }
       };
       req.onsuccess = () => {
@@ -374,27 +377,55 @@ export class IndexedDbRecoveryStore implements RecoveryStore {
    * recovery-referenced attachments, without ever exposing snapshot bodies.
    */
   async listProtectedAssetPathsForVault(vaultScope: string): Promise<Set<string>> {
+    return (await this.readVaultReferenceState(vaultScope)).refs;
+  }
+
+  async readVaultReferenceState(vaultScope: string): Promise<VaultReferenceState> {
     const tx = this.db.transaction([STORE_METADATA, STORE_HEADS], "readonly");
     const done = transactionDone(tx);
-    const metaStore = tx.objectStore(STORE_METADATA);
-    const rawMetas = (await requestToPromise(
-      metaStore.indexNames.contains("byVaultScope")
-        ? metaStore.index("byVaultScope").getAll(vaultScope)
-        : metaStore.getAll()
-    )) as unknown[];
-    const rawHeads = (await requestToPromise(tx.objectStore(STORE_HEADS).getAll())) as RecoveryHeadRecord[];
-    await done;
-    const headMap = new Map<string, RecoveryHeadRecord>();
-    for (const h of rawHeads) {
-      if (h && typeof h.scopeKey === "string") headMap.set(h.scopeKey, h);
+    done.catch(() => {});
+    try {
+      const metaStore = tx.objectStore(STORE_METADATA);
+      const headStore = tx.objectStore(STORE_HEADS);
+      const rawMetas = (await requestToPromise(
+        metaStore.indexNames.contains("byVaultScope")
+          ? metaStore.index("byVaultScope").getAll(vaultScope)
+          : metaStore.getAll()
+      )) as unknown[];
+      const rawHeads = (await requestToPromise(
+        headStore.indexNames.contains("byVaultScope")
+          ? headStore.index("byVaultScope").getAll(vaultScope)
+          : headStore.getAll()
+      )) as RecoveryHeadRecord[];
+      await done;
+
+      const metas: RecoveryMetadata[] = [];
+      for (const raw of rawMetas) {
+        // B3-04: fail closed if any recovery metadata in this vault is corrupt.
+        if (!isValidRecoveryMetadata(raw)) {
+          throw new Error("Corrupt recovery metadata detected; refusing attachment cleanup");
+        }
+        if (raw.vaultScope === vaultScope) metas.push(raw);
+      }
+      const heads: RecoveryHeadRecord[] = [];
+      const headMap = new Map<string, RecoveryHeadRecord>();
+      for (const h of rawHeads) {
+        if (h && typeof h.scopeKey === "string" && h.vaultScope === vaultScope) {
+          heads.push(h);
+          headMap.set(h.scopeKey, h);
+        }
+      }
+      const refs = new Set<string>();
+      for (const meta of metas) {
+        if (!isSnapshotUnresolved(meta, headMap.get(meta.scopeKey))) continue;
+        for (const path of meta.assetPaths) refs.add(path);
+      }
+      return { refs, fingerprint: buildReferenceFingerprint(metas, heads) };
+    } catch (error) {
+      try { tx.abort(); } catch {}
+      await done.catch(() => {});
+      throw error;
     }
-    const refs = new Set<string>();
-    for (const raw of rawMetas) {
-      if (!isValidRecoveryMetadata(raw) || raw.vaultScope !== vaultScope) continue;
-      if (!isSnapshotUnresolved(raw, headMap.get(raw.scopeKey))) continue;
-      for (const path of raw.assetPaths) refs.add(path);
-    }
-    return refs;
   }
 
   close(): void {

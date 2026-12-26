@@ -19,8 +19,10 @@ import {
   collectRecoverySnapshotAssetRefs,
   computeSiblingBoardStamp,
   fileIdentityMatches,
+  hasAnyOpenViewActiveImport,
   listSiblingBoardFiles
 } from "./attachment-reference-guard";
+import { InFlightAssetRegistry } from "./in-flight-asset-registry";
 import { looksLikeImage, readImageUrlDimensions } from "./image-assets";
 import { BoardAssetCoordinator } from "./board-asset-coordinator";
 import { buildNoteExcerpt } from "./note-excerpt";
@@ -48,9 +50,11 @@ export interface BoardIoHost {
   readonly imageRecoverySessions: Set<BoardSessionToken>;
   readonly strokePathCache: Map<string, { pointCount: number; path: Path2D }>;
   readonly unsavedRecovery?: UnsavedBoardRecovery;
+  readonly inFlightAssets?: InFlightAssetRegistry;
   readonly viewType?: string;
   readonly ownerView?: unknown;
   getAdditionalProtectedRefs?(): Promise<ReadonlySet<string>>;
+  getAdditionalProtectedRefsState?(): Promise<{ refs: ReadonlySet<string>; fingerprint: string }>;
   getAdditionalProtectedRefsVersion?(): number;
   getNotePreview?(path: string): NotePreview | undefined;
   getFile(): TFile | null;
@@ -129,50 +133,62 @@ export class BoardIoController {
     })();
     const task = new ImageImportTask(this.host.boardSession, session, file, folder, center);
     this.host.imageImportTasks.add(task);
+    const importToken = this.host.inFlightAssets?.beginImport();
+    const pathDisposers: Array<() => void> = [];
     let result;
     try {
-      result = await importer.import({
-        files,
-        folderPath: task.folderPath,
-        placement: task.placement,
-        createId: makeId,
-        now: () => new Date().toISOString(),
-        shouldContinue: () => task.active && this.host.isEditingAllowed()
-      });
-    } catch (error) {
-      if (!task.active) {
-        this.notifyInterruptedImport(task, 0);
+      try {
+        result = await importer.import({
+          files,
+          folderPath: task.folderPath,
+          placement: task.placement,
+          createId: makeId,
+          now: () => new Date().toISOString(),
+          shouldContinue: () => task.active && this.host.isEditingAllowed(),
+          onBeforeWritePath: (path) => {
+            if (this.host.inFlightAssets) {
+              pathDisposers.push(this.host.inFlightAssets.protectPath(path));
+            }
+          }
+        });
+      } catch (error) {
+        if (!task.active) {
+          this.notifyInterruptedImport(task, 0);
+          return;
+        }
+        console.error("Infinite Board: failed to create attachment folder", error);
+        new Notice(t("io.folderCreateFailed"), 5000);
+        return;
+      } finally {
+        this.host.imageImportTasks.delete(task);
+      }
+      if (!task.active || result.cancelled || !this.host.isEditingAllowed()) {
+        this.notifyInterruptedImport(task, result.writtenPaths.length);
         return;
       }
-      console.error("Infinite Board: failed to create attachment folder", error);
-      new Notice(t("io.folderCreateFailed"), 5000);
-      return;
+      if (files.length > 1) new Notice(t("io.importing", { count: files.length }), 2500);
+      for (const failure of result.failures) console.error("Infinite Board: image import failed", failure.file.name, failure.error);
+      if (result.images.length > 0) {
+        this.host.settleInputForCommand();
+        const startIndex = this.host.getData().elements.length;
+        const command = new InsertElementsCommand(
+          result.images.map((element, index) => ({ index: startIndex + index, element })),
+          t("cmd.importImages")
+        );
+        if (!this.host.submitEdit(command)) return;
+        this.host.setSelected(result.images.map((image) => image.id));
+        for (const image of result.images) this.host.boardAssets.refresh(image.path);
+        this.host.setToolSelect();
+        this.host.scheduleSave();
+        this.host.scheduleRender();
+        const failed = result.failures.length ? t("io.importedFailedSuffix", { count: result.failures.length }) : "";
+        new Notice(t("io.imported", { count: result.images.length, failed }), 4000);
+      } else {
+        new Notice(t("io.importFailed"), 5000);
+      }
     } finally {
-      this.host.imageImportTasks.delete(task);
-    }
-    if (!task.active || result.cancelled || !this.host.isEditingAllowed()) {
-      this.notifyInterruptedImport(task, result.writtenPaths.length);
-      return;
-    }
-    if (files.length > 1) new Notice(t("io.importing", { count: files.length }), 2500);
-    for (const failure of result.failures) console.error("Infinite Board: image import failed", failure.file.name, failure.error);
-    if (result.images.length > 0) {
-      this.host.settleInputForCommand();
-      const startIndex = this.host.getData().elements.length;
-      const command = new InsertElementsCommand(
-        result.images.map((element, index) => ({ index: startIndex + index, element })),
-        t("cmd.importImages")
-      );
-      if (!this.host.submitEdit(command)) return;
-      this.host.setSelected(result.images.map((image) => image.id));
-      for (const image of result.images) this.host.boardAssets.refresh(image.path);
-      this.host.setToolSelect();
-      this.host.scheduleSave();
-      this.host.scheduleRender();
-      const failed = result.failures.length ? t("io.importedFailedSuffix", { count: result.failures.length }) : "";
-      new Notice(t("io.imported", { count: result.images.length, failed }), 4000);
-    } else {
-      new Notice(t("io.importFailed"), 5000);
+      for (const release of pathDisposers) release();
+      if (importToken !== undefined) this.host.inFlightAssets?.endImport(importToken);
     }
   }
 
@@ -208,6 +224,8 @@ export class BoardIoController {
       !this.host.hasPendingExternalCheck?.() &&
       this.host.imageImportTasks.size === 0 &&
       this.host.imageRecoverySessions.size === 0 &&
+      !this.host.inFlightAssets?.hasActiveImports() &&
+      !hasAnyOpenViewActiveImport(this.host.app, this.host.viewType ?? "infinite-board-view") &&
       this.host.getDamagedRawContent() === null
     );
   }
@@ -290,7 +308,24 @@ export class BoardIoController {
     }
     let extraProtectedRefs: ReadonlySet<string> = new Set();
     let startExtraVersion = this.host.getAdditionalProtectedRefsVersion?.() ?? 0;
-    if (this.host.getAdditionalProtectedRefs) {
+    let startExtraFingerprint: string | null = null;
+    const startInFlightVersion = this.host.inFlightAssets?.version ?? 0;
+    if (this.host.getAdditionalProtectedRefsState) {
+      try {
+        const state = await this.host.getAdditionalProtectedRefsState();
+        extraProtectedRefs = state.refs;
+        startExtraFingerprint = state.fingerprint;
+      } catch (error) {
+        console.error("Infinite Board: aborted attachment cleanup due to extra reference state failure", error);
+        new Notice(t("io.trashSkippedCrossCheck"), 7000);
+        return;
+      }
+      if (!this.canTrashUnlinkedAttachments(session) || this.host.getData().revision.revisionId !== startRevision) {
+        new Notice(t("io.trashBlockedReadOnly"), 6000);
+        return;
+      }
+      startExtraVersion = this.host.getAdditionalProtectedRefsVersion?.() ?? startExtraVersion;
+    } else if (this.host.getAdditionalProtectedRefs) {
       try {
         extraProtectedRefs = await this.host.getAdditionalProtectedRefs();
       } catch (error) {
@@ -374,6 +409,7 @@ export class BoardIoController {
 
     const verifySyncInvariants = (targetPath?: string): boolean => {
       if (!this.canTrashUnlinkedAttachments(session) || this.host.getData().revision.revisionId !== startRevision) return false;
+      if ((this.host.inFlightAssets?.version ?? 0) !== startInFlightVersion) return false;
       if (
         startSiblingStamp !== null &&
         computeSiblingBoardStamp(listSiblingBoardFiles(this.host.app, file.path, BOARD_EXTENSION)) !== startSiblingStamp
@@ -387,6 +423,7 @@ export class BoardIoController {
       if (!recoveryNow.ok) return false;
       if (targetPath !== undefined) {
         if (currentRefs().has(targetPath) || diskRefs.has(targetPath)) return false;
+        if (this.host.inFlightAssets?.isProtected(targetPath)) return false;
         if (recoveryNow.refs.has(targetPath)) return false;
         if (extraProtectedRefs.has(targetPath)) return false;
         if (collectOpenViewAssetRefs(this.host.app, viewType, this.host.ownerView).has(targetPath)) return false;
@@ -397,7 +434,28 @@ export class BoardIoController {
 
     const verifyUnchanged = async (targetPath?: string): Promise<boolean> => {
       if (!verifySyncInvariants(targetPath)) return false;
-      if (this.host.getAdditionalProtectedRefs) {
+      let freshDiskRaw: string;
+      try {
+        freshDiskRaw = await this.host.app.vault.read(file);
+      } catch {
+        return false;
+      }
+      if (freshDiskRaw !== startDiskRaw) return false;
+      // B3-04: query persisted recovery reference state as the LAST async step before trash()
+      // so cross-window/cross-connection mutations during disk read always abort cleanup.
+      if (this.host.getAdditionalProtectedRefsState) {
+        try {
+          const freshState = await this.host.getAdditionalProtectedRefsState();
+          if (startExtraFingerprint !== null && freshState.fingerprint !== startExtraFingerprint) {
+            return false;
+          }
+          extraProtectedRefs = freshState.refs;
+          startExtraVersion = this.host.getAdditionalProtectedRefsVersion?.() ?? startExtraVersion;
+        } catch {
+          return false;
+        }
+        if (targetPath !== undefined && extraProtectedRefs.has(targetPath)) return false;
+      } else if (this.host.getAdditionalProtectedRefs) {
         try {
           extraProtectedRefs = await this.host.getAdditionalProtectedRefs();
           startExtraVersion = this.host.getAdditionalProtectedRefsVersion?.() ?? startExtraVersion;
@@ -406,13 +464,6 @@ export class BoardIoController {
         }
         if (targetPath !== undefined && extraProtectedRefs.has(targetPath)) return false;
       }
-      let freshDiskRaw: string;
-      try {
-        freshDiskRaw = await this.host.app.vault.read(file);
-      } catch {
-        return false;
-      }
-      if (freshDiskRaw !== startDiskRaw) return false;
       return verifySyncInvariants(targetPath);
     };
 
@@ -464,12 +515,14 @@ export class BoardIoController {
     const session = expectedSession ?? (file ? this.host.boardSession.currentForFile(file) : null);
     if (!paths.length || !session || !this.host.boardSession.isCurrent(session) || this.host.imageRecoverySessions.has(session)) return;
     this.host.imageRecoverySessions.add(session);
+    const recoveryToken = this.host.inFlightAssets?.beginImport();
     try {
       await this.recoverImagesInSession(paths, session);
     } catch (error) {
       console.error("Infinite Board: image recovery failed", error);
       if (this.host.boardSession.isCurrent(session)) new Notice(t("io.recoveryFailed"), 5000);
     } finally {
+      if (recoveryToken !== undefined) this.host.inFlightAssets?.endImport(recoveryToken);
       this.host.imageRecoverySessions.delete(session);
     }
   }

@@ -65,6 +65,7 @@ import { applyIncrementalIndexAndCacheDiff, buildSnappedStroke, eraseStrokeSampl
 import { sampleEraserPath } from "../tools/stroke-eraser";
 import { acceptsFileTransfer, imageFilesFromTransfer } from "../assets/image-assets";
 import { BoardAssetCoordinator } from "../assets/board-asset-coordinator";
+import { InFlightAssetRegistry } from "../assets/in-flight-asset-registry";
 import { BoardIoController } from "../assets/board-io-controller";
 import { ImageImportTask } from "../assets/image-import-task";
 import { NotePreviewCache } from "../assets/note-preview-cache";
@@ -101,6 +102,7 @@ export interface InfiniteBoardPluginHost {
   settings: PluginSettings;
   readonly unsavedRecovery: UnsavedBoardRecovery;
   readonly recoveryCoordinator?: BoardRecoveryCoordinator;
+  readonly inFlightAssets?: InFlightAssetRegistry;
   saveSettings(): Promise<void>;
   refreshOpenViews(): void;
   refreshOpenViewsLanguage?(): void;
@@ -575,7 +577,11 @@ export class InfiniteBoardView extends FileView {
       imageRecoverySessions: this.imageRecoverySessions,
       strokePathCache: this.strokePathCache,
       unsavedRecovery: this.plugin.unsavedRecovery,
+      inFlightAssets: this.plugin.inFlightAssets,
       getAdditionalProtectedRefs: () => this.plugin.recoveryCoordinator?.listProtectedAssetPaths() ?? Promise.resolve(new Set()),
+      getAdditionalProtectedRefsState: this.plugin.recoveryCoordinator
+        ? () => this.plugin.recoveryCoordinator!.listProtectedAssetState()
+        : undefined,
       getAdditionalProtectedRefsVersion: () => this.plugin.recoveryCoordinator?.refMutationVersion ?? 0,
       viewType: VIEW_TYPE,
       ownerView: this,
@@ -714,7 +720,18 @@ export class InfiniteBoardView extends FileView {
     for (const element of this.data.elements) {
       if (element.type === "image") refs.push(element.path);
     }
+    if (this.plugin.inFlightAssets) {
+      for (const path of this.plugin.inFlightAssets.snapshotPaths()) refs.push(path);
+    }
     return refs;
+  }
+
+  getInFlightAssetRefs(): readonly string[] {
+    return this.plugin.inFlightAssets ? [...this.plugin.inFlightAssets.snapshotPaths()] : [];
+  }
+
+  hasActiveAssetOperations(): boolean {
+    return this.imageImportTasks.size > 0 || this.imageRecoverySessions.size > 0 || Boolean(this.plugin.inFlightAssets?.hasActiveImports());
   }
 
   private registerBoardTitleRename(): void {

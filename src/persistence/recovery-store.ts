@@ -8,6 +8,24 @@ import {
   toRecoveryMetadata
 } from "./recovery-types";
 
+export interface VaultReferenceState {
+  readonly refs: Set<string>;
+  readonly fingerprint: string;
+}
+
+export function buildReferenceFingerprint(
+  metas: readonly RecoveryMetadata[],
+  heads: readonly RecoveryHeadRecord[]
+): string {
+  const metaParts = metas
+    .map((m) => `${m.snapshotId}:${m.scopeKey}:${m.sequence}:${m.draftRevision ?? 0}:${m.boardCopyVerified ? 1 : 0}:${m.capturedAt}:${[...m.assetPaths].sort().join(",")}`)
+    .sort();
+  const headParts = heads
+    .map((h) => `${h.scopeKey}:${h.latestSequence}:${h.latestDraftRevision ?? 0}:${h.ackedSequence}:${h.ackedDraftRevision ?? 0}:${h.updatedAt}`)
+    .sort();
+  return `${metaParts.join("|")}#${headParts.join("|")}`;
+}
+
 export interface RecoveryStore {
   readonly mode: RecoveryStorageMode;
   putIfNewer(snapshot: RecoverySnapshotV1, quota: RecoveryQuotaConfig): Promise<RecoveryPutResult>;
@@ -18,6 +36,7 @@ export interface RecoveryStore {
   deleteSnapshot(snapshotId: string): Promise<boolean>;
   listProtectedAssetPaths(vaultScope: string, channel: string): Promise<Set<string>>;
   listProtectedAssetPathsForVault(vaultScope: string): Promise<Set<string>>;
+  readVaultReferenceState?(vaultScope: string): Promise<VaultReferenceState>;
   close(): void;
 }
 
@@ -200,13 +219,23 @@ export class MemoryRecoveryStore implements RecoveryStore {
   }
 
   async listProtectedAssetPathsForVault(vaultScope: string): Promise<Set<string>> {
+    return (await this.readVaultReferenceState(vaultScope)).refs;
+  }
+
+  async readVaultReferenceState(vaultScope: string): Promise<VaultReferenceState> {
+    const metas: RecoveryMetadata[] = [];
+    const heads: RecoveryHeadRecord[] = [];
     const refs = new Set<string>();
+    for (const h of this.heads.values()) {
+      if (h.vaultScope === vaultScope) heads.push(h);
+    }
     for (const meta of this.metadata.values()) {
       if (meta.vaultScope !== vaultScope) continue;
+      metas.push(meta);
       if (!isSnapshotUnresolved(meta, this.heads.get(meta.scopeKey))) continue;
       for (const path of meta.assetPaths) refs.add(path);
     }
-    return refs;
+    return { refs, fingerprint: buildReferenceFingerprint(metas, heads) };
   }
 
   close(): void {

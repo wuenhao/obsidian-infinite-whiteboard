@@ -435,21 +435,34 @@ export class BoardRecoveryCoordinator {
     return unresolved;
   }
 
-  async listProtectedAssetPaths(): Promise<ReadonlySet<string>> {
-    // CR30 (B-R3): if persistent IndexedDB failed to open despite host support, prior persisted snapshots may exist!
+  async listProtectedAssetState(): Promise<{ refs: ReadonlySet<string>; fingerprint: string }> {
+    // B3-04: fail closed if coordinator is uninitialized, disposed, or IndexedDB failed to open.
+    if (!this.initialized || this.disposed) {
+      throw new Error("Recovery coordinator not initialized; refusing attachment cleanup");
+    }
     if (this.degradedReason === "indexeddb-open-failed") {
       throw new Error("Persistent recovery store unavailable; refusing attachment cleanup");
     }
     const refs = new Set<string>();
+    let storeFingerprint = "";
     if (this.vaultScope) {
       try {
-        const persisted = await this.store.listProtectedAssetPathsForVault(this.vaultScope);
-        for (const p of persisted) refs.add(p);
-      } catch {
-        throw new Error("Failed to read persisted recovery asset references");
+        if (typeof this.store.readVaultReferenceState === "function") {
+          const state = await this.store.readVaultReferenceState(this.vaultScope);
+          for (const p of state.refs) refs.add(p);
+          storeFingerprint = state.fingerprint;
+        } else {
+          const persisted = await this.store.listProtectedAssetPathsForVault(this.vaultScope);
+          for (const p of persisted) refs.add(p);
+          storeFingerprint = [...persisted].sort().join(",");
+        }
+      } catch (error) {
+        throw error instanceof Error ? error : new Error("Failed to read persisted recovery asset references");
       }
     }
-    for (const queued of this.queuedByScope.values()) {
+    const queuedParts: string[] = [];
+    for (const [k, queued] of this.queuedByScope.entries()) {
+      queuedParts.push(`${k}:${queued.token}:${queued.params.editRevision}`);
       const board = queued.params.board ?? (queued.params.raw ? parseBoard(queued.params.raw) : null);
       if (board) {
         for (const el of board.elements) {
@@ -457,7 +470,9 @@ export class BoardRecoveryCoordinator {
         }
       }
     }
+    const memParts: string[] = [];
     for (const snapshot of this.sessionMemory.list()) {
+      memParts.push(`${snapshot.key}:${snapshot.capturedAt}`);
       try {
         const parsed = parseBoard(snapshot.raw);
         for (const el of parsed.elements) {
@@ -467,7 +482,12 @@ export class BoardRecoveryCoordinator {
         throw new Error("Unparseable in-memory recovery snapshot");
       }
     }
-    return refs;
+    const fingerprint = `${storeFingerprint}::m=${this.mutationVersion}::q=${queuedParts.sort().join(",")}::s=${memParts.sort().join(",")}`;
+    return { refs, fingerprint };
+  }
+
+  async listProtectedAssetPaths(): Promise<ReadonlySet<string>> {
+    return (await this.listProtectedAssetState()).refs;
   }
 
   dispose(): void {
