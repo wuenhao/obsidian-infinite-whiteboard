@@ -827,7 +827,7 @@ try {
     const stickyAfterCommit = view.data.elements.find((e) => e.id === sticky?.id);
     const stickyTextOk = stickyAfterCommit?.text === "Phase 2B 便利贴验证";
 
-    // CR50 (MIN3-01): 90°-rotated sticky keeps unrotated Done button outside wrapper & clickable inside viewport
+    // CR50 (MIN3-01): 90°-rotated sticky keeps unrotated Done button outside wrapper, unoccluded, inside viewport & commits
     let rotatedDoneOk = false;
     if (stickyAfterCommit) {
       stickyAfterCommit.rotation = 90;
@@ -837,14 +837,19 @@ try {
       const rotInput = document.querySelector(".infinite-board-text-editor-input");
       if (rotWrapper && rotDone && rotInput) {
         const dRect = rotDone.getBoundingClientRect();
+        const cx = dRect.left + dRect.width / 2;
+        const cy = dRect.top + dRect.height / 2;
+        const topHit = document.elementFromPoint(cx, cy);
+        const isUnoccluded = topHit === rotDone || rotDone.contains(topHit);
         const isOutsideWrapper = !rotWrapper.contains(rotDone);
+        const isUnrotated = getComputedStyle(rotDone).transform === "none";
         const isInViewport = dRect.left >= 0 && dRect.top >= 0 && dRect.right <= window.innerWidth && dRect.bottom <= window.innerHeight;
         rotInput.value = "CR50 旋转完成";
-        rotDone.click();
+        rotDone.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, clientX: cx, clientY: cy }));
         const afterRot = view.data.elements.find((e) => e.id === stickyAfterCommit.id);
-        rotatedDoneOk = isOutsideWrapper && isInViewport && afterRot?.text === "CR50 旋转完成";
+        rotatedDoneOk = isOutsideWrapper && isUnrotated && isUnoccluded && isInViewport && afterRot?.text === "CR50 旋转完成";
       }
-      if (!rotatedDoneOk) throw new Error("CR50: rotated sticky Done button must sit outside rotated wrapper, inside viewport, and commit on click");
+      if (!rotatedDoneOk) throw new Error("CR50: rotated sticky Done button must sit outside rotated wrapper, unrotated, unoccluded, inside viewport, and commit on click");
     }
 
     // Unclipped sibling style popover + fill swatch update check

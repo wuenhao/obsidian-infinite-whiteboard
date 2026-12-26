@@ -287,16 +287,20 @@ try {
     console.log("✓ actual desktop Vault loads all full-resolution resources, reuses static frames and releases large-board decoded cache on switch");
   }
   {
+    const beforeRecoveryFiles = await page.evaluate(() =>
+      app.vault.getFiles().filter(file => file.path.includes("会话恢复")).map(file => file.path)
+    );
     const detached = await page.evaluate(async () => {
       const view = window.foundationView;
       const targetSessionId = String(view.boardSession.currentForFile(view.file).id);
+      const targetWriterId = view.recoveryOwnerId;
       const coord = app.plugins.plugins["infinite-board-dev"].recoveryCoordinator;
       view.data.camera.x = 876; view.markDirty();
       const targetSeq = view.syncController.revision;
       // CR49: seed a stale historical snapshot with the SAME path and SAME sequence from another session.
       const decoyRaw = JSON.stringify({ ...view.data, camera: { x: 111, y: 0, zoom: 1 } });
       await coord.captureImmediate({
-        writerId: "decoy-writer", sessionId: "99999", sourcePath: "Synthetic.board",
+        writerId: "decoy-writer", sessionId: targetSessionId, sourcePath: "Synthetic.board",
         documentId: view.data.revision.documentId, baseRevisionId: view.data.revision.revisionId,
         editRevision: targetSeq, sourceSchemaVersion: 6, reason: "save-failed", raw: decoyRaw
       });
@@ -310,22 +314,36 @@ try {
       try {
         view.leaf.detach();
         await closed;
-        return { targetSessionId, targetSeq, attached: !!view.containerEl.isConnected, content: view.data.camera.x, file: view.file?.path, memoryRecoveryCount: view.plugin.unsavedRecovery?.size ?? 0 };
+        const pending = await coord.listPendingMetadata();
+        const targetMeta = pending.find(m => m.sourcePath === "Synthetic.board" && m.writerId === targetWriterId && m.sessionId === targetSessionId);
+        return {
+          targetSnapshotId: targetMeta?.snapshotId ?? "",
+          targetSessionId,
+          targetSeq,
+          attached: !!view.containerEl.isConnected,
+          content: view.data.camera.x,
+          file: view.file?.path,
+          memoryRecoveryCount: view.plugin.unsavedRecovery?.size ?? 0
+        };
       } finally { app.vault.process = originalProcess; app.vault.create = originalCreate; }
     });
     console.log(`Actual forced-tab-close behavior: ${JSON.stringify(detached)}`);
     assert.ok(detached.attached || detached.memoryRecoveryCount > 0, "forced tab close must not discard the only unsaved snapshot");
+    assert.ok(detached.targetSnapshotId, "CR49: must capture exact target snapshotId for active writer+session");
     await page.evaluate(() => app.commands.executeCommandById("infinite-board-dev:recover-unsaved-session"));
-    const exactSelector = `.infinite-board-recovery-row[data-recovery-path="Synthetic.board"][data-recovery-session-id="${detached.targetSessionId}"]`;
+    const exactSelector = `.infinite-board-recovery-row[data-recovery-snapshot-id="${detached.targetSnapshotId}"]`;
     await page.waitForSelector(exactSelector);
     await page.locator(exactSelector).getByRole("button", { name: "另存恢复副本", exact: true }).click();
     await page.waitForFunction(() => app.plugins.plugins["infinite-board-dev"].unsavedRecovery.size === 0);
-    const recovered = await page.evaluate(async () => {
-      const file = app.vault.getFiles().find(file => file.path.includes("会话恢复"));
-      return file ? JSON.parse(await app.vault.read(file)).camera.x : null;
-    });
-    assert.equal(recovered, 876, "CR49: must recover the exact target session (876), never the same-path same-sequence decoy (111)");
-    console.log("✓ forced tab closure retains an actionable plugin-session snapshot and CR49 exact session selection saves it");
+    const recovered = await page.evaluate(async (prevPaths) => {
+      const prevSet = new Set(prevPaths);
+      const createdFiles = app.vault.getFiles().filter(file => file.path.includes("会话恢复") && !prevSet.has(file.path));
+      if (createdFiles.length !== 1) return { count: createdFiles.length, x: null };
+      return { count: 1, x: JSON.parse(await app.vault.read(createdFiles[0])).camera.x };
+    }, beforeRecoveryFiles);
+    assert.equal(recovered.count, 1, "CR49: exactly one new recovery file must be created");
+    assert.equal(recovered.x, 876, "CR49: must recover the exact target snapshotId (876), never the same-path same-sessionId decoy (111)");
+    console.log("✓ forced tab closure retains an actionable plugin-session snapshot and CR49 exact snapshotId selection saves it");
   }
   console.log(JSON.stringify({ isolatedProfile: profile, vault, url: page.url(), title: await page.title(), text: (await page.locator("body").innerText()).slice(0, 1000) }, null, 2));
 } finally {

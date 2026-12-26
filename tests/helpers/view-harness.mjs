@@ -100,16 +100,16 @@ export async function waitFor(promise, label) {
   }
 }
 
-export function harness() {
+export function harness(options = {}) {
   notices.length = 0;
   loggedErrors.length = 0;
-  const files = {
+  const files = options.sharedState?.files ?? {
     a: { path: "Boards/a.board", basename: "a", parent: { path: "Boards" } },
     b: { path: "Boards/b.board", basename: "b", parent: { path: "Boards" } }
   };
-  const contents = new Map([[files.a.path, fixture("a")], [files.b.path, fixture("b")]]);
-  const binaries = new Map();
-  const fileObjects = new Map();
+  const contents = options.sharedState?.contents ?? new Map([[files.a.path, fixture("a")], [files.b.path, fixture("b")]]);
+  const binaries = options.sharedState?.binaries ?? new Map();
+  const fileObjects = options.sharedState?.fileObjects ?? new Map();
   const fileObjFor = (path) => {
     let obj = fileObjects.get(path);
     if (!obj) {
@@ -186,11 +186,22 @@ export function harness() {
     getAbstractFileByPath: path => (contents.has(path) || binaries.has(path)) ? fileObjFor(path) : null,
     on: () => ({})
   };
-  const workspace = { on: (name, callback) => {
-    if (name === "active-leaf-change") activeLeafChanged = callback;
-    return {};
-  } };
-  const view = new TestView({ app: { vault, workspace } }, { settings: structuredClone(settings), unsavedRecovery: new UnsavedRecovery() });
+  const workspace = {
+    getLeavesOfType: () => options.workspaceLeaves ?? [],
+    on: (name, callback) => {
+      if (name === "active-leaf-change") activeLeafChanged = callback;
+      return {};
+    }
+  };
+  const view = new TestView(
+    { app: { vault, workspace } },
+    {
+      settings: structuredClone(settings),
+      unsavedRecovery: options.unsavedRecovery ?? new UnsavedRecovery(),
+      ...(options.recoveryCoordinator ? { recoveryCoordinator: options.recoveryCoordinator } : {}),
+      ...(options.inFlightAssets ? { inFlightAssets: options.inFlightAssets } : {})
+    }
+  );
   for (const name of ["setSaveState", "traceInput", "scheduleDiagnostics", "scheduleRender", "buildUi", "registerBoardTitleRename"]) {
     view[name] = () => {};
   }
@@ -198,7 +209,8 @@ export function harness() {
   view.queueSave = () => {};
   view.boardAssets.refresh = () => {};
   return {
-    view, files, contents, binaries, trashed, writes, created, binaryPaths, notices, loggedErrors,
+    view, files, contents, binaries, fileObjects, trashed, writes, created, binaryPaths, notices, loggedErrors,
+    sharedState: { files, contents, binaries, fileObjects },
     delayRead: () => (delayedRead = deferred()),
     delayWrite: () => (delayedWrite = { gate: deferred(), started: deferred() }),
     delayBinaryWrite: () => (delayedBinary = { gate: deferred(), started: deferred() }),
