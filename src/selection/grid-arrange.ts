@@ -11,9 +11,14 @@ export interface GridArrangeResult {
   after: BoardElement[];
 }
 
+function isBoundConnector(el: BoardElement): boolean {
+  return el.type === "shape" && Boolean(el.startElementId && el.endElementId);
+}
+
 /**
  * Arranges selected unlocked elements into a neat left-to-right grid
  * anchored at the selection's current top-left corner.
+ * Bound connectors are excluded so syncConnectedShapes keeps them attached.
  * Returns { before, after } ready for a single undoable UpdateElementsCommand.
  */
 export function arrangeElementsInGrid(
@@ -21,12 +26,13 @@ export function arrangeElementsInGrid(
   selectedIds: ReadonlySet<string>,
   options: GridArrangeOptions = {}
 ): GridArrangeResult | null {
-  const candidates = elements.filter(el => selectedIds.has(el.id) && !el.locked);
+  const candidates = elements.filter(el => selectedIds.has(el.id) && !el.locked && !isBoundConnector(el));
   if (candidates.length < 2) return null;
 
   const gap = options.gap ?? 24;
-  const measured = candidates.map(element => ({
+  const measured = candidates.map((element, docIndex) => ({
     element,
+    docIndex,
     bounds: elementBounds(element)
   }));
 
@@ -37,19 +43,30 @@ export function arrangeElementsInGrid(
     if (item.bounds.minX < anchorX) anchorX = item.bounds.minX;
     if (item.bounds.minY < anchorY) anchorY = item.bounds.minY;
   }
-  measured.sort((a, b) => {
-    const rowDiff = Math.round((a.bounds.minY - b.bounds.minY) / 48);
-    if (rowDiff !== 0) return rowDiff;
-    return a.bounds.minX - b.bounds.minX;
-  });
+  // Deterministic transitive row clustering (N05): sort by minY first, group within 48px of each row anchor, then sort each row by minX.
+  measured.sort((a, b) => (a.bounds.minY - b.bounds.minY) || (a.bounds.minX - b.bounds.minX) || (a.docIndex - b.docIndex));
+  const rows: typeof measured[] = [];
+  for (const item of measured) {
+    const currentRow = rows[rows.length - 1];
+    if (!currentRow || item.bounds.minY - currentRow[0].bounds.minY > 48) {
+      rows.push([item]);
+    } else {
+      currentRow.push(item);
+    }
+  }
+  const ordered: typeof measured = [];
+  for (const row of rows) {
+    row.sort((a, b) => (a.bounds.minX - b.bounds.minX) || (a.docIndex - b.docIndex));
+    ordered.push(...row);
+  }
 
-  const cols = Math.max(1, options.columns ?? Math.ceil(Math.sqrt(measured.length)));
-  const before = measured.map(item => item.element);
+  const cols = Math.max(1, options.columns ?? Math.ceil(Math.sqrt(ordered.length)));
+  const before = ordered.map(item => item.element);
   const after: BoardElement[] = [];
 
   let cursorY = anchorY;
-  for (let rowStart = 0; rowStart < measured.length; rowStart += cols) {
-    const row = measured.slice(rowStart, rowStart + cols);
+  for (let rowStart = 0; rowStart < ordered.length; rowStart += cols) {
+    const row = ordered.slice(rowStart, rowStart + cols);
     let cursorX = anchorX;
     let rowHeight = 0;
     for (const item of row) {

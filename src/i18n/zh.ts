@@ -636,6 +636,8 @@ export const ZH = {
   "history.editText": "编辑文字",
   "history.editShapeLabel": "编辑图形标签",
   "history.holdToShape": "长按规整图形",
+  "history.group": "组合元素",
+  "history.ungroup": "取消组合",
 
   // File suffixes, repair warnings & input host labels
   "io.selectionSuffix": "选区",

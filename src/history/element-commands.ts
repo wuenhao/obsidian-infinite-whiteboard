@@ -1,5 +1,6 @@
 import { t } from "../i18n";
 import { BoardData, BoardElement, Camera } from "../model/types";
+import { BoardGroupsMap } from "../selection/group-store";
 import { Command } from "./command-history";
 
 function cloneElements(elements: readonly BoardElement[]): BoardElement[] {
@@ -160,5 +161,32 @@ export class ReorderElementsCommand implements Command<BoardData> {
     const ordered = order.map((id) => byId.get(id)).filter((element): element is BoardElement => element !== undefined);
     const included = new Set(order);
     return { ...state, elements: [...ordered, ...state.elements.filter((element) => !included.has(element.id))] };
+  }
+}
+
+export class UpdateBoardGroupsCommand implements Command<BoardData> {
+  readonly estimatedBytes: number;
+  private readonly before: BoardGroupsMap | null;
+  private readonly after: BoardGroupsMap | null;
+
+  constructor(
+    before: BoardGroupsMap | null,
+    after: BoardGroupsMap | null,
+    private readonly applyGroups: (groups: BoardGroupsMap | null) => void,
+    readonly label: string
+  ) {
+    this.before = before ? structuredClone(before) : null;
+    this.after = after ? structuredClone(after) : null;
+    this.estimatedBytes = estimatedBytes([this.before, this.after]);
+  }
+
+  execute(state: BoardData): BoardData {
+    this.applyGroups(this.after ? structuredClone(this.after) : null);
+    return { ...state };
+  }
+
+  undo(state: BoardData): BoardData {
+    this.applyGroups(this.before ? structuredClone(this.before) : null);
+    return { ...state };
   }
 }

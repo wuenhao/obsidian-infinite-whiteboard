@@ -23,8 +23,12 @@ export function reorderElements(elements: BoardElement[], selectedIds: ReadonlyS
   return result;
 }
 
+function isBoundConnector(element: BoardElement): boolean {
+  return element.type === "shape" && Boolean(element.startElementId && element.endElementId);
+}
+
 function selectedEditable(elements: BoardElement[], selectedIds: ReadonlySet<string>): BoardElement[] {
-  return elements.filter((element) => selectedIds.has(element.id) && !element.locked);
+  return elements.filter((element) => selectedIds.has(element.id) && !element.locked && !isBoundConnector(element));
 }
 
 export function alignElements(elements: BoardElement[], selectedIds: ReadonlySet<string>, alignment: Alignment): BoardElement[] {

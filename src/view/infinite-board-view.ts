@@ -676,8 +676,11 @@ export class InfiniteBoardView extends FileView {
     this.orthoCache = null;
     this.elementLookupCache = null;
     this.shapeBarView?.setConnectModeActive(false);
+    this.shapeBarView?.dispose();
+    this.shapeBarView = null;
+    this.quickAddView?.dispose();
+    this.quickAddView = null;
     this.contentEl?.classList.remove("is-connect-mode");
-    this.quickAddView?.update();
     for (const frame of [this.frame, this.presentationFrame]) {
       if (frame) window.cancelAnimationFrame(frame);
     }
@@ -771,8 +774,17 @@ export class InfiniteBoardView extends FileView {
     this.orthoCache = null;
     this.elementLookupCache = null;
     this.shapeBarView?.setConnectModeActive(false);
+    this.shapeBarView?.dispose();
+    this.shapeBarView = null;
+    this.quickAddView?.dispose();
+    this.quickAddView = null;
+    this.phoneAnnotateBarView?.dispose();
+    this.phoneAnnotateBarView = null;
+    if (this.phoneZoomToastTimer) {
+      window.clearTimeout(this.phoneZoomToastTimer);
+      this.phoneZoomToastTimer = 0;
+    }
     this.contentEl?.classList.remove("is-connect-mode");
-    this.quickAddView?.update();
     this.resizeObserver?.disconnect();
     if (this.frame) window.cancelAnimationFrame(this.frame);
     if (this.presentationFrame) window.cancelAnimationFrame(this.presentationFrame);

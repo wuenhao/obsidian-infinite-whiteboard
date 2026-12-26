@@ -77,6 +77,7 @@ export function applyIncrementalIndexAndCacheDiff(
   const toUpsert: BoardElement[] = [];
   const toRemove: string[] = [];
   let orderChanged = false;
+  let sawNew = false;
   let lastPrevIndex = -1;
 
   for (let i = 0; i < updated.length; i++) {
@@ -84,10 +85,11 @@ export function applyIncrementalIndexAndCacheDiff(
     nextIds.add(element.id);
     const prev = prevMap.get(element.id);
     if (!prev) {
+      sawNew = true;
       toUpsert.push(element);
       strokePathCache.delete(element.id);
     } else {
-      if (prev.index < lastPrevIndex) orderChanged = true;
+      if (sawNew || prev.index < lastPrevIndex) orderChanged = true;
       else lastPrevIndex = prev.index;
       if (prev.element !== element) {
         toUpsert.push(element);

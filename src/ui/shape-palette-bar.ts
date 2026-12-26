@@ -320,7 +320,7 @@ export class ShapePaletteBar {
     }, { signal });
 
     window.addEventListener("pointerup", finishDrag, { signal });
-    window.addEventListener("pointercancel", finishDrag, { signal });
+    window.addEventListener("pointercancel", () => cancelDrag(true), { signal });
     window.addEventListener("blur", () => cancelDrag(true), { signal });
     this.container.addEventListener("lostpointercapture", (event) => {
       if (drag && drag.pointerId === event.pointerId) cancelDrag(true);

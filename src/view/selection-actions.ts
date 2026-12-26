@@ -3,7 +3,7 @@ import { t } from "../i18n";
 import { makeId } from "../model/board";
 import { BoardData, BoardElement, BoardNoteCard, BoardShape, BoardText, ConnectorRouting, ScreenPoint, SelectionMode, ShapeKind, ShapeLineStyle, TextVariant } from "../model/types";
 import { Command } from "../history/command-history";
-import { DeleteElementsCommand, InsertElementsCommand, ReorderElementsCommand, UpdateElementsCommand } from "../history/element-commands";
+import { DeleteElementsCommand, InsertElementsCommand, ReorderElementsCommand, UpdateBoardGroupsCommand, UpdateElementsCommand } from "../history/element-commands";
 import { ElementSpatialIndex } from "../rendering/spatial-index";
 import { ImageEditMode, SelectionController } from "../selection/controller";
 import { Bounds, hitTestElement, isBoxElement, isLineLikeShape, pointBounds, supportsQuickAddHandles, syncConnectedShapes, translateElement } from "../selection/geometry";
@@ -173,9 +173,27 @@ export class SelectionActionsController {
         }
       }
       committed = this.host.submitEdit(new UpdateElementsCommand(before, after), true);
+      for (const element of this.host.selection.selected(data.elements)) {
+        this.host.spatialIndex.upsert(element);
+        this.host.strokePathCache.delete(element.id);
+      }
+      for (const conn of synced.after) this.host.spatialIndex.upsert(conn);
+      for (const id of this.connectorDragOriginals.keys()) {
+        const current = data.elements.find((el) => el.id === id);
+        if (current) this.host.spatialIndex.upsert(current);
+      }
+    } else if (this.host.selection.editMode === null && this.host.selection.selectedIds.size > 0) {
+      const groups = this.host.getBoardGroups();
+      if (groups) {
+        const liveIds = new Set(data.elements.map((el) => el.id));
+        const expanded = expandIdsWithGroups(this.host.selection.selectedIds, groups, liveIds);
+        if (expanded.size > this.host.selection.selectedIds.size) {
+          this.host.selection.expandSelected(data.elements, expanded);
+        }
+      }
     }
     this.connectorDragOriginals.clear();
-    if (wasDragging && !committed) this.host.invalidateSceneCache();
+    if (wasDragging || committed) this.host.invalidateSceneCache();
     if (!committed && !wasDragging && tapStart && this.host.isEditingAllowed()) {
       const now = Date.now();
       const prev = this.lastTap;
@@ -437,18 +455,30 @@ export class SelectionActionsController {
   alignSelection(alignment: Alignment): void {
     if (!this.host.isEditingAllowed()) return;
     this.host.settleInputForCommand();
-    const before = this.selectedElements();
-    const next = alignElements(this.host.getData().elements, this.host.selection.selectedIds, alignment);
-    const after = next.filter((element) => this.host.selection.selectedIds.has(element.id));
+    const elements = this.host.getData().elements;
+    const targetIds = new Set(
+      elements
+        .filter((el) => this.host.selection.selectedIds.has(el.id) && !el.locked && !(el.type === "shape" && el.startElementId && el.endElementId))
+        .map((el) => el.id)
+    );
+    const before = elements.filter((el) => targetIds.has(el.id));
+    const next = alignElements(elements, this.host.selection.selectedIds, alignment);
+    const after = next.filter((el) => targetIds.has(el.id));
     this.recordSelectionUpdate(before, after, t("cmd.align"));
   }
 
   distributeSelection(direction: Distribution): void {
     if (!this.host.isEditingAllowed()) return;
     this.host.settleInputForCommand();
-    const before = this.selectedElements();
-    const next = distributeElements(this.host.getData().elements, this.host.selection.selectedIds, direction);
-    const after = next.filter((element) => this.host.selection.selectedIds.has(element.id));
+    const elements = this.host.getData().elements;
+    const targetIds = new Set(
+      elements
+        .filter((el) => this.host.selection.selectedIds.has(el.id) && !el.locked && !(el.type === "shape" && el.startElementId && el.endElementId))
+        .map((el) => el.id)
+    );
+    const before = elements.filter((el) => targetIds.has(el.id));
+    const next = distributeElements(elements, this.host.selection.selectedIds, direction);
+    const after = next.filter((el) => targetIds.has(el.id));
     this.recordSelectionUpdate(before, after, t("cmd.distribute"));
   }
 
@@ -854,23 +884,42 @@ export class SelectionActionsController {
     const selected = this.selectedElements().filter((element) => !element.locked);
     if (selected.length < 2) return;
     const liveIds = new Set(this.host.getData().elements.map((element) => element.id));
-    const current = pruneBoardGroups(this.host.getBoardGroups() ?? {}, liveIds);
+    const previousGroups = this.host.getBoardGroups();
+    const current = pruneBoardGroups(previousGroups ?? {}, liveIds);
     const result = groupElementIds(current, new Set(selected.map((element) => element.id)), () => makeId("group"));
     if (!result) return;
-    this.host.setBoardGroups(result.groups);
-    this.host.saveSettings();
+    const submitted = this.host.submitEdit(new UpdateBoardGroupsCommand(
+      previousGroups ?? null,
+      result.groups,
+      (groups) => {
+        this.host.setBoardGroups(groups);
+        this.host.saveSettings();
+      },
+      t("history.group")
+    ));
+    if (!submitted) return;
     this.host.scheduleRender();
     new Notice(t("selection.groupedNotice", { count: result.memberIds.length }), 2200);
   }
 
   ungroupSelection(): void {
     if (!this.host.isEditingAllowed()) return;
+    this.host.settleInputForCommand();
     const current = this.host.getBoardGroups();
     if (!current) return;
     const { groups, removed } = ungroupElementIds(current, this.host.selection.selectedIds);
     if (removed === 0) return;
-    this.host.setBoardGroups(Object.keys(groups).length > 0 ? groups : null);
-    this.host.saveSettings();
+    const nextGroups = Object.keys(groups).length > 0 ? groups : null;
+    const submitted = this.host.submitEdit(new UpdateBoardGroupsCommand(
+      current,
+      nextGroups,
+      (next) => {
+        this.host.setBoardGroups(next);
+        this.host.saveSettings();
+      },
+      t("history.ungroup")
+    ));
+    if (!submitted) return;
     this.host.scheduleRender();
     new Notice(t("selection.ungroupedNotice"), 2200);
   }
@@ -891,14 +940,25 @@ export class SelectionActionsController {
   }
 
   private cloneWithOffset(sources: readonly BoardElement[], offset: number, now: string): BoardElement[] {
-    return sources.map((source): BoardElement => {
+    const idMap = new Map<string, string>();
+    const clones = sources.map((source): BoardElement => {
       const element = structuredClone(source);
       element.id = makeId(element.type);
+      idMap.set(source.id, element.id);
       element.createdAt = now;
       element.updatedAt = now;
       element.locked = undefined;
       translateElement(element, source, offset, offset);
       return element;
     });
+    for (const element of clones) {
+      if (element.type !== "shape") continue;
+      if (element.startElementId) element.startElementId = idMap.get(element.startElementId);
+      if (element.endElementId) element.endElementId = idMap.get(element.endElementId);
+      if ((!element.startElementId || !element.endElementId) && element.routing === "orthogonal") {
+        element.routing = undefined;
+      }
+    }
+    return clones;
   }
 }

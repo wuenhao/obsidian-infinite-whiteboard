@@ -17,7 +17,7 @@ import { buildCalligraphyGeometry, geometryToPaths } from "../src/rendering/ink-
 import { getFoldedCapsuleGeometry, pressureOutline, pressureScale, smoothCenterline, stabilizePressure } from "../src/rendering/stroke-geometry";
 import { outlineToPath } from "../src/rendering/active-stroke-cache";
 import { resolveBrushForStroke } from "../src/rendering/canvas-painter";
-import { buildSnappedStroke, HoldToShapeScheduler } from "../src/tools/board-edit-helpers";
+import { applyIncrementalIndexAndCacheDiff, buildSnappedStroke, HoldToShapeScheduler } from "../src/tools/board-edit-helpers";
 import { strokeCompositeOperation } from "../src/rendering/stroke-paint";
 import { appendLaserPoint, createLaserStroke, isLaserExpired, laserAlpha } from "../src/tools/laser-state";
 import { SnapshotHistory } from "../src/history/snapshot-history";
@@ -34,7 +34,8 @@ import { buildNoteExcerpt } from "../src/assets/note-excerpt";
 import { findStylusTouch, isStylusOnlyTouchList, isStylusPointer, shouldRecoverMissingStylus, shouldRecoverPenPointerMove, shouldStartStylusTouchFallback, usesCanvasPointerCapture, usesNativeStylusTouch } from "../src/platform/stylus";
 import { IosViewportResyncController, resetAncestorScrollOffsets } from "../src/platform/ios-viewport-resync";
 import { SelectionController } from "../src/selection/controller";
-import { DeleteElementsCommand, InsertElementsCommand, ReorderElementsCommand, UpdateElementsCommand } from "../src/history/element-commands";
+import { DeleteElementsCommand, InsertElementsCommand, ReorderElementsCommand, UpdateBoardGroupsCommand, UpdateElementsCommand } from "../src/history/element-commands";
+import { BoardEditCoordinator } from "../src/history/edit-coordinator";
 import { ElementSpatialIndex } from "../src/rendering/spatial-index";
 import { LaserController } from "../src/tools/laser-controller";
 import { planToolTransition, ToolController, ToolControllerRegistry } from "../src/tools/registry";
@@ -3122,4 +3123,78 @@ test("M19 eraser exact tangency and endpoint touch leave stroke intact while cro
   assert.ok(Math.abs(crossed.fragments[0].points[1].x - 90) < 1e-6);
   assert.ok(Math.abs(crossed.fragments[1].points[0].x - 110) < 1e-6);
   assert.equal(crossed.fragments[1].points[1].x, 200);
+});
+
+test("M08 applyIncrementalIndexAndCacheDiff rebuilds spatial order on non-tail undo insertion", () => {
+  const now = "2026-12-26T00:00:00.000Z";
+  const a = createShapeElement("rectangle", { x: 0, y: 0 }, now, "m08-a");
+  const b = createShapeElement("rectangle", { x: 10, y: 10 }, now, "m08-b");
+  const c = createShapeElement("rectangle", { x: 20, y: 20 }, now, "m08-c");
+  const index = new ElementSpatialIndex(512);
+  const cache = new Map<string, { pointCount: number; path: Path2D }>();
+  const initial = [a, b, c];
+  index.rebuild(initial);
+
+  const afterDelete = [a, c];
+  applyIncrementalIndexAndCacheDiff(initial, afterDelete, index, cache);
+  assert.deepEqual(index.query(afterDelete, { minX: -200, minY: -200, maxX: 400, maxY: 400 }).map((e) => e.id), ["m08-a", "m08-c"]);
+
+  const afterUndo = [a, b, c];
+  applyIncrementalIndexAndCacheDiff(afterDelete, afterUndo, index, cache);
+  assert.deepEqual(index.query(afterUndo, { minX: -200, minY: -200, maxX: 400, maxY: 400 }).map((e) => e.id), ["m08-a", "m08-b", "m08-c"]);
+});
+
+test("M18 & N05 layout ops exclude bound connectors and cluster rows deterministically", () => {
+  const now = "2026-12-26T00:00:00.000Z";
+  const n1 = createShapeElement("rectangle", { x: 0, y: 0 }, now, "n1");
+  const n2 = createShapeElement("rectangle", { x: 400, y: 200 }, now, "n2");
+  const arrow = createConnectorElement(n1, n2, "orthogonal", now, "arr-1");
+  const selected = new Set([n1.id, n2.id, arrow.id]);
+
+  // Grid arrange skips bound connector
+  const arranged = arrangeElementsInGrid([n1, n2, arrow], selected);
+  assert.ok(arranged !== null);
+  assert.deepEqual(arranged.before.map((e) => e.id), ["n1", "n2"]);
+  const afterGridAll = [arranged.after[0], arranged.after[1], arrow];
+  const synced = syncConnectedShapes(afterGridAll, new Set(["n1", "n2"]));
+  assert.equal(synced.after.length, 1);
+  assert.equal(synced.after[0].id, "arr-1");
+
+  // Align & distribute skip bound connector
+  const aligned = alignElements([n1, n2, arrow], selected, "top");
+  assert.equal((aligned[2] as BoardShape).y, arrow.y);
+  const n3 = createShapeElement("rectangle", { x: 800, y: 0 }, now, "n3");
+  const distributed = distributeElements([n1, n2, n3, arrow], new Set(["n1", "n2", "n3", "arr-1"]), "horizontal");
+  assert.equal((distributed[3] as BoardShape).x, arrow.x);
+
+  // N05 transitive row clustering: minY = 0, 23, 46 all stay in row 0 under any permutation
+  const r1 = { ...createShapeElement("rectangle", { x: 300, y: 0 }, now, "r1"), x: 300, y: 0 };
+  const r2 = { ...createShapeElement("rectangle", { x: 100, y: 23 }, now, "r2"), x: 100, y: 23 };
+  const r3 = { ...createShapeElement("rectangle", { x: 200, y: 46 }, now, "r3"), x: 200, y: 46 };
+  const orderA = arrangeElementsInGrid([r1, r2, r3], new Set(["r1", "r2", "r3"]), { columns: 3 })!.before.map((e) => e.id);
+  const orderB = arrangeElementsInGrid([r3, r1, r2], new Set(["r1", "r2", "r3"]), { columns: 3 })!.before.map((e) => e.id);
+  assert.deepEqual(orderA, ["r2", "r3", "r1"]);
+  assert.deepEqual(orderB, orderA);
+});
+
+test("M17 UpdateBoardGroupsCommand participates in BoardHistory undo/redo", () => {
+  const board = emptyBoard();
+  const history = new BoardHistory();
+  const coordinator = new BoardEditCoordinator(() => true, history);
+  let groups: Record<string, string[]> | null = null;
+  const cmd = new UpdateBoardGroupsCommand(
+    null,
+    { g1: ["a", "b"] },
+    (next) => { groups = next; },
+    "group"
+  );
+  const after = coordinator.submit(board, cmd);
+  assert.ok(after !== null);
+  assert.deepEqual(groups, { g1: ["a", "b"] });
+  const undone = coordinator.undo(after);
+  assert.ok(undone !== null);
+  assert.equal(groups, null);
+  const redone = coordinator.redo(undone);
+  assert.ok(redone !== null);
+  assert.deepEqual(groups, { g1: ["a", "b"] });
 });

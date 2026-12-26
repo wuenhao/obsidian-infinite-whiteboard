@@ -87,3 +87,109 @@ console.log("✓ undo/redo discard unfinished selection previews; completed move
   assert.equal(view.history.usage.redoCount, 0);
   console.log("✓ cancelling a preview with empty history leaves document revision and save state clean");
 }
+
+{
+  // M09: duplicate remaps internal connector endpoint IDs and clears external bindings
+  const { view, files } = harness();
+  view.scheduleSave = () => {};
+  view.queueSave = TestView.prototype.queueSave.bind(view);
+  await view.onLoadFile(files.a);
+  const now = "2026-12-26T00:00:00.000Z";
+  const nodeA = { id: "node-a", type: "shape", kind: "rectangle", createdAt: now, updatedAt: now, x: 0, y: 0, width: 120, height: 60, rotation: 0, strokeColor: "#111", strokeWidth: 2 };
+  const nodeB = { id: "node-b", type: "shape", kind: "rectangle", createdAt: now, updatedAt: now, x: 300, y: 0, width: 120, height: 60, rotation: 0, strokeColor: "#111", strokeWidth: 2 };
+  const arrow = { id: "arrow-ab", type: "shape", kind: "arrow", createdAt: now, updatedAt: now, x: 120, y: 30, width: 180, height: 0, rotation: 0, strokeColor: "#111", strokeWidth: 2, startElementId: "node-a", endElementId: "node-b", routing: "orthogonal" };
+  view.data.elements.push(nodeA, nodeB, arrow);
+  view.spatialIndex.rebuild(view.data.elements);
+  view.selection.setSelected(["node-a", "node-b", "arrow-ab"]);
+  view.duplicateSelection();
+  assert.equal(view.data.elements.length, 6);
+  const [dupA, dupB, dupArrow] = view.data.elements.slice(3);
+  assert.equal(dupArrow.startElementId, dupA.id, "M09: duplicated arrow must point to duplicated start node");
+  assert.equal(dupArrow.endElementId, dupB.id, "M09: duplicated arrow must point to duplicated end node");
+  assert.notEqual(dupA.id, nodeA.id);
+  assert.notEqual(dupB.id, nodeB.id);
+  // Duplicating connector alone clears external bindings & orthogonal routing
+  view.selection.setSelected(["arrow-ab"]);
+  view.duplicateSelection();
+  const standaloneArrow = view.data.elements[6];
+  assert.equal(standaloneArrow.startElementId, undefined, "M09: standalone duplicated arrow must clear startElementId");
+  assert.equal(standaloneArrow.endElementId, undefined, "M09: standalone duplicated arrow must clear endElementId");
+  assert.equal(standaloneArrow.routing, undefined, "M09: standalone duplicated arrow must clear orthogonal routing");
+  console.log("✓ M09 duplicating connectors remaps internal endpoints and detaches external bindings");
+}
+
+{
+  // M16: finishSelection updates spatialIndex to final drop position
+  const { view, files } = harness();
+  view.scheduleSave = () => {};
+  view.queueSave = TestView.prototype.queueSave.bind(view);
+  await view.onLoadFile(files.a);
+  await view.importImages([imageFile("drag-sync.png")], { x: 100, y: 100 });
+  const movedId = view.data.elements[0].id;
+  view.startSelection(12, { x: 100, y: 100 }, false);
+  view.updateSelection({ x: 600, y: 600 });
+  assert.equal(view.finishSelection({ x: 600, y: 600 }), true);
+  const atOld = view.spatialIndex.query(view.data.elements, { minX: 90, minY: 90, maxX: 110, maxY: 110 });
+  const atNew = view.spatialIndex.query(view.data.elements, { minX: 590, minY: 590, maxX: 610, maxY: 610 });
+  assert.equal(atOld.some((e) => e.id === movedId), false, "M16: old drag start must no longer hit moved element");
+  assert.equal(atNew.some((e) => e.id === movedId), true, "M16: final drop position must hit moved element in spatialIndex");
+  console.log("✓ M16 completed selection drag syncs spatial index to final position");
+}
+
+{
+  // M17: group/ungroup participate in unified undo/redo + marquee expands partial group
+  const { view, files } = harness();
+  view.scheduleSave = () => {};
+  view.queueSave = TestView.prototype.queueSave.bind(view);
+  view.plugin.saveSettings = async () => {};
+  await view.onLoadFile(files.a);
+  const now = "2026-12-26T00:00:00.000Z";
+  const a = { id: "g-a", type: "shape", kind: "rectangle", createdAt: now, updatedAt: now, x: 0, y: 0, width: 80, height: 60, rotation: 0, strokeColor: "#111", strokeWidth: 2 };
+  const b = { id: "g-b", type: "shape", kind: "rectangle", createdAt: now, updatedAt: now, x: 400, y: 0, width: 80, height: 60, rotation: 0, strokeColor: "#111", strokeWidth: 2 };
+  view.data.elements.push(a, b);
+  view.spatialIndex.rebuild(view.data.elements);
+  view.selection.setSelected(["g-a", "g-b"]);
+  view.selectionActions.groupSelection();
+  assert.equal(view.selectionActions.isSelectionGrouped(), true);
+  // Marquee around only g-a must expand to include g-b
+  view.plugin.settings.selectionMode = "rectangle";
+  view.selection.clear();
+  view.startSelection(21, { x: -20, y: -20 }, false);
+  view.updateSelection({ x: 100, y: 100 });
+  view.finishSelection({ x: 100, y: 100 });
+  assert.equal(view.selection.selectedIds.has("g-a"), true);
+  assert.equal(view.selection.selectedIds.has("g-b"), true, "M17: marquee selecting one member must expand to full group");
+  // Undo group -> ungrouped; redo group -> grouped
+  view.undo();
+  assert.equal(view.selectionActions.isSelectionGrouped(), false, "M17: undo must revert groupSelection");
+  view.redo();
+  view.selection.setSelected(["g-a"]);
+  assert.equal(view.selectionActions.isSelectionGrouped(), true, "M17: redo must restore groupSelection");
+  // Ungroup -> undo restores group
+  view.selectionActions.ungroupSelection();
+  assert.equal(view.selectionActions.isSelectionGrouped(), false);
+  view.undo();
+  view.selection.setSelected(["g-a"]);
+  assert.equal(view.selectionActions.isSelectionGrouped(), true, "M17: undo must revert ungroupSelection");
+  console.log("✓ M17 group/ungroup undo/redo and marquee group expansion work cleanly");
+}
+
+{
+  // M15: onUnloadFile disposes shapeBarView, quickAddView, phoneAnnotateBarView
+  const { view, files } = harness();
+  await view.onLoadFile(files.a);
+  let disposedShape = 0;
+  let disposedQuick = 0;
+  let disposedPhone = 0;
+  view.shapeBarView = { setConnectModeActive() {}, dispose() { disposedShape += 1; } };
+  view.quickAddView = { dispose() { disposedQuick += 1; } };
+  view.phoneAnnotateBarView = { dispose() { disposedPhone += 1; } };
+  await view.onUnloadFile(files.a);
+  assert.equal(disposedShape, 1, "M15: onUnloadFile must dispose shapeBarView");
+  assert.equal(disposedQuick, 1, "M15: onUnloadFile must dispose quickAddView");
+  assert.equal(disposedPhone, 1, "M15: onUnloadFile must dispose phoneAnnotateBarView");
+  assert.equal(view.shapeBarView, null);
+  assert.equal(view.quickAddView, null);
+  assert.equal(view.phoneAnnotateBarView, null);
+  console.log("✓ M15 onUnloadFile disposes shapeBarView, quickAddView, and phoneAnnotateBarView");
+}

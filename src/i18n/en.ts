@@ -638,6 +638,8 @@ export const EN: Record<MessageKey, string> = {
   "history.editText": "Edit text",
   "history.editShapeLabel": "Edit shape label",
   "history.holdToShape": "Hold to shape",
+  "history.group": "Group elements",
+  "history.ungroup": "Ungroup elements",
 
   // File suffixes, repair warnings & input host labels
   "io.selectionSuffix": "selection",
