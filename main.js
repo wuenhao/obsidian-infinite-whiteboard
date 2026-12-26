@@ -3460,33 +3460,34 @@ var BoardRecoveryCoordinator = class {
     var _a;
     return makeRecoveryScopeKey((_a = this.vaultScope) != null ? _a : "mem", this.channel, documentId, writerId, sessionId);
   }
-  scheduleCheckpoint(scopeKey, delayMs, getParams, isBlocked) {
+  scheduleCheckpoint(scopeKey, delayMs, getParams, isBlocked, mode = "ordinary") {
     if (this.disposed) return;
     const safeDelay = Math.max(200, delayMs);
     const desiredDueAt = Date.now() + safeDelay;
     const existing = this.pendingByScope.get(scopeKey);
-    const prevGet = existing == null ? void 0 : existing.getParams;
-    const prevBlocked = existing == null ? void 0 : existing.isBlocked;
-    const mergedGet = prevGet ? () => {
-      var _a;
-      return (_a = getParams()) != null ? _a : prevGet();
-    } : getParams;
-    const mergedBlocked = isBlocked != null ? isBlocked : prevBlocked;
+    const nextOrdinary = mode === "ordinary" ? getParams : existing == null ? void 0 : existing.ordinaryGetParams;
+    const nextDraft = mode === "draft" ? getParams : existing == null ? void 0 : existing.draftGetParams;
+    const nextBlocked = isBlocked != null ? isBlocked : existing == null ? void 0 : existing.isBlocked;
     this.mutationVersion += 1;
     if (existing && existing.timer && existing.dueAt <= desiredDueAt) {
-      existing.getParams = mergedGet;
-      existing.isBlocked = mergedBlocked;
-      return;
+      if (mode === "draft" || existing.mode === "draft") {
+        existing.ordinaryGetParams = nextOrdinary;
+        existing.draftGetParams = nextDraft;
+        existing.isBlocked = nextBlocked;
+        if (mode === "draft") existing.mode = "draft";
+        return;
+      }
     }
     if (existing == null ? void 0 : existing.timer) {
       window.clearTimeout(existing.timer);
     }
     const token = this.nextToken++;
+    const nextMode = mode === "draft" || Boolean(nextDraft) ? "draft" : "ordinary";
     const arm = (delay) => {
       if (this.disposed) return;
       const dueAt = Date.now() + delay;
       const timer = window.setTimeout(() => {
-        var _a, _b, _c;
+        var _a, _b, _c, _d, _e, _f, _g;
         if (this.disposed) return;
         const entry = this.pendingByScope.get(scopeKey);
         if (!entry || entry.token !== token) return;
@@ -3495,19 +3496,27 @@ var BoardRecoveryCoordinator = class {
           arm(safeDelay);
           return;
         }
-        const fresh = entry.getParams();
+        const fresh = (_e = (_d = (_b = entry.draftGetParams) == null ? void 0 : _b.call(entry)) != null ? _d : (_c = entry.ordinaryGetParams) == null ? void 0 : _c.call(entry)) != null ? _e : null;
         if (!fresh) {
-          if (((_b = this.pendingByScope.get(scopeKey)) == null ? void 0 : _b.token) === token) {
+          if (((_f = this.pendingByScope.get(scopeKey)) == null ? void 0 : _f.token) === token) {
             this.pendingByScope.delete(scopeKey);
           }
           return;
         }
-        if (((_c = this.pendingByScope.get(scopeKey)) == null ? void 0 : _c.token) === token) {
+        if (((_g = this.pendingByScope.get(scopeKey)) == null ? void 0 : _g.token) === token) {
           this.pendingByScope.delete(scopeKey);
         }
         void this.captureImmediate(fresh, 0, token);
       }, delay);
-      this.pendingByScope.set(scopeKey, { timer, token, dueAt, getParams: mergedGet, isBlocked: mergedBlocked });
+      this.pendingByScope.set(scopeKey, {
+        timer,
+        token,
+        dueAt,
+        mode: nextMode,
+        ordinaryGetParams: nextOrdinary,
+        draftGetParams: nextDraft,
+        isBlocked: nextBlocked
+      });
     };
     arm(safeDelay);
   }
@@ -24073,7 +24082,8 @@ var InfiniteBoardView = class extends import_obsidian29.FileView {
           draft
         };
       },
-      () => this.isInputOrPreviewActive()
+      () => this.isInputOrPreviewActive(),
+      "draft"
     );
   }
   captureBackgroundRecovery(reason) {
@@ -24125,7 +24135,8 @@ var InfiniteBoardView = class extends import_obsidian29.FileView {
           draft: this.buildRecoveryDraft()
         };
       },
-      () => this.isInputOrPreviewActive()
+      () => this.isInputOrPreviewActive(),
+      "ordinary"
     );
   }
   scheduleSave(delay = 1200) {

@@ -50,11 +50,15 @@ export interface CaptureRecoveryParams {
   draft?: RecoveryTextDraftV1;
 }
 
+export type CheckpointScheduleMode = "ordinary" | "draft";
+
 interface PendingSessionWrite {
   timer: number;
   token: number;
   dueAt: number;
-  getParams: () => CaptureRecoveryParams | null;
+  mode: CheckpointScheduleMode;
+  ordinaryGetParams?: () => CaptureRecoveryParams | null;
+  draftGetParams?: () => CaptureRecoveryParams | null;
   isBlocked?: () => boolean;
 }
 
@@ -293,29 +297,37 @@ export class BoardRecoveryCoordinator {
     scopeKey: string,
     delayMs: number,
     getParams: () => CaptureRecoveryParams | null,
-    isBlocked?: () => boolean
+    isBlocked?: () => boolean,
+    mode: CheckpointScheduleMode = "ordinary"
   ): void {
     if (this.disposed) return;
     const safeDelay = Math.max(200, delayMs);
     const desiredDueAt = Date.now() + safeDelay;
     const existing = this.pendingByScope.get(scopeKey);
-    const prevGet = existing?.getParams;
-    const prevBlocked = existing?.isBlocked;
-    const mergedGet = prevGet ? () => getParams() ?? prevGet() : getParams;
-    const mergedBlocked = isBlocked ?? prevBlocked;
+    const nextOrdinary = mode === "ordinary" ? getParams : existing?.ordinaryGetParams;
+    const nextDraft = mode === "draft" ? getParams : existing?.draftGetParams;
+    const nextBlocked = isBlocked ?? existing?.isBlocked;
     this.mutationVersion += 1;
 
-    // B4-01: coalesce same-scope checkpoints by preserving the EARLIER valid deadline.
+    // M5-03 + B4-01:
+    // - IME "draft" checkpoints keep an earlier deadline so continuous typing never starves them.
+    // - Ordinary checkpoints keep the earlier timer ONLY if a "draft" timer is already sooner;
+    //   otherwise ordinary checkpoints reset the timer to preserve a genuine Pencil writing pause.
     if (existing && existing.timer && existing.dueAt <= desiredDueAt) {
-      existing.getParams = mergedGet;
-      existing.isBlocked = mergedBlocked;
-      return;
+      if (mode === "draft" || existing.mode === "draft") {
+        existing.ordinaryGetParams = nextOrdinary;
+        existing.draftGetParams = nextDraft;
+        existing.isBlocked = nextBlocked;
+        if (mode === "draft") existing.mode = "draft";
+        return;
+      }
     }
 
     if (existing?.timer) {
       window.clearTimeout(existing.timer);
     }
     const token = this.nextToken++;
+    const nextMode: CheckpointScheduleMode = mode === "draft" || Boolean(nextDraft) ? "draft" : "ordinary";
     const arm = (delay: number): void => {
       if (this.disposed) return;
       const dueAt = Date.now() + delay;
@@ -329,7 +341,7 @@ export class BoardRecoveryCoordinator {
           arm(safeDelay);
           return;
         }
-        const fresh = entry.getParams();
+        const fresh = entry.draftGetParams?.() ?? entry.ordinaryGetParams?.() ?? null;
         if (!fresh) {
           if (this.pendingByScope.get(scopeKey)?.token === token) {
             this.pendingByScope.delete(scopeKey);
@@ -341,7 +353,15 @@ export class BoardRecoveryCoordinator {
         }
         void this.captureImmediate(fresh, 0, token);
       }, delay);
-      this.pendingByScope.set(scopeKey, { timer, token, dueAt, getParams: mergedGet, isBlocked: mergedBlocked });
+      this.pendingByScope.set(scopeKey, {
+        timer,
+        token,
+        dueAt,
+        mode: nextMode,
+        ordinaryGetParams: nextOrdinary,
+        draftGetParams: nextDraft,
+        isBlocked: nextBlocked
+      });
     };
     arm(safeDelay);
   }

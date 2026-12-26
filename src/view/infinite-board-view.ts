@@ -3101,7 +3101,8 @@ export class InfiniteBoardView extends FileView {
           draft
         };
       },
-      () => this.isInputOrPreviewActive()
+      () => this.isInputOrPreviewActive(),
+      "draft"
     );
   }
 
@@ -3154,7 +3155,8 @@ export class InfiniteBoardView extends FileView {
           draft: this.buildRecoveryDraft()
         };
       },
-      () => this.isInputOrPreviewActive()
+      () => this.isInputOrPreviewActive(),
+      "ordinary"
     );
   }
 
