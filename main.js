@@ -9872,6 +9872,8 @@ var RenderMetrics = class {
 };
 
 // src/rendering/scene-cache.ts
+var MAX_OVERSCAN_CACHE_WIDTH = 3600;
+var MAX_OVERSCAN_CACHE_HEIGHT = 2800;
 function sceneCacheKey(width, height, camera) {
   return `${width}x${height}:${camera.x}:${camera.y}:${camera.zoom}`;
 }
@@ -9884,52 +9886,130 @@ var SceneCache = class {
     this.valid = false;
     this.key = "";
     this.cachedCamera = null;
-    this.cachedWidth = 0;
-    this.cachedHeight = 0;
+    this.cachedSourceWidth = 0;
+    this.cachedSourceHeight = 0;
+    this.cachedRatio = 1;
+    this.generation = 0;
   }
-  resolve(source, camera, build, allowTransformFallback = false) {
+  computeRatio(source, cssWidth) {
+    if (cssWidth && cssWidth > 0) return source.width / Math.max(1, cssWidth);
+    if (typeof source.getBoundingClientRect === "function") {
+      const w = source.getBoundingClientRect().width;
+      if (w > 0) return source.width / Math.max(1, w);
+    }
+    return 1;
+  }
+  resolve(source, camera, build, allowTransformFallback = false, overscanCss = 0, cssWidth, cssHeight) {
     const nextKey = sceneCacheKey(source.width, source.height, camera);
+    const ratio = this.computeRatio(source, cssWidth);
+    let padPx = 0;
+    if (overscanCss > 0) {
+      const rawPad = Math.round(overscanCss * ratio);
+      if (source.width + rawPad * 2 <= MAX_OVERSCAN_CACHE_WIDTH && source.height + rawPad * 2 <= MAX_OVERSCAN_CACHE_HEIGHT) {
+        padPx = rawPad;
+      }
+    }
+    const targetW = source.width + padPx * 2;
+    const targetH = source.height + padPx * 2;
     if (!this.canvas) this.canvas = source.ownerDocument.createElement("canvas");
-    if (this.canvas.width !== source.width || this.canvas.height !== source.height) {
-      this.canvas.width = source.width;
-      this.canvas.height = source.height;
+    if (this.canvas.width !== targetW || this.canvas.height !== targetH) {
+      this.canvas.width = targetW;
+      this.canvas.height = targetH;
       this.valid = false;
       this.cachedCamera = null;
     }
-    if (canReuseSceneCache(this.valid, this.key, nextKey)) {
-      return { canvas: this.canvas, reused: true, cachedCamera: this.cachedCamera, transformed: false };
+    if (this.valid && this.cachedCamera && this.cachedSourceWidth === source.width && this.cachedSourceHeight === source.height && Math.abs(camera.zoom - this.cachedCamera.zoom) < 1e-6) {
+      if (padPx === 0 && canReuseSceneCache(this.valid, this.key, nextKey)) {
+        return { canvas: this.canvas, reused: true, cachedCamera: this.cachedCamera, transformed: false, srcX: 0, srcY: 0, generation: this.generation };
+      }
+      if (padPx > 0) {
+        const offsetX = Math.round((this.cachedCamera.x - camera.x) * ratio);
+        const offsetY = Math.round((this.cachedCamera.y - camera.y) * ratio);
+        if (offsetX >= 0 && offsetY >= 0 && offsetX + source.width <= this.canvas.width && offsetY + source.height <= this.canvas.height) {
+          return { canvas: this.canvas, reused: true, cachedCamera: this.cachedCamera, transformed: false, srcX: offsetX, srcY: offsetY, generation: this.generation };
+        }
+      }
     }
-    if (allowTransformFallback && this.valid && this.cachedCamera && this.cachedWidth === source.width && this.cachedHeight === source.height) {
-      return { canvas: this.canvas, reused: true, cachedCamera: this.cachedCamera, transformed: true };
+    if (allowTransformFallback && this.valid && this.cachedCamera && this.cachedSourceWidth === source.width && this.cachedSourceHeight === source.height) {
+      return { canvas: this.canvas, reused: true, cachedCamera: this.cachedCamera, transformed: true, srcX: 0, srcY: 0, generation: this.generation };
     }
     this.valid = false;
     const context = this.canvas.getContext("2d");
-    if (!context) return { canvas: this.canvas, reused: false, cachedCamera: null, transformed: false };
-    build(context);
+    if (!context) return { canvas: this.canvas, reused: false, cachedCamera: null, transformed: false, srcX: 0, srcY: 0, generation: this.generation };
+    const padCss = padPx / Math.max(0.01, ratio);
+    const cacheCamera = { x: camera.x + padCss, y: camera.y + padCss, zoom: camera.zoom };
+    const cacheCssW = cssWidth && cssWidth > 0 ? cssWidth + padCss * 2 : this.canvas.width / Math.max(0.01, ratio);
+    const cacheCssH = cssHeight && cssHeight > 0 ? cssHeight + padCss * 2 : this.canvas.height / Math.max(0.01, ratio);
+    build(context, cacheCamera, cacheCssW, cacheCssH);
     this.valid = true;
     this.key = nextKey;
-    this.cachedCamera = { x: camera.x, y: camera.y, zoom: camera.zoom };
-    this.cachedWidth = source.width;
-    this.cachedHeight = source.height;
-    return { canvas: this.canvas, reused: false, cachedCamera: this.cachedCamera, transformed: false };
+    this.cachedCamera = cacheCamera;
+    this.cachedSourceWidth = source.width;
+    this.cachedSourceHeight = source.height;
+    this.cachedRatio = ratio;
+    this.generation += 1;
+    return { canvas: this.canvas, reused: false, cachedCamera: this.cachedCamera, transformed: false, srcX: padPx, srcY: padPx, generation: this.generation };
   }
   hasValidCache(source) {
-    return Boolean(this.valid && this.canvas && this.cachedWidth === source.width && this.cachedHeight === source.height);
+    return Boolean(this.valid && this.canvas && this.cachedSourceWidth === source.width && this.cachedSourceHeight === source.height);
+  }
+  canModifyAt(source, camera, cssWidth) {
+    if (!this.valid || !this.canvas || !this.cachedCamera) return false;
+    if (this.cachedSourceWidth !== source.width || this.cachedSourceHeight !== source.height) return false;
+    if (Math.abs(camera.zoom - this.cachedCamera.zoom) >= 1e-6) return false;
+    if (this.canvas.width === source.width && this.canvas.height === source.height) {
+      return this.key === sceneCacheKey(source.width, source.height, camera);
+    }
+    const ratio = cssWidth && cssWidth > 0 ? source.width / Math.max(1, cssWidth) : this.cachedRatio;
+    const offsetX = Math.round((this.cachedCamera.x - camera.x) * ratio);
+    const offsetY = Math.round((this.cachedCamera.y - camera.y) * ratio);
+    return offsetX >= 0 && offsetY >= 0 && offsetX + source.width <= this.canvas.width && offsetY + source.height <= this.canvas.height;
   }
   stamp(source, camera, draw, cssWidth) {
-    if (!this.valid || !this.canvas) return false;
-    if (this.canvas.width !== source.width || this.canvas.height !== source.height) return false;
-    if (this.key !== sceneCacheKey(source.width, source.height, camera)) return false;
+    if (!this.canModifyAt(source, camera, cssWidth)) return false;
     const context = this.canvas.getContext("2d");
     if (!context) return false;
-    const width = cssWidth && cssWidth > 0 ? cssWidth : source.getBoundingClientRect().width;
-    const ratio = source.width / Math.max(1, width);
+    const cacheCamera = this.cachedCamera;
+    const ratio = this.computeRatio(source, cssWidth);
     context.save();
     context.setTransform(ratio, 0, 0, ratio, 0, 0);
-    context.translate(camera.x, camera.y);
-    context.scale(camera.zoom, camera.zoom);
+    context.translate(cacheCamera.x, cacheCamera.y);
+    context.scale(cacheCamera.zoom, cacheCamera.zoom);
     draw(context);
     context.restore();
+    this.generation += 1;
+    return true;
+  }
+  patchRegion(source, camera, worldBounds, drawBackground, drawWorld, cssWidth) {
+    if (!this.canModifyAt(source, camera, cssWidth)) return false;
+    const context = this.canvas.getContext("2d");
+    if (!context) return false;
+    const cacheCamera = this.cachedCamera;
+    const ratio = this.computeRatio(source, cssWidth);
+    const cacheCssW = this.canvas.width / Math.max(0.01, ratio);
+    const cacheCssH = this.canvas.height / Math.max(0.01, ratio);
+    const rx = Math.floor(cacheCamera.x + worldBounds.minX * cacheCamera.zoom) - 2;
+    const ry = Math.floor(cacheCamera.y + worldBounds.minY * cacheCamera.zoom) - 2;
+    const rRight = Math.ceil(cacheCamera.x + worldBounds.maxX * cacheCamera.zoom) + 2;
+    const rBottom = Math.ceil(cacheCamera.y + worldBounds.maxY * cacheCamera.zoom) + 2;
+    const cx = Math.max(0, rx);
+    const cy = Math.max(0, ry);
+    const cw = Math.min(cacheCssW, rRight) - cx;
+    const ch = Math.min(cacheCssH, rBottom) - cy;
+    if (cw <= 0 || ch <= 0) return true;
+    context.save();
+    context.setTransform(ratio, 0, 0, ratio, 0, 0);
+    context.beginPath();
+    context.rect(cx, cy, cw, ch);
+    context.clip();
+    drawBackground(context, cacheCssW, cacheCssH, cacheCamera);
+    context.save();
+    context.translate(cacheCamera.x, cacheCamera.y);
+    context.scale(cacheCamera.zoom, cacheCamera.zoom);
+    drawWorld(context);
+    context.restore();
+    context.restore();
+    this.generation += 1;
     return true;
   }
   invalidate() {
@@ -9944,8 +10024,10 @@ var SceneCache = class {
     this.valid = false;
     this.key = "";
     this.cachedCamera = null;
-    this.cachedWidth = 0;
-    this.cachedHeight = 0;
+    this.cachedSourceWidth = 0;
+    this.cachedSourceHeight = 0;
+    this.cachedRatio = 1;
+    this.generation = 0;
   }
 };
 
@@ -9954,33 +10036,90 @@ var SceneRenderer = class {
   constructor() {
     this.cache = new SceneCache();
     this.metrics = new RenderMetrics();
+    this.lastBlittedGeneration = -1;
+    this.lastBlittedSrcX = -1;
+    this.lastBlittedSrcY = -1;
+    this.lastBlittedW = 0;
+    this.lastBlittedH = 0;
+    this.lastDynamicRect = "full";
   }
   render(frame) {
-    var _a;
+    var _a, _b, _c, _d, _e;
     const frameStartedAt = performance.now();
     const hasCssSize = Boolean(frame.cssWidth && frame.cssWidth > 0 && frame.cssHeight && frame.cssHeight > 0);
     const rect = hasCssSize ? { width: frame.cssWidth, height: frame.cssHeight } : frame.canvas.getBoundingClientRect();
     const ratio = frame.canvas.width / Math.max(1, rect.width);
     const cacheStartedAt = performance.now();
-    const scene = this.cache.resolve(frame.canvas, frame.camera, (context2) => {
+    const scene = this.cache.resolve(frame.canvas, frame.camera, (context2, cacheCamera, cacheCssW, cacheCssH) => {
       context2.setTransform(ratio, 0, 0, ratio, 0, 0);
-      frame.drawBackground(context2, rect.width, rect.height);
+      frame.drawBackground(context2, cacheCssW, cacheCssH, cacheCamera);
       context2.save();
-      context2.translate(frame.camera.x, frame.camera.y);
-      context2.scale(frame.camera.zoom, frame.camera.zoom);
-      frame.drawStaticWorld(context2);
+      context2.translate(cacheCamera.x, cacheCamera.y);
+      context2.scale(cacheCamera.zoom, cacheCamera.zoom);
+      frame.drawStaticWorld(context2, cacheCamera, cacheCssW, cacheCssH);
       context2.restore();
-    }, Boolean(frame.isCameraInteracting));
+    }, Boolean(frame.isCameraInteracting), (_a = frame.overscanCss) != null ? _a : 0, rect.width, rect.height);
     const cacheDuration = performance.now() - cacheStartedAt;
     if (scene.reused) this.metrics.recordCacheHit();
     else this.metrics.recordCacheBuild(cacheDuration);
+    const srcX = (_b = scene.srcX) != null ? _b : 0;
+    const srcY = (_c = scene.srcY) != null ? _c : 0;
+    const gen = (_d = scene.generation) != null ? _d : -1;
     const context = frame.context;
+    const canPartialBlit = scene.reused && !scene.transformed && gen === this.lastBlittedGeneration && srcX === this.lastBlittedSrcX && srcY === this.lastBlittedSrcY && frame.canvas.width === this.lastBlittedW && frame.canvas.height === this.lastBlittedH;
+    if (canPartialBlit && frame.dynamicDirtyRect === "none" && this.lastDynamicRect === null) {
+      context.save();
+      context.setTransform(1, 0, 0, 1, 0, 0);
+      context.globalAlpha = 1;
+      context.globalCompositeOperation = "source-over";
+      const pw = Math.min(2, frame.canvas.width);
+      const ph = Math.min(2, frame.canvas.height);
+      context.drawImage(scene.canvas, srcX, srcY, pw, ph, 0, 0, pw, ph);
+      context.restore();
+      this.metrics.recordFrame(performance.now() - frameStartedAt);
+      return;
+    }
+    if (canPartialBlit && (frame.dynamicDirtyRect === "none" && this.lastDynamicRect !== "full" && this.lastDynamicRect !== null || typeof frame.dynamicDirtyRect === "object" && this.lastDynamicRect !== "full")) {
+      const prev = typeof this.lastDynamicRect === "object" ? this.lastDynamicRect : null;
+      const next = typeof frame.dynamicDirtyRect === "object" ? frame.dynamicDirtyRect : null;
+      const minX = Math.max(0, Math.floor(prev && next ? Math.min(prev.x, next.x) : (prev != null ? prev : next).x));
+      const minY = Math.max(0, Math.floor(prev && next ? Math.min(prev.y, next.y) : (prev != null ? prev : next).y));
+      const maxX = Math.min(frame.canvas.width, Math.ceil(prev && next ? Math.max(prev.x + prev.width, next.x + next.width) : (prev != null ? prev : next).x + (prev != null ? prev : next).width));
+      const maxY = Math.min(frame.canvas.height, Math.ceil(prev && next ? Math.max(prev.y + prev.height, next.y + next.height) : (prev != null ? prev : next).y + (prev != null ? prev : next).height));
+      const uw = maxX - minX;
+      const uh = maxY - minY;
+      if (uw <= 0 || uh <= 0) {
+        this.lastDynamicRect = next;
+        this.metrics.recordFrame(performance.now() - frameStartedAt);
+        return;
+      }
+      if (uw * uh < 0.55 * frame.canvas.width * frame.canvas.height) {
+        context.save();
+        context.setTransform(1, 0, 0, 1, 0, 0);
+        context.globalAlpha = 1;
+        context.globalCompositeOperation = "source-over";
+        context.drawImage(scene.canvas, srcX + minX, srcY + minY, uw, uh, minX, minY, uw, uh);
+        if (next) {
+          context.beginPath();
+          context.rect(minX, minY, uw, uh);
+          context.clip();
+          context.setTransform(ratio, 0, 0, ratio, 0, 0);
+          context.translate(frame.camera.x, frame.camera.y);
+          context.scale(frame.camera.zoom, frame.camera.zoom);
+          frame.drawDynamicWorld(context);
+        }
+        context.restore();
+        this.lastDynamicRect = next;
+        this.metrics.recordFrame(performance.now() - frameStartedAt);
+        return;
+      }
+    }
     context.save();
     context.setTransform(1, 0, 0, 1, 0, 0);
     context.globalAlpha = 1;
     context.globalCompositeOperation = "source-over";
     if (scene.transformed && scene.cachedCamera) {
-      context.fillStyle = (_a = frame.paperColor) != null ? _a : "#f7f7f5";
+      context.fillStyle = (_e = frame.paperColor) != null ? _e : "#f7f7f5";
       context.fillRect(0, 0, frame.canvas.width, frame.canvas.height);
       context.imageSmoothingQuality = "low";
       const scale = frame.camera.zoom / scene.cachedCamera.zoom;
@@ -9999,8 +10138,10 @@ var SceneRenderer = class {
       } else {
         context.drawImage(scene.canvas, tx, ty, scene.canvas.width * scale, scene.canvas.height * scale);
       }
-    } else {
+    } else if (srcX === 0 && srcY === 0 && scene.canvas.width === frame.canvas.width && scene.canvas.height === frame.canvas.height) {
       context.drawImage(scene.canvas, 0, 0);
+    } else {
+      context.drawImage(scene.canvas, srcX, srcY, frame.canvas.width, frame.canvas.height, 0, 0, frame.canvas.width, frame.canvas.height);
     }
     context.restore();
     context.setTransform(ratio, 0, 0, ratio, 0, 0);
@@ -10009,18 +10150,39 @@ var SceneRenderer = class {
     context.scale(frame.camera.zoom, frame.camera.zoom);
     frame.drawDynamicWorld(context);
     context.restore();
+    if (!scene.transformed) {
+      this.lastBlittedGeneration = gen;
+      this.lastBlittedSrcX = srcX;
+      this.lastBlittedSrcY = srcY;
+      this.lastBlittedW = frame.canvas.width;
+      this.lastBlittedH = frame.canvas.height;
+      this.lastDynamicRect = frame.dynamicDirtyRect === "none" ? null : typeof frame.dynamicDirtyRect === "object" ? frame.dynamicDirtyRect : "full";
+    } else {
+      this.lastBlittedGeneration = -1;
+      this.lastDynamicRect = "full";
+    }
     this.metrics.recordFrame(performance.now() - frameStartedAt);
   }
   hasValidCache(canvas) {
     return this.cache.hasValidCache(canvas);
   }
+  canPatchAt(canvas, camera, cssWidth) {
+    return this.cache.canModifyAt(canvas, camera, cssWidth);
+  }
+  patchRegion(canvas, camera, worldBounds, drawBackground, drawWorld, cssWidth) {
+    return this.cache.patchRegion(canvas, camera, worldBounds, drawBackground, drawWorld, cssWidth);
+  }
   stampOnCache(canvas, camera, draw, cssWidth) {
     return this.cache.stamp(canvas, camera, draw, cssWidth);
   }
   invalidate() {
+    this.lastBlittedGeneration = -1;
+    this.lastDynamicRect = "full";
     this.cache.invalidate();
   }
   release() {
+    this.lastBlittedGeneration = -1;
+    this.lastDynamicRect = "full";
     this.cache.release();
   }
   metricsSnapshot() {
@@ -12573,7 +12735,8 @@ function recognizeHoldShape(points) {
 }
 
 // src/tools/board-edit-helpers.ts
-function eraseStrokeSamplesBatch(elements, samples, radius, wholeMode, spatialIndex, strokePathCache, makeFragmentId) {
+function eraseStrokeSamplesBatch(elements, samples, radius, wholeMode, spatialIndex, strokePathCache, makeFragmentId, outDirtyBounds) {
+  var _a, _b;
   if (!samples.length) return null;
   let minX = Infinity;
   let minY = Infinity;
@@ -12595,6 +12758,7 @@ function eraseStrokeSamplesBatch(elements, samples, radius, wholeMode, spatialIn
   const strokeCandidates = candidates.filter((element) => element.type === "stroke" && !element.locked);
   if (!strokeCandidates.length) return null;
   const replacements = /* @__PURE__ */ new Map();
+  let dirtyBounds = null;
   for (const stroke of strokeCandidates) {
     const strokeBounds = spatialIndex.boundsOf(stroke.id);
     if (strokeBounds && !boundsIntersect(strokeBounds, queryBounds)) continue;
@@ -12610,9 +12774,24 @@ function eraseStrokeSamplesBatch(elements, samples, radius, wholeMode, spatialIn
       }
       currentFragments = updatedFragments;
     }
-    if (elementChanged) replacements.set(stroke.id, currentFragments);
+    if (elementChanged) {
+      replacements.set(stroke.id, currentFragments);
+      if (outDirtyBounds) {
+        const b = strokeBounds != null ? strokeBounds : elementBounds(stroke);
+        const pad = ((_b = (_a = stroke.brush) == null ? void 0 : _a.size) != null ? _b : stroke.size) + 4;
+        if (!dirtyBounds) {
+          dirtyBounds = { minX: b.minX - pad, minY: b.minY - pad, maxX: b.maxX + pad, maxY: b.maxY + pad };
+        } else {
+          if (b.minX - pad < dirtyBounds.minX) dirtyBounds.minX = b.minX - pad;
+          if (b.minY - pad < dirtyBounds.minY) dirtyBounds.minY = b.minY - pad;
+          if (b.maxX + pad > dirtyBounds.maxX) dirtyBounds.maxX = b.maxX + pad;
+          if (b.maxY + pad > dirtyBounds.maxY) dirtyBounds.maxY = b.maxY + pad;
+        }
+      }
+    }
   }
   if (replacements.size === 0) return null;
+  if (outDirtyBounds) outDirtyBounds.bounds = dirtyBounds;
   for (const [id, fragments] of replacements) {
     spatialIndex.replace(id, fragments);
     strokePathCache.delete(id);
@@ -24557,48 +24736,135 @@ var InfiniteBoardView = class extends import_obsidian29.FileView {
       this.render();
     });
   }
+  drawStaticElements(context, elements, zoom, darkCanvas, editingId, dragSet, connectedDragIds) {
+    var _a;
+    const useLod = zoom <= 0.48;
+    const minStepSq = useLod ? (1.25 / Math.max(0.05, zoom)) ** 2 : 0;
+    let activeColor = "";
+    let activeWidth = -1;
+    let batchOpen = false;
+    const flushBatch = () => {
+      if (!batchOpen) return;
+      context.stroke();
+      batchOpen = false;
+    };
+    if (useLod) {
+      context.lineCap = "round";
+      context.lineJoin = "round";
+    }
+    for (const element of elements) {
+      if (element.id === ((_a = this.currentStroke) == null ? void 0 : _a.id)) continue;
+      if (dragSet == null ? void 0 : dragSet.has(element.id)) continue;
+      if (connectedDragIds == null ? void 0 : connectedDragIds.has(element.id)) continue;
+      if (useLod && element.type === "stroke") {
+        const brush2 = resolveBrushForStroke(element, this.plugin.settings);
+        const size = brush2.size;
+        if (brush2.kind !== "highlighter" && brush2.opacity >= 0.999 && size * zoom <= 2.6) {
+          const pts = element.points;
+          if (pts.length === 0) continue;
+          const color2 = adaptInkColorForCanvas(brush2.color, darkCanvas);
+          const widthBucket = Math.max(0.8, Math.round(size * zoom * 2) / 2) / zoom;
+          if (!batchOpen || color2 !== activeColor || widthBucket !== activeWidth) {
+            flushBatch();
+            activeColor = color2;
+            activeWidth = widthBucket;
+            context.strokeStyle = color2;
+            context.lineWidth = widthBucket;
+            context.beginPath();
+            batchOpen = true;
+          }
+          if (pts.length === 1) {
+            context.moveTo(pts[0].x, pts[0].y);
+            context.lineTo(pts[0].x + 0.01, pts[0].y);
+          } else {
+            let lx = pts[0].x;
+            let ly = pts[0].y;
+            context.moveTo(lx, ly);
+            for (let i = 1; i < pts.length - 1; i += 1) {
+              const dx = pts[i].x - lx;
+              const dy = pts[i].y - ly;
+              if (dx * dx + dy * dy >= minStepSq) {
+                lx = pts[i].x;
+                ly = pts[i].y;
+                context.lineTo(lx, ly);
+              }
+            }
+            const last = pts[pts.length - 1];
+            context.lineTo(last.x, last.y);
+          }
+          continue;
+        }
+      }
+      flushBatch();
+      visitElement(element, {
+        image: (image) => this.drawImage(context, image),
+        stroke: (stroke) => this.drawStroke(context, stroke, darkCanvas),
+        text: (text) => drawTextElement(context, text, editingId === text.id, darkCanvas),
+        note: (note) => this.drawNoteCard(context, note, darkCanvas),
+        shape: (shape) => drawShapeElement(context, shape, editingId === shape.id, this.orthoPointsFor(shape), darkCanvas)
+      });
+    }
+    flushBatch();
+  }
   render() {
-    var _a, _b, _c;
+    var _a, _b, _c, _d, _e;
     if (!this.canvas || !this.context) return;
     const dragSet = this.selectionActions.draggingSelectionActive ? this.selection.selectedIds : null;
     const connectedDragIds = this.selectionActions.draggingSelectionActive && this.selectionActions.draggingConnectedIds.size > 0 ? this.selectionActions.draggingConnectedIds : null;
     const paper = this.plugin.settings.paper;
     const darkCanvas = this.effectiveDarkCanvas();
     const paperColor = this.effectiveCanvasBackground();
+    const strokeToDraw = this.currentStroke ? (() => {
+      const snapPreview = this.holdShapeScheduler.getPreview(this.currentStroke.id);
+      return snapPreview ? buildSnappedStroke(this.currentStroke, snapPreview, this.currentStroke.updatedAt) : this.currentStroke;
+    })() : null;
+    const hasDrag = Boolean(dragSet || connectedDragIds);
+    const hasDeferred = this.deferredStaticStrokes.length > 0;
+    const hasLaser = this.laserController.hasStrokes;
+    const hasEraser = this.tool === "eraser" && Boolean(this.eraserPreview);
+    const hasSelectionOverlay = this.tool === "select" && (this.selection.selectedIds.size > 0 || Boolean(this.selection.dragView) || Boolean(this.selectionActions.connectStartId));
+    let dynamicDirtyRect = "full";
+    if (!strokeToDraw && !hasDrag && !hasDeferred && !hasLaser && !hasEraser && !hasSelectionOverlay) {
+      dynamicDirtyRect = "none";
+    } else if (strokeToDraw && !hasDrag && !hasDeferred && !hasLaser && !hasEraser && !hasSelectionOverlay) {
+      const cssW = this.viewport.lastCanvasCssWidth > 0 ? this.viewport.lastCanvasCssWidth : this.canvas.clientWidth || 1;
+      const ratio = this.canvas.width / Math.max(1, cssW);
+      const b = elementBounds(strokeToDraw);
+      const padScreen = ((_b = (_a = strokeToDraw.brush) == null ? void 0 : _a.size) != null ? _b : strokeToDraw.size) * 2 + 12;
+      const cam = this.data.camera;
+      const px0 = Math.max(0, Math.floor((cam.x + b.minX * cam.zoom - padScreen) * ratio));
+      const py0 = Math.max(0, Math.floor((cam.y + b.minY * cam.zoom - padScreen) * ratio));
+      const px1 = Math.min(this.canvas.width, Math.ceil((cam.x + b.maxX * cam.zoom + padScreen) * ratio));
+      const py1 = Math.min(this.canvas.height, Math.ceil((cam.y + b.maxY * cam.zoom + padScreen) * ratio));
+      dynamicDirtyRect = { x: px0, y: py0, width: Math.max(0, px1 - px0), height: Math.max(0, py1 - py0) };
+    }
     this.sceneRenderer.render({
       canvas: this.canvas,
       context: this.context,
       camera: this.data.camera,
       cssWidth: this.viewport.lastCanvasCssWidth,
       cssHeight: this.viewport.lastCanvasCssHeight,
+      overscanCss: 96,
+      dynamicDirtyRect,
       isCameraInteracting: this.viewport.cameraInteracting,
       paperColor,
-      drawBackground: (context, width, height) => {
+      drawBackground: (context, width, height, bgCamera) => {
         if (import_obsidian29.Platform.isPhone) {
           context.fillStyle = paperColor;
           context.fillRect(0, 0, width, height);
         } else {
-          drawPaperBackground(context, width, height, this.data.camera, paper);
+          drawPaperBackground(context, width, height, bgCamera != null ? bgCamera : this.data.camera, paper);
         }
       },
-      drawStaticWorld: (context) => {
+      drawStaticWorld: (context, cacheCamera, cacheCssW, cacheCssH) => {
         var _a2, _b2, _c2;
         this.deferredStaticStrokes.length = 0;
         this.pendingImageRefresh = false;
         const editingId = (_b2 = (_a2 = this.textEditorOverlay) == null ? void 0 : _a2.activeElementId()) != null ? _b2 : null;
         this.lastStaticSceneCount = !dragSet && !connectedDragIds && !editingId ? this.data.elements.length - (this.currentStroke ? 1 : 0) : -1;
-        for (const element of this.visibleElements()) {
-          if (element.id === ((_c2 = this.currentStroke) == null ? void 0 : _c2.id)) continue;
-          if (dragSet == null ? void 0 : dragSet.has(element.id)) continue;
-          if (connectedDragIds == null ? void 0 : connectedDragIds.has(element.id)) continue;
-          visitElement(element, {
-            image: (image) => this.drawImage(context, image),
-            stroke: (stroke) => this.drawStroke(context, stroke, darkCanvas),
-            text: (text) => drawTextElement(context, text, editingId === text.id, darkCanvas),
-            note: (note) => this.drawNoteCard(context, note, darkCanvas),
-            shape: (shape) => drawShapeElement(context, shape, editingId === shape.id, this.orthoPointsFor(shape), darkCanvas)
-          });
-        }
+        const visible = this.visibleElements(cacheCamera, cacheCssW, cacheCssH);
+        const zoom = (_c2 = cacheCamera == null ? void 0 : cacheCamera.zoom) != null ? _c2 : this.data.camera.zoom;
+        this.drawStaticElements(context, visible, zoom, darkCanvas, editingId, dragSet, connectedDragIds);
       },
       drawDynamicWorld: (context) => {
         var _a2, _b2;
@@ -24639,10 +24905,8 @@ var InfiniteBoardView = class extends import_obsidian29.FileView {
             this.drawStroke(context, stroke, darkCanvas);
           }
         }
-        if (this.currentStroke) {
+        if (this.currentStroke && strokeToDraw) {
           this.lastDynamicStrokeId = this.currentStroke.id;
-          const snapPreview = this.holdShapeScheduler.getPreview(this.currentStroke.id);
-          const strokeToDraw = snapPreview ? buildSnappedStroke(this.currentStroke, snapPreview, this.currentStroke.updatedAt) : this.currentStroke;
           this.drawStroke(context, strokeToDraw, darkCanvas);
           this.observeHoldToShape(this.currentStroke);
         }
@@ -24651,18 +24915,24 @@ var InfiniteBoardView = class extends import_obsidian29.FileView {
         this.drawSelection(context);
       }
     });
-    if ((_a = this.textEditorOverlay) == null ? void 0 : _a.isActive()) this.textEditorOverlay.reposition(this.data.camera, void 0, darkCanvas);
+    if ((_c = this.textEditorOverlay) == null ? void 0 : _c.isActive()) this.textEditorOverlay.reposition(this.data.camera, void 0, darkCanvas);
     if (!this.currentStroke) {
       this.selectionToolbarView.update();
-      (_b = this.quickAddView) == null ? void 0 : _b.update();
+      (_d = this.quickAddView) == null ? void 0 : _d.update();
       this.updateZoomPill();
-      (_c = this.minimapView) == null ? void 0 : _c.scheduleUpdate();
+      (_e = this.minimapView) == null ? void 0 : _e.scheduleUpdate();
     }
   }
-  visibleElements() {
+  visibleElements(cacheCamera, cacheCssW, cacheCssH) {
     const includeIds = new Set(this.selection.selectedIds);
     if (this.currentStroke) includeIds.add(this.currentStroke.id);
-    const visible = this.spatialIndex.query(this.data.elements, this.viewport.viewportBounds(), includeIds);
+    const bounds = cacheCamera && cacheCssW && cacheCssH ? {
+      minX: (-cacheCamera.x - 80) / cacheCamera.zoom,
+      minY: (-cacheCamera.y - 80) / cacheCamera.zoom,
+      maxX: (cacheCssW - cacheCamera.x + 80) / cacheCamera.zoom,
+      maxY: (cacheCssH - cacheCamera.y + 80) / cacheCamera.zoom
+    } : this.viewport.viewportBounds();
+    const visible = this.spatialIndex.query(this.data.elements, bounds, includeIds);
     this.boardAssets.updateVisible(visible);
     return visible;
   }
@@ -25359,6 +25629,8 @@ var InfiniteBoardView = class extends import_obsidian29.FileView {
     this.eraseSamplesAt(samples, radius);
   }
   eraseSamplesAt(samples, radius) {
+    var _a;
+    const dirtyOut = { bounds: null };
     const nextElements = eraseStrokeSamplesBatch(
       this.data.elements,
       samples,
@@ -25366,11 +25638,50 @@ var InfiniteBoardView = class extends import_obsidian29.FileView {
       this.plugin.settings.eraser.mode === "stroke",
       this.spatialIndex,
       this.strokePathCache,
-      () => makeId("stroke")
+      () => makeId("stroke"),
+      dirtyOut
     );
     if (!nextElements) return;
     this.data.elements = nextElements;
     this.activeInputPersistent = true;
+    const dirty = dirtyOut.bounds;
+    if (dirty && this.canvas && !this.viewport.cameraInteracting && this.deferredStaticStrokes.length === 0 && !this.selectionActions.draggingSelectionActive && !((_a = this.textEditorOverlay) == null ? void 0 : _a.isActive()) && this.sceneRenderer.canPatchAt(this.canvas, this.data.camera, this.viewport.lastCanvasCssWidth)) {
+      const cssW = this.viewport.lastCanvasCssWidth > 0 ? this.viewport.lastCanvasCssWidth : this.canvas.clientWidth || 1;
+      const cssH = this.viewport.lastCanvasCssHeight > 0 ? this.viewport.lastCanvasCssHeight : this.canvas.clientHeight || 1;
+      const patchScreenW = Math.max(0, (dirty.maxX - dirty.minX) * this.data.camera.zoom);
+      const patchScreenH = Math.max(0, (dirty.maxY - dirty.minY) * this.data.camera.zoom);
+      if (patchScreenW * patchScreenH <= 0.45 * cssW * cssH) {
+        const paper = this.plugin.settings.paper;
+        const paperColor = this.effectiveCanvasBackground();
+        const darkCanvas = this.effectiveDarkCanvas();
+        const localElements = this.spatialIndex.query(this.data.elements, dirty);
+        const patched = this.sceneRenderer.patchRegion(
+          this.canvas,
+          this.data.camera,
+          dirty,
+          (ctx, width, height, cacheCamera) => {
+            if (import_obsidian29.Platform.isPhone) {
+              ctx.fillStyle = paperColor;
+              ctx.fillRect(0, 0, width, height);
+            } else {
+              drawPaperBackground(ctx, width, height, cacheCamera, paper);
+            }
+          },
+          (ctx) => {
+            this.drawStaticElements(ctx, localElements, this.data.camera.zoom, darkCanvas, null, null, null);
+          },
+          this.viewport.lastCanvasCssWidth
+        );
+        if (patched) {
+          this.markDirty(false);
+          this.lastStaticSceneCount = this.data.elements.length;
+          this.orthoCache = null;
+          this.elementLookupCache = null;
+          this.scheduleRender();
+          return;
+        }
+      }
+    }
     this.markDirty();
     this.scheduleRender();
   }

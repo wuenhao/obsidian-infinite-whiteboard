@@ -1,7 +1,7 @@
 import { deepClone } from "../model/clone";
 import { BoardElement, Point, ScreenPoint, Stroke } from "../model/types";
 import { ElementSpatialIndex } from "../rendering/spatial-index";
-import { boundsIntersect } from "../selection/geometry";
+import { Bounds, boundsIntersect, elementBounds } from "../selection/geometry";
 import { eraseStrokeAt, eraseWholeStrokeAt } from "./stroke-eraser";
 import { recognizeHoldShape, RecognizedShape } from "./hold-to-shape";
 
@@ -12,7 +12,8 @@ export function eraseStrokeSamplesBatch(
   wholeMode: boolean,
   spatialIndex: ElementSpatialIndex,
   strokePathCache: Map<string, { pointCount: number; path: Path2D }>,
-  makeFragmentId: () => string
+  makeFragmentId: () => string,
+  outDirtyBounds?: { bounds: Bounds | null }
 ): BoardElement[] | null {
   if (!samples.length) return null;
   let minX = Infinity;
@@ -36,6 +37,7 @@ export function eraseStrokeSamplesBatch(
   if (!strokeCandidates.length) return null;
 
   const replacements = new Map<string, Stroke[]>();
+  let dirtyBounds: Bounds | null = null;
   for (const stroke of strokeCandidates) {
     const strokeBounds = spatialIndex.boundsOf(stroke.id);
     if (strokeBounds && !boundsIntersect(strokeBounds, queryBounds)) continue;
@@ -53,9 +55,24 @@ export function eraseStrokeSamplesBatch(
       }
       currentFragments = updatedFragments;
     }
-    if (elementChanged) replacements.set(stroke.id, currentFragments);
+    if (elementChanged) {
+      replacements.set(stroke.id, currentFragments);
+      if (outDirtyBounds) {
+        const b = strokeBounds ?? elementBounds(stroke);
+        const pad = (stroke.brush?.size ?? stroke.size) + 4;
+        if (!dirtyBounds) {
+          dirtyBounds = { minX: b.minX - pad, minY: b.minY - pad, maxX: b.maxX + pad, maxY: b.maxY + pad };
+        } else {
+          if (b.minX - pad < dirtyBounds.minX) dirtyBounds.minX = b.minX - pad;
+          if (b.minY - pad < dirtyBounds.minY) dirtyBounds.minY = b.minY - pad;
+          if (b.maxX + pad > dirtyBounds.maxX) dirtyBounds.maxX = b.maxX + pad;
+          if (b.maxY + pad > dirtyBounds.maxY) dirtyBounds.maxY = b.maxY + pad;
+        }
+      }
+    }
   }
   if (replacements.size === 0) return null;
+  if (outDirtyBounds) outDirtyBounds.bounds = dirtyBounds;
 
   for (const [id, fragments] of replacements) {
     spatialIndex.replace(id, fragments);

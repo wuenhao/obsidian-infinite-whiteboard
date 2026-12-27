@@ -1,11 +1,18 @@
 import { Camera } from "../model/types";
+import { Bounds } from "../selection/geometry";
 
 export interface SceneCacheResult {
   canvas: HTMLCanvasElement;
   reused: boolean;
   cachedCamera: Camera | null;
   transformed: boolean;
+  srcX?: number;
+  srcY?: number;
+  generation?: number;
 }
+
+const MAX_OVERSCAN_CACHE_WIDTH = 3600;
+const MAX_OVERSCAN_CACHE_HEIGHT = 2800;
 
 export function sceneCacheKey(width: number, height: number, camera: Camera): string {
   return `${width}x${height}:${camera.x}:${camera.y}:${camera.zoom}`;
@@ -20,50 +27,110 @@ export class SceneCache {
   private valid = false;
   private key = "";
   private cachedCamera: Camera | null = null;
-  private cachedWidth = 0;
-  private cachedHeight = 0;
+  private cachedSourceWidth = 0;
+  private cachedSourceHeight = 0;
+  private cachedRatio = 1;
+  private generation = 0;
+
+  private computeRatio(source: HTMLCanvasElement, cssWidth?: number): number {
+    if (cssWidth && cssWidth > 0) return source.width / Math.max(1, cssWidth);
+    if (typeof source.getBoundingClientRect === "function") {
+      const w = source.getBoundingClientRect().width;
+      if (w > 0) return source.width / Math.max(1, w);
+    }
+    return 1;
+  }
 
   resolve(
     source: HTMLCanvasElement,
     camera: Camera,
-    build: (context: CanvasRenderingContext2D) => void,
-    allowTransformFallback = false
+    build: (context: CanvasRenderingContext2D, cacheCamera: Camera, cacheCssWidth: number, cacheCssHeight: number) => void,
+    allowTransformFallback = false,
+    overscanCss = 0,
+    cssWidth?: number,
+    cssHeight?: number
   ): SceneCacheResult {
     const nextKey = sceneCacheKey(source.width, source.height, camera);
+    const ratio = this.computeRatio(source, cssWidth);
+    let padPx = 0;
+    if (overscanCss > 0) {
+      const rawPad = Math.round(overscanCss * ratio);
+      if (source.width + rawPad * 2 <= MAX_OVERSCAN_CACHE_WIDTH && source.height + rawPad * 2 <= MAX_OVERSCAN_CACHE_HEIGHT) {
+        padPx = rawPad;
+      }
+    }
+    const targetW = source.width + padPx * 2;
+    const targetH = source.height + padPx * 2;
     if (!this.canvas) this.canvas = source.ownerDocument.createElement("canvas");
-    if (this.canvas.width !== source.width || this.canvas.height !== source.height) {
-      this.canvas.width = source.width;
-      this.canvas.height = source.height;
+    if (this.canvas.width !== targetW || this.canvas.height !== targetH) {
+      this.canvas.width = targetW;
+      this.canvas.height = targetH;
       this.valid = false;
       this.cachedCamera = null;
     }
-    if (canReuseSceneCache(this.valid, this.key, nextKey)) {
-      return { canvas: this.canvas, reused: true, cachedCamera: this.cachedCamera, transformed: false };
+
+    if (
+      this.valid &&
+      this.cachedCamera &&
+      this.cachedSourceWidth === source.width &&
+      this.cachedSourceHeight === source.height &&
+      Math.abs(camera.zoom - this.cachedCamera.zoom) < 1e-6
+    ) {
+      if (padPx === 0 && canReuseSceneCache(this.valid, this.key, nextKey)) {
+        return { canvas: this.canvas, reused: true, cachedCamera: this.cachedCamera, transformed: false, srcX: 0, srcY: 0, generation: this.generation };
+      }
+      if (padPx > 0) {
+        const offsetX = Math.round((this.cachedCamera.x - camera.x) * ratio);
+        const offsetY = Math.round((this.cachedCamera.y - camera.y) * ratio);
+        if (offsetX >= 0 && offsetY >= 0 && offsetX + source.width <= this.canvas.width && offsetY + source.height <= this.canvas.height) {
+          return { canvas: this.canvas, reused: true, cachedCamera: this.cachedCamera, transformed: false, srcX: offsetX, srcY: offsetY, generation: this.generation };
+        }
+      }
     }
+
     if (
       allowTransformFallback &&
       this.valid &&
       this.cachedCamera &&
-      this.cachedWidth === source.width &&
-      this.cachedHeight === source.height
+      this.cachedSourceWidth === source.width &&
+      this.cachedSourceHeight === source.height
     ) {
-      return { canvas: this.canvas, reused: true, cachedCamera: this.cachedCamera, transformed: true };
+      return { canvas: this.canvas, reused: true, cachedCamera: this.cachedCamera, transformed: true, srcX: 0, srcY: 0, generation: this.generation };
     }
 
     this.valid = false;
     const context = this.canvas.getContext("2d");
-    if (!context) return { canvas: this.canvas, reused: false, cachedCamera: null, transformed: false };
-    build(context);
+    if (!context) return { canvas: this.canvas, reused: false, cachedCamera: null, transformed: false, srcX: 0, srcY: 0, generation: this.generation };
+    const padCss = padPx / Math.max(0.01, ratio);
+    const cacheCamera: Camera = { x: camera.x + padCss, y: camera.y + padCss, zoom: camera.zoom };
+    const cacheCssW = cssWidth && cssWidth > 0 ? cssWidth + padCss * 2 : this.canvas.width / Math.max(0.01, ratio);
+    const cacheCssH = cssHeight && cssHeight > 0 ? cssHeight + padCss * 2 : this.canvas.height / Math.max(0.01, ratio);
+    build(context, cacheCamera, cacheCssW, cacheCssH);
     this.valid = true;
     this.key = nextKey;
-    this.cachedCamera = { x: camera.x, y: camera.y, zoom: camera.zoom };
-    this.cachedWidth = source.width;
-    this.cachedHeight = source.height;
-    return { canvas: this.canvas, reused: false, cachedCamera: this.cachedCamera, transformed: false };
+    this.cachedCamera = cacheCamera;
+    this.cachedSourceWidth = source.width;
+    this.cachedSourceHeight = source.height;
+    this.cachedRatio = ratio;
+    this.generation += 1;
+    return { canvas: this.canvas, reused: false, cachedCamera: this.cachedCamera, transformed: false, srcX: padPx, srcY: padPx, generation: this.generation };
   }
 
   hasValidCache(source: HTMLCanvasElement): boolean {
-    return Boolean(this.valid && this.canvas && this.cachedWidth === source.width && this.cachedHeight === source.height);
+    return Boolean(this.valid && this.canvas && this.cachedSourceWidth === source.width && this.cachedSourceHeight === source.height);
+  }
+
+  canModifyAt(source: HTMLCanvasElement, camera: Camera, cssWidth?: number): boolean {
+    if (!this.valid || !this.canvas || !this.cachedCamera) return false;
+    if (this.cachedSourceWidth !== source.width || this.cachedSourceHeight !== source.height) return false;
+    if (Math.abs(camera.zoom - this.cachedCamera.zoom) >= 1e-6) return false;
+    if (this.canvas.width === source.width && this.canvas.height === source.height) {
+      return this.key === sceneCacheKey(source.width, source.height, camera);
+    }
+    const ratio = cssWidth && cssWidth > 0 ? source.width / Math.max(1, cssWidth) : this.cachedRatio;
+    const offsetX = Math.round((this.cachedCamera.x - camera.x) * ratio);
+    const offsetY = Math.round((this.cachedCamera.y - camera.y) * ratio);
+    return offsetX >= 0 && offsetY >= 0 && offsetX + source.width <= this.canvas.width && offsetY + source.height <= this.canvas.height;
   }
 
   stamp(
@@ -72,19 +139,58 @@ export class SceneCache {
     draw: (context: CanvasRenderingContext2D) => void,
     cssWidth?: number
   ): boolean {
-    if (!this.valid || !this.canvas) return false;
-    if (this.canvas.width !== source.width || this.canvas.height !== source.height) return false;
-    if (this.key !== sceneCacheKey(source.width, source.height, camera)) return false;
-    const context = this.canvas.getContext("2d");
+    if (!this.canModifyAt(source, camera, cssWidth)) return false;
+    const context = this.canvas!.getContext("2d");
     if (!context) return false;
-    const width = cssWidth && cssWidth > 0 ? cssWidth : source.getBoundingClientRect().width;
-    const ratio = source.width / Math.max(1, width);
+    const cacheCamera = this.cachedCamera!;
+    const ratio = this.computeRatio(source, cssWidth);
     context.save();
     context.setTransform(ratio, 0, 0, ratio, 0, 0);
-    context.translate(camera.x, camera.y);
-    context.scale(camera.zoom, camera.zoom);
+    context.translate(cacheCamera.x, cacheCamera.y);
+    context.scale(cacheCamera.zoom, cacheCamera.zoom);
     draw(context);
     context.restore();
+    this.generation += 1;
+    return true;
+  }
+
+  patchRegion(
+    source: HTMLCanvasElement,
+    camera: Camera,
+    worldBounds: Bounds,
+    drawBackground: (context: CanvasRenderingContext2D, width: number, height: number, cacheCamera: Camera) => void,
+    drawWorld: (context: CanvasRenderingContext2D) => void,
+    cssWidth?: number
+  ): boolean {
+    if (!this.canModifyAt(source, camera, cssWidth)) return false;
+    const context = this.canvas!.getContext("2d");
+    if (!context) return false;
+    const cacheCamera = this.cachedCamera!;
+    const ratio = this.computeRatio(source, cssWidth);
+    const cacheCssW = this.canvas!.width / Math.max(0.01, ratio);
+    const cacheCssH = this.canvas!.height / Math.max(0.01, ratio);
+    const rx = Math.floor(cacheCamera.x + worldBounds.minX * cacheCamera.zoom) - 2;
+    const ry = Math.floor(cacheCamera.y + worldBounds.minY * cacheCamera.zoom) - 2;
+    const rRight = Math.ceil(cacheCamera.x + worldBounds.maxX * cacheCamera.zoom) + 2;
+    const rBottom = Math.ceil(cacheCamera.y + worldBounds.maxY * cacheCamera.zoom) + 2;
+    const cx = Math.max(0, rx);
+    const cy = Math.max(0, ry);
+    const cw = Math.min(cacheCssW, rRight) - cx;
+    const ch = Math.min(cacheCssH, rBottom) - cy;
+    if (cw <= 0 || ch <= 0) return true;
+    context.save();
+    context.setTransform(ratio, 0, 0, ratio, 0, 0);
+    context.beginPath();
+    context.rect(cx, cy, cw, ch);
+    context.clip();
+    drawBackground(context, cacheCssW, cacheCssH, cacheCamera);
+    context.save();
+    context.translate(cacheCamera.x, cacheCamera.y);
+    context.scale(cacheCamera.zoom, cacheCamera.zoom);
+    drawWorld(context);
+    context.restore();
+    context.restore();
+    this.generation += 1;
     return true;
   }
 
@@ -101,7 +207,9 @@ export class SceneCache {
     this.valid = false;
     this.key = "";
     this.cachedCamera = null;
-    this.cachedWidth = 0;
-    this.cachedHeight = 0;
+    this.cachedSourceWidth = 0;
+    this.cachedSourceHeight = 0;
+    this.cachedRatio = 1;
+    this.generation = 0;
   }
 }

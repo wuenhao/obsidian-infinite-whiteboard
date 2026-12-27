@@ -1,6 +1,14 @@
 import { Camera } from "../model/types";
+import { Bounds } from "../selection/geometry";
 import { RenderMetrics, RenderMetricsSnapshot } from "./render-metrics";
 import { SceneCache } from "./scene-cache";
+
+export interface PixelDirtyRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
 
 export interface SceneRenderFrame {
   canvas: HTMLCanvasElement;
@@ -8,16 +16,24 @@ export interface SceneRenderFrame {
   camera: Camera;
   cssWidth?: number;
   cssHeight?: number;
+  overscanCss?: number;
+  dynamicDirtyRect?: "none" | "full" | PixelDirtyRect;
   isCameraInteracting?: boolean;
   paperColor?: string;
-  drawBackground: (context: CanvasRenderingContext2D, width: number, height: number) => void;
-  drawStaticWorld: (context: CanvasRenderingContext2D) => void;
+  drawBackground: (context: CanvasRenderingContext2D, width: number, height: number, cacheCamera?: Camera) => void;
+  drawStaticWorld: (context: CanvasRenderingContext2D, cacheCamera?: Camera, cacheCssWidth?: number, cacheCssHeight?: number) => void;
   drawDynamicWorld: (context: CanvasRenderingContext2D) => void;
 }
 
 export class SceneRenderer {
   private readonly cache = new SceneCache();
   private readonly metrics = new RenderMetrics();
+  private lastBlittedGeneration = -1;
+  private lastBlittedSrcX = -1;
+  private lastBlittedSrcY = -1;
+  private lastBlittedW = 0;
+  private lastBlittedH = 0;
+  private lastDynamicRect: null | "full" | PixelDirtyRect = "full";
 
   render(frame: SceneRenderFrame): void {
     const frameStartedAt = performance.now();
@@ -27,20 +43,88 @@ export class SceneRenderer {
       : frame.canvas.getBoundingClientRect();
     const ratio = frame.canvas.width / Math.max(1, rect.width);
     const cacheStartedAt = performance.now();
-    const scene = this.cache.resolve(frame.canvas, frame.camera, (context) => {
+    const scene = this.cache.resolve(frame.canvas, frame.camera, (context, cacheCamera, cacheCssW, cacheCssH) => {
       context.setTransform(ratio, 0, 0, ratio, 0, 0);
-      frame.drawBackground(context, rect.width, rect.height);
+      frame.drawBackground(context, cacheCssW, cacheCssH, cacheCamera);
       context.save();
-      context.translate(frame.camera.x, frame.camera.y);
-      context.scale(frame.camera.zoom, frame.camera.zoom);
-      frame.drawStaticWorld(context);
+      context.translate(cacheCamera.x, cacheCamera.y);
+      context.scale(cacheCamera.zoom, cacheCamera.zoom);
+      frame.drawStaticWorld(context, cacheCamera, cacheCssW, cacheCssH);
       context.restore();
-    }, Boolean(frame.isCameraInteracting));
+    }, Boolean(frame.isCameraInteracting), frame.overscanCss ?? 0, rect.width, rect.height);
     const cacheDuration = performance.now() - cacheStartedAt;
     if (scene.reused) this.metrics.recordCacheHit();
     else this.metrics.recordCacheBuild(cacheDuration);
 
+    const srcX = scene.srcX ?? 0;
+    const srcY = scene.srcY ?? 0;
+    const gen = scene.generation ?? -1;
     const context = frame.context;
+    const canPartialBlit = scene.reused
+      && !scene.transformed
+      && gen === this.lastBlittedGeneration
+      && srcX === this.lastBlittedSrcX
+      && srcY === this.lastBlittedSrcY
+      && frame.canvas.width === this.lastBlittedW
+      && frame.canvas.height === this.lastBlittedH;
+
+    // Case 1: Idle presentation frame (tiny 2x2 blit satisfies WebKit Metal commit without copying millions of pixels).
+    if (canPartialBlit && frame.dynamicDirtyRect === "none" && this.lastDynamicRect === null) {
+      context.save();
+      context.setTransform(1, 0, 0, 1, 0, 0);
+      context.globalAlpha = 1;
+      context.globalCompositeOperation = "source-over";
+      const pw = Math.min(2, frame.canvas.width);
+      const ph = Math.min(2, frame.canvas.height);
+      context.drawImage(scene.canvas, srcX, srcY, pw, ph, 0, 0, pw, ph);
+      context.restore();
+      this.metrics.recordFrame(performance.now() - frameStartedAt);
+      return;
+    }
+
+    // Case 2: Clipped dirty-rect clear or active stroke redraw.
+    if (
+      canPartialBlit && (
+        (frame.dynamicDirtyRect === "none" && this.lastDynamicRect !== "full" && this.lastDynamicRect !== null)
+        || (typeof frame.dynamicDirtyRect === "object" && this.lastDynamicRect !== "full")
+      )
+    ) {
+      const prev = typeof this.lastDynamicRect === "object" ? this.lastDynamicRect : null;
+      const next = typeof frame.dynamicDirtyRect === "object" ? frame.dynamicDirtyRect : null;
+      const minX = Math.max(0, Math.floor(prev && next ? Math.min(prev.x, next.x) : (prev ?? next)!.x));
+      const minY = Math.max(0, Math.floor(prev && next ? Math.min(prev.y, next.y) : (prev ?? next)!.y));
+      const maxX = Math.min(frame.canvas.width, Math.ceil(prev && next ? Math.max(prev.x + prev.width, next.x + next.width) : ((prev ?? next)!.x + (prev ?? next)!.width)));
+      const maxY = Math.min(frame.canvas.height, Math.ceil(prev && next ? Math.max(prev.y + prev.height, next.y + next.height) : ((prev ?? next)!.y + (prev ?? next)!.height)));
+      const uw = maxX - minX;
+      const uh = maxY - minY;
+      if (uw <= 0 || uh <= 0) {
+        this.lastDynamicRect = next;
+        this.metrics.recordFrame(performance.now() - frameStartedAt);
+        return;
+      }
+      if (uw * uh < 0.55 * frame.canvas.width * frame.canvas.height) {
+        context.save();
+        context.setTransform(1, 0, 0, 1, 0, 0);
+        context.globalAlpha = 1;
+        context.globalCompositeOperation = "source-over";
+        context.drawImage(scene.canvas, srcX + minX, srcY + minY, uw, uh, minX, minY, uw, uh);
+        if (next) {
+          context.beginPath();
+          context.rect(minX, minY, uw, uh);
+          context.clip();
+          context.setTransform(ratio, 0, 0, ratio, 0, 0);
+          context.translate(frame.camera.x, frame.camera.y);
+          context.scale(frame.camera.zoom, frame.camera.zoom);
+          frame.drawDynamicWorld(context);
+        }
+        context.restore();
+        this.lastDynamicRect = next;
+        this.metrics.recordFrame(performance.now() - frameStartedAt);
+        return;
+      }
+    }
+
+    // Case 3: Full blit.
     context.save();
     context.setTransform(1, 0, 0, 1, 0, 0);
     context.globalAlpha = 1;
@@ -65,8 +149,10 @@ export class SceneRenderer {
       } else {
         context.drawImage(scene.canvas, tx, ty, scene.canvas.width * scale, scene.canvas.height * scale);
       }
-    } else {
+    } else if (srcX === 0 && srcY === 0 && scene.canvas.width === frame.canvas.width && scene.canvas.height === frame.canvas.height) {
       context.drawImage(scene.canvas, 0, 0);
+    } else {
+      context.drawImage(scene.canvas, srcX, srcY, frame.canvas.width, frame.canvas.height, 0, 0, frame.canvas.width, frame.canvas.height);
     }
     context.restore();
     context.setTransform(ratio, 0, 0, ratio, 0, 0);
@@ -75,11 +161,40 @@ export class SceneRenderer {
     context.scale(frame.camera.zoom, frame.camera.zoom);
     frame.drawDynamicWorld(context);
     context.restore();
+
+    if (!scene.transformed) {
+      this.lastBlittedGeneration = gen;
+      this.lastBlittedSrcX = srcX;
+      this.lastBlittedSrcY = srcY;
+      this.lastBlittedW = frame.canvas.width;
+      this.lastBlittedH = frame.canvas.height;
+      this.lastDynamicRect = frame.dynamicDirtyRect === "none"
+        ? null
+        : (typeof frame.dynamicDirtyRect === "object" ? frame.dynamicDirtyRect : "full");
+    } else {
+      this.lastBlittedGeneration = -1;
+      this.lastDynamicRect = "full";
+    }
     this.metrics.recordFrame(performance.now() - frameStartedAt);
   }
 
   hasValidCache(canvas: HTMLCanvasElement): boolean {
     return this.cache.hasValidCache(canvas);
+  }
+
+  canPatchAt(canvas: HTMLCanvasElement, camera: Camera, cssWidth?: number): boolean {
+    return this.cache.canModifyAt(canvas, camera, cssWidth);
+  }
+
+  patchRegion(
+    canvas: HTMLCanvasElement,
+    camera: Camera,
+    worldBounds: Bounds,
+    drawBackground: (context: CanvasRenderingContext2D, width: number, height: number, cacheCamera: Camera) => void,
+    drawWorld: (context: CanvasRenderingContext2D) => void,
+    cssWidth?: number
+  ): boolean {
+    return this.cache.patchRegion(canvas, camera, worldBounds, drawBackground, drawWorld, cssWidth);
   }
 
   stampOnCache(
@@ -92,10 +207,14 @@ export class SceneRenderer {
   }
 
   invalidate(): void {
+    this.lastBlittedGeneration = -1;
+    this.lastDynamicRect = "full";
     this.cache.invalidate();
   }
 
   release(): void {
+    this.lastBlittedGeneration = -1;
+    this.lastDynamicRect = "full";
     this.cache.release();
   }
 

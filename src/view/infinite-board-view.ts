@@ -39,7 +39,7 @@ import {
 } from "../rendering/canvas-painter";
 import { drawCalligraphyStroke, isCalligraphyBrush } from "../rendering/ink-engine";
 import { drawNoteCardElement, drawShapeElement, drawTextElement } from "../rendering/element-painter";
-import { adaptStrokeForDarkCanvas, isNearBlackNeutral } from "../rendering/dark-theme-colors";
+import { adaptInkColorForCanvas, adaptStrokeForDarkCanvas, isNearBlackNeutral } from "../rendering/dark-theme-colors";
 import { drawPaperBackground, isDarkPaper, isObsidianDarkTheme, paperBackgroundColor } from "../rendering/paper-background";
 import { SceneRenderer } from "../rendering/scene-renderer";
 import { ElementSpatialIndex } from "../rendering/spatial-index";
@@ -2171,6 +2171,84 @@ export class InfiniteBoardView extends FileView {
     });
   }
 
+  private drawStaticElements(
+    context: CanvasRenderingContext2D,
+    elements: readonly BoardElement[],
+    zoom: number,
+    darkCanvas: boolean,
+    editingId: string | null,
+    dragSet: ReadonlySet<string> | null,
+    connectedDragIds: ReadonlySet<string> | null
+  ): void {
+    const useLod = zoom <= 0.48;
+    const minStepSq = useLod ? (1.25 / Math.max(0.05, zoom)) ** 2 : 0;
+    let activeColor = "";
+    let activeWidth = -1;
+    let batchOpen = false;
+    const flushBatch = (): void => {
+      if (!batchOpen) return;
+      context.stroke();
+      batchOpen = false;
+    };
+    if (useLod) {
+      context.lineCap = "round";
+      context.lineJoin = "round";
+    }
+    for (const element of elements) {
+      if (element.id === this.currentStroke?.id) continue;
+      if (dragSet?.has(element.id)) continue;
+      if (connectedDragIds?.has(element.id)) continue;
+      if (useLod && element.type === "stroke") {
+        const brush = resolveBrushForStroke(element, this.plugin.settings);
+        const size = brush.size;
+        if (brush.kind !== "highlighter" && brush.opacity >= 0.999 && size * zoom <= 2.6) {
+          const pts = element.points;
+          if (pts.length === 0) continue;
+          const color = adaptInkColorForCanvas(brush.color, darkCanvas);
+          const widthBucket = Math.max(0.8, Math.round(size * zoom * 2) / 2) / zoom;
+          if (!batchOpen || color !== activeColor || widthBucket !== activeWidth) {
+            flushBatch();
+            activeColor = color;
+            activeWidth = widthBucket;
+            context.strokeStyle = color;
+            context.lineWidth = widthBucket;
+            context.beginPath();
+            batchOpen = true;
+          }
+          if (pts.length === 1) {
+            context.moveTo(pts[0].x, pts[0].y);
+            context.lineTo(pts[0].x + 0.01, pts[0].y);
+          } else {
+            let lx = pts[0].x;
+            let ly = pts[0].y;
+            context.moveTo(lx, ly);
+            for (let i = 1; i < pts.length - 1; i += 1) {
+              const dx = pts[i].x - lx;
+              const dy = pts[i].y - ly;
+              if (dx * dx + dy * dy >= minStepSq) {
+                lx = pts[i].x;
+                ly = pts[i].y;
+                context.lineTo(lx, ly);
+              }
+            }
+            const last = pts[pts.length - 1];
+            context.lineTo(last.x, last.y);
+          }
+          continue;
+        }
+      }
+      flushBatch();
+      visitElement(element, {
+        image: (image) => this.drawImage(context, image),
+        stroke: (stroke) => this.drawStroke(context, stroke, darkCanvas),
+        text: (text) => drawTextElement(context, text, editingId === text.id, darkCanvas),
+        note: (note) => this.drawNoteCard(context, note, darkCanvas),
+        shape: (shape) => drawShapeElement(context, shape, editingId === shape.id, this.orthoPointsFor(shape), darkCanvas)
+      });
+    }
+    flushBatch();
+  }
+
   private render(): void {
     if (!this.canvas || !this.context) return;
     const dragSet = this.selectionActions.draggingSelectionActive ? this.selection.selectedIds : null;
@@ -2180,41 +2258,66 @@ export class InfiniteBoardView extends FileView {
     const paper = this.plugin.settings.paper;
     const darkCanvas = this.effectiveDarkCanvas();
     const paperColor = this.effectiveCanvasBackground();
+    const strokeToDraw = this.currentStroke
+      ? (() => {
+          const snapPreview = this.holdShapeScheduler.getPreview(this.currentStroke.id);
+          return snapPreview
+            ? buildSnappedStroke(this.currentStroke, snapPreview, this.currentStroke.updatedAt)
+            : this.currentStroke;
+        })()
+      : null;
+    const hasDrag = Boolean(dragSet || connectedDragIds);
+    const hasDeferred = this.deferredStaticStrokes.length > 0;
+    const hasLaser = this.laserController.hasStrokes;
+    const hasEraser = this.tool === "eraser" && Boolean(this.eraserPreview);
+    const hasSelectionOverlay = this.tool === "select" && (
+      this.selection.selectedIds.size > 0
+      || Boolean(this.selection.dragView)
+      || Boolean(this.selectionActions.connectStartId)
+    );
+    let dynamicDirtyRect: "none" | "full" | { x: number; y: number; width: number; height: number } = "full";
+    if (!strokeToDraw && !hasDrag && !hasDeferred && !hasLaser && !hasEraser && !hasSelectionOverlay) {
+      dynamicDirtyRect = "none";
+    } else if (strokeToDraw && !hasDrag && !hasDeferred && !hasLaser && !hasEraser && !hasSelectionOverlay) {
+      const cssW = this.viewport.lastCanvasCssWidth > 0 ? this.viewport.lastCanvasCssWidth : (this.canvas.clientWidth || 1);
+      const ratio = this.canvas.width / Math.max(1, cssW);
+      const b = elementBounds(strokeToDraw);
+      const padScreen = (strokeToDraw.brush?.size ?? strokeToDraw.size) * 2 + 12;
+      const cam = this.data.camera;
+      const px0 = Math.max(0, Math.floor((cam.x + b.minX * cam.zoom - padScreen) * ratio));
+      const py0 = Math.max(0, Math.floor((cam.y + b.minY * cam.zoom - padScreen) * ratio));
+      const px1 = Math.min(this.canvas.width, Math.ceil((cam.x + b.maxX * cam.zoom + padScreen) * ratio));
+      const py1 = Math.min(this.canvas.height, Math.ceil((cam.y + b.maxY * cam.zoom + padScreen) * ratio));
+      dynamicDirtyRect = { x: px0, y: py0, width: Math.max(0, px1 - px0), height: Math.max(0, py1 - py0) };
+    }
     this.sceneRenderer.render({
       canvas: this.canvas,
       context: this.context,
       camera: this.data.camera,
       cssWidth: this.viewport.lastCanvasCssWidth,
       cssHeight: this.viewport.lastCanvasCssHeight,
+      overscanCss: 96,
+      dynamicDirtyRect,
       isCameraInteracting: this.viewport.cameraInteracting,
       paperColor,
-      drawBackground: (context, width, height) => {
+      drawBackground: (context, width, height, bgCamera) => {
         if (Platform.isPhone) {
           context.fillStyle = paperColor;
           context.fillRect(0, 0, width, height);
         } else {
-          drawPaperBackground(context, width, height, this.data.camera, paper);
+          drawPaperBackground(context, width, height, bgCamera ?? this.data.camera, paper);
         }
       },
-      drawStaticWorld: (context) => {
+      drawStaticWorld: (context, cacheCamera, cacheCssW, cacheCssH) => {
         this.deferredStaticStrokes.length = 0;
         this.pendingImageRefresh = false;
         const editingId = this.textEditorOverlay?.activeElementId() ?? null;
         this.lastStaticSceneCount = (!dragSet && !connectedDragIds && !editingId)
           ? (this.data.elements.length - (this.currentStroke ? 1 : 0))
           : -1;
-        for (const element of this.visibleElements()) {
-          if (element.id === this.currentStroke?.id) continue;
-          if (dragSet?.has(element.id)) continue;
-          if (connectedDragIds?.has(element.id)) continue;
-          visitElement(element, {
-            image: (image) => this.drawImage(context, image),
-            stroke: (stroke) => this.drawStroke(context, stroke, darkCanvas),
-            text: (text) => drawTextElement(context, text, editingId === text.id, darkCanvas),
-            note: (note) => this.drawNoteCard(context, note, darkCanvas),
-            shape: (shape) => drawShapeElement(context, shape, editingId === shape.id, this.orthoPointsFor(shape), darkCanvas)
-          });
-        }
+        const visible = this.visibleElements(cacheCamera, cacheCssW, cacheCssH);
+        const zoom = cacheCamera?.zoom ?? this.data.camera.zoom;
+        this.drawStaticElements(context, visible, zoom, darkCanvas, editingId, dragSet, connectedDragIds);
       },
       drawDynamicWorld: (context) => {
         const editingId = this.textEditorOverlay?.activeElementId() ?? null;
@@ -2254,12 +2357,8 @@ export class InfiniteBoardView extends FileView {
             this.drawStroke(context, stroke, darkCanvas);
           }
         }
-        if (this.currentStroke) {
+        if (this.currentStroke && strokeToDraw) {
           this.lastDynamicStrokeId = this.currentStroke.id;
-          const snapPreview = this.holdShapeScheduler.getPreview(this.currentStroke.id);
-          const strokeToDraw = snapPreview
-            ? buildSnappedStroke(this.currentStroke, snapPreview, this.currentStroke.updatedAt)
-            : this.currentStroke;
           this.drawStroke(context, strokeToDraw, darkCanvas);
           this.observeHoldToShape(this.currentStroke);
         }
@@ -2277,10 +2376,18 @@ export class InfiniteBoardView extends FileView {
     }
   }
 
-  private visibleElements(): BoardElement[] {
+  private visibleElements(cacheCamera?: { x: number; y: number; zoom: number }, cacheCssW?: number, cacheCssH?: number): BoardElement[] {
     const includeIds = new Set(this.selection.selectedIds);
     if (this.currentStroke) includeIds.add(this.currentStroke.id);
-    const visible = this.spatialIndex.query(this.data.elements, this.viewport.viewportBounds(), includeIds);
+    const bounds = cacheCamera && cacheCssW && cacheCssH
+      ? {
+          minX: (-cacheCamera.x - 80) / cacheCamera.zoom,
+          minY: (-cacheCamera.y - 80) / cacheCamera.zoom,
+          maxX: (cacheCssW - cacheCamera.x + 80) / cacheCamera.zoom,
+          maxY: (cacheCssH - cacheCamera.y + 80) / cacheCamera.zoom
+        }
+      : this.viewport.viewportBounds();
+    const visible = this.spatialIndex.query(this.data.elements, bounds, includeIds);
     this.boardAssets.updateVisible(visible);
     return visible;
   }
@@ -3013,6 +3120,7 @@ export class InfiniteBoardView extends FileView {
   }
 
   private eraseSamplesAt(samples: readonly ScreenPoint[], radius: number): void {
+    const dirtyOut: { bounds: Bounds | null } = { bounds: null };
     const nextElements = eraseStrokeSamplesBatch(
       this.data.elements,
       samples,
@@ -3020,11 +3128,58 @@ export class InfiniteBoardView extends FileView {
       this.plugin.settings.eraser.mode === "stroke",
       this.spatialIndex,
       this.strokePathCache,
-      () => makeId("stroke")
+      () => makeId("stroke"),
+      dirtyOut
     );
     if (!nextElements) return;
     this.data.elements = nextElements;
     this.activeInputPersistent = true;
+    const dirty = dirtyOut.bounds;
+    if (
+      dirty
+      && this.canvas
+      && !this.viewport.cameraInteracting
+      && this.deferredStaticStrokes.length === 0
+      && !this.selectionActions.draggingSelectionActive
+      && !this.textEditorOverlay?.isActive()
+      && this.sceneRenderer.canPatchAt(this.canvas, this.data.camera, this.viewport.lastCanvasCssWidth)
+    ) {
+      const cssW = this.viewport.lastCanvasCssWidth > 0 ? this.viewport.lastCanvasCssWidth : (this.canvas.clientWidth || 1);
+      const cssH = this.viewport.lastCanvasCssHeight > 0 ? this.viewport.lastCanvasCssHeight : (this.canvas.clientHeight || 1);
+      const patchScreenW = Math.max(0, (dirty.maxX - dirty.minX) * this.data.camera.zoom);
+      const patchScreenH = Math.max(0, (dirty.maxY - dirty.minY) * this.data.camera.zoom);
+      if (patchScreenW * patchScreenH <= 0.45 * cssW * cssH) {
+        const paper = this.plugin.settings.paper;
+        const paperColor = this.effectiveCanvasBackground();
+        const darkCanvas = this.effectiveDarkCanvas();
+        const localElements = this.spatialIndex.query(this.data.elements, dirty);
+        const patched = this.sceneRenderer.patchRegion(
+          this.canvas,
+          this.data.camera,
+          dirty,
+          (ctx, width, height, cacheCamera) => {
+            if (Platform.isPhone) {
+              ctx.fillStyle = paperColor;
+              ctx.fillRect(0, 0, width, height);
+            } else {
+              drawPaperBackground(ctx, width, height, cacheCamera, paper);
+            }
+          },
+          (ctx) => {
+            this.drawStaticElements(ctx, localElements, this.data.camera.zoom, darkCanvas, null, null, null);
+          },
+          this.viewport.lastCanvasCssWidth
+        );
+        if (patched) {
+          this.markDirty(false);
+          this.lastStaticSceneCount = this.data.elements.length;
+          this.orthoCache = null;
+          this.elementLookupCache = null;
+          this.scheduleRender();
+          return;
+        }
+      }
+    }
     this.markDirty();
     this.scheduleRender();
   }

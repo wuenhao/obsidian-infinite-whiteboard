@@ -3959,3 +3959,162 @@ test("computeContentMetrics inlined fast path matches UTF-8 FNV-1a reference acr
     assert.deepEqual(computeContentMetrics(raw, draft), refMetrics(raw, draft));
   }
 });
+
+test("SceneCache overscan reuses 1:1 on small pans, stamps after pan, and rebuilds past margin", () => {
+  const noop = () => {};
+  const ctxOps: string[] = [];
+  const offscreen = {
+    width: 0,
+    height: 0,
+    getContext: () => ({
+      save: () => ctxOps.push("save"),
+      restore: () => ctxOps.push("restore"),
+      setTransform: (...args: number[]) => ctxOps.push(`t:${args.join(",")}`),
+      translate: (x: number, y: number) => ctxOps.push(`tr:${x},${y}`),
+      scale: (x: number, y: number) => ctxOps.push(`sc:${x},${y}`),
+      beginPath: noop,
+      rect: noop,
+      clip: noop
+    })
+  };
+  const source = {
+    width: 800,
+    height: 600,
+    getBoundingClientRect: () => ({ width: 400, height: 300 }),
+    ownerDocument: { createElement: () => offscreen }
+  } as unknown as HTMLCanvasElement;
+
+  const cache = new SceneCache();
+  let builds = 0;
+  const first = cache.resolve(source, { x: 100, y: 100, zoom: 1 }, () => { builds += 1; }, false, 50, 400, 300);
+  assert.equal(first.reused, false);
+  assert.equal(offscreen.width, 1000);
+  assert.equal(offscreen.height, 800);
+  assert.equal(first.srcX, 100);
+  assert.equal(first.srcY, 100);
+
+  // Small pan of (+20, -15) stays strictly inside 50px overscan margin -> 1:1 reuse!
+  const panned = cache.resolve(source, { x: 120, y: 85, zoom: 1 }, () => { builds += 1; }, false, 50, 400, 300);
+  assert.equal(panned.reused, true);
+  assert.equal(panned.transformed, false);
+  assert.equal(panned.srcX, 60); // 100 - 20*2
+  assert.equal(panned.srcY, 130); // 100 + 15*2
+  assert.equal(builds, 1);
+
+  // Stamping works at the panned camera using cachedCamera origin!
+  ctxOps.length = 0;
+  assert.equal(cache.stamp(source, { x: 120, y: 85, zoom: 1 }, () => ctxOps.push("draw"), 400), true);
+  assert.ok(ctxOps.includes("tr:150,150"));
+  assert.ok(ctxOps.includes("draw"));
+
+  // Panning beyond the 50px margin triggers a rebuild.
+  const far = cache.resolve(source, { x: 180, y: 100, zoom: 1 }, () => { builds += 1; }, false, 50, 400, 300);
+  assert.equal(far.reused, false);
+  assert.equal(builds, 2);
+  cache.release();
+});
+
+test("SceneCache.patchRegion clips to dirty world bounds, bumps generation, and rejects zoomed cache", () => {
+  const ops: string[] = [];
+  const offscreen = {
+    width: 0,
+    height: 0,
+    getContext: () => ({
+      save: () => ops.push("save"),
+      restore: () => ops.push("restore"),
+      setTransform: () => {},
+      translate: () => {},
+      scale: () => {},
+      beginPath: () => ops.push("begin"),
+      rect: (x: number, y: number, w: number, h: number) => ops.push(`rect:${x},${y},${w},${h}`),
+      clip: () => ops.push("clip")
+    })
+  };
+  const source = {
+    width: 800,
+    height: 600,
+    getBoundingClientRect: () => ({ width: 400, height: 300 }),
+    ownerDocument: { createElement: () => offscreen }
+  } as unknown as HTMLCanvasElement;
+
+  const cache = new SceneCache();
+  assert.equal(cache.patchRegion(source, { x: 0, y: 0, zoom: 1 }, { minX: 10, minY: 10, maxX: 50, maxY: 40 }, () => {}, () => {}, 400), false);
+  const built = cache.resolve(source, { x: 0, y: 0, zoom: 1 }, () => {}, false, 0, 400, 300);
+  ops.length = 0;
+  const ok = cache.patchRegion(
+    source,
+    { x: 0, y: 0, zoom: 1 },
+    { minX: 10, minY: 20, maxX: 50, maxY: 60 },
+    () => ops.push("bg"),
+    () => ops.push("world"),
+    400
+  );
+  assert.equal(ok, true);
+  assert.ok(ops.includes("clip"));
+  assert.ok(ops.includes("bg"));
+  assert.ok(ops.includes("world"));
+  assert.equal(cache.patchRegion(source, { x: 0, y: 0, zoom: 2 }, { minX: 10, minY: 20, maxX: 50, maxY: 60 }, () => {}, () => {}, 400), false);
+  const reused = cache.resolve(source, { x: 0, y: 0, zoom: 1 }, () => {}, false, 0, 400, 300);
+  assert.equal(reused.reused, true);
+  assert.equal((reused.generation ?? 0) > (built.generation ?? 0), true);
+  cache.release();
+});
+
+test("SceneRenderer uses 2x2 idle commit and clipped partial blit for active strokes", () => {
+  const blits: number[][] = [];
+  let dynamicDraws = 0;
+  const noop = () => {};
+  const offscreen = {
+    width: 0,
+    height: 0,
+    getContext: () => ({
+      save: noop, restore: noop, setTransform: noop, translate: noop, scale: noop,
+      beginPath: noop, rect: noop, clip: noop
+    })
+  };
+  const canvas = {
+    width: 800,
+    height: 600,
+    getBoundingClientRect: () => ({ width: 400, height: 300 }),
+    ownerDocument: { createElement: () => offscreen }
+  } as unknown as HTMLCanvasElement;
+  const context = {
+    save: noop, restore: noop, setTransform: noop, translate: noop, scale: noop,
+    beginPath: noop, rect: noop, clip: noop,
+    globalAlpha: 1, globalCompositeOperation: "source-over",
+    drawImage: (...args: number[]) => { blits.push(args.slice(1)); }
+  } as unknown as CanvasRenderingContext2D;
+
+  const renderer = new SceneRenderer();
+  const baseFrame = {
+    canvas,
+    context,
+    camera: { x: 0, y: 0, zoom: 1 },
+    cssWidth: 400,
+    cssHeight: 300,
+    drawBackground: noop,
+    drawStaticWorld: noop,
+    drawDynamicWorld: () => { dynamicDraws += 1; }
+  };
+
+  // Frame 1: cold full blit (idle)
+  renderer.render({ ...baseFrame, dynamicDirtyRect: "none" });
+  assert.equal(blits.length, 1);
+  assert.deepEqual(blits[0], [0, 0]);
+  assert.equal(dynamicDraws, 1);
+
+  // Frame 2: idle presentation frame -> tiny 2x2 blit, skips drawDynamicWorld!
+  blits.length = 0; dynamicDraws = 0;
+  renderer.render({ ...baseFrame, dynamicDirtyRect: "none" });
+  assert.equal(blits.length, 1);
+  assert.deepEqual(blits[0], [0, 0, 2, 2, 0, 0, 2, 2]);
+  assert.equal(dynamicDraws, 0);
+
+  // Frame 3: active stroke dirty rect -> clipped partial blit!
+  blits.length = 0; dynamicDraws = 0;
+  renderer.render({ ...baseFrame, dynamicDirtyRect: { x: 100, y: 50, width: 120, height: 80 } });
+  assert.equal(blits.length, 1);
+  assert.deepEqual(blits[0], [100, 50, 120, 80, 100, 50, 120, 80]);
+  assert.equal(dynamicDraws, 1);
+  renderer.release();
+});
