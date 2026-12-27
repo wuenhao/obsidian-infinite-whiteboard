@@ -23,25 +23,28 @@ export function smoothCenterline(points: Point[]): Point[] {
 }
 
 export function stabilizePressure(values: number[], mode: PressureMode): number[] {
-  const normalized: number[] = [];
-  for (const value of values) {
-    normalized.push(Number.isFinite(value) && value > 0
+  const len = values.length;
+  const normalized = new Array<number>(len);
+  for (let i = 0; i < len; i++) {
+    const value = values[i];
+    normalized[i] = Number.isFinite(value) && value > 0
       ? Math.min(1, Math.max(0.05, value))
-      : (normalized[normalized.length - 1] ?? 0.35));
+      : (i > 0 ? normalized[i - 1] : 0.35);
   }
-  const result = normalized.map((_, index) => {
+  const result = new Array<number>(len);
+  for (let index = 0; index < len; index++) {
     let total = 0;
     let weightTotal = 0;
     for (let offset = -6; offset <= 6; offset++) {
-      const sampleIndex = Math.min(normalized.length - 1, Math.max(0, index + offset));
+      const sampleIndex = Math.min(len - 1, Math.max(0, index + offset));
       const weight = 7 - Math.abs(offset);
       total += normalized[sampleIndex] * weight;
       weightTotal += weight;
     }
-    return total / weightTotal;
-  });
+    result[index] = total / weightTotal;
+  }
   const maxDelta = mode === "soft" ? 0.012 : mode === "strong" ? 0.03 : 0.02;
-  for (let index = 1; index < result.length; index++) {
+  for (let index = 1; index < len; index++) {
     const delta = Math.max(-maxDelta, Math.min(maxDelta, result[index] - result[index - 1]));
     result[index] = result[index - 1] + delta;
   }
@@ -145,23 +148,27 @@ export function getFoldedCapsuleGeometry(outline: Point[]): StrokeCapsuleGeometr
 
 export function pressureOutline(points: Point[], size: number, mode: PressureMode): Point[] {
   const samples = resampleCenterline(points, 0.9);
-  if (samples.length < 2) return samples;
-  const pressures = stabilizePressure(samples.map((point) => point.pressure), mode);
-  const left: Point[] = [];
-  const right: Point[] = [];
-  const radii: number[] = [];
-  for (let index = 0; index < samples.length; index++) {
-    const before = samples[Math.max(0, index - 1)];
-    const after = samples[Math.min(samples.length - 1, index + 1)];
+  const n = samples.length;
+  if (n < 2) return samples;
+  const rawPressures = new Array<number>(n);
+  for (let i = 0; i < n; i++) rawPressures[i] = samples[i].pressure;
+  const pressures = stabilizePressure(rawPressures, mode);
+  const left = new Array<Point>(n);
+  const right = new Array<Point>(n);
+  const radii = new Array<number>(n);
+  for (let index = 0; index < n; index++) {
+    const before = samples[index > 0 ? index - 1 : 0];
+    const after = samples[index < n - 1 ? index + 1 : n - 1];
     const dx = after.x - before.x;
     const dy = after.y - before.y;
     const length = Math.max(0.0001, Math.hypot(dx, dy));
     const nx = -dy / length;
     const ny = dx / length;
     const radius = size * pressureScale(pressures[index], mode) / 2;
-    radii.push(radius);
-    left.push({ ...samples[index], x: samples[index].x + nx * radius, y: samples[index].y + ny * radius });
-    right.push({ ...samples[index], x: samples[index].x - nx * radius, y: samples[index].y - ny * radius });
+    const s = samples[index];
+    radii[index] = radius;
+    left[index] = { x: s.x + nx * radius, y: s.y + ny * radius, pressure: s.pressure, time: s.time };
+    right[index] = { x: s.x - nx * radius, y: s.y - ny * radius, pressure: s.pressure, time: s.time };
   }
   let hasFold = false;
   for (let index = 0; index < samples.length - 1; index++) {

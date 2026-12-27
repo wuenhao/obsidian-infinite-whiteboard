@@ -48,10 +48,23 @@ export class SceneRenderer {
     if (scene.transformed && scene.cachedCamera) {
       context.fillStyle = frame.paperColor ?? "#f7f7f5";
       context.fillRect(0, 0, frame.canvas.width, frame.canvas.height);
+      context.imageSmoothingQuality = "low";
       const scale = frame.camera.zoom / scene.cachedCamera.zoom;
       const tx = (frame.camera.x - scene.cachedCamera.x * scale) * ratio;
       const ty = (frame.camera.y - scene.cachedCamera.y * scale) * ratio;
-      context.drawImage(scene.canvas, tx, ty, scene.canvas.width * scale, scene.canvas.height * scale);
+      if (scale > 1.01) {
+        const sx = Math.max(0, -tx / scale);
+        const sy = Math.max(0, -ty / scale);
+        const sRight = Math.min(scene.canvas.width, (frame.canvas.width - tx) / scale);
+        const sBottom = Math.min(scene.canvas.height, (frame.canvas.height - ty) / scale);
+        const sw = sRight - sx;
+        const sh = sBottom - sy;
+        if (sw > 0 && sh > 0) {
+          context.drawImage(scene.canvas, sx, sy, sw, sh, tx + sx * scale, ty + sy * scale, sw * scale, sh * scale);
+        }
+      } else {
+        context.drawImage(scene.canvas, tx, ty, scene.canvas.width * scale, scene.canvas.height * scale);
+      }
     } else {
       context.drawImage(scene.canvas, 0, 0);
     }

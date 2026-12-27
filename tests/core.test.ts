@@ -3843,3 +3843,119 @@ test("drawPaperBackground uses CanvasPattern fast path for dense dots and falls 
     else (globalThis as { DOMMatrix?: unknown }).DOMMatrix = prevDOMMatrix;
   }
 });
+
+test("ElementSpatialIndex.remove and repeated replace preserve strict z-order including renormalization", () => {
+  const index = new ElementSpatialIndex();
+  const mk = (id: string, x: number): Stroke => ({
+    id,
+    type: "stroke",
+    createdAt: "2026-01-01T00:00:00.000Z",
+    updatedAt: "2026-01-01T00:00:00.000Z",
+    tool: "pen",
+    color: "#111111",
+    size: 2,
+    opacity: 1,
+    points: [{ x, y: 10, pressure: 0.5, time: 0 }, { x: x + 20, y: 10, pressure: 0.5, time: 10 }]
+  });
+  const a = mk("a", 0);
+  const b = mk("b", 50);
+  const c = mk("c", 100);
+  const allBounds = { minX: -10, minY: -10, maxX: 500, maxY: 50 };
+  index.rebuild([a, b, c]);
+  assert.deepEqual(index.query([], allBounds).map((el) => el.id), ["a", "b", "c"]);
+
+  // Repeatedly split the middle stroke 50 times (forcing subSpan < 1e-12 renormalization).
+  let currentId = "b";
+  const expectedMiddle: string[] = [];
+  for (let i = 0; i < 50; i += 1) {
+    const leftId = `b-left-${i}`;
+    const rightId = i % 2 === 0 ? currentId : `b-right-${i}`;
+    const left = mk(leftId, 50);
+    const right = mk(rightId, 60);
+    index.replace(currentId, [left, right]);
+    expectedMiddle.push(leftId);
+    currentId = rightId;
+  }
+  expectedMiddle.push(currentId);
+  const ordered = index.query([], allBounds).map((el) => el.id);
+  assert.equal(ordered[0], "a");
+  assert.equal(ordered[ordered.length - 1], "c");
+  assert.deepEqual(ordered.slice(1, -1), expectedMiddle);
+
+  // Removing a middle fragment preserves remaining order in O(1).
+  index.remove(expectedMiddle[10]);
+  const afterRemove = index.query([], allBounds).map((el) => el.id);
+  assert.equal(afterRemove.length, ordered.length - 1);
+  assert.equal(afterRemove[0], "a");
+  assert.equal(afterRemove[afterRemove.length - 1], "c");
+});
+
+test("SelectionController.getActiveMoveDelta tracks active move drags and selected() fast-paths empty sets", () => {
+  const mk = (id: string, x: number): Stroke => ({
+    id,
+    type: "stroke",
+    createdAt: "2026-01-01T00:00:00.000Z",
+    updatedAt: "2026-01-01T00:00:00.000Z",
+    tool: "pen",
+    color: "#111111",
+    size: 2,
+    opacity: 1,
+    points: [{ x, y: 10, pressure: 0.5, time: 0 }, { x: x + 140, y: 10, pressure: 0.5, time: 10 }]
+  });
+  const s = mk("s1", 10);
+  const controller = new SelectionController();
+  assert.deepEqual(controller.selected([s]), []);
+  assert.equal(controller.getActiveMoveDelta(), null);
+
+  controller.setSelected(["s1"]);
+  controller.start([s], [s], 1, { x: 45, y: 10 }, 1, false, "lasso", false);
+  // Before exceeding deadzone, no active move delta is reported.
+  assert.equal(controller.getActiveMoveDelta(), null);
+  assert.equal(controller.update([s], { x: 75, y: 35 }, 1, [s]), true);
+  const delta = controller.getActiveMoveDelta();
+  assert.ok(delta);
+  assert.equal(delta.dx, 30);
+  assert.equal(delta.dy, 25);
+  assert.ok(delta.originals.get("s1"));
+  controller.finish([s], { x: 75, y: 35 }, 1, [s]);
+  assert.equal(controller.getActiveMoveDelta(), null);
+});
+
+test("computeContentMetrics inlined fast path matches UTF-8 FNV-1a reference across mixed inputs", () => {
+  const encoder = new TextEncoder();
+  const refMetrics = (raw: string, draftText?: string) => {
+    let h1 = 0x811c9dc5;
+    let h2 = 0x01000193;
+    let byteIndex = 0;
+    const feed = (bytes: Uint8Array) => {
+      for (let i = 0; i < bytes.length; i += 1) {
+        const b = bytes[i];
+        h1 = Math.imul(h1 ^ b, 0x01000193);
+        h2 = Math.imul(h2 ^ b ^ (byteIndex & 0xff), 0x85ebca6b);
+        byteIndex += 1;
+      }
+    };
+    const rawBytes = encoder.encode(raw);
+    feed(rawBytes);
+    let total = rawBytes.length;
+    if (draftText !== undefined) {
+      feed(new Uint8Array([0]));
+      const draftBytes = encoder.encode(draftText);
+      feed(draftBytes);
+      total += draftBytes.length;
+    }
+    return {
+      byteLength: total,
+      checksum: `${(h1 >>> 0).toString(16).padStart(8, "0")}${(h2 >>> 0).toString(16).padStart(8, "0")}`
+    };
+  };
+
+  for (const [raw, draft] of [
+    ["", undefined],
+    ["{\"elements\":[1,2,3]}", undefined],
+    ["中文测试😀\u00e9\u07ff\ud800lone\udc00", "草稿内容🚀"],
+    ["a".repeat(2000) + "白板", ""]
+  ] as Array<[string, string | undefined]>) {
+    assert.deepEqual(computeContentMetrics(raw, draft), refMetrics(raw, draft));
+  }
+});

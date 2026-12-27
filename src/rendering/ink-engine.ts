@@ -647,11 +647,15 @@ export function drawCalligraphyStroke(
     }
   }
 
-  ctx.save();
-  ctx.globalAlpha = brush.opacity;
-  ctx.globalCompositeOperation = strokeCompositeOperation(brush.kind);
+  const composite = strokeCompositeOperation(brush.kind);
+  const needsStateSave = brush.opacity < 0.999 || composite !== "source-over";
+  if (needsStateSave) {
+    ctx.save();
+    ctx.globalAlpha = brush.opacity;
+    ctx.globalCompositeOperation = composite;
+  }
   ctx.fillStyle = brush.color;
   for (const path of paths) ctx.fill(path);
-  ctx.restore();
+  if (needsStateSave) ctx.restore();
   return outlineCount;
 }

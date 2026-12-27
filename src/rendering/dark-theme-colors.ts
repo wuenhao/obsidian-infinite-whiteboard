@@ -94,13 +94,26 @@ export function isLightColor(color: string): boolean {
  * Display-only adaptive ink color for dark canvas wallpapers.
  * Never mutates stored `.board` element data.
  */
+const darkInkCache = new Map<string, string>();
+const MAX_DARK_INK_CACHE = 256;
+
 export function adaptInkColorForCanvas(color: string, darkCanvas: boolean): string {
   if (!darkCanvas) return color;
-  if (isNearBlackNeutral(color)) return DARK_INK_ADAPTED;
-  const rgb = parseHexColor(color);
-  if (!rgb) return color;
-  if (relativeLuminance(rgb) < 0.14) return liftDarkColoredInk(rgb, 0.56);
-  return color;
+  const cached = darkInkCache.get(color);
+  if (cached !== undefined) return cached;
+  let result = color;
+  if (isNearBlackNeutral(color)) {
+    result = DARK_INK_ADAPTED;
+  } else {
+    const rgb = parseHexColor(color);
+    if (rgb && relativeLuminance(rgb) < 0.14) result = liftDarkColoredInk(rgb, 0.56);
+  }
+  if (darkInkCache.size >= MAX_DARK_INK_CACHE) {
+    const oldest = darkInkCache.keys().next().value;
+    if (oldest !== undefined) darkInkCache.delete(oldest);
+  }
+  darkInkCache.set(color, result);
+  return result;
 }
 
 /**

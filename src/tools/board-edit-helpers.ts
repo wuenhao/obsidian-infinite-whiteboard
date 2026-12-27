@@ -1,6 +1,7 @@
 import { deepClone } from "../model/clone";
 import { BoardElement, Point, ScreenPoint, Stroke } from "../model/types";
 import { ElementSpatialIndex } from "../rendering/spatial-index";
+import { boundsIntersect } from "../selection/geometry";
 import { eraseStrokeAt, eraseWholeStrokeAt } from "./stroke-eraser";
 import { recognizeHoldShape, RecognizedShape } from "./hold-to-shape";
 
@@ -24,17 +25,20 @@ export function eraseStrokeSamplesBatch(
     if (s.x > maxX) maxX = s.x;
     if (s.y > maxY) maxY = s.y;
   }
-  const candidates = spatialIndex.query(elements, {
+  const queryBounds = {
     minX: minX - radius,
     minY: minY - radius,
     maxX: maxX + radius,
     maxY: maxY + radius
-  });
+  };
+  const candidates = spatialIndex.query(elements, queryBounds);
   const strokeCandidates = candidates.filter((element): element is Stroke => element.type === "stroke" && !element.locked);
   if (!strokeCandidates.length) return null;
 
   const replacements = new Map<string, Stroke[]>();
   for (const stroke of strokeCandidates) {
+    const strokeBounds = spatialIndex.boundsOf(stroke.id);
+    if (strokeBounds && !boundsIntersect(strokeBounds, queryBounds)) continue;
     let currentFragments: Stroke[] = [stroke];
     let elementChanged = false;
     for (const sample of samples) {

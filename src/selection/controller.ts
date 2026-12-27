@@ -82,6 +82,15 @@ export class SelectionController {
     return this.drag?.kind === "rotate" && this.drag.rotateAnchor === "bottom";
   }
 
+  getActiveMoveDelta(): { dx: number; dy: number; originals: ReadonlyMap<string, BoardElement> } | null {
+    if (!this.drag || this.drag.kind !== "move" || !this.drag.changed) return null;
+    return {
+      dx: this.drag.current.x - this.drag.start.x,
+      dy: this.drag.current.y - this.drag.start.y,
+      originals: this.drag.originals
+    };
+  }
+
   /** World-space drag origin, used by magnetic alignment while moving. */
   get dragStart(): ScreenPoint | null {
     return this.drag?.start ?? null;
@@ -159,6 +168,7 @@ export class SelectionController {
   }
 
   selected(elements: BoardElement[]): BoardElement[] {
+    if (this.ids.size === 0) return [];
     return elements.filter((element) => this.ids.has(element.id));
   }
 

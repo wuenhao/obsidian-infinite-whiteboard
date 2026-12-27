@@ -76,9 +76,13 @@ export function drawStrokeElement(
     }
   }
 
-  ctx.save();
-  ctx.globalAlpha = brush.opacity;
-  ctx.globalCompositeOperation = strokeCompositeOperation(brush.kind);
+  const composite = strokeCompositeOperation(brush.kind);
+  const needsStateSave = brush.opacity < 0.999 || composite !== "source-over";
+  if (needsStateSave) {
+    ctx.save();
+    ctx.globalAlpha = brush.opacity;
+    ctx.globalCompositeOperation = composite;
+  }
   if (isOutline) {
     ctx.fillStyle = brush.color;
     ctx.fill(path);
@@ -95,7 +99,7 @@ export function drawStrokeElement(
     ctx.arc(stroke.points[0].x, stroke.points[0].y, brush.size * pointScale / 2, 0, Math.PI * 2);
     ctx.fill();
   }
-  ctx.restore();
+  if (needsStateSave) ctx.restore();
   return outlineCount;
 }
 

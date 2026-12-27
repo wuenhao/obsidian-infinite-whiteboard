@@ -18,56 +18,92 @@ export function computeContentMetrics(raw: string, draftText?: string): ContentM
   let h2 = 0x01000193;
   let byteIndex = 0;
 
-  const feedByte = (b: number): void => {
-    h1 ^= b;
-    h1 = Math.imul(h1, 0x01000193);
-    h2 ^= b ^ (byteIndex & 0xff);
-    h2 = Math.imul(h2, 0x85ebca6b);
-    byteIndex += 1;
-  };
-
-  const feedString = (str: string): number => {
-    const start = byteIndex;
+  const feedStr = (str: string): void => {
     const len = str.length;
     for (let i = 0; i < len; i += 1) {
       const code = str.charCodeAt(i);
       if (code < 0x80) {
-        feedByte(code);
+        h1 = Math.imul(h1 ^ code, 0x01000193);
+        h2 = Math.imul(h2 ^ code ^ (byteIndex & 0xff), 0x85ebca6b);
+        byteIndex += 1;
       } else if (code < 0x800) {
-        feedByte(0xc0 | (code >> 6));
-        feedByte(0x80 | (code & 0x3f));
+        const b1 = 0xc0 | (code >> 6);
+        const b2 = 0x80 | (code & 0x3f);
+        h1 = Math.imul(h1 ^ b1, 0x01000193);
+        h2 = Math.imul(h2 ^ b1 ^ (byteIndex & 0xff), 0x85ebca6b);
+        byteIndex += 1;
+        h1 = Math.imul(h1 ^ b2, 0x01000193);
+        h2 = Math.imul(h2 ^ b2 ^ (byteIndex & 0xff), 0x85ebca6b);
+        byteIndex += 1;
       } else if (code >= 0xd800 && code <= 0xdbff) {
         const next = i + 1 < len ? str.charCodeAt(i + 1) : 0;
         if (next >= 0xdc00 && next <= 0xdfff) {
           i += 1;
           const cp = 0x10000 + ((code - 0xd800) << 10) + (next - 0xdc00);
-          feedByte(0xf0 | (cp >> 18));
-          feedByte(0x80 | ((cp >> 12) & 0x3f));
-          feedByte(0x80 | ((cp >> 6) & 0x3f));
-          feedByte(0x80 | (cp & 0x3f));
+          const b1 = 0xf0 | (cp >> 18);
+          const b2 = 0x80 | ((cp >> 12) & 0x3f);
+          const b3 = 0x80 | ((cp >> 6) & 0x3f);
+          const b4 = 0x80 | (cp & 0x3f);
+          h1 = Math.imul(h1 ^ b1, 0x01000193);
+          h2 = Math.imul(h2 ^ b1 ^ (byteIndex & 0xff), 0x85ebca6b);
+          byteIndex += 1;
+          h1 = Math.imul(h1 ^ b2, 0x01000193);
+          h2 = Math.imul(h2 ^ b2 ^ (byteIndex & 0xff), 0x85ebca6b);
+          byteIndex += 1;
+          h1 = Math.imul(h1 ^ b3, 0x01000193);
+          h2 = Math.imul(h2 ^ b3 ^ (byteIndex & 0xff), 0x85ebca6b);
+          byteIndex += 1;
+          h1 = Math.imul(h1 ^ b4, 0x01000193);
+          h2 = Math.imul(h2 ^ b4 ^ (byteIndex & 0xff), 0x85ebca6b);
+          byteIndex += 1;
         } else {
-          feedByte(0xef);
-          feedByte(0xbf);
-          feedByte(0xbd);
+          h1 = Math.imul(h1 ^ 0xef, 0x01000193);
+          h2 = Math.imul(h2 ^ 0xef ^ (byteIndex & 0xff), 0x85ebca6b);
+          byteIndex += 1;
+          h1 = Math.imul(h1 ^ 0xbf, 0x01000193);
+          h2 = Math.imul(h2 ^ 0xbf ^ (byteIndex & 0xff), 0x85ebca6b);
+          byteIndex += 1;
+          h1 = Math.imul(h1 ^ 0xbd, 0x01000193);
+          h2 = Math.imul(h2 ^ 0xbd ^ (byteIndex & 0xff), 0x85ebca6b);
+          byteIndex += 1;
         }
       } else if (code >= 0xdc00 && code <= 0xdfff) {
-        feedByte(0xef);
-        feedByte(0xbf);
-        feedByte(0xbd);
+        h1 = Math.imul(h1 ^ 0xef, 0x01000193);
+        h2 = Math.imul(h2 ^ 0xef ^ (byteIndex & 0xff), 0x85ebca6b);
+        byteIndex += 1;
+        h1 = Math.imul(h1 ^ 0xbf, 0x01000193);
+        h2 = Math.imul(h2 ^ 0xbf ^ (byteIndex & 0xff), 0x85ebca6b);
+        byteIndex += 1;
+        h1 = Math.imul(h1 ^ 0xbd, 0x01000193);
+        h2 = Math.imul(h2 ^ 0xbd ^ (byteIndex & 0xff), 0x85ebca6b);
+        byteIndex += 1;
       } else {
-        feedByte(0xe0 | (code >> 12));
-        feedByte(0x80 | ((code >> 6) & 0x3f));
-        feedByte(0x80 | (code & 0x3f));
+        const b1 = 0xe0 | (code >> 12);
+        const b2 = 0x80 | ((code >> 6) & 0x3f);
+        const b3 = 0x80 | (code & 0x3f);
+        h1 = Math.imul(h1 ^ b1, 0x01000193);
+        h2 = Math.imul(h2 ^ b1 ^ (byteIndex & 0xff), 0x85ebca6b);
+        byteIndex += 1;
+        h1 = Math.imul(h1 ^ b2, 0x01000193);
+        h2 = Math.imul(h2 ^ b2 ^ (byteIndex & 0xff), 0x85ebca6b);
+        byteIndex += 1;
+        h1 = Math.imul(h1 ^ b3, 0x01000193);
+        h2 = Math.imul(h2 ^ b3 ^ (byteIndex & 0xff), 0x85ebca6b);
+        byteIndex += 1;
       }
     }
-    return byteIndex - start;
   };
 
-  const rawBytes = feedString(raw);
+  feedStr(raw);
+  const rawBytes = byteIndex;
   let draftBytes = 0;
   if (draftText !== undefined) {
-    feedByte(0);
-    draftBytes = feedString(draftText);
+    h1 = Math.imul(h1 ^ 0, 0x01000193);
+    h2 = Math.imul(h2 ^ (byteIndex & 0xff), 0x85ebca6b);
+    byteIndex += 1;
+    const draftStart = byteIndex;
+    feedStr(draftText);
+    draftBytes = byteIndex - draftStart;
   }
   return {
     byteLength: rawBytes + draftBytes,

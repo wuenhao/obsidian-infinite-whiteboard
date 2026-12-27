@@ -28,6 +28,7 @@ export interface BoardViewportHost {
   isReadOnlyNavigation?: () => boolean;
   canPersistCameraChange?: () => boolean;
   getCameraSettleMs?: () => number;
+  getMaxDpr?: () => number;
   isInputActive?: () => boolean;
   onCameraSettled?: () => void;
   onZoomChanged?: (percent: number) => void;
@@ -171,7 +172,8 @@ export class BoardViewportController {
     const canvas = this.host.getCanvas();
     if (!canvas?.isConnected) return;
     const rect = canvas.getBoundingClientRect();
-    const ratio = Math.min(window.devicePixelRatio || 1, 3);
+    const maxDpr = this.host.getMaxDpr?.() ?? 3;
+    const ratio = Math.min(window.devicePixelRatio || 1, maxDpr);
     const width = Math.max(1, Math.round(rect.width * ratio));
     const height = Math.max(1, Math.round(rect.height * ratio));
     if (canvas.width !== width || canvas.height !== height) {

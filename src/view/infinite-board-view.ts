@@ -409,6 +409,7 @@ export class InfiniteBoardView extends FileView {
       isReadOnlyNavigation: () => Platform.isPhone && !this.phoneAnnotateMode,
       canPersistCameraChange: () => this.canPersistCameraChange(),
       getCameraSettleMs: () => (Platform.isIosApp || Platform.isMobile ? 180 : 110),
+      getMaxDpr: () => (Platform.isIosApp || Platform.isMobile ? 2 : 3),
       isInputActive: () => this.isViewportInputActive(),
       onCameraSettled: () => {
         if (this.pendingImageRefresh && !this.isViewportInputActive()) this.scheduleImageAssetRefresh();
@@ -437,6 +438,7 @@ export class InfiniteBoardView extends FileView {
       spatialIndex: this.spatialIndex,
       strokePathCache: this.strokePathCache,
       getData: () => this.data,
+      getElementLookup: () => this.elementLookup(),
       getSelectionMode: () => this.plugin.settings.selectionMode,
       getBoardGroups: () => this.plugin.settings.boardGroups[this.data.revision.documentId],
       setBoardGroups: (next) => {
@@ -2217,10 +2219,21 @@ export class InfiniteBoardView extends FileView {
       drawDynamicWorld: (context) => {
         const editingId = this.textEditorOverlay?.activeElementId() ?? null;
         if (dragSet) {
+          const moveDelta = this.selection.getActiveMoveDelta();
           for (const element of this.selectionActions.selectedElements()) {
             visitElement(element, {
               image: (image) => this.drawImage(context, image),
-              stroke: (stroke) => this.drawStroke(context, stroke, darkCanvas),
+              stroke: (stroke) => {
+                const orig = moveDelta?.originals.get(stroke.id);
+                if (moveDelta && orig?.type === "stroke") {
+                  context.save();
+                  context.translate(moveDelta.dx, moveDelta.dy);
+                  this.drawStroke(context, orig, darkCanvas);
+                  context.restore();
+                } else {
+                  this.drawStroke(context, stroke, darkCanvas);
+                }
+              },
               text: (text) => drawTextElement(context, text, editingId === text.id, darkCanvas),
               note: (note) => this.drawNoteCard(context, note, darkCanvas),
               shape: (shape) => drawShapeElement(context, shape, editingId === shape.id, this.orthoPointsFor(shape), darkCanvas)

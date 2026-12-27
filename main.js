@@ -2493,54 +2493,91 @@ function computeContentMetrics(raw, draftText) {
   let h1 = 2166136261;
   let h2 = 16777619;
   let byteIndex = 0;
-  const feedByte = (b) => {
-    h1 ^= b;
-    h1 = Math.imul(h1, 16777619);
-    h2 ^= b ^ byteIndex & 255;
-    h2 = Math.imul(h2, 2246822507);
-    byteIndex += 1;
-  };
-  const feedString = (str) => {
-    const start = byteIndex;
+  const feedStr = (str) => {
     const len = str.length;
     for (let i = 0; i < len; i += 1) {
       const code = str.charCodeAt(i);
       if (code < 128) {
-        feedByte(code);
+        h1 = Math.imul(h1 ^ code, 16777619);
+        h2 = Math.imul(h2 ^ code ^ byteIndex & 255, 2246822507);
+        byteIndex += 1;
       } else if (code < 2048) {
-        feedByte(192 | code >> 6);
-        feedByte(128 | code & 63);
+        const b1 = 192 | code >> 6;
+        const b2 = 128 | code & 63;
+        h1 = Math.imul(h1 ^ b1, 16777619);
+        h2 = Math.imul(h2 ^ b1 ^ byteIndex & 255, 2246822507);
+        byteIndex += 1;
+        h1 = Math.imul(h1 ^ b2, 16777619);
+        h2 = Math.imul(h2 ^ b2 ^ byteIndex & 255, 2246822507);
+        byteIndex += 1;
       } else if (code >= 55296 && code <= 56319) {
         const next = i + 1 < len ? str.charCodeAt(i + 1) : 0;
         if (next >= 56320 && next <= 57343) {
           i += 1;
           const cp = 65536 + (code - 55296 << 10) + (next - 56320);
-          feedByte(240 | cp >> 18);
-          feedByte(128 | cp >> 12 & 63);
-          feedByte(128 | cp >> 6 & 63);
-          feedByte(128 | cp & 63);
+          const b1 = 240 | cp >> 18;
+          const b2 = 128 | cp >> 12 & 63;
+          const b3 = 128 | cp >> 6 & 63;
+          const b4 = 128 | cp & 63;
+          h1 = Math.imul(h1 ^ b1, 16777619);
+          h2 = Math.imul(h2 ^ b1 ^ byteIndex & 255, 2246822507);
+          byteIndex += 1;
+          h1 = Math.imul(h1 ^ b2, 16777619);
+          h2 = Math.imul(h2 ^ b2 ^ byteIndex & 255, 2246822507);
+          byteIndex += 1;
+          h1 = Math.imul(h1 ^ b3, 16777619);
+          h2 = Math.imul(h2 ^ b3 ^ byteIndex & 255, 2246822507);
+          byteIndex += 1;
+          h1 = Math.imul(h1 ^ b4, 16777619);
+          h2 = Math.imul(h2 ^ b4 ^ byteIndex & 255, 2246822507);
+          byteIndex += 1;
         } else {
-          feedByte(239);
-          feedByte(191);
-          feedByte(189);
+          h1 = Math.imul(h1 ^ 239, 16777619);
+          h2 = Math.imul(h2 ^ 239 ^ byteIndex & 255, 2246822507);
+          byteIndex += 1;
+          h1 = Math.imul(h1 ^ 191, 16777619);
+          h2 = Math.imul(h2 ^ 191 ^ byteIndex & 255, 2246822507);
+          byteIndex += 1;
+          h1 = Math.imul(h1 ^ 189, 16777619);
+          h2 = Math.imul(h2 ^ 189 ^ byteIndex & 255, 2246822507);
+          byteIndex += 1;
         }
       } else if (code >= 56320 && code <= 57343) {
-        feedByte(239);
-        feedByte(191);
-        feedByte(189);
+        h1 = Math.imul(h1 ^ 239, 16777619);
+        h2 = Math.imul(h2 ^ 239 ^ byteIndex & 255, 2246822507);
+        byteIndex += 1;
+        h1 = Math.imul(h1 ^ 191, 16777619);
+        h2 = Math.imul(h2 ^ 191 ^ byteIndex & 255, 2246822507);
+        byteIndex += 1;
+        h1 = Math.imul(h1 ^ 189, 16777619);
+        h2 = Math.imul(h2 ^ 189 ^ byteIndex & 255, 2246822507);
+        byteIndex += 1;
       } else {
-        feedByte(224 | code >> 12);
-        feedByte(128 | code >> 6 & 63);
-        feedByte(128 | code & 63);
+        const b1 = 224 | code >> 12;
+        const b2 = 128 | code >> 6 & 63;
+        const b3 = 128 | code & 63;
+        h1 = Math.imul(h1 ^ b1, 16777619);
+        h2 = Math.imul(h2 ^ b1 ^ byteIndex & 255, 2246822507);
+        byteIndex += 1;
+        h1 = Math.imul(h1 ^ b2, 16777619);
+        h2 = Math.imul(h2 ^ b2 ^ byteIndex & 255, 2246822507);
+        byteIndex += 1;
+        h1 = Math.imul(h1 ^ b3, 16777619);
+        h2 = Math.imul(h2 ^ b3 ^ byteIndex & 255, 2246822507);
+        byteIndex += 1;
       }
     }
-    return byteIndex - start;
   };
-  const rawBytes = feedString(raw);
+  feedStr(raw);
+  const rawBytes = byteIndex;
   let draftBytes = 0;
   if (draftText !== void 0) {
-    feedByte(0);
-    draftBytes = feedString(draftText);
+    h1 = Math.imul(h1 ^ 0, 16777619);
+    h2 = Math.imul(h2 ^ byteIndex & 255, 2246822507);
+    byteIndex += 1;
+    const draftStart = byteIndex;
+    feedStr(draftText);
+    draftBytes = byteIndex - draftStart;
   }
   return {
     byteLength: rawBytes + draftBytes,
@@ -5265,24 +5302,26 @@ function smoothCenterline(points) {
   return smoothed;
 }
 function stabilizePressure(values, mode) {
-  var _a;
-  const normalized = [];
-  for (const value of values) {
-    normalized.push(Number.isFinite(value) && value > 0 ? Math.min(1, Math.max(0.05, value)) : (_a = normalized[normalized.length - 1]) != null ? _a : 0.35);
+  const len = values.length;
+  const normalized = new Array(len);
+  for (let i = 0; i < len; i++) {
+    const value = values[i];
+    normalized[i] = Number.isFinite(value) && value > 0 ? Math.min(1, Math.max(0.05, value)) : i > 0 ? normalized[i - 1] : 0.35;
   }
-  const result = normalized.map((_, index) => {
+  const result = new Array(len);
+  for (let index = 0; index < len; index++) {
     let total = 0;
     let weightTotal = 0;
     for (let offset = -6; offset <= 6; offset++) {
-      const sampleIndex = Math.min(normalized.length - 1, Math.max(0, index + offset));
+      const sampleIndex = Math.min(len - 1, Math.max(0, index + offset));
       const weight = 7 - Math.abs(offset);
       total += normalized[sampleIndex] * weight;
       weightTotal += weight;
     }
-    return total / weightTotal;
-  });
+    result[index] = total / weightTotal;
+  }
   const maxDelta = mode === "soft" ? 0.012 : mode === "strong" ? 0.03 : 0.02;
-  for (let index = 1; index < result.length; index++) {
+  for (let index = 1; index < len; index++) {
     const delta = Math.max(-maxDelta, Math.min(maxDelta, result[index] - result[index - 1]));
     result[index] = result[index - 1] + delta;
   }
@@ -5361,23 +5400,27 @@ function getFoldedCapsuleGeometry(outline) {
 }
 function pressureOutline(points, size, mode) {
   const samples = resampleCenterline(points, 0.9);
-  if (samples.length < 2) return samples;
-  const pressures = stabilizePressure(samples.map((point) => point.pressure), mode);
-  const left = [];
-  const right = [];
-  const radii = [];
-  for (let index = 0; index < samples.length; index++) {
-    const before = samples[Math.max(0, index - 1)];
-    const after = samples[Math.min(samples.length - 1, index + 1)];
+  const n = samples.length;
+  if (n < 2) return samples;
+  const rawPressures = new Array(n);
+  for (let i = 0; i < n; i++) rawPressures[i] = samples[i].pressure;
+  const pressures = stabilizePressure(rawPressures, mode);
+  const left = new Array(n);
+  const right = new Array(n);
+  const radii = new Array(n);
+  for (let index = 0; index < n; index++) {
+    const before = samples[index > 0 ? index - 1 : 0];
+    const after = samples[index < n - 1 ? index + 1 : n - 1];
     const dx = after.x - before.x;
     const dy = after.y - before.y;
     const length = Math.max(1e-4, Math.hypot(dx, dy));
     const nx = -dy / length;
     const ny = dx / length;
     const radius = size * pressureScale(pressures[index], mode) / 2;
-    radii.push(radius);
-    left.push({ ...samples[index], x: samples[index].x + nx * radius, y: samples[index].y + ny * radius });
-    right.push({ ...samples[index], x: samples[index].x - nx * radius, y: samples[index].y - ny * radius });
+    const s = samples[index];
+    radii[index] = radius;
+    left[index] = { x: s.x + nx * radius, y: s.y + ny * radius, pressure: s.pressure, time: s.time };
+    right[index] = { x: s.x - nx * radius, y: s.y - ny * radius, pressure: s.pressure, time: s.time };
   }
   let hasFold = false;
   for (let index = 0; index < samples.length - 1; index++) {
@@ -5942,12 +5985,16 @@ function drawCalligraphyStroke(ctx, stroke, brush2, isComplete, strokePathCache,
       strokePathCache.set(stroke.id, entry);
     }
   }
-  ctx.save();
-  ctx.globalAlpha = brush2.opacity;
-  ctx.globalCompositeOperation = strokeCompositeOperation(brush2.kind);
+  const composite = strokeCompositeOperation(brush2.kind);
+  const needsStateSave = brush2.opacity < 0.999 || composite !== "source-over";
+  if (needsStateSave) {
+    ctx.save();
+    ctx.globalAlpha = brush2.opacity;
+    ctx.globalCompositeOperation = composite;
+  }
   ctx.fillStyle = brush2.color;
   for (const path of paths) ctx.fill(path);
-  ctx.restore();
+  if (needsStateSave) ctx.restore();
   return outlineCount;
 }
 
@@ -6183,9 +6230,13 @@ function drawStrokeElement(ctx, stroke, settings, isComplete, strokePathCache, a
       strokePathCache.set(stroke.id, { pointCount: stroke.points.length, path });
     }
   }
-  ctx.save();
-  ctx.globalAlpha = brush2.opacity;
-  ctx.globalCompositeOperation = strokeCompositeOperation(brush2.kind);
+  const composite = strokeCompositeOperation(brush2.kind);
+  const needsStateSave = brush2.opacity < 0.999 || composite !== "source-over";
+  if (needsStateSave) {
+    ctx.save();
+    ctx.globalAlpha = brush2.opacity;
+    ctx.globalCompositeOperation = composite;
+  }
   if (isOutline) {
     ctx.fillStyle = brush2.color;
     ctx.fill(path);
@@ -6202,7 +6253,7 @@ function drawStrokeElement(ctx, stroke, settings, isComplete, strokePathCache, a
     ctx.arc(stroke.points[0].x, stroke.points[0].y, brush2.size * pointScale / 2, 0, Math.PI * 2);
     ctx.fill();
   }
-  ctx.restore();
+  if (needsStateSave) ctx.restore();
   return outlineCount;
 }
 function drawImageElement(ctx, item, image, renderSource) {
@@ -6712,13 +6763,25 @@ function isLightColor(color2) {
   if (!rgb) return true;
   return relativeLuminance(rgb) >= 0.45;
 }
+var darkInkCache = /* @__PURE__ */ new Map();
+var MAX_DARK_INK_CACHE = 256;
 function adaptInkColorForCanvas(color2, darkCanvas) {
   if (!darkCanvas) return color2;
-  if (isNearBlackNeutral(color2)) return DARK_INK_ADAPTED;
-  const rgb = parseHexColor(color2);
-  if (!rgb) return color2;
-  if (relativeLuminance(rgb) < 0.14) return liftDarkColoredInk(rgb, 0.56);
-  return color2;
+  const cached = darkInkCache.get(color2);
+  if (cached !== void 0) return cached;
+  let result = color2;
+  if (isNearBlackNeutral(color2)) {
+    result = DARK_INK_ADAPTED;
+  } else {
+    const rgb = parseHexColor(color2);
+    if (rgb && relativeLuminance(rgb) < 0.14) result = liftDarkColoredInk(rgb, 0.56);
+  }
+  if (darkInkCache.size >= MAX_DARK_INK_CACHE) {
+    const oldest = darkInkCache.keys().next().value;
+    if (oldest !== void 0) darkInkCache.delete(oldest);
+  }
+  darkInkCache.set(color2, result);
+  return result;
 }
 function adaptStrokeForDarkCanvas(stroke, darkCanvas) {
   var _a, _b;
@@ -9919,10 +9982,23 @@ var SceneRenderer = class {
     if (scene.transformed && scene.cachedCamera) {
       context.fillStyle = (_a = frame.paperColor) != null ? _a : "#f7f7f5";
       context.fillRect(0, 0, frame.canvas.width, frame.canvas.height);
+      context.imageSmoothingQuality = "low";
       const scale = frame.camera.zoom / scene.cachedCamera.zoom;
       const tx = (frame.camera.x - scene.cachedCamera.x * scale) * ratio;
       const ty = (frame.camera.y - scene.cachedCamera.y * scale) * ratio;
-      context.drawImage(scene.canvas, tx, ty, scene.canvas.width * scale, scene.canvas.height * scale);
+      if (scale > 1.01) {
+        const sx = Math.max(0, -tx / scale);
+        const sy = Math.max(0, -ty / scale);
+        const sRight = Math.min(scene.canvas.width, (frame.canvas.width - tx) / scale);
+        const sBottom = Math.min(scene.canvas.height, (frame.canvas.height - ty) / scale);
+        const sw = sRight - sx;
+        const sh = sBottom - sy;
+        if (sw > 0 && sh > 0) {
+          context.drawImage(scene.canvas, sx, sy, sw, sh, tx + sx * scale, ty + sy * scale, sw * scale, sh * scale);
+        }
+      } else {
+        context.drawImage(scene.canvas, tx, ty, scene.canvas.width * scale, scene.canvas.height * scale);
+      }
     } else {
       context.drawImage(scene.canvas, 0, 0);
     }
@@ -9989,8 +10065,9 @@ var ElementSpatialIndex = class {
     this.elementCells = /* @__PURE__ */ new Map();
     this.globalIds = /* @__PURE__ */ new Set();
     this.records = /* @__PURE__ */ new Map();
-    this.orderIds = [];
     this.orderById = /* @__PURE__ */ new Map();
+    this.orderSpanById = /* @__PURE__ */ new Map();
+    this.nextOrder = 0;
   }
   rebuild(elements) {
     this.clear();
@@ -9998,8 +10075,9 @@ var ElementSpatialIndex = class {
   }
   upsert(element) {
     if (!this.orderById.has(element.id)) {
-      this.orderById.set(element.id, this.orderIds.length);
-      this.orderIds.push(element.id);
+      this.orderById.set(element.id, this.nextOrder);
+      this.orderSpanById.set(element.id, 1);
+      this.nextOrder += 1;
     }
     this.removeCells(element.id);
     const bounds = elementBounds(element);
@@ -10023,20 +10101,52 @@ var ElementSpatialIndex = class {
   }
   remove(id) {
     this.removeCells(id);
-    const index = this.orderById.get(id);
-    if (index === void 0) return;
-    this.orderIds.splice(index, 1);
     this.orderById.delete(id);
-    this.reindexFrom(index);
+    this.orderSpanById.delete(id);
   }
-  /** Replaces an erased stroke in its layer position, including split fragments. */
+  /** Replaces an erased stroke in its layer position, including split fragments, in O(1) amortized time. */
   replace(id, fragments) {
     var _a;
-    const index = (_a = this.orderById.get(id)) != null ? _a : this.orderIds.length;
+    let baseOrder = this.orderById.get(id);
+    let baseSpan = (_a = this.orderSpanById.get(id)) != null ? _a : 1;
+    if (fragments.length === 0) {
+      this.remove(id);
+      return;
+    }
+    if (baseOrder === void 0) {
+      this.remove(id);
+      for (const fragment of fragments) this.upsert(fragment);
+      return;
+    }
+    let subSpan = baseSpan / fragments.length;
+    if (subSpan < 1e-12) {
+      const sorted = [...this.orderById.entries()].sort((a, b) => a[1] - b[1]);
+      this.orderById.clear();
+      this.orderSpanById.clear();
+      let slot = 0;
+      for (const [existingId] of sorted) {
+        if (existingId === id) {
+          baseOrder = slot;
+          baseSpan = 1;
+        }
+        this.orderById.set(existingId, slot);
+        this.orderSpanById.set(existingId, 1);
+        slot += 1;
+      }
+      this.nextOrder = slot;
+      subSpan = baseSpan / fragments.length;
+    }
     this.remove(id);
-    this.orderIds.splice(index, 0, ...fragments.map((fragment) => fragment.id));
-    this.reindexFrom(index);
-    for (const fragment of fragments) this.upsert(fragment);
+    for (let k = 0; k < fragments.length; k += 1) {
+      const fragment = fragments[k];
+      this.orderById.set(fragment.id, baseOrder + k * subSpan);
+      this.orderSpanById.set(fragment.id, subSpan);
+      this.upsert(fragment);
+    }
+  }
+  boundsOf(id) {
+    var _a;
+    return (_a = this.records.get(id)) == null ? void 0 : _a.bounds;
   }
   removeCells(id) {
     this.globalIds.delete(id);
@@ -10049,11 +10159,6 @@ var ElementSpatialIndex = class {
       if ((ids == null ? void 0 : ids.size) === 0) this.cells.delete(key);
     }
     this.elementCells.delete(id);
-  }
-  reindexFrom(index) {
-    for (let position = index; position < this.orderIds.length; position += 1) {
-      this.orderById.set(this.orderIds[position], position);
-    }
   }
   query(_elements, bounds, includeIds = /* @__PURE__ */ new Set()) {
     var _a;
@@ -10083,8 +10188,9 @@ var ElementSpatialIndex = class {
     this.elementCells.clear();
     this.globalIds.clear();
     this.records.clear();
-    this.orderIds.length = 0;
     this.orderById.clear();
+    this.orderSpanById.clear();
+    this.nextOrder = 0;
   }
 };
 
@@ -11598,6 +11704,14 @@ var SelectionController = class {
     var _a;
     return ((_a = this.drag) == null ? void 0 : _a.kind) === "rotate" && this.drag.rotateAnchor === "bottom";
   }
+  getActiveMoveDelta() {
+    if (!this.drag || this.drag.kind !== "move" || !this.drag.changed) return null;
+    return {
+      dx: this.drag.current.x - this.drag.start.x,
+      dy: this.drag.current.y - this.drag.start.y,
+      originals: this.drag.originals
+    };
+  }
   /** World-space drag origin, used by magnetic alignment while moving. */
   get dragStart() {
     var _a, _b;
@@ -11666,6 +11780,7 @@ var SelectionController = class {
     this.connectorPolylines = null;
   }
   selected(elements) {
+    if (this.ids.size === 0) return [];
     return elements.filter((element) => this.ids.has(element.id));
   }
   bounds(elements) {
@@ -12470,16 +12585,19 @@ function eraseStrokeSamplesBatch(elements, samples, radius, wholeMode, spatialIn
     if (s.x > maxX) maxX = s.x;
     if (s.y > maxY) maxY = s.y;
   }
-  const candidates = spatialIndex.query(elements, {
+  const queryBounds = {
     minX: minX - radius,
     minY: minY - radius,
     maxX: maxX + radius,
     maxY: maxY + radius
-  });
+  };
+  const candidates = spatialIndex.query(elements, queryBounds);
   const strokeCandidates = candidates.filter((element) => element.type === "stroke" && !element.locked);
   if (!strokeCandidates.length) return null;
   const replacements = /* @__PURE__ */ new Map();
   for (const stroke of strokeCandidates) {
+    const strokeBounds = spatialIndex.boundsOf(stroke.id);
+    if (strokeBounds && !boundsIntersect(strokeBounds, queryBounds)) continue;
     let currentFragments = [stroke];
     let elementChanged = false;
     for (const sample of samples) {
@@ -20309,11 +20427,12 @@ var BoardViewportController = class {
     };
   }
   resizeCanvas() {
-    var _a, _b;
+    var _a, _b, _c, _d, _e;
     const canvas = this.host.getCanvas();
     if (!(canvas == null ? void 0 : canvas.isConnected)) return;
     const rect = canvas.getBoundingClientRect();
-    const ratio = Math.min(window.devicePixelRatio || 1, 3);
+    const maxDpr = (_c = (_b = (_a = this.host).getMaxDpr) == null ? void 0 : _b.call(_a)) != null ? _c : 3;
+    const ratio = Math.min(window.devicePixelRatio || 1, maxDpr);
     const width = Math.max(1, Math.round(rect.width * ratio));
     const height = Math.max(1, Math.round(rect.height * ratio));
     if (canvas.width !== width || canvas.height !== height) {
@@ -20322,7 +20441,7 @@ var BoardViewportController = class {
         { width: rect.width, height: rect.height },
         this.resizeCameraPersistenceReady
       );
-      if (delta && this.host.isEditingAllowed() && !((_b = (_a = this.host).isReadOnlyNavigation) == null ? void 0 : _b.call(_a))) {
+      if (delta && this.host.isEditingAllowed() && !((_e = (_d = this.host).isReadOnlyNavigation) == null ? void 0 : _e.call(_d))) {
         const camera = this.host.getData().camera;
         camera.x += delta.x;
         camera.y += delta.y;
@@ -21368,6 +21487,13 @@ var SelectionActionsController = class {
     return this.connectModeActive ? this.connectModeStartId : null;
   }
   selectedElements() {
+    const ids = this.host.selection.selectedIds;
+    if (ids.size === 0) return [];
+    if (ids.size === 1 && this.host.getElementLookup) {
+      const onlyId = ids.values().next().value;
+      const found = onlyId !== void 0 ? this.host.getElementLookup().get(onlyId) : void 0;
+      if (found) return [found];
+    }
     return this.host.selection.selected(this.host.getData().elements);
   }
   startSelection(pointerId, screen2, additive) {
@@ -21419,7 +21545,7 @@ var SelectionActionsController = class {
     this.host.scheduleRender();
   }
   updateSelection(point) {
-    var _a, _b;
+    var _a, _b, _c;
     if (!this.host.isEditingAllowed()) return;
     const data = this.host.getData();
     const candidates = this.selectionCandidates(point);
@@ -21429,7 +21555,10 @@ var SelectionActionsController = class {
     if (this.host.selection.update(data.elements, target, data.camera.zoom, candidates, { shiftKey })) {
       const justPromoted = !this.draggingSelectionActive;
       this.draggingSelectionActive = true;
-      for (const id of this.host.selection.selectedIds) this.host.strokePathCache.delete(id);
+      const isPureMove = ((_c = this.host.selection.dragView) == null ? void 0 : _c.kind) === "move";
+      if (!isPureMove) {
+        for (const id of this.host.selection.selectedIds) this.host.strokePathCache.delete(id);
+      }
       let newlyConnected = false;
       if (this.dragHasConnectors) {
         const synced = syncConnectedShapes(data.elements, this.host.selection.selectedIds);
@@ -21442,7 +21571,9 @@ var SelectionActionsController = class {
         }
         for (const conn of synced.after) this.host.spatialIndex.upsert(conn);
       }
-      for (const element of this.host.selection.selected(data.elements)) this.host.spatialIndex.upsert(element);
+      if (!isPureMove) {
+        for (const element of this.host.selection.selected(data.elements)) this.host.spatialIndex.upsert(element);
+      }
       if (justPromoted || newlyConnected) this.host.invalidateSceneCache();
     }
     this.host.scheduleRender();
@@ -21532,7 +21663,7 @@ var SelectionActionsController = class {
   selectionCandidates(point) {
     const data = this.host.getData();
     const drag = this.host.selection.dragView;
-    if (!drag || drag.kind !== "lasso" && drag.kind !== "marquee") return data.elements;
+    if (!drag || drag.kind !== "lasso" && drag.kind !== "marquee") return [];
     const bounds = pointBounds(drag.lasso, point);
     if (!bounds) return [];
     const padding = 8 / data.camera.zoom;
@@ -22457,6 +22588,7 @@ var InfiniteBoardView = class extends import_obsidian29.FileView {
       isReadOnlyNavigation: () => import_obsidian29.Platform.isPhone && !this.phoneAnnotateMode,
       canPersistCameraChange: () => this.canPersistCameraChange(),
       getCameraSettleMs: () => import_obsidian29.Platform.isIosApp || import_obsidian29.Platform.isMobile ? 180 : 110,
+      getMaxDpr: () => import_obsidian29.Platform.isIosApp || import_obsidian29.Platform.isMobile ? 2 : 3,
       isInputActive: () => this.isViewportInputActive(),
       onCameraSettled: () => {
         if (this.pendingImageRefresh && !this.isViewportInputActive()) this.scheduleImageAssetRefresh();
@@ -22489,6 +22621,7 @@ var InfiniteBoardView = class extends import_obsidian29.FileView {
       spatialIndex: this.spatialIndex,
       strokePathCache: this.strokePathCache,
       getData: () => this.data,
+      getElementLookup: () => this.elementLookup(),
       getSelectionMode: () => this.plugin.settings.selectionMode,
       getBoardGroups: () => this.plugin.settings.boardGroups[this.data.revision.documentId],
       setBoardGroups: (next) => {
@@ -24471,10 +24604,21 @@ var InfiniteBoardView = class extends import_obsidian29.FileView {
         var _a2, _b2;
         const editingId = (_b2 = (_a2 = this.textEditorOverlay) == null ? void 0 : _a2.activeElementId()) != null ? _b2 : null;
         if (dragSet) {
+          const moveDelta = this.selection.getActiveMoveDelta();
           for (const element of this.selectionActions.selectedElements()) {
             visitElement(element, {
               image: (image) => this.drawImage(context, image),
-              stroke: (stroke) => this.drawStroke(context, stroke, darkCanvas),
+              stroke: (stroke) => {
+                const orig = moveDelta == null ? void 0 : moveDelta.originals.get(stroke.id);
+                if (moveDelta && (orig == null ? void 0 : orig.type) === "stroke") {
+                  context.save();
+                  context.translate(moveDelta.dx, moveDelta.dy);
+                  this.drawStroke(context, orig, darkCanvas);
+                  context.restore();
+                } else {
+                  this.drawStroke(context, stroke, darkCanvas);
+                }
+              },
               text: (text) => drawTextElement(context, text, editingId === text.id, darkCanvas),
               note: (note) => this.drawNoteCard(context, note, darkCanvas),
               shape: (shape) => drawShapeElement(context, shape, editingId === shape.id, this.orthoPointsFor(shape), darkCanvas)

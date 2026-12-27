@@ -55,8 +55,9 @@ export class ElementSpatialIndex {
   private readonly elementCells = new Map<string, string[]>();
   private readonly globalIds = new Set<string>();
   private readonly records = new Map<string, { element: BoardElement; bounds: Bounds }>();
-  private readonly orderIds: string[] = [];
   private readonly orderById = new Map<string, number>();
+  private readonly orderSpanById = new Map<string, number>();
+  private nextOrder = 0;
 
   constructor(private readonly cellSize = 512) {}
 
@@ -67,8 +68,9 @@ export class ElementSpatialIndex {
 
   upsert(element: BoardElement): void {
     if (!this.orderById.has(element.id)) {
-      this.orderById.set(element.id, this.orderIds.length);
-      this.orderIds.push(element.id);
+      this.orderById.set(element.id, this.nextOrder);
+      this.orderSpanById.set(element.id, 1);
+      this.nextOrder += 1;
     }
     this.removeCells(element.id);
     const bounds = elementBounds(element);
@@ -93,20 +95,52 @@ export class ElementSpatialIndex {
 
   remove(id: string): void {
     this.removeCells(id);
-    const index = this.orderById.get(id);
-    if (index === undefined) return;
-    this.orderIds.splice(index, 1);
     this.orderById.delete(id);
-    this.reindexFrom(index);
+    this.orderSpanById.delete(id);
   }
 
-  /** Replaces an erased stroke in its layer position, including split fragments. */
+  /** Replaces an erased stroke in its layer position, including split fragments, in O(1) amortized time. */
   replace(id: string, fragments: readonly BoardElement[]): void {
-    const index = this.orderById.get(id) ?? this.orderIds.length;
+    let baseOrder = this.orderById.get(id);
+    let baseSpan = this.orderSpanById.get(id) ?? 1;
+    if (fragments.length === 0) {
+      this.remove(id);
+      return;
+    }
+    if (baseOrder === undefined) {
+      this.remove(id);
+      for (const fragment of fragments) this.upsert(fragment);
+      return;
+    }
+    let subSpan = baseSpan / fragments.length;
+    if (subSpan < 1e-12) {
+      const sorted = [...this.orderById.entries()].sort((a, b) => a[1] - b[1]);
+      this.orderById.clear();
+      this.orderSpanById.clear();
+      let slot = 0;
+      for (const [existingId] of sorted) {
+        if (existingId === id) {
+          baseOrder = slot;
+          baseSpan = 1;
+        }
+        this.orderById.set(existingId, slot);
+        this.orderSpanById.set(existingId, 1);
+        slot += 1;
+      }
+      this.nextOrder = slot;
+      subSpan = baseSpan / fragments.length;
+    }
     this.remove(id);
-    this.orderIds.splice(index, 0, ...fragments.map((fragment) => fragment.id));
-    this.reindexFrom(index);
-    for (const fragment of fragments) this.upsert(fragment);
+    for (let k = 0; k < fragments.length; k += 1) {
+      const fragment = fragments[k];
+      this.orderById.set(fragment.id, baseOrder + k * subSpan);
+      this.orderSpanById.set(fragment.id, subSpan);
+      this.upsert(fragment);
+    }
+  }
+
+  boundsOf(id: string): Bounds | undefined {
+    return this.records.get(id)?.bounds;
   }
 
   private removeCells(id: string): void {
@@ -120,12 +154,6 @@ export class ElementSpatialIndex {
       if (ids?.size === 0) this.cells.delete(key);
     }
     this.elementCells.delete(id);
-  }
-
-  private reindexFrom(index: number): void {
-    for (let position = index; position < this.orderIds.length; position += 1) {
-      this.orderById.set(this.orderIds[position], position);
-    }
   }
 
   query(_elements: readonly BoardElement[], bounds: Bounds, includeIds: ReadonlySet<string> = new Set()): BoardElement[] {
@@ -154,7 +182,8 @@ export class ElementSpatialIndex {
     this.elementCells.clear();
     this.globalIds.clear();
     this.records.clear();
-    this.orderIds.length = 0;
     this.orderById.clear();
+    this.orderSpanById.clear();
+    this.nextOrder = 0;
   }
 }

@@ -29,6 +29,7 @@ export interface SelectionActionsHost {
   readonly spatialIndex: ElementSpatialIndex;
   readonly strokePathCache: Map<string, { pointCount: number; path: Path2D }>;
   getData(): BoardData;
+  getElementLookup?: () => ReadonlyMap<string, BoardElement>;
   getSelectionMode(): SelectionMode;
   getBoardGroups(): BoardGroupsMap | undefined;
   setBoardGroups(groups: BoardGroupsMap | null): void;
@@ -73,6 +74,13 @@ export class SelectionActionsController {
   constructor(private readonly host: SelectionActionsHost) {}
 
   selectedElements(): BoardElement[] {
+    const ids = this.host.selection.selectedIds;
+    if (ids.size === 0) return [];
+    if (ids.size === 1 && this.host.getElementLookup) {
+      const onlyId = ids.values().next().value;
+      const found = onlyId !== undefined ? this.host.getElementLookup().get(onlyId) : undefined;
+      if (found) return [found];
+    }
     return this.host.selection.selected(this.host.getData().elements);
   }
 
@@ -135,7 +143,10 @@ export class SelectionActionsController {
     if (this.host.selection.update(data.elements, target, data.camera.zoom, candidates, { shiftKey })) {
       const justPromoted = !this.draggingSelectionActive;
       this.draggingSelectionActive = true;
-      for (const id of this.host.selection.selectedIds) this.host.strokePathCache.delete(id);
+      const isPureMove = this.host.selection.dragView?.kind === "move";
+      if (!isPureMove) {
+        for (const id of this.host.selection.selectedIds) this.host.strokePathCache.delete(id);
+      }
       let newlyConnected = false;
       if (this.dragHasConnectors) {
         const synced = syncConnectedShapes(data.elements, this.host.selection.selectedIds);
@@ -148,7 +159,9 @@ export class SelectionActionsController {
         }
         for (const conn of synced.after) this.host.spatialIndex.upsert(conn);
       }
-      for (const element of this.host.selection.selected(data.elements)) this.host.spatialIndex.upsert(element);
+      if (!isPureMove) {
+        for (const element of this.host.selection.selected(data.elements)) this.host.spatialIndex.upsert(element);
+      }
       if (justPromoted || newlyConnected) this.host.invalidateSceneCache();
     }
     this.host.scheduleRender();
@@ -241,7 +254,7 @@ export class SelectionActionsController {
   selectionCandidates(point: ScreenPoint): readonly BoardElement[] {
     const data = this.host.getData();
     const drag = this.host.selection.dragView;
-    if (!drag || (drag.kind !== "lasso" && drag.kind !== "marquee")) return data.elements;
+    if (!drag || (drag.kind !== "lasso" && drag.kind !== "marquee")) return [];
     const bounds = pointBounds(drag.lasso, point);
     if (!bounds) return [];
     const padding = 8 / data.camera.zoom;
