@@ -495,6 +495,7 @@ export class InfiniteBoardView extends FileView {
       getTool: () => this.tool,
       isDraggingSelection: () => this.selectionActions.draggingSelectionActive,
       hasHoldShapePreview: () => Boolean(this.currentStroke && this.holdShapeScheduler.getPreview(this.currentStroke.id)),
+      hasActiveMovedStroke: () => this.hasActiveMovedStroke(),
       cancelStationaryStylusInputForPaste: () => this.cancelStationaryStylusInputForPaste()
     });
 
@@ -1377,6 +1378,8 @@ export class InfiniteBoardView extends FileView {
       onTouchStart: (event, fallback) => this.onTouchStart(event, fallback),
       onTouchMove: (event, fallback) => this.onTouchMove(event, fallback),
       onTouchEnd: (event, kind, fallback) => this.onTouchEnd(event, kind, fallback),
+      onStylusTouchMove: (x, y) => this.pasteController.updateLongPressPoint(x, y),
+      onStylusTouchEnd: () => this.cancelCanvasLongPress(),
       onInputSettled: () => this.flushDeferredAfterInput(),
       onInputFrameCreated: (frame) => { this.inputFrame = frame; }
     };
@@ -1532,6 +1535,19 @@ export class InfiniteBoardView extends FileView {
   showCanvasPasteMenuAt(point: ScreenPoint): void { this.pasteController.showMenuAt(point); }
   showNativePasteTarget(): void { this.pasteController.showNativeTarget(); }
   private hideCanvasPasteMenu(): void { this.pasteController.hide(); }
+
+  private hasActiveMovedStroke(): boolean {
+    const stroke = this.currentStroke;
+    if (!stroke || stroke.points.length <= 1) return false;
+    const origin = stroke.points[0];
+    const minWorldDistSq = (8 / Math.max(0.1, this.data.camera.zoom)) ** 2;
+    for (let i = 1; i < stroke.points.length; i += 1) {
+      const dx = stroke.points[i].x - origin.x;
+      const dy = stroke.points[i].y - origin.y;
+      if (dx * dx + dy * dy > minWorldDistSq) return true;
+    }
+    return false;
+  }
 
   private cancelStationaryStylusInputForPaste(): void {
     const stroke = this.currentStroke;
@@ -2180,8 +2196,8 @@ export class InfiniteBoardView extends FileView {
     dragSet: ReadonlySet<string> | null,
     connectedDragIds: ReadonlySet<string> | null
   ): void {
-    const useLod = zoom <= 0.48;
-    const minStepSq = useLod ? (1.25 / Math.max(0.05, zoom)) ** 2 : 0;
+    const useLod = zoom <= 0.35 && elements.length >= 250;
+    const minStepSq = useLod ? (0.75 / Math.max(0.05, zoom)) ** 2 : 0;
     let activeColor = "";
     let activeWidth = -1;
     let batchOpen = false;
@@ -2201,11 +2217,11 @@ export class InfiniteBoardView extends FileView {
       if (useLod && element.type === "stroke") {
         const brush = resolveBrushForStroke(element, this.plugin.settings);
         const size = brush.size;
-        if (brush.kind !== "highlighter" && brush.opacity >= 0.999 && size * zoom <= 2.6) {
+        if (brush.kind !== "highlighter" && brush.opacity >= 0.999 && size * zoom <= 1.8) {
           const pts = element.points;
           if (pts.length === 0) continue;
           const color = adaptInkColorForCanvas(brush.color, darkCanvas);
-          const widthBucket = Math.max(0.8, Math.round(size * zoom * 2) / 2) / zoom;
+          const widthBucket = Math.max(0.55, Math.round(size * zoom * 4) / 4) / zoom;
           if (!batchOpen || color !== activeColor || widthBucket !== activeWidth) {
             flushBatch();
             activeColor = color;
@@ -2219,20 +2235,29 @@ export class InfiniteBoardView extends FileView {
             context.moveTo(pts[0].x, pts[0].y);
             context.lineTo(pts[0].x + 0.01, pts[0].y);
           } else {
-            let lx = pts[0].x;
-            let ly = pts[0].y;
-            context.moveTo(lx, ly);
+            let px = pts[0].x;
+            let py = pts[0].y;
+            context.moveTo(px, py);
+            let hasMid = false;
             for (let i = 1; i < pts.length - 1; i += 1) {
-              const dx = pts[i].x - lx;
-              const dy = pts[i].y - ly;
+              const nx = pts[i].x;
+              const ny = pts[i].y;
+              const dx = nx - px;
+              const dy = ny - py;
               if (dx * dx + dy * dy >= minStepSq) {
-                lx = pts[i].x;
-                ly = pts[i].y;
-                context.lineTo(lx, ly);
+                if (hasMid) {
+                  context.quadraticCurveTo(px, py, (px + nx) * 0.5, (py + ny) * 0.5);
+                } else {
+                  context.lineTo((px + nx) * 0.5, (py + ny) * 0.5);
+                  hasMid = true;
+                }
+                px = nx;
+                py = ny;
               }
             }
             const last = pts[pts.length - 1];
-            context.lineTo(last.x, last.y);
+            if (hasMid) context.quadraticCurveTo(px, py, last.x, last.y);
+            else context.lineTo(last.x, last.y);
           }
           continue;
         }
@@ -2282,8 +2307,8 @@ export class InfiniteBoardView extends FileView {
       const cssW = this.viewport.lastCanvasCssWidth > 0 ? this.viewport.lastCanvasCssWidth : (this.canvas.clientWidth || 1);
       const ratio = this.canvas.width / Math.max(1, cssW);
       const b = elementBounds(strokeToDraw);
-      const padScreen = (strokeToDraw.brush?.size ?? strokeToDraw.size) * 2 + 12;
       const cam = this.data.camera;
+      const padScreen = (strokeToDraw.brush?.size ?? strokeToDraw.size) * Math.max(1, cam.zoom) * 1.6 + 16;
       const px0 = Math.max(0, Math.floor((cam.x + b.minX * cam.zoom - padScreen) * ratio));
       const py0 = Math.max(0, Math.floor((cam.y + b.minY * cam.zoom - padScreen) * ratio));
       const px1 = Math.min(this.canvas.width, Math.ceil((cam.x + b.maxX * cam.zoom + padScreen) * ratio));
@@ -2486,6 +2511,7 @@ export class InfiniteBoardView extends FileView {
       points: [point]
     };
     this.holdShapeScheduler.setAnchor(stroke.id, point);
+    this.lastDynamicStrokeId = stroke.id;
     return stroke;
   }
 
@@ -3529,6 +3555,7 @@ export class InfiniteBoardView extends FileView {
   }
 
   private flushDeferredAfterInput(): void {
+    if (this.penPointer === null && this.touchPointers.size === 0) this.cancelCanvasLongPress();
     this.viewport.flushDeferredCameraSettle();
     if (this.pendingImageRefresh && !this.isViewportInputActive() && !this.viewport.cameraInteracting) {
       this.scheduleImageAssetRefresh();

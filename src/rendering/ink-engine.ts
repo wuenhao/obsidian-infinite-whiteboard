@@ -7,12 +7,16 @@ export interface CalligraphyGeometry {
   radii: number[];
   outline: Point[];
   hasFold: boolean;
+  left?: Point[];
+  right?: Point[];
+  foldedFlags?: Uint8Array;
 }
 
 export interface CalligraphyBuildOptions {
   isComplete?: boolean;
   entryTaper?: boolean;
   exitTaper?: boolean;
+  hasStylusPressure?: boolean;
 }
 
 function clamp(value: number, min: number, max: number): number {
@@ -64,9 +68,19 @@ export function smoothCalligraphyPoints(points: readonly Point[], stabilization 
   for (let i = 1; i < points.length - 1; i++) {
     const prev = filtered[filtered.length - 1];
     const curr = points[i];
-    if (Math.hypot(curr.x - prev.x, curr.y - prev.y) >= 0.2) {
-      filtered.push({ ...curr });
+    const d1 = Math.hypot(curr.x - prev.x, curr.y - prev.y);
+    if (d1 < 0.2) continue;
+    if (filtered.length >= 2) {
+      const prev2 = filtered[filtered.length - 2];
+      const d0 = Math.hypot(prev.x - prev2.x, prev.y - prev2.y);
+      const d02 = Math.hypot(curr.x - prev2.x, curr.y - prev2.y);
+      if (d0 <= 1.15 && d1 <= 1.15 && d02 < Math.max(d0, d1) * 0.85) {
+        filtered.pop();
+        if (d02 >= 0.2) filtered.push({ ...curr });
+        continue;
+      }
     }
+    filtered.push({ ...curr });
   }
   if (points.length > 1) {
     const last = points[points.length - 1];
@@ -306,18 +320,17 @@ export function computeCalligraphyRadii(
   for (let i = 1; i < n; i++) speed[i] = speed[i - 1] * 0.72 + rawSpeed[i] * 0.28;
   for (let i = n - 2; i >= 0; i--) speed[i] = speed[i] * 0.72 + speed[i + 1] * 0.28;
 
-  const hasStylusPressure = pMax - pMin > 0.04;
-  const filteredP = new Array<number>(n).fill(0.5);
+  const hasStylusPressure = options.hasStylusPressure !== undefined ? options.hasStylusPressure : (pMax - pMin > 0.04);
+  const filteredP = new Array<number>(n);
   for (let i = 0; i < n; i++) {
-    const p0 = clamp(Number.isFinite(samples[Math.max(0, i - 1)].pressure) ? samples[Math.max(0, i - 1)].pressure : 0.35, 0.02, 1);
-    const p1 = clamp(Number.isFinite(samples[i].pressure) ? samples[i].pressure : 0.35, 0.02, 1);
-    const p2 = clamp(Number.isFinite(samples[Math.min(n - 1, i + 1)].pressure) ? samples[Math.min(n - 1, i + 1)].pressure : 0.35, 0.02, 1);
-    filteredP[i] = p0 * 0.22 + p1 * 0.56 + p2 * 0.22;
+    filteredP[i] = clamp(Number.isFinite(samples[i].pressure) ? samples[i].pressure : 0.35, 0.02, 1);
   }
-  // Generous slew clamp preserves crisp short Chinese strokes while taming sensor spikes.
+  for (let i = 1; i < n; i++) filteredP[i] = filteredP[i - 1] * 0.62 + filteredP[i] * 0.38;
+  for (let i = n - 2; i >= 0; i--) filteredP[i] = filteredP[i] * 0.62 + filteredP[i + 1] * 0.38;
   for (let i = 1; i < n; i++) {
-    const delta = clamp(filteredP[i] - filteredP[i - 1], -0.12, 0.12);
-    filteredP[i] = filteredP[i - 1] + delta;
+    const segLen = Math.max(0.2, arc[i] - arc[i - 1]);
+    const maxDelta = clamp(segLen * 0.06, 0.035, 0.14);
+    filteredP[i] = filteredP[i - 1] + clamp(filteredP[i] - filteredP[i - 1], -maxDelta, maxDelta);
   }
 
   const range = hasStylusPressure ? pressureRange(brush) : velocityRange(brush);
@@ -384,6 +397,13 @@ export function computeCalligraphyRadii(
     }
   }
 
+  if (n > 2) {
+    const prevRadii = rawRadii.slice();
+    for (let i = 1; i < n - 1; i++) {
+      rawRadii[i] = prevRadii[i - 1] * 0.25 + prevRadii[i] * 0.5 + prevRadii[i + 1] * 0.25;
+    }
+  }
+
   for (let i = 0; i < n; i++) {
     rawRadii[i] = Math.max(0.22, rawRadii[i]);
   }
@@ -410,33 +430,73 @@ export function buildCalligraphyGeometry(
   }
   const radii = computeCalligraphyRadii(samples, brush, opts);
 
+  const tangentSpan = Math.max(1, Math.min(3, Math.round(1.6 / Math.max(0.45, spacing))));
   const left: Point[] = [];
   const right: Point[] = [];
   for (let i = 0; i < samples.length; i++) {
-    const before = samples[Math.max(0, i - 1)];
-    const after = samples[Math.min(samples.length - 1, i + 1)];
-    const dx = after.x - before.x;
-    const dy = after.y - before.y;
-    const len = Math.max(0.0001, Math.hypot(dx, dy));
-    const nx = -dy / len;
-    const ny = dx / len;
+    let before: Point;
+    let after: Point;
+    if (i === 0) {
+      before = samples[0];
+      after = samples[Math.min(samples.length - 1, tangentSpan)];
+    } else if (i === samples.length - 1) {
+      before = samples[Math.max(0, samples.length - 1 - tangentSpan)];
+      after = samples[samples.length - 1];
+    } else {
+      const span = Math.min(tangentSpan, i, samples.length - 1 - i);
+      before = samples[i - span];
+      after = samples[i + span];
+    }
+    let dx = after.x - before.x;
+    let dy = after.y - before.y;
+    let len = Math.hypot(dx, dy);
+    if (len < 1e-4) {
+      const b1 = samples[Math.max(0, i - 1)];
+      const a1 = samples[Math.min(samples.length - 1, i + 1)];
+      dx = a1.x - b1.x;
+      dy = a1.y - b1.y;
+      len = Math.hypot(dx, dy);
+    }
+    const safeLen = Math.max(0.0001, len);
+    const nx = -dy / safeLen;
+    const ny = dx / safeLen;
     const r = radii[i];
     left.push({ ...samples[i], x: samples[i].x + nx * r, y: samples[i].y + ny * r });
     right.push({ ...samples[i], x: samples[i].x - nx * r, y: samples[i].y - ny * r });
   }
 
+  const foldedFlags = new Uint8Array(samples.length);
   let hasFold = false;
   for (let i = 0; i < samples.length - 1; i++) {
     const cx = samples[i + 1].x - samples[i].x;
     const cy = samples[i + 1].y - samples[i].y;
-    if (cx * cx + cy * cy < 1e-8) continue;
+    const cLenSq = cx * cx + cy * cy;
+    if (cLenSq < 1e-8) continue;
     const lx = left[i + 1].x - left[i].x;
     const ly = left[i + 1].y - left[i].y;
     const rx = right[i + 1].x - right[i].x;
     const ry = right[i + 1].y - right[i].y;
-    if (lx * cx + ly * cy < 0 || rx * cx + ry * cy < 0) {
-      hasFold = true;
-      break;
+    const lDot = lx * cx + ly * cy;
+    const rDot = rx * cx + ry * cy;
+    if (lDot < 0 || rDot < 0) {
+      const cLen = Math.sqrt(cLenSq);
+      const backDist = -Math.min(lDot, rDot) / cLen;
+      const foldThreshold = Math.max(0.22, Math.min(0.55, radii[i] * 0.22));
+      if (backDist > foldThreshold) {
+        foldedFlags[i] = 1;
+        foldedFlags[i + 1] = 1;
+        hasFold = true;
+      } else {
+        // Locally smooth out sub-threshold micro-reversal so ribbon stays clean without falling back to capsules.
+        if (lDot < 0) {
+          left[i + 1].x = (left[i].x + left[i + 1].x) * 0.5;
+          left[i + 1].y = (left[i].y + left[i + 1].y) * 0.5;
+        }
+        if (rDot < 0) {
+          right[i + 1].x = (right[i].x + right[i + 1].x) * 0.5;
+          right[i + 1].y = (right[i].y + right[i + 1].y) * 0.5;
+        }
+      }
     }
   }
 
@@ -460,7 +520,7 @@ export function buildCalligraphyGeometry(
     outline.push({ ...start, x: start.x + Math.cos(angle) * startR, y: start.y + Math.sin(angle) * startR });
   }
 
-  return { samples, radii, outline, hasFold };
+  return { samples, radii, outline, hasFold, left, right, foldedFlags };
 }
 
 function appendFoldedCapsules(path: Path2D, samples: readonly Point[], radii: readonly number[], indices: readonly number[]): void {
@@ -515,10 +575,102 @@ function collectFoldedIndices(samples: readonly Point[], radii: readonly number[
   return kept;
 }
 
+function appendSmoothRibbonSpanCW(
+  path: Path2D,
+  samples: readonly Point[],
+  radii: readonly number[],
+  left: readonly Point[],
+  right: readonly Point[],
+  startIdx: number,
+  endIdx: number
+): void {
+  if (endIdx <= startIdx) return;
+  const pts: Point[] = [];
+  // Top/right edge forward (startIdx -> endIdx)
+  for (let i = startIdx; i <= endIdx; i++) pts.push(right[i]);
+  // Clockwise end cap (endAngle - PI/2 -> endAngle + PI/2)
+  const capSteps = 6;
+  const end = samples[endIdx];
+  const endBefore = samples[Math.max(startIdx, endIdx - 1)];
+  const endAngle = Math.atan2(end.y - endBefore.y, end.x - endBefore.x);
+  const endR = radii[endIdx];
+  for (let step = 1; step <= capSteps; step++) {
+    const angle = endAngle - Math.PI / 2 + (Math.PI * step) / capSteps;
+    pts.push({ ...end, x: end.x + Math.cos(angle) * endR, y: end.y + Math.sin(angle) * endR });
+  }
+  // Bottom/left edge backward (endIdx - 1 -> startIdx)
+  for (let i = endIdx - 1; i >= startIdx; i--) pts.push(left[i]);
+  // Clockwise start cap (startAngle + PI/2 -> startAngle + 3*PI/2)
+  const start = samples[startIdx];
+  const startAfter = samples[Math.min(endIdx, startIdx + 1)];
+  const startAngle = Math.atan2(startAfter.y - start.y, startAfter.x - start.x);
+  const startR = radii[startIdx];
+  for (let step = 1; step <= capSteps; step++) {
+    const angle = startAngle + Math.PI / 2 + (Math.PI * step) / capSteps;
+    pts.push({ ...start, x: start.x + Math.cos(angle) * startR, y: start.y + Math.sin(angle) * startR });
+  }
+  const last = pts[pts.length - 1];
+  path.moveTo((last.x + pts[0].x) / 2, (last.y + pts[0].y) / 2);
+  for (let i = 0; i < pts.length; i++) {
+    const p = pts[i];
+    const next = pts[(i + 1) % pts.length];
+    path.quadraticCurveTo(p.x, p.y, (p.x + next.x) / 2, (p.y + next.y) / 2);
+  }
+  path.closePath();
+}
+
+function appendHybridFoldedStroke(
+  path: Path2D,
+  geom: CalligraphyGeometry,
+  maxFoldedSamples: number
+): boolean {
+  const { samples, radii, left, right, foldedFlags } = geom;
+  const n = samples.length;
+  if (!left || !right || !foldedFlags || n < 4 || n > 2000) return false;
+  const mask = new Uint8Array(n);
+  for (let i = 0; i < n; i++) {
+    if (!foldedFlags[i]) continue;
+    mask[i] = 1;
+    if (i > 0) mask[i - 1] = 1;
+    if (i + 1 < n) mask[i + 1] = 1;
+  }
+  let foldedCount = 0;
+  for (let i = 0; i < n; i++) {
+    if (mask[i]) foldedCount += 1;
+  }
+  if (foldedCount === 0 || foldedCount > n * 0.55 || foldedCount > maxFoldedSamples) {
+    return false;
+  }
+  let i = 0;
+  while (i < n) {
+    if (!mask[i]) {
+      const a = i;
+      while (i < n && !mask[i]) i += 1;
+      const b = i - 1;
+      const s = Math.max(0, a - 1);
+      const e = Math.min(n - 1, b + 1);
+      appendSmoothRibbonSpanCW(path, samples, radii, left, right, s, e);
+    } else {
+      const c = i;
+      while (i < n && mask[i]) i += 1;
+      const d = i - 1;
+      const s = Math.max(0, c - 1);
+      const e = Math.min(n - 1, d + 1);
+      const indices: number[] = [];
+      for (let k = s; k <= e; k++) indices.push(k);
+      appendFoldedCapsules(path, samples, radii, indices);
+    }
+  }
+  return true;
+}
+
 function geometryToPath(geom: CalligraphyGeometry): Path2D {
   const path = new Path2D();
   if (geom.samples.length === 0) return path;
   if (geom.hasFold) {
+    if (appendHybridFoldedStroke(path, geom, MAX_FOLD_CAPSULES_PER_PATH)) {
+      return path;
+    }
     appendFoldedCapsules(path, geom.samples, geom.radii, collectFoldedIndices(geom.samples, geom.radii));
     return path;
   }
@@ -548,8 +700,12 @@ export function geometryToPaths(
 ): Path2D[] {
   if (geom.samples.length === 0) return [];
   if (!geom.hasFold) return [geometryToPath(geom)];
-  const kept = collectFoldedIndices(geom.samples, geom.radii);
   const chunkLimit = Math.max(2, maxCapsulesPerPath);
+  const hybridPath = new Path2D();
+  if (appendHybridFoldedStroke(hybridPath, geom, chunkLimit)) {
+    return [hybridPath];
+  }
+  const kept = collectFoldedIndices(geom.samples, geom.radii);
   if (kept.length <= chunkLimit || (preserveSinglePathBelow > 0 && kept.length <= preserveSinglePathBelow)) {
     const path = new Path2D();
     appendFoldedCapsules(path, geom.samples, geom.radii, kept);

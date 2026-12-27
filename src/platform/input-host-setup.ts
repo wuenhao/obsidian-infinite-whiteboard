@@ -37,6 +37,8 @@ export interface InputHostSetupCallbacks {
   onTouchStart(event: TouchEvent, allowPointerFallback?: boolean): void;
   onTouchMove(event: TouchEvent, allowPointerFallback?: boolean): void;
   onTouchEnd(event: TouchEvent, kind: string, allowPointerFallback?: boolean): void;
+  onStylusTouchMove?(clientX: number, clientY: number): void;
+  onStylusTouchEnd?(): void;
   onInputSettled?: () => void;
   onInputFrameCreated(frame: HTMLIFrameElement): void;
 }
@@ -108,11 +110,14 @@ export function registerScribbleGuard(
         host.traceInput("stylus-touch-fallback-start", formatTouchDetails(event));
         host.onTouchStart(event, true);
       } else if (host.getActiveInputSource() === "touch" && event.type === "touchmove") {
+        if (event.changedTouches.length > 0) host.onStylusTouchMove?.(event.changedTouches[0].clientX, event.changedTouches[0].clientY);
         host.onTouchMove(event, true);
       } else if (host.getActiveInputSource() === "touch" && event.type === "touchend") {
+        host.onStylusTouchEnd?.();
         host.onTouchEnd(event, "end", true);
         host.onInputSettled?.();
       } else if (host.getActiveInputSource() === "touch" && event.type === "touchcancel") {
+        host.onStylusTouchEnd?.();
         host.onTouchEnd(event, "cancel", true);
         host.onInputSettled?.();
       }

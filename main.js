@@ -5503,9 +5503,19 @@ function smoothCalligraphyPoints(points, stabilization = 0.38, cornerChord = 6.5
   for (let i = 1; i < points.length - 1; i++) {
     const prev = filtered[filtered.length - 1];
     const curr = points[i];
-    if (Math.hypot(curr.x - prev.x, curr.y - prev.y) >= 0.2) {
-      filtered.push({ ...curr });
+    const d1 = Math.hypot(curr.x - prev.x, curr.y - prev.y);
+    if (d1 < 0.2) continue;
+    if (filtered.length >= 2) {
+      const prev2 = filtered[filtered.length - 2];
+      const d0 = Math.hypot(prev.x - prev2.x, prev.y - prev2.y);
+      const d02 = Math.hypot(curr.x - prev2.x, curr.y - prev2.y);
+      if (d0 <= 1.15 && d1 <= 1.15 && d02 < Math.max(d0, d1) * 0.85) {
+        filtered.pop();
+        if (d02 >= 0.2) filtered.push({ ...curr });
+        continue;
+      }
     }
+    filtered.push({ ...curr });
   }
   if (points.length > 1) {
     const last = points[points.length - 1];
@@ -5697,17 +5707,17 @@ function computeCalligraphyRadii(samples, brush2, options = {}) {
   speed[0] = rawSpeed[0];
   for (let i = 1; i < n; i++) speed[i] = speed[i - 1] * 0.72 + rawSpeed[i] * 0.28;
   for (let i = n - 2; i >= 0; i--) speed[i] = speed[i] * 0.72 + speed[i + 1] * 0.28;
-  const hasStylusPressure = pMax - pMin > 0.04;
-  const filteredP = new Array(n).fill(0.5);
+  const hasStylusPressure = options.hasStylusPressure !== void 0 ? options.hasStylusPressure : pMax - pMin > 0.04;
+  const filteredP = new Array(n);
   for (let i = 0; i < n; i++) {
-    const p0 = clamp(Number.isFinite(samples[Math.max(0, i - 1)].pressure) ? samples[Math.max(0, i - 1)].pressure : 0.35, 0.02, 1);
-    const p1 = clamp(Number.isFinite(samples[i].pressure) ? samples[i].pressure : 0.35, 0.02, 1);
-    const p2 = clamp(Number.isFinite(samples[Math.min(n - 1, i + 1)].pressure) ? samples[Math.min(n - 1, i + 1)].pressure : 0.35, 0.02, 1);
-    filteredP[i] = p0 * 0.22 + p1 * 0.56 + p2 * 0.22;
+    filteredP[i] = clamp(Number.isFinite(samples[i].pressure) ? samples[i].pressure : 0.35, 0.02, 1);
   }
+  for (let i = 1; i < n; i++) filteredP[i] = filteredP[i - 1] * 0.62 + filteredP[i] * 0.38;
+  for (let i = n - 2; i >= 0; i--) filteredP[i] = filteredP[i] * 0.62 + filteredP[i + 1] * 0.38;
   for (let i = 1; i < n; i++) {
-    const delta = clamp(filteredP[i] - filteredP[i - 1], -0.12, 0.12);
-    filteredP[i] = filteredP[i - 1] + delta;
+    const segLen = Math.max(0.2, arc[i] - arc[i - 1]);
+    const maxDelta = clamp(segLen * 0.06, 0.035, 0.14);
+    filteredP[i] = filteredP[i - 1] + clamp(filteredP[i] - filteredP[i - 1], -maxDelta, maxDelta);
   }
   const range = hasStylusPressure ? pressureRange(brush2) : velocityRange(brush2);
   const rawRadii = new Array(n);
@@ -5766,6 +5776,12 @@ function computeCalligraphyRadii(samples, brush2, options = {}) {
       }
     }
   }
+  if (n > 2) {
+    const prevRadii = rawRadii.slice();
+    for (let i = 1; i < n - 1; i++) {
+      rawRadii[i] = prevRadii[i - 1] * 0.25 + prevRadii[i] * 0.5 + prevRadii[i + 1] * 0.25;
+    }
+  }
   for (let i = 0; i < n; i++) {
     rawRadii[i] = Math.max(0.22, rawRadii[i]);
   }
@@ -5787,32 +5803,71 @@ function buildCalligraphyGeometry(points, brush2, options = true) {
     return { samples, radii: samples.map(() => Math.max(0.25, brush2.size / 2)), outline: samples.map((p) => ({ ...p })), hasFold: false };
   }
   const radii = computeCalligraphyRadii(samples, brush2, opts);
+  const tangentSpan = Math.max(1, Math.min(3, Math.round(1.6 / Math.max(0.45, spacing))));
   const left = [];
   const right = [];
   for (let i = 0; i < samples.length; i++) {
-    const before = samples[Math.max(0, i - 1)];
-    const after = samples[Math.min(samples.length - 1, i + 1)];
-    const dx = after.x - before.x;
-    const dy = after.y - before.y;
-    const len = Math.max(1e-4, Math.hypot(dx, dy));
-    const nx = -dy / len;
-    const ny = dx / len;
+    let before;
+    let after;
+    if (i === 0) {
+      before = samples[0];
+      after = samples[Math.min(samples.length - 1, tangentSpan)];
+    } else if (i === samples.length - 1) {
+      before = samples[Math.max(0, samples.length - 1 - tangentSpan)];
+      after = samples[samples.length - 1];
+    } else {
+      const span = Math.min(tangentSpan, i, samples.length - 1 - i);
+      before = samples[i - span];
+      after = samples[i + span];
+    }
+    let dx = after.x - before.x;
+    let dy = after.y - before.y;
+    let len = Math.hypot(dx, dy);
+    if (len < 1e-4) {
+      const b1 = samples[Math.max(0, i - 1)];
+      const a1 = samples[Math.min(samples.length - 1, i + 1)];
+      dx = a1.x - b1.x;
+      dy = a1.y - b1.y;
+      len = Math.hypot(dx, dy);
+    }
+    const safeLen = Math.max(1e-4, len);
+    const nx = -dy / safeLen;
+    const ny = dx / safeLen;
     const r = radii[i];
     left.push({ ...samples[i], x: samples[i].x + nx * r, y: samples[i].y + ny * r });
     right.push({ ...samples[i], x: samples[i].x - nx * r, y: samples[i].y - ny * r });
   }
+  const foldedFlags = new Uint8Array(samples.length);
   let hasFold = false;
   for (let i = 0; i < samples.length - 1; i++) {
     const cx = samples[i + 1].x - samples[i].x;
     const cy = samples[i + 1].y - samples[i].y;
-    if (cx * cx + cy * cy < 1e-8) continue;
+    const cLenSq = cx * cx + cy * cy;
+    if (cLenSq < 1e-8) continue;
     const lx = left[i + 1].x - left[i].x;
     const ly = left[i + 1].y - left[i].y;
     const rx = right[i + 1].x - right[i].x;
     const ry = right[i + 1].y - right[i].y;
-    if (lx * cx + ly * cy < 0 || rx * cx + ry * cy < 0) {
-      hasFold = true;
-      break;
+    const lDot = lx * cx + ly * cy;
+    const rDot = rx * cx + ry * cy;
+    if (lDot < 0 || rDot < 0) {
+      const cLen = Math.sqrt(cLenSq);
+      const backDist = -Math.min(lDot, rDot) / cLen;
+      const foldThreshold = Math.max(0.22, Math.min(0.55, radii[i] * 0.22));
+      if (backDist > foldThreshold) {
+        foldedFlags[i] = 1;
+        foldedFlags[i + 1] = 1;
+        hasFold = true;
+      } else {
+        if (lDot < 0) {
+          left[i + 1].x = (left[i].x + left[i + 1].x) * 0.5;
+          left[i + 1].y = (left[i].y + left[i + 1].y) * 0.5;
+        }
+        if (rDot < 0) {
+          right[i + 1].x = (right[i].x + right[i + 1].x) * 0.5;
+          right[i + 1].y = (right[i].y + right[i + 1].y) * 0.5;
+        }
+      }
     }
   }
   const outline = [...left];
@@ -5834,7 +5889,7 @@ function buildCalligraphyGeometry(points, brush2, options = true) {
     const angle = startAngle - Math.PI / 2 - Math.PI * step / capSteps;
     outline.push({ ...start, x: start.x + Math.cos(angle) * startR, y: start.y + Math.sin(angle) * startR });
   }
-  return { samples, radii, outline, hasFold };
+  return { samples, radii, outline, hasFold, left, right, foldedFlags };
 }
 function appendFoldedCapsules(path, samples, radii, indices) {
   for (let k = 0; k < indices.length; k++) {
@@ -5886,10 +5941,84 @@ function collectFoldedIndices(samples, radii) {
   kept.push(lastIdx);
   return kept;
 }
+function appendSmoothRibbonSpanCW(path, samples, radii, left, right, startIdx, endIdx) {
+  if (endIdx <= startIdx) return;
+  const pts = [];
+  for (let i = startIdx; i <= endIdx; i++) pts.push(right[i]);
+  const capSteps = 6;
+  const end = samples[endIdx];
+  const endBefore = samples[Math.max(startIdx, endIdx - 1)];
+  const endAngle = Math.atan2(end.y - endBefore.y, end.x - endBefore.x);
+  const endR = radii[endIdx];
+  for (let step = 1; step <= capSteps; step++) {
+    const angle = endAngle - Math.PI / 2 + Math.PI * step / capSteps;
+    pts.push({ ...end, x: end.x + Math.cos(angle) * endR, y: end.y + Math.sin(angle) * endR });
+  }
+  for (let i = endIdx - 1; i >= startIdx; i--) pts.push(left[i]);
+  const start = samples[startIdx];
+  const startAfter = samples[Math.min(endIdx, startIdx + 1)];
+  const startAngle = Math.atan2(startAfter.y - start.y, startAfter.x - start.x);
+  const startR = radii[startIdx];
+  for (let step = 1; step <= capSteps; step++) {
+    const angle = startAngle + Math.PI / 2 + Math.PI * step / capSteps;
+    pts.push({ ...start, x: start.x + Math.cos(angle) * startR, y: start.y + Math.sin(angle) * startR });
+  }
+  const last = pts[pts.length - 1];
+  path.moveTo((last.x + pts[0].x) / 2, (last.y + pts[0].y) / 2);
+  for (let i = 0; i < pts.length; i++) {
+    const p = pts[i];
+    const next = pts[(i + 1) % pts.length];
+    path.quadraticCurveTo(p.x, p.y, (p.x + next.x) / 2, (p.y + next.y) / 2);
+  }
+  path.closePath();
+}
+function appendHybridFoldedStroke(path, geom, maxFoldedSamples) {
+  const { samples, radii, left, right, foldedFlags } = geom;
+  const n = samples.length;
+  if (!left || !right || !foldedFlags || n < 4 || n > 2e3) return false;
+  const mask = new Uint8Array(n);
+  for (let i2 = 0; i2 < n; i2++) {
+    if (!foldedFlags[i2]) continue;
+    mask[i2] = 1;
+    if (i2 > 0) mask[i2 - 1] = 1;
+    if (i2 + 1 < n) mask[i2 + 1] = 1;
+  }
+  let foldedCount = 0;
+  for (let i2 = 0; i2 < n; i2++) {
+    if (mask[i2]) foldedCount += 1;
+  }
+  if (foldedCount === 0 || foldedCount > n * 0.55 || foldedCount > maxFoldedSamples) {
+    return false;
+  }
+  let i = 0;
+  while (i < n) {
+    if (!mask[i]) {
+      const a = i;
+      while (i < n && !mask[i]) i += 1;
+      const b = i - 1;
+      const s = Math.max(0, a - 1);
+      const e = Math.min(n - 1, b + 1);
+      appendSmoothRibbonSpanCW(path, samples, radii, left, right, s, e);
+    } else {
+      const c = i;
+      while (i < n && mask[i]) i += 1;
+      const d = i - 1;
+      const s = Math.max(0, c - 1);
+      const e = Math.min(n - 1, d + 1);
+      const indices = [];
+      for (let k = s; k <= e; k++) indices.push(k);
+      appendFoldedCapsules(path, samples, radii, indices);
+    }
+  }
+  return true;
+}
 function geometryToPath(geom) {
   const path = new Path2D();
   if (geom.samples.length === 0) return path;
   if (geom.hasFold) {
+    if (appendHybridFoldedStroke(path, geom, MAX_FOLD_CAPSULES_PER_PATH)) {
+      return path;
+    }
     appendFoldedCapsules(path, geom.samples, geom.radii, collectFoldedIndices(geom.samples, geom.radii));
     return path;
   }
@@ -5908,8 +6037,12 @@ function geometryToPath(geom) {
 function geometryToPaths(geom, maxCapsulesPerPath = MAX_FOLD_CAPSULES_PER_PATH, preserveSinglePathBelow = 0) {
   if (geom.samples.length === 0) return [];
   if (!geom.hasFold) return [geometryToPath(geom)];
-  const kept = collectFoldedIndices(geom.samples, geom.radii);
   const chunkLimit = Math.max(2, maxCapsulesPerPath);
+  const hybridPath = new Path2D();
+  if (appendHybridFoldedStroke(hybridPath, geom, chunkLimit)) {
+    return [hybridPath];
+  }
+  const kept = collectFoldedIndices(geom.samples, geom.radii);
   if (kept.length <= chunkLimit || preserveSinglePathBelow > 0 && kept.length <= preserveSinglePathBelow) {
     const path = new Path2D();
     appendFoldedCapsules(path, geom.samples, geom.radii, kept);
@@ -6120,16 +6253,32 @@ var ActiveStrokeCache = class {
         tailStart: 0,
         tailLength: 0,
         tailPath: new Path2D(),
-        lastOutlineCount: 0
+        lastOutlineCount: 0,
+        scannedPressureCount: 0,
+        minPressure: Number.POSITIVE_INFINITY,
+        maxPressure: Number.NEGATIVE_INFINITY
       };
     }
     const state = this.state;
+    if (points.length < state.scannedPressureCount) {
+      state.scannedPressureCount = 0;
+      state.minPressure = Number.POSITIVE_INFINITY;
+      state.maxPressure = Number.NEGATIVE_INFINITY;
+    }
+    for (let i = state.scannedPressureCount; i < points.length; i++) {
+      const rawP = points[i].pressure;
+      const p = Number.isFinite(rawP) ? rawP < 0.02 ? 0.02 : rawP > 1 ? 1 : rawP : 0.35;
+      if (p < state.minPressure) state.minPressure = p;
+      if (p > state.maxPressure) state.maxPressure = p;
+    }
+    state.scannedPressureCount = points.length;
+    const hasStylusPressure = state.maxPressure - state.minPressure > 0.04;
     const allowFoldedCapsule = brush2.inkEngine === "classic";
     while (points.length - state.committedEnd >= CHUNK_STEP + COMMIT_MARGIN) {
       const chunkStart = state.committedEnd === 0 ? 0 : Math.max(0, state.committedEnd - OVERLAP);
       const chunkEnd = state.committedEnd + CHUNK_STEP + OVERLAP;
       const slice = points.slice(chunkStart, Math.min(points.length, chunkEnd));
-      const path = calligraphy ? buildCalligraphyPath(slice, brush2, { isComplete: false, entryTaper: chunkStart === 0, exitTaper: false }).path : isOutline ? outlineToPath(pressureOutline(slice, brush2.size, brush2.pressure), allowFoldedCapsule) : centerlineToPath(smoothCenterline(slice));
+      const path = calligraphy ? buildCalligraphyPath(slice, brush2, { isComplete: false, entryTaper: chunkStart === 0, exitTaper: false, hasStylusPressure }).path : isOutline ? outlineToPath(pressureOutline(slice, brush2.size, brush2.pressure), allowFoldedCapsule) : centerlineToPath(smoothCenterline(slice));
       state.bakedPaths.push(path);
       state.committedEnd += CHUNK_STEP;
     }
@@ -6137,7 +6286,7 @@ var ActiveStrokeCache = class {
     if (state.tailStart !== tailStart || state.tailLength !== points.length - tailStart) {
       const tail = points.slice(tailStart);
       if (calligraphy) {
-        const built = buildCalligraphyPath(tail, brush2, { isComplete: false, entryTaper: tailStart === 0, exitTaper: true });
+        const built = buildCalligraphyPath(tail, brush2, { isComplete: false, entryTaper: tailStart === 0, exitTaper: true, hasStylusPressure });
         state.tailPath = built.path;
         state.lastOutlineCount = built.outlineCount;
       } else if (isOutline) {
@@ -10065,6 +10214,8 @@ var SceneRenderer = class {
     const srcX = (_b = scene.srcX) != null ? _b : 0;
     const srcY = (_c = scene.srcY) != null ? _c : 0;
     const gen = (_d = scene.generation) != null ? _d : -1;
+    const dynamicCamX = !scene.transformed && scene.cachedCamera ? scene.cachedCamera.x - srcX / ratio : frame.camera.x;
+    const dynamicCamY = !scene.transformed && scene.cachedCamera ? scene.cachedCamera.y - srcY / ratio : frame.camera.y;
     const context = frame.context;
     const canPartialBlit = scene.reused && !scene.transformed && gen === this.lastBlittedGeneration && srcX === this.lastBlittedSrcX && srcY === this.lastBlittedSrcY && frame.canvas.width === this.lastBlittedW && frame.canvas.height === this.lastBlittedH;
     if (canPartialBlit && frame.dynamicDirtyRect === "none" && this.lastDynamicRect === null) {
@@ -10104,7 +10255,7 @@ var SceneRenderer = class {
           context.rect(minX, minY, uw, uh);
           context.clip();
           context.setTransform(ratio, 0, 0, ratio, 0, 0);
-          context.translate(frame.camera.x, frame.camera.y);
+          context.translate(dynamicCamX, dynamicCamY);
           context.scale(frame.camera.zoom, frame.camera.zoom);
           frame.drawDynamicWorld(context);
         }
@@ -10146,7 +10297,7 @@ var SceneRenderer = class {
     context.restore();
     context.setTransform(ratio, 0, 0, ratio, 0, 0);
     context.save();
-    context.translate(frame.camera.x, frame.camera.y);
+    context.translate(dynamicCamX, dynamicCamY);
     context.scale(frame.camera.zoom, frame.camera.zoom);
     frame.drawDynamicWorld(context);
     context.restore();
@@ -11002,7 +11153,7 @@ function createIsolatedDrawingCanvas(app, contentEl, pluginId, useIosTouchEvents
 function registerScribbleGuard(target, scope, host) {
   if (!host.useIosTouchEvents) return;
   const guard = (event) => {
-    var _a, _b;
+    var _a, _b, _c, _d, _e;
     if (!isStylusOnlyTouchList(event.changedTouches)) return;
     if (event.cancelable) event.preventDefault();
     host.recordScribbleTouchCancel();
@@ -11013,13 +11164,16 @@ function registerScribbleGuard(target, scope, host) {
         host.traceInput("stylus-touch-fallback-start", formatTouchDetails(event));
         host.onTouchStart(event, true);
       } else if (host.getActiveInputSource() === "touch" && event.type === "touchmove") {
+        if (event.changedTouches.length > 0) (_a = host.onStylusTouchMove) == null ? void 0 : _a.call(host, event.changedTouches[0].clientX, event.changedTouches[0].clientY);
         host.onTouchMove(event, true);
       } else if (host.getActiveInputSource() === "touch" && event.type === "touchend") {
+        (_b = host.onStylusTouchEnd) == null ? void 0 : _b.call(host);
         host.onTouchEnd(event, "end", true);
-        (_a = host.onInputSettled) == null ? void 0 : _a.call(host);
+        (_c = host.onInputSettled) == null ? void 0 : _c.call(host);
       } else if (host.getActiveInputSource() === "touch" && event.type === "touchcancel") {
+        (_d = host.onStylusTouchEnd) == null ? void 0 : _d.call(host);
         host.onTouchEnd(event, "cancel", true);
-        (_b = host.onInputSettled) == null ? void 0 : _b.call(host);
+        (_e = host.onInputSettled) == null ? void 0 : _e.call(host);
       }
     }
     if (event.type !== "touchmove") {
@@ -16446,16 +16600,16 @@ var CanvasPasteController = class {
     this.cancelLongPress();
     const point = this.host.eventPoint(event);
     const timer = window.setTimeout(() => {
-      var _a2, _b2, _c2, _d, _e, _f;
+      var _a2, _b2, _c2, _d, _e, _f, _g, _h;
       const press = this.longPress;
       if (!press || press.pointerId !== event.pointerId) return;
       if (press.isStylus) {
-        if (((_b2 = (_a2 = this.host).isDraggingSelection) == null ? void 0 : _b2.call(_a2)) || ((_d = (_c2 = this.host).hasHoldShapePreview) == null ? void 0 : _d.call(_c2))) {
+        if (((_b2 = (_a2 = this.host).isDraggingSelection) == null ? void 0 : _b2.call(_a2)) || ((_d = (_c2 = this.host).hasHoldShapePreview) == null ? void 0 : _d.call(_c2)) || ((_f = (_e = this.host).hasActiveMovedStroke) == null ? void 0 : _f.call(_e))) {
           this.cancelLongPress(event.pointerId);
           return;
         }
         this.longPress = null;
-        (_f = (_e = this.host).cancelStationaryStylusInputForPaste) == null ? void 0 : _f.call(_e);
+        (_h = (_g = this.host).cancelStationaryStylusInputForPaste) == null ? void 0 : _h.call(_g);
         this.showMenu(press.clientX, press.clientY);
         return;
       }
@@ -16473,16 +16627,28 @@ var CanvasPasteController = class {
     this.longPress = { pointerId: event.pointerId, x: point.x, y: point.y, clientX: event.clientX, clientY: event.clientY, timer, ready: false, isStylus: stylus };
   }
   updateLongPress(event) {
-    var _a, _b, _c, _d;
+    var _a, _b, _c, _d, _e, _f;
     const press = this.longPress;
     if (!press || press.pointerId !== event.pointerId) return;
-    if (press.isStylus && (((_b = (_a = this.host).isDraggingSelection) == null ? void 0 : _b.call(_a)) || ((_d = (_c = this.host).hasHoldShapePreview) == null ? void 0 : _d.call(_c)))) {
+    if (press.isStylus && (((_b = (_a = this.host).isDraggingSelection) == null ? void 0 : _b.call(_a)) || ((_d = (_c = this.host).hasHoldShapePreview) == null ? void 0 : _d.call(_c)) || ((_f = (_e = this.host).hasActiveMovedStroke) == null ? void 0 : _f.call(_e)))) {
       this.cancelLongPress(event.pointerId);
       return;
     }
     const point = this.host.eventPoint(event);
     const threshold = press.isStylus ? 8 : 10;
     if (Math.hypot(point.x - press.x, point.y - press.y) > threshold) this.cancelLongPress(event.pointerId);
+  }
+  updateLongPressPoint(clientX, clientY) {
+    var _a, _b, _c, _d, _e, _f;
+    const press = this.longPress;
+    if (!press || !press.isStylus) return;
+    if (((_b = (_a = this.host).isDraggingSelection) == null ? void 0 : _b.call(_a)) || ((_d = (_c = this.host).hasHoldShapePreview) == null ? void 0 : _d.call(_c)) || ((_f = (_e = this.host).hasActiveMovedStroke) == null ? void 0 : _f.call(_e))) {
+      this.cancelLongPress();
+      return;
+    }
+    if (Math.hypot(clientX - press.clientX, clientY - press.clientY) > 8) {
+      this.cancelLongPress();
+    }
   }
   cancelLongPress(pointerId) {
     const press = this.longPress;
@@ -22863,6 +23029,7 @@ var InfiniteBoardView = class extends import_obsidian29.FileView {
       getTool: () => this.tool,
       isDraggingSelection: () => this.selectionActions.draggingSelectionActive,
       hasHoldShapePreview: () => Boolean(this.currentStroke && this.holdShapeScheduler.getPreview(this.currentStroke.id)),
+      hasActiveMovedStroke: () => this.hasActiveMovedStroke(),
       cancelStationaryStylusInputForPaste: () => this.cancelStationaryStylusInputForPaste()
     });
     this.selectionToolbarView = new SelectionToolbarView({
@@ -23926,6 +24093,8 @@ var InfiniteBoardView = class extends import_obsidian29.FileView {
       onTouchStart: (event, fallback) => this.onTouchStart(event, fallback),
       onTouchMove: (event, fallback) => this.onTouchMove(event, fallback),
       onTouchEnd: (event, kind, fallback) => this.onTouchEnd(event, kind, fallback),
+      onStylusTouchMove: (x, y) => this.pasteController.updateLongPressPoint(x, y),
+      onStylusTouchEnd: () => this.cancelCanvasLongPress(),
       onInputSettled: () => this.flushDeferredAfterInput(),
       onInputFrameCreated: (frame) => {
         this.inputFrame = frame;
@@ -24101,6 +24270,18 @@ var InfiniteBoardView = class extends import_obsidian29.FileView {
   }
   hideCanvasPasteMenu() {
     this.pasteController.hide();
+  }
+  hasActiveMovedStroke() {
+    const stroke = this.currentStroke;
+    if (!stroke || stroke.points.length <= 1) return false;
+    const origin = stroke.points[0];
+    const minWorldDistSq = (8 / Math.max(0.1, this.data.camera.zoom)) ** 2;
+    for (let i = 1; i < stroke.points.length; i += 1) {
+      const dx = stroke.points[i].x - origin.x;
+      const dy = stroke.points[i].y - origin.y;
+      if (dx * dx + dy * dy > minWorldDistSq) return true;
+    }
+    return false;
   }
   cancelStationaryStylusInputForPaste() {
     const stroke = this.currentStroke;
@@ -24738,8 +24919,8 @@ var InfiniteBoardView = class extends import_obsidian29.FileView {
   }
   drawStaticElements(context, elements, zoom, darkCanvas, editingId, dragSet, connectedDragIds) {
     var _a;
-    const useLod = zoom <= 0.48;
-    const minStepSq = useLod ? (1.25 / Math.max(0.05, zoom)) ** 2 : 0;
+    const useLod = zoom <= 0.35 && elements.length >= 250;
+    const minStepSq = useLod ? (0.75 / Math.max(0.05, zoom)) ** 2 : 0;
     let activeColor = "";
     let activeWidth = -1;
     let batchOpen = false;
@@ -24759,11 +24940,11 @@ var InfiniteBoardView = class extends import_obsidian29.FileView {
       if (useLod && element.type === "stroke") {
         const brush2 = resolveBrushForStroke(element, this.plugin.settings);
         const size = brush2.size;
-        if (brush2.kind !== "highlighter" && brush2.opacity >= 0.999 && size * zoom <= 2.6) {
+        if (brush2.kind !== "highlighter" && brush2.opacity >= 0.999 && size * zoom <= 1.8) {
           const pts = element.points;
           if (pts.length === 0) continue;
           const color2 = adaptInkColorForCanvas(brush2.color, darkCanvas);
-          const widthBucket = Math.max(0.8, Math.round(size * zoom * 2) / 2) / zoom;
+          const widthBucket = Math.max(0.55, Math.round(size * zoom * 4) / 4) / zoom;
           if (!batchOpen || color2 !== activeColor || widthBucket !== activeWidth) {
             flushBatch();
             activeColor = color2;
@@ -24777,20 +24958,29 @@ var InfiniteBoardView = class extends import_obsidian29.FileView {
             context.moveTo(pts[0].x, pts[0].y);
             context.lineTo(pts[0].x + 0.01, pts[0].y);
           } else {
-            let lx = pts[0].x;
-            let ly = pts[0].y;
-            context.moveTo(lx, ly);
+            let px = pts[0].x;
+            let py = pts[0].y;
+            context.moveTo(px, py);
+            let hasMid = false;
             for (let i = 1; i < pts.length - 1; i += 1) {
-              const dx = pts[i].x - lx;
-              const dy = pts[i].y - ly;
+              const nx = pts[i].x;
+              const ny = pts[i].y;
+              const dx = nx - px;
+              const dy = ny - py;
               if (dx * dx + dy * dy >= minStepSq) {
-                lx = pts[i].x;
-                ly = pts[i].y;
-                context.lineTo(lx, ly);
+                if (hasMid) {
+                  context.quadraticCurveTo(px, py, (px + nx) * 0.5, (py + ny) * 0.5);
+                } else {
+                  context.lineTo((px + nx) * 0.5, (py + ny) * 0.5);
+                  hasMid = true;
+                }
+                px = nx;
+                py = ny;
               }
             }
             const last = pts[pts.length - 1];
-            context.lineTo(last.x, last.y);
+            if (hasMid) context.quadraticCurveTo(px, py, last.x, last.y);
+            else context.lineTo(last.x, last.y);
           }
           continue;
         }
@@ -24830,8 +25020,8 @@ var InfiniteBoardView = class extends import_obsidian29.FileView {
       const cssW = this.viewport.lastCanvasCssWidth > 0 ? this.viewport.lastCanvasCssWidth : this.canvas.clientWidth || 1;
       const ratio = this.canvas.width / Math.max(1, cssW);
       const b = elementBounds(strokeToDraw);
-      const padScreen = ((_b = (_a = strokeToDraw.brush) == null ? void 0 : _a.size) != null ? _b : strokeToDraw.size) * 2 + 12;
       const cam = this.data.camera;
+      const padScreen = ((_b = (_a = strokeToDraw.brush) == null ? void 0 : _a.size) != null ? _b : strokeToDraw.size) * Math.max(1, cam.zoom) * 1.6 + 16;
       const px0 = Math.max(0, Math.floor((cam.x + b.minX * cam.zoom - padScreen) * ratio));
       const py0 = Math.max(0, Math.floor((cam.y + b.minY * cam.zoom - padScreen) * ratio));
       const px1 = Math.min(this.canvas.width, Math.ceil((cam.x + b.maxX * cam.zoom + padScreen) * ratio));
@@ -25021,6 +25211,7 @@ var InfiniteBoardView = class extends import_obsidian29.FileView {
       points: [point]
     };
     this.holdShapeScheduler.setAnchor(stroke.id, point);
+    this.lastDynamicStrokeId = stroke.id;
     return stroke;
   }
   createLaserStroke(point) {
@@ -26021,6 +26212,7 @@ var InfiniteBoardView = class extends import_obsidian29.FileView {
     }, 50);
   }
   flushDeferredAfterInput() {
+    if (this.penPointer === null && this.touchPointers.size === 0) this.cancelCanvasLongPress();
     this.viewport.flushDeferredCameraSettle();
     if (this.pendingImageRefresh && !this.isViewportInputActive() && !this.viewport.cameraInteracting) {
       this.scheduleImageAssetRefresh();

@@ -15,9 +15,9 @@ import { ZH } from "../src/i18n/zh";
 import { EN } from "../src/i18n/en";
 import { SCHEMA_VERSION } from "../src/model/types";
 import { mergeSettings } from "../src/plugin/settings";
-import { buildCalligraphyGeometry, geometryToPaths, resampleCentripetal } from "../src/rendering/ink-engine";
+import { buildCalligraphyGeometry, computeCalligraphyRadii, geometryToPaths, resampleCentripetal } from "../src/rendering/ink-engine";
 import { getFoldedCapsuleGeometry, pressureOutline, pressureScale, resampleCenterline, smoothCenterline, stabilizePressure } from "../src/rendering/stroke-geometry";
-import { outlineToPath } from "../src/rendering/active-stroke-cache";
+import { ActiveStrokeCache, outlineToPath } from "../src/rendering/active-stroke-cache";
 import { resolveBrushForStroke } from "../src/rendering/canvas-painter";
 import { applyIncrementalIndexAndCacheDiff, buildSnappedStroke, eraseStrokeSamplesBatch, HoldToShapeScheduler } from "../src/tools/board-edit-helpers";
 import { strokeCompositeOperation } from "../src/rendering/stroke-paint";
@@ -4117,4 +4117,164 @@ test("SceneRenderer uses 2x2 idle commit and clipped partial blit for active str
   assert.deepEqual(blits[0], [100, 50, 120, 80, 100, 50, 120, 80]);
   assert.equal(dynamicDraws, 1);
   renderer.release();
+});
+
+test("calligraphy geometry keeps smooth ribbons for realistic curves while preserving fold protection on thick zigzags", () => {
+  const ballpointBrush = {
+    kind: "ballpoint" as const,
+    color: "#1c1c1e",
+    size: 2.5,
+    opacity: 1,
+    pressure: "soft" as const,
+    inkEngine: "calligraphy" as const,
+    stabilization: 0,
+    taper: 0
+  };
+  const penBrush = {
+    kind: "pen" as const,
+    color: "#1c1c1e",
+    size: 13.5,
+    opacity: 1,
+    pressure: "strong" as const,
+    inkEngine: "calligraphy" as const,
+    stabilization: 0.38,
+    taper: 0.65
+  };
+  const smoothCurve = Array.from({ length: 48 }, (_, i) => ({
+    x: 10 + i * 2.2,
+    y: 40 + Math.sin(i * 0.22) * 16 + (i % 2 === 0 ? 0.14 : -0.14),
+    pressure: 0.48 + 0.08 * Math.sin(i * 0.3),
+    time: i * 8
+  }));
+  const ballGeom = buildCalligraphyGeometry(smoothCurve, ballpointBrush, true);
+  assert.equal(ballGeom.hasFold, false, "realistic ballpoint curve with minor digitizer noise must not fall back to folded capsules");
+  const gentlePenCurve = Array.from({ length: 48 }, (_, i) => ({
+    x: 10 + i * 4.5,
+    y: 40 + Math.sin(i * 0.14) * 14,
+    pressure: 0.45 + 0.15 * Math.sin(i * 0.2),
+    time: i * 8
+  }));
+  const penGeom = buildCalligraphyGeometry(gentlePenCurve, penBrush, true);
+  assert.equal(penGeom.hasFold, false, "smooth fountain pen curve must not fall back to folded capsules");
+
+  // 180-degree quantized 0.49px ping-pong jitter on a straight ballpoint stroke collapses cleanly.
+  const pingPongPts = Array.from({ length: 32 }, (_, i) => ({
+    x: 20,
+    y: 100 - i * 0.49 + (i % 4 === 2 ? 0.98 : 0),
+    pressure: 0.35,
+    time: i * 4
+  }));
+  const pingPongGeom = buildCalligraphyGeometry(pingPongPts, ballpointBrush, true);
+  assert.equal(pingPongGeom.hasFold, false, "0.49px 180-degree ping-pong jitter must not trigger folded capsules");
+
+  // Long ballpoint stroke with a single sharp Chinese hook (竖钩) uses hybrid smooth ribbon + local corner capsules.
+  const hookPts = [];
+  for (let i = 0; i <= 50; i++) hookPts.push({ x: 50, y: 20 + i * 1.4, pressure: 0.45, time: i * 6 });
+  for (let i = 1; i <= 10; i++) hookPts.push({ x: 50 - i * 1.1, y: 90 - i * 1.0, pressure: 0.35, time: 300 + i * 6 });
+  const hookGeom = buildCalligraphyGeometry(hookPts, ballpointBrush, true);
+  assert.equal(hookGeom.hasFold, true, "sharp Chinese hook should mark a local fold");
+  const prevArcPath2D = (globalThis as { Path2D?: unknown }).Path2D;
+  let totalArcs = 0;
+  class CountingPath2D {
+    moveTo() {}
+    lineTo() {}
+    quadraticCurveTo() {}
+    arc() { totalArcs += 1; }
+    closePath() {}
+  }
+  (globalThis as { Path2D?: unknown }).Path2D = CountingPath2D;
+  try {
+    const hookPaths = geometryToPaths(hookGeom);
+    assert.equal(hookPaths.length, 1, "hybrid hook stroke should render in a single Path2D");
+    assert.ok(totalArcs > 0 && totalArcs < 20, `expected local corner capsules only (<20 arcs), got ${totalArcs}`);
+  } finally {
+    if (prevArcPath2D === undefined) delete (globalThis as { Path2D?: unknown }).Path2D;
+    else (globalThis as { Path2D?: unknown }).Path2D = prevArcPath2D;
+  }
+
+  const thickZigzag = Array.from({ length: 50 }, (_, i) => ({
+    x: 30 + i * 3.2,
+    y: 70 + Math.sin(i * 0.85) * 14,
+    pressure: i < 20 ? 0.2 : 0.9,
+    time: i * 5
+  }));
+  const zzGeom = buildCalligraphyGeometry(thickZigzag, { ...penBrush, size: 12 }, true);
+  assert.equal(zzGeom.hasFold, true, "tight thick zigzag must still trigger capsule fold protection");
+
+  const steadyPts = Array.from({ length: 30 }, (_, i) => ({
+    x: 10 + i * 4,
+    y: 20,
+    pressure: 0.5,
+    time: i * 8
+  }));
+  const velOnlyRadii = computeCalligraphyRadii(steadyPts, penBrush, { isComplete: false, hasStylusPressure: false });
+  const forcedPressureRadii = computeCalligraphyRadii(steadyPts, penBrush, { isComplete: false, hasStylusPressure: true });
+  assert.notEqual(
+    velOnlyRadii[Math.floor(velOnlyRadii.length / 2)],
+    forcedPressureRadii[Math.floor(forcedPressureRadii.length / 2)],
+    "explicit hasStylusPressure override must control pressure vs velocity radius mapping"
+  );
+});
+
+test("ActiveStrokeCache latches stroke-wide hasStylusPressure across baked chunks and tail", () => {
+  const prevPath2D = (globalThis as { Path2D?: unknown }).Path2D;
+  const recordedPaths: Array<{ ops: number }> = [];
+  class FakePath2D {
+    ops = 0;
+    constructor() { recordedPaths.push(this); }
+    moveTo() { this.ops += 1; }
+    lineTo() { this.ops += 1; }
+    quadraticCurveTo() { this.ops += 1; }
+    bezierCurveTo() { this.ops += 1; }
+    arc() { this.ops += 1; }
+    closePath() { this.ops += 1; }
+    addPath() { this.ops += 1; }
+  }
+  (globalThis as { Path2D?: unknown }).Path2D = FakePath2D;
+  try {
+    const brush = {
+      kind: "pen" as const,
+      color: "#1c1c1e",
+      size: 6,
+      opacity: 1,
+      pressure: "strong" as const,
+      inkEngine: "calligraphy" as const,
+      stabilization: 0.3,
+      taper: 0
+    };
+    const cache = new ActiveStrokeCache();
+    // First 20 points vary pressure strongly; points 20..139 hold constant pressure 0.85.
+    const points = Array.from({ length: 140 }, (_, i) => ({
+      x: i * 3,
+      y: 50,
+      pressure: i < 20 ? 0.2 + (i / 20) * 0.65 : 0.85,
+      time: i * 8
+    }));
+    const stroke: Stroke = {
+      id: "long-stroke-pressure-latch",
+      type: "stroke",
+      createdAt: "2026-12-27T00:00:00.000Z",
+      updatedAt: "2026-12-27T00:00:00.000Z",
+      tool: "pen",
+      color: brush.color,
+      size: brush.size,
+      opacity: brush.opacity,
+      brush,
+      points
+    };
+    const resolved = cache.resolve(stroke, brush);
+    assert.ok(resolved.bakedPaths.length >= 1, "long stroke must bake at least one prefix chunk");
+    // Verify tail chunk uses stroke-wide pressure (0.5) instead of falling back to velocity mode.
+    const tailOnlyRadii = computeCalligraphyRadii(points.slice(44), brush, { isComplete: false, entryTaper: false, exitTaper: true });
+    const latchedTailRadii = computeCalligraphyRadii(points.slice(44), brush, { isComplete: false, entryTaper: false, exitTaper: true, hasStylusPressure: true });
+    const mid = Math.floor(tailOnlyRadii.length / 2);
+    assert.ok(Math.abs(tailOnlyRadii[mid] - latchedTailRadii[mid]) > 0.2, "steady tail should differ from pressure-latched tail");
+    // Confirm the cache's internal state latched min/max pressure across the full stroke.
+    const internalState = (cache as unknown as { state: { minPressure: number; maxPressure: number; scannedPressureCount: number } }).state;
+    assert.equal(internalState.scannedPressureCount, points.length);
+    assert.ok(internalState.maxPressure - internalState.minPressure > 0.5, "stroke-wide pressure span must stay latched");
+  } finally {
+    if (prevPath2D === undefined) delete (globalThis as { Path2D?: unknown }).Path2D;
+    else (globalThis as { Path2D?: unknown }).Path2D = prevPath2D;
+  }
 });

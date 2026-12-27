@@ -22,6 +22,7 @@ export interface CanvasPasteHost {
   getTool?(): string;
   isDraggingSelection?(): boolean;
   hasHoldShapePreview?(): boolean;
+  hasActiveMovedStroke?(): boolean;
   cancelStationaryStylusInputForPaste?(): void;
 }
 
@@ -100,7 +101,11 @@ export class CanvasPasteController {
       const press = this.longPress;
       if (!press || press.pointerId !== event.pointerId) return;
       if (press.isStylus) {
-        if (this.host.isDraggingSelection?.() || this.host.hasHoldShapePreview?.()) {
+        if (
+          this.host.isDraggingSelection?.()
+          || this.host.hasHoldShapePreview?.()
+          || this.host.hasActiveMovedStroke?.()
+        ) {
           this.cancelLongPress(event.pointerId);
           return;
         }
@@ -126,13 +131,25 @@ export class CanvasPasteController {
   updateLongPress(event: PointerEvent): void {
     const press = this.longPress;
     if (!press || press.pointerId !== event.pointerId) return;
-    if (press.isStylus && (this.host.isDraggingSelection?.() || this.host.hasHoldShapePreview?.())) {
+    if (press.isStylus && (this.host.isDraggingSelection?.() || this.host.hasHoldShapePreview?.() || this.host.hasActiveMovedStroke?.())) {
       this.cancelLongPress(event.pointerId);
       return;
     }
     const point = this.host.eventPoint(event);
     const threshold = press.isStylus ? 8 : 10;
     if (Math.hypot(point.x - press.x, point.y - press.y) > threshold) this.cancelLongPress(event.pointerId);
+  }
+
+  updateLongPressPoint(clientX: number, clientY: number): void {
+    const press = this.longPress;
+    if (!press || !press.isStylus) return;
+    if (this.host.isDraggingSelection?.() || this.host.hasHoldShapePreview?.() || this.host.hasActiveMovedStroke?.()) {
+      this.cancelLongPress();
+      return;
+    }
+    if (Math.hypot(clientX - press.clientX, clientY - press.clientY) > 8) {
+      this.cancelLongPress();
+    }
   }
 
   cancelLongPress(pointerId?: number): void {

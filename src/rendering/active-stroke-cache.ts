@@ -120,6 +120,9 @@ interface ActiveStrokeState {
   tailLength: number;
   tailPath: Path2D;
   lastOutlineCount: number;
+  scannedPressureCount: number;
+  minPressure: number;
+  maxPressure: number;
 }
 
 /**
@@ -142,11 +145,27 @@ export class ActiveStrokeCache {
         tailStart: 0,
         tailLength: 0,
         tailPath: new Path2D(),
-        lastOutlineCount: 0
+        lastOutlineCount: 0,
+        scannedPressureCount: 0,
+        minPressure: Number.POSITIVE_INFINITY,
+        maxPressure: Number.NEGATIVE_INFINITY
       };
     }
 
     const state = this.state;
+    if (points.length < state.scannedPressureCount) {
+      state.scannedPressureCount = 0;
+      state.minPressure = Number.POSITIVE_INFINITY;
+      state.maxPressure = Number.NEGATIVE_INFINITY;
+    }
+    for (let i = state.scannedPressureCount; i < points.length; i++) {
+      const rawP = points[i].pressure;
+      const p = Number.isFinite(rawP) ? (rawP < 0.02 ? 0.02 : rawP > 1 ? 1 : rawP) : 0.35;
+      if (p < state.minPressure) state.minPressure = p;
+      if (p > state.maxPressure) state.maxPressure = p;
+    }
+    state.scannedPressureCount = points.length;
+    const hasStylusPressure = state.maxPressure - state.minPressure > 0.04;
     const allowFoldedCapsule = brush.inkEngine === "classic";
     // Bake settled prefix chunks whenever enough points accumulate behind the tip.
     while (points.length - state.committedEnd >= CHUNK_STEP + COMMIT_MARGIN) {
@@ -154,7 +173,7 @@ export class ActiveStrokeCache {
       const chunkEnd = state.committedEnd + CHUNK_STEP + OVERLAP;
       const slice = points.slice(chunkStart, Math.min(points.length, chunkEnd));
       const path = calligraphy
-        ? buildCalligraphyPath(slice, brush, { isComplete: false, entryTaper: chunkStart === 0, exitTaper: false }).path
+        ? buildCalligraphyPath(slice, brush, { isComplete: false, entryTaper: chunkStart === 0, exitTaper: false, hasStylusPressure }).path
         : isOutline
           ? outlineToPath(pressureOutline(slice, brush.size, brush.pressure), allowFoldedCapsule)
           : centerlineToPath(smoothCenterline(slice));
@@ -166,7 +185,7 @@ export class ActiveStrokeCache {
     if (state.tailStart !== tailStart || state.tailLength !== points.length - tailStart) {
       const tail = points.slice(tailStart);
       if (calligraphy) {
-        const built = buildCalligraphyPath(tail, brush, { isComplete: false, entryTaper: tailStart === 0, exitTaper: true });
+        const built = buildCalligraphyPath(tail, brush, { isComplete: false, entryTaper: tailStart === 0, exitTaper: true, hasStylusPressure });
         state.tailPath = built.path;
         state.lastOutlineCount = built.outlineCount;
       } else if (isOutline) {

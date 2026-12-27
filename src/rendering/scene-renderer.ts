@@ -59,6 +59,8 @@ export class SceneRenderer {
     const srcX = scene.srcX ?? 0;
     const srcY = scene.srcY ?? 0;
     const gen = scene.generation ?? -1;
+    const dynamicCamX = !scene.transformed && scene.cachedCamera ? scene.cachedCamera.x - srcX / ratio : frame.camera.x;
+    const dynamicCamY = !scene.transformed && scene.cachedCamera ? scene.cachedCamera.y - srcY / ratio : frame.camera.y;
     const context = frame.context;
     const canPartialBlit = scene.reused
       && !scene.transformed
@@ -113,7 +115,7 @@ export class SceneRenderer {
           context.rect(minX, minY, uw, uh);
           context.clip();
           context.setTransform(ratio, 0, 0, ratio, 0, 0);
-          context.translate(frame.camera.x, frame.camera.y);
+          context.translate(dynamicCamX, dynamicCamY);
           context.scale(frame.camera.zoom, frame.camera.zoom);
           frame.drawDynamicWorld(context);
         }
@@ -157,7 +159,7 @@ export class SceneRenderer {
     context.restore();
     context.setTransform(ratio, 0, 0, ratio, 0, 0);
     context.save();
-    context.translate(frame.camera.x, frame.camera.y);
+    context.translate(dynamicCamX, dynamicCamY);
     context.scale(frame.camera.zoom, frame.camera.zoom);
     frame.drawDynamicWorld(context);
     context.restore();
