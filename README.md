@@ -71,7 +71,7 @@ Full **Chinese & English** UI (follows Obsidian automatically), adaptive toolbar
 2. Click the pen icon in the ribbon (or right-click any folder → **New infinite whiteboard**).
 3. Write, drop screenshots or notes, draw flowcharts — everything saves locally as `.board` and syncs across devices.
 
-> Need help or have an idea? Email **贤思齐** at [wuenhao@hotmail.com](mailto:wuenhao@hotmail.com).  
+> Need help or have an idea? Email **贤思齐** at [wuxiansiqi@gmail.com](mailto:wuxiansiqi@gmail.com).  
 > Tip: Tap **Saved** (top-right corner) **5 times** inside any board to copy diagnostics.
 
 ---
@@ -87,6 +87,6 @@ npm run check
 npm run dev
 ```
 
-Architecture: [ARCHITECTURE.md](./ARCHITECTURE.md) · Changelog: [CHANGELOG.md](./CHANGELOG.md) · License: [MIT](./LICENSE)
+Architecture: [ARCHITECTURE.md](./docs/ARCHITECTURE.md) · Changelog: [CHANGELOG.md](./CHANGELOG.md) · License: [MIT](./LICENSE)
 
 </details>

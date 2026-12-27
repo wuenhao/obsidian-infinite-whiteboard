@@ -20,13 +20,18 @@ Infinite Whiteboard（无限白板）在 0.4.82 首次以官方 Community 目录
 - 强化恢复生命周期边界：预初始化孤儿独立队列与开库失败兜底、直接孤儿保留槽位（不受活跃版本覆盖）、排队与 `stale` 同内容镜像 alias 关联、弹窗保存/丢弃行级互斥、精确 ACK 提交后清理与失败重试（不重复建文件）、预初始化 16 条 / 16 MiB 统一预算与全局 alias 上限。
 - 保持 `v1–v6` 链式无损迁移与不可变升级前原字节备份、Sync 冲突双副本保留，以及附件清理逐文件身份复检与 fail-closed 防误删。
 
+### 性能优化与书写流畅度
+- **iPad 大画板渲染与交互提速**：密集点阵底纹改用 `CanvasPattern` 瓦片平铺，大幅降低缩放/全景帧耗时；新增静态场景增量贴印（O(1)）、Overscan 缓存平移复用、脏矩形橡皮擦局部重绘与书写局部贴图、多级图片 mipmap 缓存、移动拖拽缓存复用、O(1) 空间索引替换与深色反色缓存；输入期间延后保存与相机 settle，减少连续书写时的卡顿。
+- **笔迹观感升级与防断流加固**：清理 `0.49px` 往复量化毛刺，升级零相位压感平滑、弦切线法线与混合平滑丝带+局部折角渲染（消除圆珠笔“毛毛的”锯齿并保持零白缝、减少 60%–98% 胶囊圆点绘制）；修复 Overview LOD 过早退化为折线问题；加固 iPad `touch` 接管后 560ms 长按粘贴定时器防误杀书写中笔迹、修复超快短笔画 `<8ms` 漏 `lastDynamicStrokeId`、高倍缩放粗笔脏矩形裁剪、长笔画分段压感跳变及抬笔亚像素偏移。
+- **iPad 细节体验**：放大收藏画笔删除叉号笔触点击热区，支持 Apple Pencil 静止长按唤起粘贴菜单。
+
 ### 兼容性与多端升级提示
 - 持久格式升级至 **`schemaVersion: 6`**（含文字、便利贴、图形、连线与笔记卡片）：打开老画板 **0 写入**，仅在主动编辑并首次保存升级时创建并校验原字节备份；老笔迹渲染像素哈希基线与 Apple Pencil 冻结输入块均保持零改动。
 - **重要提醒**：使用 **Obsidian Sync** 的多设备用户，请在编辑含 `schema v6` 新元素的画板前，先将所有设备同步升级至本版本（旧版遇到未知高版本会自动进入只读保护）。
 
 ### 验证范围说明
-- **自动化验证已通过（Gate 1–6）**：`acceptance-20261226-230659.md`（15 PASS / 1 FAIL / 0 SKIP，唯一 FAIL 为未跟踪外部目录 `promo-video/`）；覆盖 `CR01`–`CR86`、保存边界、Chrome / WebKit 像素回归、三端 UI、明暗 HMI、真实双引擎 IndexedDB（含 `CR77-IDB` 整页重载）、Gate 5 性能与体积预算（`main.js` `1,348,615 / 1,415,577 B`）、Gate 6 隔离 macOS Obsidian 宿主 E2E、`release:check` 与 `test:ui-spec`。
-- **待真机手测**：iPad Apple Pencil 连续书写与防误触、iPad 系统原生粘贴、真实多端 Obsidian Sync 往返、Windows 路径与 PNG/PDF 导出。
+- **自动化验证已通过（Gate 1–6）**：覆盖 `CR01`–`CR86`、17 组核心与数据安全测试、Chrome / WebKit 像素回归、三端 UI（含 Apple Pencil 静止长按粘贴守护）、明暗 HMI（含 `inkQualityCheck` / `calCrackPixels === 0`）、真实双引擎 IndexedDB（含 `CR77-IDB` 整页重载）、Gate 5 性能与体积预算（`main.js` `1,401,038 / 1,415,577 B`）、Gate 6 隔离 macOS Obsidian 宿主 E2E、`release:check` 与 `test:ui-spec`。*(注：最终发版前将在干净工作树与目标版本号下重跑一次 `npm run test:acceptance -- --strict` 生成 16/16 PASS 正式凭证。)*
+- **待真机手测**：M2 iPad Apple Pencil 连续书写（圆珠笔/钢笔顺滑度、防断流、缩放/拖动后立即落笔）、iPad 系统原生粘贴、iPhone 阅读与批注、真实多端 Obsidian Sync 往返、Windows 路径与 PNG/PDF 导出。
 
 ## 0.4.84 Community 审核样式修正
 

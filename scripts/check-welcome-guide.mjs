@@ -8,7 +8,7 @@ const board = guide.createWelcomeBoard();
 const raw = serialization.serializeBoard(board);
 const parsed = boardModule.parseBoard(raw);
 
-assert.equal(guide.FEEDBACK_EMAIL, "wuenhao@hotmail.com");
+assert.equal(guide.FEEDBACK_EMAIL, "wuxiansiqi@gmail.com");
 assert.equal(guide.WELCOME_GUIDE_VERSION, 7);
 assert.equal(parsed.schemaVersion, 6);
 assert.equal(parsed.revision.documentId, "infinite-board-welcome-guide-v7");

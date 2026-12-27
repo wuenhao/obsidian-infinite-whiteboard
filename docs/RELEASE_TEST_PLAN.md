@@ -61,7 +61,7 @@
   - `parseMs ≤ 80 ms`、`serializeWarmMs ≤ 15 ms`、`serializeMutatedMs ≤ 15 ms`、`indexMs ≤ 25 ms`、`queryMs ≤ 5 ms`。
   - `main.js ≤ 1,415,577 B`（`1.35 MiB` 硬上限）。
 - **包体积预警线（黄牌治理）**：
-  - 剩余预算 **< 100 KiB** 时触发黄牌预警（当前 `1,348,615 / 1,415,577 B`，余量约 `65.4 KiB`）：大版本合入新功能前必须评估体积增量，必要时先做瘦身或模块治理，禁止临发版调高预算上限。
+  - 剩余预算 **< 100 KiB** 时触发黄牌预警（当前 `1,401,038 / 1,415,577 B`，余量约 `14.2 KiB`）：大版本合入新功能前必须评估体积增量，必要时先做瘦身或模块治理，禁止临发版调高预算上限。
 
 ### Gate 6：真实隔离 Obsidian 宿主 E2E（自动化，~15–20s）
 - **命令**：`OBSIDIAN_CHECK_WELCOME=upgrade node scripts/check-obsidian-host.mjs`（独立临时 Vault + 独立 Profile，绝不触碰日常库）

@@ -1221,7 +1221,7 @@ try {
       repairedElementCount: repairedParsed?.elements.length ?? 0,
       repairedSchema: repairedParsed?.schemaVersion ?? 0,
       originalUnchanged,
-      settingTabHasEmail: tabText.includes("wuenhao@hotmail.com"),
+      settingTabHasEmail: tabText.includes("wuxiansiqi@gmail.com"),
       settingTabHasPaper: tabText.includes("纸张"),
       settingTabHasShape: tabText.includes("停顿"),
       styleOk,
@@ -1950,7 +1950,7 @@ try {
         assert.ok(check.toolbar.found && check.toolbar.width > 0, `${theme}/${vp.mode} CreativeToolbar missing`);
         assert.notEqual(check.zoomAfter, check.zoomBefore, `${theme}/${vp.mode} ZoomPill zoom-in must update label`);
       }
-      assert.ok(check.menuText.includes("wuenhao@hotmail.com"), `${theme}/${vp.mode} feedback email missing in BoardMenuPanel`);
+      assert.ok(check.menuText.includes("wuxiansiqi@gmail.com"), `${theme}/${vp.mode} feedback email missing in BoardMenuPanel`);
       assert.equal(check.shapeCtrls.length, 3, `${theme}/${vp.mode} must render 3 shape bar control buttons`);
       for (const c of check.shapeCtrls) {
         assert.ok(c.w >= 26 && c.h >= 26 && c.sw >= 12 && c.sh >= 12, `${theme}/${vp.mode} shape bar control icon crushed: ${JSON.stringify(c)}`);

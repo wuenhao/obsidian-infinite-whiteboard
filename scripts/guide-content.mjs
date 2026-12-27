@@ -65,7 +65,7 @@ export const GUIDE_CONTENT = {
       "有想法、遇到卡顿或者 Bug，",
       "欢迎发邮件告诉我："
     ],
-    email: "wuenhao@hotmail.com",
+    email: "wuxiansiqi@gmail.com",
     tip: "附上设备型号和操作步骤，我会更快帮你定位。",
     signature: "— 贤思齐"
   }
@@ -131,7 +131,7 @@ export const GUIDE_CONTENT_EN = {
       "Ideas, lag, or bugs?",
       "Drop me an email anytime:"
     ],
-    email: "wuenhao@hotmail.com",
+    email: "wuxiansiqi@gmail.com",
     tip: "Include your device model and steps so I can help faster.",
     signature: "— Xiansiqi"
   }

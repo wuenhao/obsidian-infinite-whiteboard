@@ -17,7 +17,7 @@ export const WELCOME_GUIDE_VERSION = 7;
 export const WELCOME_BOARD_LATEST_PATH = `${WELCOME_FOLDER}/无限白板入门 (v${WELCOME_GUIDE_VERSION}).board`;
 export const WELCOME_BOARD_LATEST_PATH_EN = `${WELCOME_FOLDER}/Infinite Whiteboard Guide (v${WELCOME_GUIDE_VERSION}).board`;
 export const WELCOME_BOARD_V2_PATH = WELCOME_BOARD_LATEST_PATH;
-export const FEEDBACK_EMAIL = "wuenhao@hotmail.com";
+export const FEEDBACK_EMAIL = "wuxiansiqi@gmail.com";
 
 const WELCOME_DETERMINISTIC_TIMESTAMP = "2026-12-24T00:00:00.000Z";
 export const WELCOME_DOCUMENT_ID = `infinite-board-welcome-guide-v${WELCOME_GUIDE_VERSION}`;
