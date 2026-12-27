@@ -37,6 +37,7 @@ export interface InputHostSetupCallbacks {
   onTouchStart(event: TouchEvent, allowPointerFallback?: boolean): void;
   onTouchMove(event: TouchEvent, allowPointerFallback?: boolean): void;
   onTouchEnd(event: TouchEvent, kind: string, allowPointerFallback?: boolean): void;
+  onInputSettled?: () => void;
   onInputFrameCreated(frame: HTMLIFrameElement): void;
 }
 
@@ -110,8 +111,10 @@ export function registerScribbleGuard(
         host.onTouchMove(event, true);
       } else if (host.getActiveInputSource() === "touch" && event.type === "touchend") {
         host.onTouchEnd(event, "end", true);
+        host.onInputSettled?.();
       } else if (host.getActiveInputSource() === "touch" && event.type === "touchcancel") {
         host.onTouchEnd(event, "cancel", true);
+        host.onInputSettled?.();
       }
     }
     if (event.type !== "touchmove") {
@@ -263,10 +266,12 @@ export function registerInputWindowEvents(host: InputHostSetupCallbacks): void {
   host.uiEvents.registerDomEvent(inputWindow, "pointerup", (event) => {
     if (!host.isEditingAllowed() || host.usesCanvasPointerInput()) return;
     host.onPointerUp(event);
+    host.onInputSettled?.();
   }, { capture: true, passive: false });
   host.uiEvents.registerDomEvent(inputWindow, "pointercancel", (event) => {
     if (!host.isEditingAllowed() || host.usesCanvasPointerInput()) return;
     host.onPointerUp(event, "cancel");
+    host.onInputSettled?.();
   }, { capture: true, passive: false });
   host.uiEvents.registerDomEvent(inputWindow, "touchmove", (event) => {
     if (!host.isEditingAllowed() || host.usesCanvasPointerInput()) return;
@@ -275,10 +280,12 @@ export function registerInputWindowEvents(host: InputHostSetupCallbacks): void {
   host.uiEvents.registerDomEvent(inputWindow, "touchend", (event) => {
     if (!host.isEditingAllowed() || host.usesCanvasPointerInput()) return;
     host.onTouchEnd(event, "end");
+    host.onInputSettled?.();
   }, { capture: true, passive: false });
   host.uiEvents.registerDomEvent(inputWindow, "touchcancel", (event) => {
     if (!host.isEditingAllowed() || host.usesCanvasPointerInput()) return;
     host.onTouchEnd(event, "cancel");
+    host.onInputSettled?.();
   }, { capture: true, passive: false });
 }
 

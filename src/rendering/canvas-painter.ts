@@ -67,7 +67,13 @@ export function drawStrokeElement(
       outlineCount = centerline.length;
       path = centerlineToPath(centerline);
     }
-    if (isComplete) strokePathCache.set(stroke.id, { pointCount: stroke.points.length, path });
+    if (isComplete) {
+      if (strokePathCache.size >= 12000) {
+        const oldest = strokePathCache.keys().next().value;
+        if (oldest !== undefined) strokePathCache.delete(oldest);
+      }
+      strokePathCache.set(stroke.id, { pointCount: stroke.points.length, path });
+    }
   }
 
   ctx.save();

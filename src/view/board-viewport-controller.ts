@@ -28,6 +28,8 @@ export interface BoardViewportHost {
   isReadOnlyNavigation?: () => boolean;
   canPersistCameraChange?: () => boolean;
   getCameraSettleMs?: () => number;
+  isInputActive?: () => boolean;
+  onCameraSettled?: () => void;
   onZoomChanged?: (percent: number) => void;
   markDirty(invalidateScene?: boolean): void;
   queueSave(): void;
@@ -44,6 +46,7 @@ export class BoardViewportController {
   resizePersistenceFrame = 0;
   cameraInteracting = false;
   cameraSettleTimer = 0;
+  private cameraSettleDeferred = false;
   lastZoomPercent = -1;
   zoomPillEl!: HTMLElement;
   zoomLabelEl!: HTMLButtonElement;
@@ -122,6 +125,7 @@ export class BoardViewportController {
     }
     window.clearTimeout(this.cameraSettleTimer);
     this.cameraSettleTimer = 0;
+    this.cameraSettleDeferred = false;
     this.cameraInteracting = false;
     this.host.invalidateSceneCache();
     if (this.canPersistCamera()) this.host.queueSave();
@@ -131,14 +135,25 @@ export class BoardViewportController {
 
   markCameraInteracting(): void {
     this.cameraInteracting = true;
+    this.cameraSettleDeferred = false;
     window.clearTimeout(this.cameraSettleTimer);
     const settleMs = this.host.getCameraSettleMs?.() ?? 110;
     this.cameraSettleTimer = window.setTimeout(() => {
       this.cameraSettleTimer = 0;
+      if (this.host.isInputActive?.()) {
+        this.cameraSettleDeferred = true;
+        return;
+      }
       this.cameraInteracting = false;
-      this.host.invalidateSceneCache();
+      this.host.onCameraSettled?.();
       this.host.scheduleRender();
     }, settleMs);
+  }
+
+  flushDeferredCameraSettle(): void {
+    if (!this.cameraSettleDeferred || this.host.isInputActive?.()) return;
+    this.cameraSettleDeferred = false;
+    this.markCameraInteracting();
   }
 
   viewportBounds(padding = 80): Bounds {
@@ -265,6 +280,7 @@ export class BoardViewportController {
   reset(clearCssSize = true): void {
     window.clearTimeout(this.cameraSettleTimer);
     this.cameraSettleTimer = 0;
+    this.cameraSettleDeferred = false;
     this.cameraInteracting = false;
     if (this.resizePersistenceFrame) window.cancelAnimationFrame(this.resizePersistenceFrame);
     this.resizePersistenceFrame = 0;

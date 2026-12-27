@@ -114,6 +114,44 @@ export function toggleFollowObsidianTheme(paper: PaperSettings): void {
   }
 }
 
+const DOT_TILE_SIZE = 64;
+const MAX_DOT_TILES_PER_DOC = 8;
+const DOT_PATTERN_THRESHOLD = 400;
+const dotTileCache = new WeakMap<Document, Map<string, HTMLCanvasElement>>();
+
+function getDotTileCanvas(doc: Document, color: string, radiusPx: number): HTMLCanvasElement | null {
+  let map = dotTileCache.get(doc);
+  if (!map) {
+    map = new Map<string, HTMLCanvasElement>();
+    dotTileCache.set(doc, map);
+  }
+  const key = `${color}:${radiusPx}`;
+  const cached = map.get(key);
+  if (cached) return cached;
+  const tile = doc.createElement("canvas");
+  tile.width = DOT_TILE_SIZE;
+  tile.height = DOT_TILE_SIZE;
+  const tileCtx = tile.getContext("2d");
+  if (!tileCtx) return null;
+  tileCtx.fillStyle = color;
+  tileCtx.beginPath();
+  tileCtx.arc(DOT_TILE_SIZE / 2, DOT_TILE_SIZE / 2, radiusPx, 0, Math.PI * 2);
+  tileCtx.fill();
+  if (map.size >= MAX_DOT_TILES_PER_DOC) {
+    const oldestKey = map.keys().next().value;
+    if (oldestKey !== undefined) {
+      const oldest = map.get(oldestKey);
+      if (oldest) {
+        oldest.width = 1;
+        oldest.height = 1;
+      }
+      map.delete(oldestKey);
+    }
+  }
+  map.set(key, tile);
+  return tile;
+}
+
 export function drawPaperBackground(
   ctx: CanvasRenderingContext2D,
   width: number,
@@ -169,6 +207,27 @@ export function drawPaperBackground(
     const offsetX = ((camera.x % dotStep) + dotStep) % dotStep;
     const offsetY = ((camera.y % dotStep) + dotStep) % dotStep;
     const dotRadius = Math.max(1.1, Math.min(2.6, camera.zoom * 1.45));
+    const estimatedDots = (width / dotStep) * (height / dotStep);
+    if (estimatedDots > DOT_PATTERN_THRESHOLD && typeof DOMMatrix === "function" && typeof ctx.createPattern === "function") {
+      const doc = ctx.canvas?.ownerDocument ?? (typeof document !== "undefined" ? document : null);
+      if (doc) {
+        const rTile = Math.min(
+          DOT_TILE_SIZE * 0.45,
+          Math.max(0.5, Math.round(((dotRadius / dotStep) * DOT_TILE_SIZE) * 2) / 2)
+        );
+        const tile = getDotTileCanvas(doc, tone.dot, rTile);
+        const pattern = tile ? ctx.createPattern(tile, "repeat") : null;
+        if (pattern && typeof pattern.setTransform === "function") {
+          const scale = dotStep / DOT_TILE_SIZE;
+          pattern.setTransform(new DOMMatrix().translate(offsetX - dotStep / 2, offsetY - dotStep / 2).scale(scale, scale));
+          ctx.fillStyle = pattern;
+          ctx.globalAlpha = tone.dotAlpha;
+          ctx.fillRect(0, 0, width, height);
+          ctx.restore();
+          return;
+        }
+      }
+    }
     ctx.fillStyle = tone.dot;
     ctx.globalAlpha = tone.dotAlpha;
     ctx.beginPath();

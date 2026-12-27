@@ -202,6 +202,9 @@ export class InfiniteBoardView extends FileView {
   private readonly sceneRenderer = new SceneRenderer();
   private lastDynamicStrokeId: string | null = null;
   private lastStaticSceneCount = -1;
+  private deferredStaticStrokes: Stroke[] = [];
+  private pendingImageRefresh = false;
+  private imageRefreshTimer = 0;
   private readonly laserController: LaserController;
   private readonly toolControllers = new ToolControllerRegistry();
   private laserFrame = 0;
@@ -270,10 +273,16 @@ export class InfiniteBoardView extends FileView {
         const file = this.app.vault.getAbstractFileByPath(path);
         return file instanceof TFile ? this.app.vault.getResourcePath(file) : null;
       },
-      onImageReady: () => {
-        this.invalidateSceneCache();
-        this.scheduleRender();
-      }
+      onImageReady: () => this.scheduleImageAssetRefresh(),
+      cacheLimits: (Platform.isIosApp || Platform.isMobile)
+        ? {
+            maxImages: 16,
+            maxDecodedBytes: 64 * 1024 * 1024,
+            hardMaxDecodedBytes: 144 * 1024 * 1024,
+            maxMipmapBytes: 32 * 1024 * 1024,
+            maxConcurrentLoads: 4
+          }
+        : undefined
     });
 
     this.notePreviews = new NotePreviewCache(this.app, () => {
@@ -345,7 +354,7 @@ export class InfiniteBoardView extends FileView {
       getData: () => this.data,
       setData: (next) => { this.data = next; },
       isEditingAllowed: () => this.editingAllowed,
-      isInputActive: () => this.drawingPointer !== null || this.penPointer !== null || Boolean(this.textEditorOverlay?.isActive()),
+      isInputActive: () => this.drawingPointer !== null || this.penPointer !== null || this.stylusTouchId !== null || this.touchPointers.size > 0 || (this.useIosTouchEvents && this.viewport.cameraInteracting) || Boolean(this.textEditorOverlay?.isActive()),
       isInputOrPreviewActive: () => this.isInputOrPreviewActive(),
       onDeferRecoveryCaptureAfterInput: () => {
         this.pendingPostInputRecovery = true;
@@ -400,6 +409,10 @@ export class InfiniteBoardView extends FileView {
       isReadOnlyNavigation: () => Platform.isPhone && !this.phoneAnnotateMode,
       canPersistCameraChange: () => this.canPersistCameraChange(),
       getCameraSettleMs: () => (Platform.isIosApp || Platform.isMobile ? 180 : 110),
+      isInputActive: () => this.isViewportInputActive(),
+      onCameraSettled: () => {
+        if (this.pendingImageRefresh && !this.isViewportInputActive()) this.scheduleImageAssetRefresh();
+      },
       onZoomChanged: (percent) => this.flashPhoneZoomToast(percent),
       markDirty: () => this.markCameraDirty(),
       queueSave: () => this.queueSave(),
@@ -801,6 +814,10 @@ export class InfiniteBoardView extends FileView {
     this.selectionActions.resetSession();
     this.orthoCache = null;
     this.elementLookupCache = null;
+    this.deferredStaticStrokes.length = 0;
+    window.clearTimeout(this.imageRefreshTimer);
+    this.imageRefreshTimer = 0;
+    this.pendingImageRefresh = false;
     this.shapeBarView?.setConnectModeActive(false);
     this.shapeBarView?.dispose();
     this.shapeBarView = null;
@@ -1041,6 +1058,10 @@ export class InfiniteBoardView extends FileView {
     this.selectionActions.resetSession();
     this.orthoCache = null;
     this.elementLookupCache = null;
+    this.deferredStaticStrokes.length = 0;
+    window.clearTimeout(this.imageRefreshTimer);
+    this.imageRefreshTimer = 0;
+    this.pendingImageRefresh = false;
     this.shapeBarView?.setConnectModeActive(false);
     this.shapeBarView?.dispose();
     this.shapeBarView = null;
@@ -1189,6 +1210,7 @@ export class InfiniteBoardView extends FileView {
       onCanvasPointerMove: (event) => this.onCanvasPointerMove(event),
       onCanvasPointerUp: (event, kind) => this.onCanvasPointerUp(event, kind),
       onLostPointerCapture: (event) => this.onLostPointerCapture(event),
+      onInputSettled: () => this.flushDeferredAfterInput(),
       onWheel: (event) => this.viewport.onWheel(event),
       registerInputDocumentDropTarget: (target) => this.registerInputDocumentDropTarget(target),
       registerImageDropTarget: (target) => this.registerImageDropTarget(target),
@@ -1353,6 +1375,7 @@ export class InfiniteBoardView extends FileView {
       onTouchStart: (event, fallback) => this.onTouchStart(event, fallback),
       onTouchMove: (event, fallback) => this.onTouchMove(event, fallback),
       onTouchEnd: (event, kind, fallback) => this.onTouchEnd(event, kind, fallback),
+      onInputSettled: () => this.flushDeferredAfterInput(),
       onInputFrameCreated: (frame) => { this.inputFrame = frame; }
     };
   }
@@ -2099,24 +2122,42 @@ export class InfiniteBoardView extends FileView {
     this.lastDynamicStrokeId = null;
     if (!snapped && candidateId && !this.currentStroke && !this.selectionActions.draggingSelectionActive && !this.textEditorOverlay?.isActive() && this.canvas) {
       const lastEl = this.data.elements.length > 0 ? this.data.elements[this.data.elements.length - 1] : null;
-      if (lastEl?.type === "stroke" && lastEl.id === candidateId && this.data.elements.length === this.lastStaticSceneCount + 1) {
-        const stamped = this.sceneRenderer.stampOnCache(this.canvas, this.data.camera, (ctx) => {
-          this.drawStroke(ctx, lastEl, this.effectiveDarkCanvas());
-        });
-        if (stamped) {
-          this.lastStaticSceneCount += 1;
+      if (lastEl?.type === "stroke" && lastEl.id === candidateId) {
+        if (this.deferredStaticStrokes.length === 0 && this.data.elements.length === this.lastStaticSceneCount + 1) {
+          const stamped = this.sceneRenderer.stampOnCache(this.canvas, this.data.camera, (ctx) => {
+            this.drawStroke(ctx, lastEl, this.effectiveDarkCanvas());
+          }, this.viewport.lastCanvasCssWidth);
+          if (stamped) {
+            this.lastStaticSceneCount += 1;
+            this.flushDeferredAfterInput();
+            return;
+          }
+        } else if (
+          this.viewport.cameraInteracting
+          && this.deferredStaticStrokes.length < 32
+          && this.sceneRenderer.hasValidCache(this.canvas)
+          && this.data.elements.length === this.lastStaticSceneCount + this.deferredStaticStrokes.length + 1
+        ) {
+          this.deferredStaticStrokes.push(lastEl);
+          this.flushDeferredAfterInput();
           return;
         }
       }
     }
+    this.deferredStaticStrokes.length = 0;
     this.lastStaticSceneCount = -1;
     this.sceneRenderer.invalidate();
+    if (!this.currentStroke) this.flushDeferredAfterInput();
   }
   private rebuildSpatialIndex(): void {
     this.orthoCache = null;
     this.elementLookupCache = null;
     this.lastDynamicStrokeId = null;
     this.lastStaticSceneCount = -1;
+    this.deferredStaticStrokes.length = 0;
+    window.clearTimeout(this.imageRefreshTimer);
+    this.imageRefreshTimer = 0;
+    this.pendingImageRefresh = false;
     this.spatialIndex.rebuild(this.data.elements);
   }
 
@@ -2141,6 +2182,8 @@ export class InfiniteBoardView extends FileView {
       canvas: this.canvas,
       context: this.context,
       camera: this.data.camera,
+      cssWidth: this.viewport.lastCanvasCssWidth,
+      cssHeight: this.viewport.lastCanvasCssHeight,
       isCameraInteracting: this.viewport.cameraInteracting,
       paperColor,
       drawBackground: (context, width, height) => {
@@ -2152,6 +2195,8 @@ export class InfiniteBoardView extends FileView {
         }
       },
       drawStaticWorld: (context) => {
+        this.deferredStaticStrokes.length = 0;
+        this.pendingImageRefresh = false;
         const editingId = this.textEditorOverlay?.activeElementId() ?? null;
         this.lastStaticSceneCount = (!dragSet && !connectedDragIds && !editingId)
           ? (this.data.elements.length - (this.currentStroke ? 1 : 0))
@@ -2189,6 +2234,11 @@ export class InfiniteBoardView extends FileView {
             const element = lookup.get(id);
             if (!element || element.type !== "shape") continue;
             drawShapeElement(context, element, editingId === element.id, this.orthoPointsFor(element), darkCanvas);
+          }
+        }
+        if (this.deferredStaticStrokes.length > 0) {
+          for (const stroke of this.deferredStaticStrokes) {
+            this.drawStroke(context, stroke, darkCanvas);
           }
         }
         if (this.currentStroke) {
@@ -3284,8 +3334,42 @@ export class InfiniteBoardView extends FileView {
     );
   }
 
+  private isViewportInputActive(): boolean {
+    return this.touchPointers.size > 0
+      || this.drawingPointer !== null
+      || this.penPointer !== null
+      || this.stylusTouchId !== null
+      || this.currentStroke !== null;
+  }
+
+  private scheduleImageAssetRefresh(): void {
+    if (this.isViewportInputActive() || this.viewport.cameraInteracting) {
+      this.pendingImageRefresh = true;
+      return;
+    }
+    if (this.imageRefreshTimer) return;
+    this.imageRefreshTimer = window.setTimeout(() => {
+      this.imageRefreshTimer = 0;
+      if (this.isViewportInputActive() || this.viewport.cameraInteracting) {
+        this.pendingImageRefresh = true;
+        return;
+      }
+      this.pendingImageRefresh = false;
+      this.invalidateSceneCache();
+      this.scheduleRender();
+    }, 50);
+  }
+
+  private flushDeferredAfterInput(): void {
+    this.viewport.flushDeferredCameraSettle();
+    if (this.pendingImageRefresh && !this.isViewportInputActive() && !this.viewport.cameraInteracting) {
+      this.scheduleImageAssetRefresh();
+    }
+  }
+
   private scheduleSave(delay = 1200): void {
-    this.syncController.scheduleSave(delay);
+    const effectiveDelay = this.useIosTouchEvents ? Math.max(delay, 3000) : delay;
+    this.syncController.scheduleSave(effectiveDelay);
     if (this.pendingPostInputRecovery && !this.isInputOrPreviewActive()) {
       this.pendingPostInputRecovery = false;
       this.scheduleRecoveryCheckpoint(200);

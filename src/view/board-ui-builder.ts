@@ -139,6 +139,7 @@ export interface BoardUiHost {
   onCanvasPointerMove(event: PointerEvent): void;
   onCanvasPointerUp(event: PointerEvent, kind: "up" | "cancel"): void;
   onLostPointerCapture(event: PointerEvent): void;
+  onInputSettled?: () => void;
   onWheel(event: WheelEvent): void;
   registerInputDocumentDropTarget(target: Document): void;
   registerImageDropTarget(target: HTMLElement): void;
@@ -622,6 +623,7 @@ export function buildBoardUi(host: BoardUiHost): BoardUiRefs {
     }
     host.finishCanvasLongPress(event);
     if (host.usesCanvasPointerInput()) host.onCanvasPointerUp(event, "up");
+    host.onInputSettled?.();
     const now = performance.now();
     if (pendingTabletTap && !pendingTabletTap.moved && !host.isPenActive() && host.getTool() === "select" && (now - pendingTabletTap.time) <= 350) {
       const screen = canvasLocalPoint(event);
@@ -647,9 +649,11 @@ export function buildBoardUi(host: BoardUiHost): BoardUiRefs {
     if (handTap && handTap.pointerId === event.pointerId) handTap = null;
     host.cancelCanvasLongPress(event.pointerId);
     if (host.usesCanvasPointerInput()) host.onCanvasPointerUp(event, "cancel");
+    host.onInputSettled?.();
   }, { passive: false });
   host.uiEvents.registerDomEvent(canvas, "lostpointercapture", (event) => {
     if (host.usesCanvasPointerInput()) host.onLostPointerCapture(event);
+    host.onInputSettled?.();
   });
   host.uiEvents.registerDomEvent(canvas, "wheel", (event) => host.onWheel(event), { passive: false });
   if (host.hasInputFrame()) {

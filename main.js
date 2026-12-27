@@ -6175,7 +6175,13 @@ function drawStrokeElement(ctx, stroke, settings, isComplete, strokePathCache, a
       outlineCount = centerline.length;
       path = centerlineToPath(centerline);
     }
-    if (isComplete) strokePathCache.set(stroke.id, { pointCount: stroke.points.length, path });
+    if (isComplete) {
+      if (strokePathCache.size >= 12e3) {
+        const oldest = strokePathCache.keys().next().value;
+        if (oldest !== void 0) strokePathCache.delete(oldest);
+      }
+      strokePathCache.set(stroke.id, { pointCount: stroke.points.length, path });
+    }
   }
   ctx.save();
   ctx.globalAlpha = brush2.opacity;
@@ -7354,7 +7360,44 @@ function toggleFollowObsidianTheme(paper) {
     paper.tone = "classic";
   }
 }
+var DOT_TILE_SIZE = 64;
+var MAX_DOT_TILES_PER_DOC = 8;
+var DOT_PATTERN_THRESHOLD = 400;
+var dotTileCache = /* @__PURE__ */ new WeakMap();
+function getDotTileCanvas(doc, color2, radiusPx) {
+  let map = dotTileCache.get(doc);
+  if (!map) {
+    map = /* @__PURE__ */ new Map();
+    dotTileCache.set(doc, map);
+  }
+  const key = `${color2}:${radiusPx}`;
+  const cached = map.get(key);
+  if (cached) return cached;
+  const tile = doc.createElement("canvas");
+  tile.width = DOT_TILE_SIZE;
+  tile.height = DOT_TILE_SIZE;
+  const tileCtx = tile.getContext("2d");
+  if (!tileCtx) return null;
+  tileCtx.fillStyle = color2;
+  tileCtx.beginPath();
+  tileCtx.arc(DOT_TILE_SIZE / 2, DOT_TILE_SIZE / 2, radiusPx, 0, Math.PI * 2);
+  tileCtx.fill();
+  if (map.size >= MAX_DOT_TILES_PER_DOC) {
+    const oldestKey = map.keys().next().value;
+    if (oldestKey !== void 0) {
+      const oldest = map.get(oldestKey);
+      if (oldest) {
+        oldest.width = 1;
+        oldest.height = 1;
+      }
+      map.delete(oldestKey);
+    }
+  }
+  map.set(key, tile);
+  return tile;
+}
 function drawPaperBackground(ctx, width, height, camera, paper, obsidianDark = isObsidianDarkTheme()) {
+  var _a, _b;
   const tone = PAPER_TONES[resolvePaperTone(paper, obsidianDark)];
   ctx.fillStyle = tone.bg;
   ctx.fillRect(0, 0, width, height);
@@ -7399,6 +7442,27 @@ function drawPaperBackground(ctx, width, height, camera, paper, obsidianDark = i
     const offsetX = (camera.x % dotStep + dotStep) % dotStep;
     const offsetY = (camera.y % dotStep + dotStep) % dotStep;
     const dotRadius = Math.max(1.1, Math.min(2.6, camera.zoom * 1.45));
+    const estimatedDots = width / dotStep * (height / dotStep);
+    if (estimatedDots > DOT_PATTERN_THRESHOLD && typeof DOMMatrix === "function" && typeof ctx.createPattern === "function") {
+      const doc = (_b = (_a = ctx.canvas) == null ? void 0 : _a.ownerDocument) != null ? _b : typeof document !== "undefined" ? document : null;
+      if (doc) {
+        const rTile = Math.min(
+          DOT_TILE_SIZE * 0.45,
+          Math.max(0.5, Math.round(dotRadius / dotStep * DOT_TILE_SIZE * 2) / 2)
+        );
+        const tile = getDotTileCanvas(doc, tone.dot, rTile);
+        const pattern = tile ? ctx.createPattern(tile, "repeat") : null;
+        if (pattern && typeof pattern.setTransform === "function") {
+          const scale = dotStep / DOT_TILE_SIZE;
+          pattern.setTransform(new DOMMatrix().translate(offsetX - dotStep / 2, offsetY - dotStep / 2).scale(scale, scale));
+          ctx.fillStyle = pattern;
+          ctx.globalAlpha = tone.dotAlpha;
+          ctx.fillRect(0, 0, width, height);
+          ctx.restore();
+          return;
+        }
+      }
+    }
     ctx.fillStyle = tone.dot;
     ctx.globalAlpha = tone.dotAlpha;
     ctx.beginPath();
@@ -9786,14 +9850,17 @@ var SceneCache = class {
     this.cachedHeight = source.height;
     return { canvas: this.canvas, reused: false, cachedCamera: this.cachedCamera, transformed: false };
   }
-  stamp(source, camera, draw) {
+  hasValidCache(source) {
+    return Boolean(this.valid && this.canvas && this.cachedWidth === source.width && this.cachedHeight === source.height);
+  }
+  stamp(source, camera, draw, cssWidth) {
     if (!this.valid || !this.canvas) return false;
     if (this.canvas.width !== source.width || this.canvas.height !== source.height) return false;
     if (this.key !== sceneCacheKey(source.width, source.height, camera)) return false;
     const context = this.canvas.getContext("2d");
     if (!context) return false;
-    const rect = source.getBoundingClientRect();
-    const ratio = source.width / Math.max(1, rect.width);
+    const width = cssWidth && cssWidth > 0 ? cssWidth : source.getBoundingClientRect().width;
+    const ratio = source.width / Math.max(1, width);
     context.save();
     context.setTransform(ratio, 0, 0, ratio, 0, 0);
     context.translate(camera.x, camera.y);
@@ -9828,7 +9895,8 @@ var SceneRenderer = class {
   render(frame) {
     var _a;
     const frameStartedAt = performance.now();
-    const rect = frame.canvas.getBoundingClientRect();
+    const hasCssSize = Boolean(frame.cssWidth && frame.cssWidth > 0 && frame.cssHeight && frame.cssHeight > 0);
+    const rect = hasCssSize ? { width: frame.cssWidth, height: frame.cssHeight } : frame.canvas.getBoundingClientRect();
     const ratio = frame.canvas.width / Math.max(1, rect.width);
     const cacheStartedAt = performance.now();
     const scene = this.cache.resolve(frame.canvas, frame.camera, (context2) => {
@@ -9867,8 +9935,11 @@ var SceneRenderer = class {
     context.restore();
     this.metrics.recordFrame(performance.now() - frameStartedAt);
   }
-  stampOnCache(canvas, camera, draw) {
-    return this.cache.stamp(canvas, camera, draw);
+  hasValidCache(canvas) {
+    return this.cache.hasValidCache(canvas);
+  }
+  stampOnCache(canvas, camera, draw, cssWidth) {
+    return this.cache.stamp(canvas, camera, draw, cssWidth);
   }
   invalidate() {
     this.cache.invalidate();
@@ -10663,6 +10734,7 @@ function createIsolatedDrawingCanvas(app, contentEl, pluginId, useIosTouchEvents
 function registerScribbleGuard(target, scope, host) {
   if (!host.useIosTouchEvents) return;
   const guard = (event) => {
+    var _a, _b;
     if (!isStylusOnlyTouchList(event.changedTouches)) return;
     if (event.cancelable) event.preventDefault();
     host.recordScribbleTouchCancel();
@@ -10676,8 +10748,10 @@ function registerScribbleGuard(target, scope, host) {
         host.onTouchMove(event, true);
       } else if (host.getActiveInputSource() === "touch" && event.type === "touchend") {
         host.onTouchEnd(event, "end", true);
+        (_a = host.onInputSettled) == null ? void 0 : _a.call(host);
       } else if (host.getActiveInputSource() === "touch" && event.type === "touchcancel") {
         host.onTouchEnd(event, "cancel", true);
+        (_b = host.onInputSettled) == null ? void 0 : _b.call(host);
       }
     }
     if (event.type !== "touchmove") {
@@ -10827,24 +10901,32 @@ function registerInputWindowEvents(host) {
     host.onPointerMove(event);
   }, { capture: true, passive: false });
   host.uiEvents.registerDomEvent(inputWindow, "pointerup", (event) => {
+    var _a;
     if (!host.isEditingAllowed() || host.usesCanvasPointerInput()) return;
     host.onPointerUp(event);
+    (_a = host.onInputSettled) == null ? void 0 : _a.call(host);
   }, { capture: true, passive: false });
   host.uiEvents.registerDomEvent(inputWindow, "pointercancel", (event) => {
+    var _a;
     if (!host.isEditingAllowed() || host.usesCanvasPointerInput()) return;
     host.onPointerUp(event, "cancel");
+    (_a = host.onInputSettled) == null ? void 0 : _a.call(host);
   }, { capture: true, passive: false });
   host.uiEvents.registerDomEvent(inputWindow, "touchmove", (event) => {
     if (!host.isEditingAllowed() || host.usesCanvasPointerInput()) return;
     host.onTouchMove(event);
   }, { capture: true, passive: false });
   host.uiEvents.registerDomEvent(inputWindow, "touchend", (event) => {
+    var _a;
     if (!host.isEditingAllowed() || host.usesCanvasPointerInput()) return;
     host.onTouchEnd(event, "end");
+    (_a = host.onInputSettled) == null ? void 0 : _a.call(host);
   }, { capture: true, passive: false });
   host.uiEvents.registerDomEvent(inputWindow, "touchcancel", (event) => {
+    var _a;
     if (!host.isEditingAllowed() || host.usesCanvasPointerInput()) return;
     host.onTouchEnd(event, "cancel");
+    (_a = host.onInputSettled) == null ? void 0 : _a.call(host);
   }, { capture: true, passive: false });
 }
 function registerHostScribbleAndPenButtons(host) {
@@ -19968,6 +20050,7 @@ function buildBoardUi(host) {
     if (host.usesCanvasPointerInput()) host.onCanvasPointerMove(event);
   }, { passive: false });
   host.uiEvents.registerDomEvent(canvas, "pointerup", (event) => {
+    var _a2;
     if (!host.isEditingAllowed()) return;
     let pendingTabletTap = null;
     if (tabletFingerTap && tabletFingerTap.pointerId === event.pointerId) {
@@ -19981,6 +20064,7 @@ function buildBoardUi(host) {
     }
     host.finishCanvasLongPress(event);
     if (host.usesCanvasPointerInput()) host.onCanvasPointerUp(event, "up");
+    (_a2 = host.onInputSettled) == null ? void 0 : _a2.call(host);
     const now = performance.now();
     if (pendingTabletTap && !pendingTabletTap.moved && !host.isPenActive() && host.getTool() === "select" && now - pendingTabletTap.time <= 350) {
       const screen2 = canvasLocalPoint(event);
@@ -20001,14 +20085,18 @@ function buildBoardUi(host) {
     }
   }, { passive: false });
   host.uiEvents.registerDomEvent(canvas, "pointercancel", (event) => {
+    var _a2;
     if (!host.isEditingAllowed()) return;
     if (tabletFingerTap && tabletFingerTap.pointerId === event.pointerId) tabletFingerTap = null;
     if (handTap && handTap.pointerId === event.pointerId) handTap = null;
     host.cancelCanvasLongPress(event.pointerId);
     if (host.usesCanvasPointerInput()) host.onCanvasPointerUp(event, "cancel");
+    (_a2 = host.onInputSettled) == null ? void 0 : _a2.call(host);
   }, { passive: false });
   host.uiEvents.registerDomEvent(canvas, "lostpointercapture", (event) => {
+    var _a2;
     if (host.usesCanvasPointerInput()) host.onLostPointerCapture(event);
+    (_a2 = host.onInputSettled) == null ? void 0 : _a2.call(host);
   });
   host.uiEvents.registerDomEvent(canvas, "wheel", (event) => host.onWheel(event), { passive: false });
   if (host.hasInputFrame()) {
@@ -20110,6 +20198,7 @@ var BoardViewportController = class {
     this.resizePersistenceFrame = 0;
     this.cameraInteracting = false;
     this.cameraSettleTimer = 0;
+    this.cameraSettleDeferred = false;
     this.lastZoomPercent = -1;
     this.lastTouchCenter = null;
     this.lastPinchDistance = 0;
@@ -20178,6 +20267,7 @@ var BoardViewportController = class {
     }
     window.clearTimeout(this.cameraSettleTimer);
     this.cameraSettleTimer = 0;
+    this.cameraSettleDeferred = false;
     this.cameraInteracting = false;
     this.host.invalidateSceneCache();
     if (this.canPersistCamera()) this.host.queueSave();
@@ -20187,14 +20277,26 @@ var BoardViewportController = class {
   markCameraInteracting() {
     var _a, _b, _c;
     this.cameraInteracting = true;
+    this.cameraSettleDeferred = false;
     window.clearTimeout(this.cameraSettleTimer);
     const settleMs = (_c = (_b = (_a = this.host).getCameraSettleMs) == null ? void 0 : _b.call(_a)) != null ? _c : 110;
     this.cameraSettleTimer = window.setTimeout(() => {
+      var _a2, _b2, _c2, _d;
       this.cameraSettleTimer = 0;
+      if ((_b2 = (_a2 = this.host).isInputActive) == null ? void 0 : _b2.call(_a2)) {
+        this.cameraSettleDeferred = true;
+        return;
+      }
       this.cameraInteracting = false;
-      this.host.invalidateSceneCache();
+      (_d = (_c2 = this.host).onCameraSettled) == null ? void 0 : _d.call(_c2);
       this.host.scheduleRender();
     }, settleMs);
+  }
+  flushDeferredCameraSettle() {
+    var _a, _b;
+    if (!this.cameraSettleDeferred || ((_b = (_a = this.host).isInputActive) == null ? void 0 : _b.call(_a))) return;
+    this.cameraSettleDeferred = false;
+    this.markCameraInteracting();
   }
   viewportBounds(padding = 80) {
     const canvas = this.host.getCanvas();
@@ -20309,6 +20411,7 @@ var BoardViewportController = class {
   reset(clearCssSize = true) {
     window.clearTimeout(this.cameraSettleTimer);
     this.cameraSettleTimer = 0;
+    this.cameraSettleDeferred = false;
     this.cameraInteracting = false;
     if (this.resizePersistenceFrame) window.cancelAnimationFrame(this.resizePersistenceFrame);
     this.resizePersistenceFrame = 0;
@@ -20771,7 +20874,7 @@ var InputDiagnosticsTracker = class {
     const canvas = this.host.getCanvas();
     const phase = event.eventPhase === Event.CAPTURING_PHASE ? "capture" : event.eventPhase === Event.AT_TARGET ? "target" : event.eventPhase === Event.BUBBLING_PHASE ? "bubble" : "none";
     const captured = (canvas == null ? void 0 : canvas.hasPointerCapture(event.pointerId)) ? 1 : 0;
-    this.lastHitTarget = formatTraceTarget((_a = canvas == null ? void 0 : canvas.ownerDocument.elementFromPoint(event.clientX, event.clientY)) != null ? _a : null);
+    this.lastHitTarget = this.diagnosticsVisible || event.target !== canvas ? formatTraceTarget((_a = canvas == null ? void 0 : canvas.ownerDocument.elementFromPoint(event.clientX, event.clientY)) != null ? _a : null) : formatTraceTarget(event.target);
     return `id=${event.pointerId} type=${event.pointerType || "unknown"} pressure=${formatTraceNumber(event.pressure, 3)} buttons=${event.buttons} phase=${phase} captured=${captured} target=${formatTraceTarget(event.target)} hit=${this.lastHitTarget} ts=${formatTraceNumber(event.timeStamp, 1)}`;
   }
   touchDetails(event) {
@@ -22202,6 +22305,9 @@ var InfiniteBoardView = class extends import_obsidian29.FileView {
     this.sceneRenderer = new SceneRenderer();
     this.lastDynamicStrokeId = null;
     this.lastStaticSceneCount = -1;
+    this.deferredStaticStrokes = [];
+    this.pendingImageRefresh = false;
+    this.imageRefreshTimer = 0;
     this.toolControllers = new ToolControllerRegistry();
     this.laserFrame = 0;
     this.activeInputPersistent = true;
@@ -22220,10 +22326,14 @@ var InfiniteBoardView = class extends import_obsidian29.FileView {
         const file = this.app.vault.getAbstractFileByPath(path);
         return file instanceof import_obsidian29.TFile ? this.app.vault.getResourcePath(file) : null;
       },
-      onImageReady: () => {
-        this.invalidateSceneCache();
-        this.scheduleRender();
-      }
+      onImageReady: () => this.scheduleImageAssetRefresh(),
+      cacheLimits: import_obsidian29.Platform.isIosApp || import_obsidian29.Platform.isMobile ? {
+        maxImages: 16,
+        maxDecodedBytes: 64 * 1024 * 1024,
+        hardMaxDecodedBytes: 144 * 1024 * 1024,
+        maxMipmapBytes: 32 * 1024 * 1024,
+        maxConcurrentLoads: 4
+      } : void 0
     });
     this.notePreviews = new NotePreviewCache(this.app, () => {
       this.invalidateSceneCache();
@@ -22287,7 +22397,7 @@ var InfiniteBoardView = class extends import_obsidian29.FileView {
       isEditingAllowed: () => this.editingAllowed,
       isInputActive: () => {
         var _a;
-        return this.drawingPointer !== null || this.penPointer !== null || Boolean((_a = this.textEditorOverlay) == null ? void 0 : _a.isActive());
+        return this.drawingPointer !== null || this.penPointer !== null || this.stylusTouchId !== null || this.touchPointers.size > 0 || this.useIosTouchEvents && this.viewport.cameraInteracting || Boolean((_a = this.textEditorOverlay) == null ? void 0 : _a.isActive());
       },
       isInputOrPreviewActive: () => this.isInputOrPreviewActive(),
       onDeferRecoveryCaptureAfterInput: () => {
@@ -22347,6 +22457,10 @@ var InfiniteBoardView = class extends import_obsidian29.FileView {
       isReadOnlyNavigation: () => import_obsidian29.Platform.isPhone && !this.phoneAnnotateMode,
       canPersistCameraChange: () => this.canPersistCameraChange(),
       getCameraSettleMs: () => import_obsidian29.Platform.isIosApp || import_obsidian29.Platform.isMobile ? 180 : 110,
+      isInputActive: () => this.isViewportInputActive(),
+      onCameraSettled: () => {
+        if (this.pendingImageRefresh && !this.isViewportInputActive()) this.scheduleImageAssetRefresh();
+      },
       onZoomChanged: (percent) => this.flashPhoneZoomToast(percent),
       markDirty: () => this.markCameraDirty(),
       queueSave: () => this.queueSave(),
@@ -22909,6 +23023,10 @@ var InfiniteBoardView = class extends import_obsidian29.FileView {
     this.selectionActions.resetSession();
     this.orthoCache = null;
     this.elementLookupCache = null;
+    this.deferredStaticStrokes.length = 0;
+    window.clearTimeout(this.imageRefreshTimer);
+    this.imageRefreshTimer = 0;
+    this.pendingImageRefresh = false;
     (_e = this.shapeBarView) == null ? void 0 : _e.setConnectModeActive(false);
     (_f = this.shapeBarView) == null ? void 0 : _f.dispose();
     this.shapeBarView = null;
@@ -23133,6 +23251,10 @@ var InfiniteBoardView = class extends import_obsidian29.FileView {
     this.selectionActions.resetSession();
     this.orthoCache = null;
     this.elementLookupCache = null;
+    this.deferredStaticStrokes.length = 0;
+    window.clearTimeout(this.imageRefreshTimer);
+    this.imageRefreshTimer = 0;
+    this.pendingImageRefresh = false;
     (_k = this.shapeBarView) == null ? void 0 : _k.setConnectModeActive(false);
     (_l = this.shapeBarView) == null ? void 0 : _l.dispose();
     this.shapeBarView = null;
@@ -23302,6 +23424,7 @@ var InfiniteBoardView = class extends import_obsidian29.FileView {
       onCanvasPointerMove: (event) => this.onCanvasPointerMove(event),
       onCanvasPointerUp: (event, kind) => this.onCanvasPointerUp(event, kind),
       onLostPointerCapture: (event) => this.onLostPointerCapture(event),
+      onInputSettled: () => this.flushDeferredAfterInput(),
       onWheel: (event) => this.viewport.onWheel(event),
       registerInputDocumentDropTarget: (target) => this.registerInputDocumentDropTarget(target),
       registerImageDropTarget: (target) => this.registerImageDropTarget(target),
@@ -23491,6 +23614,7 @@ var InfiniteBoardView = class extends import_obsidian29.FileView {
       onTouchStart: (event, fallback) => this.onTouchStart(event, fallback),
       onTouchMove: (event, fallback) => this.onTouchMove(event, fallback),
       onTouchEnd: (event, kind, fallback) => this.onTouchEnd(event, kind, fallback),
+      onInputSettled: () => this.flushDeferredAfterInput(),
       onInputFrameCreated: (frame) => {
         this.inputFrame = frame;
       }
@@ -24260,24 +24384,37 @@ var InfiniteBoardView = class extends import_obsidian29.FileView {
     this.lastDynamicStrokeId = null;
     if (!snapped && candidateId && !this.currentStroke && !this.selectionActions.draggingSelectionActive && !((_a = this.textEditorOverlay) == null ? void 0 : _a.isActive()) && this.canvas) {
       const lastEl = this.data.elements.length > 0 ? this.data.elements[this.data.elements.length - 1] : null;
-      if ((lastEl == null ? void 0 : lastEl.type) === "stroke" && lastEl.id === candidateId && this.data.elements.length === this.lastStaticSceneCount + 1) {
-        const stamped = this.sceneRenderer.stampOnCache(this.canvas, this.data.camera, (ctx) => {
-          this.drawStroke(ctx, lastEl, this.effectiveDarkCanvas());
-        });
-        if (stamped) {
-          this.lastStaticSceneCount += 1;
+      if ((lastEl == null ? void 0 : lastEl.type) === "stroke" && lastEl.id === candidateId) {
+        if (this.deferredStaticStrokes.length === 0 && this.data.elements.length === this.lastStaticSceneCount + 1) {
+          const stamped = this.sceneRenderer.stampOnCache(this.canvas, this.data.camera, (ctx) => {
+            this.drawStroke(ctx, lastEl, this.effectiveDarkCanvas());
+          }, this.viewport.lastCanvasCssWidth);
+          if (stamped) {
+            this.lastStaticSceneCount += 1;
+            this.flushDeferredAfterInput();
+            return;
+          }
+        } else if (this.viewport.cameraInteracting && this.deferredStaticStrokes.length < 32 && this.sceneRenderer.hasValidCache(this.canvas) && this.data.elements.length === this.lastStaticSceneCount + this.deferredStaticStrokes.length + 1) {
+          this.deferredStaticStrokes.push(lastEl);
+          this.flushDeferredAfterInput();
           return;
         }
       }
     }
+    this.deferredStaticStrokes.length = 0;
     this.lastStaticSceneCount = -1;
     this.sceneRenderer.invalidate();
+    if (!this.currentStroke) this.flushDeferredAfterInput();
   }
   rebuildSpatialIndex() {
     this.orthoCache = null;
     this.elementLookupCache = null;
     this.lastDynamicStrokeId = null;
     this.lastStaticSceneCount = -1;
+    this.deferredStaticStrokes.length = 0;
+    window.clearTimeout(this.imageRefreshTimer);
+    this.imageRefreshTimer = 0;
+    this.pendingImageRefresh = false;
     this.spatialIndex.rebuild(this.data.elements);
   }
   scheduleRender() {
@@ -24299,6 +24436,8 @@ var InfiniteBoardView = class extends import_obsidian29.FileView {
       canvas: this.canvas,
       context: this.context,
       camera: this.data.camera,
+      cssWidth: this.viewport.lastCanvasCssWidth,
+      cssHeight: this.viewport.lastCanvasCssHeight,
       isCameraInteracting: this.viewport.cameraInteracting,
       paperColor,
       drawBackground: (context, width, height) => {
@@ -24311,6 +24450,8 @@ var InfiniteBoardView = class extends import_obsidian29.FileView {
       },
       drawStaticWorld: (context) => {
         var _a2, _b2, _c2;
+        this.deferredStaticStrokes.length = 0;
+        this.pendingImageRefresh = false;
         const editingId = (_b2 = (_a2 = this.textEditorOverlay) == null ? void 0 : _a2.activeElementId()) != null ? _b2 : null;
         this.lastStaticSceneCount = !dragSet && !connectedDragIds && !editingId ? this.data.elements.length - (this.currentStroke ? 1 : 0) : -1;
         for (const element of this.visibleElements()) {
@@ -24347,6 +24488,11 @@ var InfiniteBoardView = class extends import_obsidian29.FileView {
             const element = lookup.get(id);
             if (!element || element.type !== "shape") continue;
             drawShapeElement(context, element, editingId === element.id, this.orthoPointsFor(element), darkCanvas);
+          }
+        }
+        if (this.deferredStaticStrokes.length > 0) {
+          for (const stroke of this.deferredStaticStrokes) {
+            this.drawStroke(context, stroke, darkCanvas);
           }
         }
         if (this.currentStroke) {
@@ -25399,8 +25545,35 @@ var InfiniteBoardView = class extends import_obsidian29.FileView {
       "ordinary"
     );
   }
+  isViewportInputActive() {
+    return this.touchPointers.size > 0 || this.drawingPointer !== null || this.penPointer !== null || this.stylusTouchId !== null || this.currentStroke !== null;
+  }
+  scheduleImageAssetRefresh() {
+    if (this.isViewportInputActive() || this.viewport.cameraInteracting) {
+      this.pendingImageRefresh = true;
+      return;
+    }
+    if (this.imageRefreshTimer) return;
+    this.imageRefreshTimer = window.setTimeout(() => {
+      this.imageRefreshTimer = 0;
+      if (this.isViewportInputActive() || this.viewport.cameraInteracting) {
+        this.pendingImageRefresh = true;
+        return;
+      }
+      this.pendingImageRefresh = false;
+      this.invalidateSceneCache();
+      this.scheduleRender();
+    }, 50);
+  }
+  flushDeferredAfterInput() {
+    this.viewport.flushDeferredCameraSettle();
+    if (this.pendingImageRefresh && !this.isViewportInputActive() && !this.viewport.cameraInteracting) {
+      this.scheduleImageAssetRefresh();
+    }
+  }
   scheduleSave(delay = 1200) {
-    this.syncController.scheduleSave(delay);
+    const effectiveDelay = this.useIosTouchEvents ? Math.max(delay, 3e3) : delay;
+    this.syncController.scheduleSave(effectiveDelay);
     if (this.pendingPostInputRecovery && !this.isInputOrPreviewActive()) {
       this.pendingPostInputRecovery = false;
       this.scheduleRecoveryCheckpoint(200);

@@ -271,7 +271,9 @@ export class InputDiagnosticsTracker {
     const canvas = this.host.getCanvas();
     const phase = event.eventPhase === Event.CAPTURING_PHASE ? "capture" : event.eventPhase === Event.AT_TARGET ? "target" : event.eventPhase === Event.BUBBLING_PHASE ? "bubble" : "none";
     const captured = canvas?.hasPointerCapture(event.pointerId) ? 1 : 0;
-    this.lastHitTarget = formatTraceTarget(canvas?.ownerDocument.elementFromPoint(event.clientX, event.clientY) ?? null);
+    this.lastHitTarget = (this.diagnosticsVisible || event.target !== canvas)
+      ? formatTraceTarget(canvas?.ownerDocument.elementFromPoint(event.clientX, event.clientY) ?? null)
+      : formatTraceTarget(event.target);
     return `id=${event.pointerId} type=${event.pointerType || "unknown"} pressure=${formatTraceNumber(event.pressure, 3)} buttons=${event.buttons} phase=${phase} captured=${captured} target=${formatTraceTarget(event.target)} hit=${this.lastHitTarget} ts=${formatTraceNumber(event.timeStamp, 1)}`;
   }
 

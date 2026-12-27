@@ -6,6 +6,8 @@ export interface SceneRenderFrame {
   canvas: HTMLCanvasElement;
   context: CanvasRenderingContext2D;
   camera: Camera;
+  cssWidth?: number;
+  cssHeight?: number;
   isCameraInteracting?: boolean;
   paperColor?: string;
   drawBackground: (context: CanvasRenderingContext2D, width: number, height: number) => void;
@@ -19,7 +21,10 @@ export class SceneRenderer {
 
   render(frame: SceneRenderFrame): void {
     const frameStartedAt = performance.now();
-    const rect = frame.canvas.getBoundingClientRect();
+    const hasCssSize = Boolean(frame.cssWidth && frame.cssWidth > 0 && frame.cssHeight && frame.cssHeight > 0);
+    const rect = hasCssSize
+      ? { width: frame.cssWidth!, height: frame.cssHeight! }
+      : frame.canvas.getBoundingClientRect();
     const ratio = frame.canvas.width / Math.max(1, rect.width);
     const cacheStartedAt = performance.now();
     const scene = this.cache.resolve(frame.canvas, frame.camera, (context) => {
@@ -60,12 +65,17 @@ export class SceneRenderer {
     this.metrics.recordFrame(performance.now() - frameStartedAt);
   }
 
+  hasValidCache(canvas: HTMLCanvasElement): boolean {
+    return this.cache.hasValidCache(canvas);
+  }
+
   stampOnCache(
     canvas: HTMLCanvasElement,
     camera: Camera,
-    draw: (context: CanvasRenderingContext2D) => void
+    draw: (context: CanvasRenderingContext2D) => void,
+    cssWidth?: number
   ): boolean {
-    return this.cache.stamp(canvas, camera, draw);
+    return this.cache.stamp(canvas, camera, draw, cssWidth);
   }
 
   invalidate(): void {

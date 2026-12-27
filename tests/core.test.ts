@@ -9,7 +9,7 @@ import { arrangeElementsInGrid } from "../src/selection/grid-arrange";
 import { adjustSelectedFontOrWidth, recolorSelectedStrokes, scaleSelectedStrokesSize, setSelectedFontSize, stepSelectedFontSize } from "../src/selection/stroke-style";
 import { expandIdsWithGroups, groupElementIds, hasGroupInSelection, pruneBoardGroups, ungroupElementIds } from "../src/selection/group-store";
 import { buildExportTargetPath, buildSinglePagePdfFromJpeg, DEFAULT_EXPORT_FOLDER, MAX_EXPORT_DIMENSION, MAX_EXPORT_PIXELS_DESKTOP, MAX_EXPORT_PIXELS_MOBILE, normalizeExportFolderPath, planExportDimensions } from "../src/export/board-exporter";
-import { nextPaperPattern, PAPER_TONES } from "../src/rendering/paper-background";
+import { drawPaperBackground, nextPaperPattern, PAPER_TONES } from "../src/rendering/paper-background";
 import { normalizeLocaleTag, resolveLocale, setActiveLanguage, t } from "../src/i18n";
 import { ZH } from "../src/i18n/zh";
 import { EN } from "../src/i18n/en";
@@ -71,7 +71,7 @@ import { RapidTapSequence } from "../src/ui/rapid-tap-sequence";
 import { inferredColorSource, isColorTool, MORE_COLORS, TOOLBAR_PRESET_COLORS } from "../src/ui/creative-toolbar";
 import { clampMinimapViewport, computeMinimapBounds } from "../src/ui/board-minimap-bounds";
 import { computeContentChecksum, computeContentMetrics, utf8ByteLength } from "../src/persistence/recovery-validation";
-import { nextZoomStep, ZOOM_PRESET_STEPS } from "../src/view/board-viewport-controller";
+import { BoardViewportController, nextZoomStep, ZOOM_PRESET_STEPS } from "../src/view/board-viewport-controller";
 import { test } from "./test-harness";
 
 test("iPad clipboard fallback uses a system-editable target; other platforms keep the clipboard action", () => {
@@ -3692,4 +3692,154 @@ test("SceneCache.stamp draws incrementally only when camera and dimensions match
   assert.equal(cache.resolve(source, { x: 10, y: 20, zoom: 2 }, () => ops.push("rebuild")).reused, true, "cache remains valid after stamp");
   assert.equal(cache.stamp(source, { x: 11, y: 20, zoom: 2 }, () => ops.push("bad")), false, "rejects mismatched camera");
   cache.release();
+});
+
+test("SceneCache.hasValidCache tracks build, invalidation, and dimension changes", () => {
+  const offscreen = { width: 0, height: 0, getContext: () => ({}) };
+  const source = {
+    width: 800,
+    height: 600,
+    getBoundingClientRect: () => ({ width: 400, height: 300 }),
+    ownerDocument: { createElement: () => offscreen }
+  } as unknown as HTMLCanvasElement;
+  const cache = new SceneCache();
+  assert.equal(cache.hasValidCache(source), false);
+  cache.resolve(source, { x: 0, y: 0, zoom: 1 }, () => {});
+  assert.equal(cache.hasValidCache(source), true);
+  assert.equal(cache.hasValidCache({ ...source, width: 1024 } as HTMLCanvasElement), false);
+  cache.invalidate();
+  assert.equal(cache.hasValidCache(source), false);
+  cache.release();
+});
+
+test("BoardViewportController defers camera settle while input is active and skips redundant cache invalidation", () => {
+  const prevWindow = (globalThis as { window?: unknown }).window;
+  let nextId = 1;
+  const timers = new Map<number, () => void>();
+  (globalThis as { window?: unknown }).window = {
+    setTimeout: (fn: () => void) => {
+      const id = nextId++;
+      timers.set(id, fn);
+      return id;
+    },
+    clearTimeout: (id: number) => {
+      timers.delete(id);
+    },
+    requestAnimationFrame: () => 0,
+    cancelAnimationFrame: () => {}
+  };
+  try {
+    let inputActive = true;
+    let invalidateCount = 0;
+    let settledCount = 0;
+    let renderCount = 0;
+    const controller = new BoardViewportController({
+      getCanvas: () => undefined,
+      getData: () => emptyBoard(),
+      isEditingAllowed: () => true,
+      getCameraSettleMs: () => 180,
+      isInputActive: () => inputActive,
+      onCameraSettled: () => { settledCount += 1; },
+      markDirty: () => {},
+      queueSave: () => {},
+      scheduleSave: () => {},
+      invalidateSceneCache: () => { invalidateCount += 1; },
+      scheduleRender: () => { renderCount += 1; },
+      scheduleDiagnostics: () => {}
+    });
+
+    controller.markCameraInteracting();
+    assert.equal(controller.cameraInteracting, true);
+    assert.equal(timers.size, 1);
+
+    // Timer expires while Pencil/touch input is still active: must stay interacting and not invalidate.
+    const firstCb = [...timers.values()][0];
+    timers.clear();
+    firstCb();
+    assert.equal(controller.cameraInteracting, true);
+    assert.equal(invalidateCount, 0);
+    assert.equal(settledCount, 0);
+    assert.equal(renderCount, 0);
+
+    // Flushing while still active is a no-op.
+    controller.flushDeferredCameraSettle();
+    assert.equal(timers.size, 0);
+
+    // Once input ends, flushing re-arms the settle timer and settles cleanly without invalidateSceneCache().
+    inputActive = false;
+    controller.flushDeferredCameraSettle();
+    assert.equal(controller.cameraInteracting, true);
+    assert.equal(timers.size, 1);
+    const secondCb = [...timers.values()][0];
+    timers.clear();
+    secondCb();
+    assert.equal(controller.cameraInteracting, false);
+    assert.equal(invalidateCount, 0);
+    assert.equal(settledCount, 1);
+    assert.equal(renderCount, 1);
+  } finally {
+    if (prevWindow === undefined) delete (globalThis as { window?: unknown }).window;
+    else (globalThis as { window?: unknown }).window = prevWindow;
+  }
+});
+
+test("drawPaperBackground uses CanvasPattern fast path for dense dots and falls back to arc for sparse dots", () => {
+  const prevDOMMatrix = (globalThis as { DOMMatrix?: unknown }).DOMMatrix;
+  class FakeDOMMatrix {
+    ops: string[] = [];
+    translate(x: number, y: number) { this.ops.push(`t:${Math.round(x)},${Math.round(y)}`); return this; }
+    scale(x: number, y: number) { this.ops.push(`s:${x.toFixed(3)},${y.toFixed(3)}`); return this; }
+  }
+  (globalThis as { DOMMatrix?: unknown }).DOMMatrix = FakeDOMMatrix;
+  try {
+    const makeCtx = (hasPattern: boolean) => {
+      const stats = { arcCalls: 0, createPatternCalls: 0, setTransformCalls: 0, fillRectCalls: 0 };
+      const tileCanvas = {
+        width: 0,
+        height: 0,
+        getContext: () => ({ fillStyle: "", beginPath: () => {}, arc: () => {}, fill: () => {} })
+      };
+      const fakeDoc = { createElement: () => tileCanvas };
+      const ctx = {
+        canvas: { ownerDocument: fakeDoc },
+        fillStyle: "" as unknown,
+        globalAlpha: 1,
+        save: () => {},
+        restore: () => {},
+        beginPath: () => {},
+        moveTo: () => {},
+        arc: () => { stats.arcCalls += 1; },
+        fill: () => {},
+        fillRect: () => { stats.fillRectCalls += 1; },
+        ...(hasPattern ? {
+          createPattern: () => {
+            stats.createPatternCalls += 1;
+            return {
+              setTransform: () => { stats.setTransformCalls += 1; }
+            };
+          }
+        } : {})
+      } as unknown as CanvasRenderingContext2D;
+      return { ctx, stats };
+    };
+
+    const dense = makeCtx(true);
+    drawPaperBackground(dense.ctx, 1366, 1024, { x: -200, y: -200, zoom: 0.42 }, { pattern: "dots", tone: "warm", density: "compact", followObsidianTheme: false }, false);
+    assert.equal(dense.stats.createPatternCalls, 1);
+    assert.equal(dense.stats.setTransformCalls, 1);
+    assert.equal(dense.stats.arcCalls, 0);
+    assert.equal(dense.stats.fillRectCalls, 2);
+
+    const sparse = makeCtx(true);
+    drawPaperBackground(sparse.ctx, 200, 200, { x: 0, y: 0, zoom: 1 }, { pattern: "dots", tone: "classic", density: "standard", followObsidianTheme: false }, false);
+    assert.equal(sparse.stats.createPatternCalls, 0);
+    assert.ok(sparse.stats.arcCalls > 0);
+
+    const fallback = makeCtx(false);
+    drawPaperBackground(fallback.ctx, 1366, 1024, { x: -200, y: -200, zoom: 0.42 }, { pattern: "dots", tone: "warm", density: "compact", followObsidianTheme: false }, false);
+    assert.ok(fallback.stats.arcCalls > 0);
+  } finally {
+    if (prevDOMMatrix === undefined) delete (globalThis as { DOMMatrix?: unknown }).DOMMatrix;
+    else (globalThis as { DOMMatrix?: unknown }).DOMMatrix = prevDOMMatrix;
+  }
 });
