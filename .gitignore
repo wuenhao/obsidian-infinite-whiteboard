@@ -1,5 +1,7 @@
 node_modules/
+test-vaults/
 .DS_Store
 *.zip
 *.textClipping
+acceptance-reports/
 

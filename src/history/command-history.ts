@@ -1,8 +1,10 @@
 export interface Command<State> {
   readonly label: string;
   readonly estimatedBytes?: number;
+  readonly persistsToBoard?: boolean;
   execute(state: State): State;
   undo(state: State): State;
+  collectAssetRefs?(out: Set<string>): void;
 }
 
 interface HistoryEntry<State> {
@@ -39,6 +41,14 @@ export class CommandHistory<State> {
     }
   }
 
+  peekUndo(): Command<State> | null {
+    return this.undoStack.length ? this.undoStack[this.undoStack.length - 1].command : null;
+  }
+
+  peekRedo(): Command<State> | null {
+    return this.redoStack.length ? this.redoStack[this.redoStack.length - 1].command : null;
+  }
+
   undo(state: State): State {
     const entry = this.undoStack.pop();
     if (!entry) return state;
@@ -53,6 +63,13 @@ export class CommandHistory<State> {
     const next = entry.command.execute(state);
     this.undoStack.push(entry);
     return next;
+  }
+
+  collectAssetRefs(): Set<string> {
+    const out = new Set<string>();
+    for (const entry of this.undoStack) entry.command.collectAssetRefs?.(out);
+    for (const entry of this.redoStack) entry.command.collectAssetRefs?.(out);
+    return out;
   }
 
   clear(): void {

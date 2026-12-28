@@ -1,148 +1,5 @@
 import assert from "node:assert/strict";
-import vm from "node:vm";
-import esbuild from "esbuild";
-
-// Exercise the actual FileView adapter with deferred in-memory Vault I/O.
-// No Obsidian Vault files or user settings are read or written.
-const result = await esbuild.build({
-  entryPoints: ["main.ts"], bundle: true, platform: "node", format: "cjs",
-  target: "node20", external: ["obsidian"], write: false, logLevel: "silent"
-});
-const notices = [];
-const loggedErrors = [];
-
-class ImageStub {
-  naturalWidth = 800;
-  naturalHeight = 600;
-  set src(_value) { queueMicrotask(() => this.onload?.()); }
-}
-
-class FileViewStub {
-  constructor(leaf) { this.leaf = leaf; this.app = leaf.app; this.file = null; }
-  async onOpen() {}
-  async onLoadFile(file) { this.file = file; }
-  async onUnloadFile(file) { if (this.file === file) this.file = null; }
-  registerInterval() {}
-  registerDomEvent() {}
-  registerEvent() {}
-}
-
-const context = {
-  module: { exports: {} },
-  require(id) {
-    assert.equal(id, "obsidian");
-    return {
-      FileView: FileViewStub, Modal: class {}, Plugin: class {}, Notice: class {
-        constructor(message) { notices.push(message); }
-      },
-      TFile: class {}, TFolder: class {}, Platform: { isIosApp: false },
-      normalizePath: (path) => path, setIcon: () => {}
-    };
-  },
-  window: { clearTimeout, setTimeout, setInterval: () => 1, cancelAnimationFrame: () => {}, moment: () => ({ format: () => "test" }) },
-  document: { visibilityState: "visible" },
-  Image: ImageStub, URL: { createObjectURL: () => "blob:test", revokeObjectURL: () => {} },
-  performance, crypto: globalThis.crypto, structuredClone,
-  console: {
-    log: (...args) => console.log(...args),
-    info: (...args) => console.info(...args),
-    warn: (...args) => console.warn(...args),
-    error: (...args) => loggedErrors.push(args)
-  },
-  setTimeout, clearTimeout, queueMicrotask
-};
-vm.runInNewContext(`${result.outputFiles[0].text}\nmodule.exports.TestView = InfiniteBoardView; module.exports.settings = DEFAULT_SETTINGS;`, context);
-const { TestView, settings } = context.module.exports;
-
-function fixture(documentId) {
-  return JSON.stringify({
-    schemaVersion: 5, updatedAt: "2026-09-23T00:00:00.000Z",
-    revision: { documentId, revisionId: `${documentId}-root`, parentRevisionId: null, ancestors: [], generation: 0 },
-    camera: { x: 0, y: 0, zoom: 1 }, elements: []
-  });
-}
-
-function deferred() {
-  let resolve;
-  const promise = new Promise((done) => { resolve = done; });
-  return { promise, resolve };
-}
-
-async function waitFor(promise, label) {
-  let timer;
-  try {
-    await Promise.race([
-      promise,
-      new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`Timed out waiting for ${label}`)), 2000); })
-    ]);
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-function harness() {
-  notices.length = 0;
-  loggedErrors.length = 0;
-  const files = {
-    a: { path: "Boards/a.board", basename: "a", parent: { path: "Boards" } },
-    b: { path: "Boards/b.board", basename: "b", parent: { path: "Boards" } }
-  };
-  const contents = new Map([[files.a.path, fixture("a")], [files.b.path, fixture("b")]]);
-  const writes = [];
-  const created = [];
-  const binaryPaths = [];
-  let delayedRead = null;
-  let delayedWrite = null;
-  let delayedBinary = null;
-  let activeLeafChanged = null;
-  const vault = {
-    async read(file) {
-      if (file === files.a && delayedRead) return delayedRead.promise;
-      return contents.get(file.path);
-    },
-    async modify(file, content) {
-      if (file === files.a && delayedWrite) {
-        delayedWrite.started.resolve();
-        await delayedWrite.gate.promise;
-      }
-      contents.set(file.path, content);
-      writes.push(file.path);
-    },
-    async create(path, content) { created.push(path); contents.set(path, content); },
-    async createFolder() {},
-    async createBinary(path) {
-      if (delayedBinary) {
-        delayedBinary.started.resolve();
-        await delayedBinary.gate.promise;
-      }
-      binaryPaths.push(path);
-    },
-    getAbstractFileByPath: () => null,
-    on: () => ({})
-  };
-  const workspace = { on: (name, callback) => {
-    if (name === "active-leaf-change") activeLeafChanged = callback;
-    return {};
-  } };
-  const view = new TestView({ app: { vault, workspace } }, { settings: structuredClone(settings) });
-  for (const name of ["setSaveState", "traceInput", "scheduleDiagnostics", "scheduleRender", "buildUi", "registerBoardTitleRename"]) {
-    view[name] = () => {};
-  }
-  view.setTool = () => {};
-  view.queueSave = () => {};
-  view.boardAssets.refresh = () => {};
-  return {
-    view, files, contents, writes, created, binaryPaths, notices, loggedErrors,
-    delayRead: () => (delayedRead = deferred()),
-    delayWrite: () => (delayedWrite = { gate: deferred(), started: deferred() }),
-    delayBinaryWrite: () => (delayedBinary = { gate: deferred(), started: deferred() }),
-    activateOtherLeaf: () => activeLeafChanged?.({})
-  };
-}
-
-function imageFile(name) {
-  return { name, type: "image/png", arrayBuffer: async () => new ArrayBuffer(4) };
-}
+import { context, deferred, harness, imageFile, waitFor } from "../tests/helpers/view-harness.mjs";
 
 {
   const { view, files, binaryPaths, notices, delayBinaryWrite, activateOtherLeaf } = harness();
@@ -314,4 +171,141 @@ function imageFile(name) {
   assert.equal(view.file, null);
   assert.equal(JSON.parse(contents.get(files.a.path)).revision.generation, 1);
   console.log("✓ unload waits for its in-flight write before releasing the file");
+}
+
+{
+  const { view, files } = harness();
+  delete view.traceInput;
+  await view.onLoadFile(files.a);
+  view.data.camera.x = 24;
+  view.markDirty();
+  view.syncController.saveTimer = 0;
+  view.finishActiveInput(false);
+  assert.ok(view.syncController.saveTimer !== 0, "M01: non-mutating finishActiveInput(false) must restore pending auto-save when dirty");
+  view.syncController.clearTimers();
+  console.log("✓ M01 non-mutating input restores pending auto-save on dirty board");
+}
+
+{
+  const { view, files, contents, delayRead } = harness();
+  await view.onLoadFile(files.a);
+  const token = view.boardSession.currentForFile(files.a);
+  contents.set(files.a.path, "");
+  const gate = delayRead();
+  const ext = view.checkExternalModify(files.a, token);
+  gate.resolve("");
+  await ext;
+  assert.equal(view.syncController.loadFailed, true, "M02: truncated empty external file must enter loadFailed");
+  assert.equal(view.canSave, false, "M02: truncated empty external file must enter read-only mode");
+  console.log("✓ M02 externally truncated empty file triggers read-only protection");
+}
+
+{
+  const { view, files, contents, delayWrite } = harness();
+  await view.onLoadFile(files.a);
+  view.data.camera.x = 33;
+  view.markDirty();
+  const { gate, started } = delayWrite();
+  const oldSave = view.saveNow();
+  await waitFor(started.promise, "M04 unload race write");
+  const delayedUnload = view.onUnloadFile(files.a);
+  await Promise.resolve();
+  await view.onLoadFile(files.b);
+  gate.resolve();
+  await Promise.all([oldSave, delayedUnload]);
+  assert.equal(view.file, files.b, "M04: delayed unload of A must not clear newly loaded file B");
+  assert.equal(view.data.revision.documentId, "b", "M04: delayed unload of A must not overwrite B data");
+  assert.equal(JSON.parse(contents.get(files.b.path)).camera.x, 0);
+  console.log("✓ M04 delayed unload of A does not tear down newly loaded B");
+}
+
+{
+  const { view, files, binaryPaths } = harness();
+  await view.onLoadFile(files.a);
+  const readGate = deferred();
+  const prevNavigator = context.navigator;
+  const prevFile = context.File;
+  context.File = class FileStub {
+    constructor(parts, name, opts) { this.parts = parts; this.name = name; this.type = opts?.type ?? ""; }
+    async arrayBuffer() { return new ArrayBuffer(4); }
+  };
+  context.navigator = {
+    clipboard: {
+      read: () => readGate.promise
+    }
+  };
+  try {
+    const pasting = view.pasteController.importFromClipboard();
+    await view.onLoadFile(files.b);
+    readGate.resolve([{
+      types: ["image/png"],
+      getType: async () => new Blob([new Uint8Array([137, 80, 78, 71])], { type: "image/png" })
+    }]);
+    await pasting;
+    assert.equal(view.data.revision.documentId, "b");
+    assert.equal(view.data.elements.length, 0, "M05: clipboard read started on A must not import into B");
+    assert.equal(binaryPaths.length, 0, "M05: stale clipboard read must not write attachment");
+  } finally {
+    context.navigator = prevNavigator;
+    context.File = prevFile;
+  }
+  console.log("✓ M05 stale clipboard read started on A does not import into B");
+}
+
+// BLOCKER-01: A edits (rev 10, save in-flight) -> edits again (rev 11) -> onUnloadFile -> B opens -> A's rev 11 MUST be preserved
+{
+  const { view, files, contents, delayWrite } = harness();
+  await view.onLoadFile(files.a);
+  view.data.camera.x = 10;
+  view.markDirty();
+  const { gate, started } = delayWrite();
+  const oldSave = view.saveNow();
+  await waitFor(started.promise, "BLOCKER-01 rev 10 save");
+  view.data.elements.push({
+    id: "a-rev-11", type: "stroke", tool: "pen", color: "#111", size: 3,
+    createdAt: "2026-12-26T00:00:00.000Z", updatedAt: "2026-12-26T00:00:00.000Z",
+    points: [{ x: 1, y: 2, pressure: 0.5, time: 0 }]
+  });
+  view.markDirty();
+  const delayedUnload = view.onUnloadFile(files.a);
+  await Promise.resolve();
+  await view.onLoadFile(files.b);
+  gate.resolve();
+  await Promise.all([oldSave, delayedUnload]);
+  assert.equal(view.file, files.b, "BLOCKER-01: B must remain active");
+  assert.equal(view.data.revision.documentId, "b");
+  assert.equal(JSON.parse(contents.get(files.b.path)).elements.length, 0, "BLOCKER-01: B must not be contaminated");
+  const recoveryFiles = [...contents.entries()].filter(([path, raw]) => path !== files.a.path && path !== files.b.path && raw.includes("a-rev-11"));
+  assert.equal(recoveryFiles.length, 1, "BLOCKER-01: A's detached final edit (a-rev-11) must be saved to a recovery copy");
+  console.log("✓ BLOCKER-01 detached unload preserves A's final edit (rev 11) without contaminating B");
+}
+
+// BLOCKER-01 fallback: when detached recovery copy creation also fails, unsavedRecovery retains A's rev 11
+{
+  const { view, files, contents, delayWrite } = harness();
+  await view.onLoadFile(files.a);
+  view.data.camera.x = 10;
+  view.markDirty();
+  const { gate, started } = delayWrite();
+  const oldSave = view.saveNow();
+  await waitFor(started.promise, "BLOCKER-01 fallback rev 10 save");
+  view.data.elements.push({
+    id: "a-rev-11-mem", type: "stroke", tool: "pen", color: "#111", size: 3,
+    createdAt: "2026-12-26T00:00:00.000Z", updatedAt: "2026-12-26T00:00:00.000Z",
+    points: [{ x: 3, y: 4, pressure: 0.5, time: 0 }]
+  });
+  view.markDirty();
+  const origCreate = view.app.vault.create;
+  view.app.vault.create = async () => { throw new Error("disk full"); };
+  const delayedUnload = view.onUnloadFile(files.a);
+  await Promise.resolve();
+  await view.onLoadFile(files.b);
+  gate.resolve();
+  await Promise.all([oldSave, delayedUnload]);
+  view.app.vault.create = origCreate;
+  assert.equal(view.file, files.b, "BLOCKER-01 fallback: B must stay open and unharmed");
+  const retained = view.plugin.unsavedRecovery.list().find((s) => s.raw.includes("a-rev-11-mem"));
+  assert.ok(retained, "BLOCKER-01 fallback: unsavedRecovery must retain A's final edit when recovery copy write fails");
+  assert.equal(JSON.parse(contents.get(files.b.path)).elements.length, 0);
+  console.log("✓ BLOCKER-01 fallback captures detached edit into unsavedRecovery when Vault create fails");
 }

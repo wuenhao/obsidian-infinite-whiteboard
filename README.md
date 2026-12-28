@@ -1,59 +1,85 @@
-# 无限白板 · Infinite Whiteboard
+# Infinite Whiteboard · 无限白板
 
-**一张画板，所有设备继续。**
+**Apple Freeform, finally inside your vault.**  
+**把苹果「无边记」装进 Obsidian —— 一张画板，iPad / Mac / Windows / 手机无缝续写。**
 
-无限白板是一款支持 **iPad、Mac、Windows、iPhone（iOS）和 Android** 的跨平台无限画布插件。在 iPad 上手写批注，在 Mac 或 Windows 上整理截图与资料，在 iPhone 或 Android 上随时查看并继续编辑；通过你已有的 Obsidian 同步方式，在不同设备间打开同一个 `.board` 文件。
+> **iPadOS · macOS · Windows · iOS · Android** · **100% Local-First** · **Zero Telemetry** · **ZH / EN (Follow Obsidian)**
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/wuenhao/obsidian-infinite-whiteboard/HEAD/docs/screenshots/ipad-multiplatform.png" alt="无限白板在 iPad 上使用" width="72%">
-  <img src="https://raw.githubusercontent.com/wuenhao/obsidian-infinite-whiteboard/HEAD/docs/screenshots/mobile-multiplatform.jpg" alt="无限白板在手机上使用" width="23%">
+  <img src="https://raw.githubusercontent.com/wuenhao/obsidian-infinite-whiteboard/HEAD/docs/screenshots/hero-showcase.png" alt="Infinite Whiteboard hero showcase" width="100%">
 </p>
 
-**多端支持：iPadOS · macOS · Windows · iOS · Android**
+---
 
-Infinite Whiteboard is a cross-platform infinite canvas plugin for **iPad, Mac, Windows, iPhone, and Android**. Sketch with Apple Pencil or touch on iPad, organize screenshots and references on desktop, and continue on your phone whenever inspiration strikes.
+### Auto Dark Paper & Crisp Dot Grids · 深色壁纸自动反色
 
-## Features
+Switch Obsidian to dark mode and your canvas follows — soft dark wallpaper, crisp dot grids, and automatic ink inversion **without touching a single byte of your `.board` file**.
 
-- Infinite canvas with pan, zoom, and fit-to-content controls.
-- Drag, select, or paste screenshots and photos, then crop, rotate, or lock them.
-- Apple Pencil writing with ballpoint, fountain pen, highlighter, and laser tools.
-- Pressure-sensitive strokes with original samples and immutable brush snapshots.
-- Partial or whole-stroke erasing with one-step undo per gesture.
-- Rectangle selection, freehand lasso, multi-select transforms, alignment, and distribution.
-- Local-first storage with no telemetry, online service, or automatic board upload.
+<p align="center">
+  <img src="https://raw.githubusercontent.com/wuenhao/obsidian-infinite-whiteboard/HEAD/docs/screenshots/showcase-dark-paper.png" alt="Light and dark paper comparison" width="100%">
+</p>
 
-## Installation
+---
 
-1. Open **Settings → Community plugins** in Obsidian.
-2. Turn off Restricted Mode.
-3. Select **Browse** and search for **Infinite Whiteboard**.
-4. Install and enable the plugin.
+### Silky Calligraphy & Instant Flowcharts · 丝滑手写与流程图
 
-## Usage
+Real corner-safe calligraphy stabilization and speed taper. Pause half a second to snap wobbly strokes into crisp lines and shapes — or tap any `+` handle on the dockable shape bar to grow a diagram in seconds.
 
-1. Select the pen icon in the left ribbon, or run **Create new infinite whiteboard** from the command palette.
-2. Write on the canvas, drag in images, or paste screenshots.
-3. Use the stationery toolbar to switch brushes, laser, and eraser tools.
-4. Use the top toolbar to undo, redo, insert images, or fit the board to its contents.
-5. Boards are saved as `.board` files inside the vault and can be viewed across devices with Obsidian Sync.
+<p align="center">
+  <img src="https://raw.githubusercontent.com/wuenhao/obsidian-infinite-whiteboard/HEAD/docs/screenshots/showcase-flow-ink.png" alt="Calligraphy brush panel and instant flowcharts" width="100%">
+</p>
 
-## Compatibility and data
+---
 
-- Minimum Obsidian version: `1.5.0`.
-- Supported platforms: iPadOS, macOS, Windows, iOS, and Android.
-- `.board` files currently use schema v5 with continuous migration from older formats.
-- Images use vault-relative paths and are stored in an `.assets` folder beside the board.
-- The plugin sends no network requests and collects no telemetry.
-- Concurrent editing of one board is not supported; parallel changes across devices are preserved as conflict copies instead of being silently overwritten.
+### Native to Obsidian · 笔记变卡片，画板嵌笔记
 
-## 中文说明
+Drop any note onto a board as a live excerpt card. Embed any board back inside Markdown with `![[Your Board.board]]` — rendered natively in **Live Preview, Reading View, Page Preview hover, and Obsidian Canvas**, refreshing automatically on save with theme-aware ink inversion and zero extra PNG clutter.
 
-无限白板用于在 Obsidian 中整理截图、照片和 Apple Pencil 手写批注。它提供无限画布、图片导入与裁剪、压感手写、局部或整笔橡皮擦、框选与套索、多选变换、图层排序和撤销重做。
+<p align="center">
+  <img src="https://raw.githubusercontent.com/wuenhao/obsidian-infinite-whiteboard/HEAD/docs/screenshots/showcase-obsidian-native.png" alt="Linked note cards and live Markdown embed preview" width="100%">
+</p>
 
-插件采用本地优先设计：画板、附件和画笔偏好保存在用户自己的 Vault 中，不上传画板数据，也不包含遥测或在线服务。跨设备并行修改会保留冲突副本，避免静默覆盖。
+---
 
-## 开发
+### One Board, Every Device · 多端自适应与灵活导出
+
+Full **Chinese & English** UI (follows Obsidian automatically), adaptive toolbar scaling for every screen size, and **PNG / PDF export** straight to any Vault or local folder.
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/wuenhao/obsidian-infinite-whiteboard/HEAD/docs/screenshots/showcase-everywhere.png" alt="Cross-platform tablet, export modal, and phone views" width="100%">
+</p>
+
+---
+
+## Highlights · 新版亮点
+
+- **Writing & Brushes** — Fountain pen, ballpoint, highlighter, laser, partial/full eraser, **calligraphy ink engine (New)**, **6 favorite presets (New)** & **Hold-to-Shape (New)**.
+- **Paper & Views** — Grid / crisp dots / ruled / plain, 3 densities, 5 light & dark tones, **auto dark ink inversion (New)**, **preset zoom stops + Fit to Screen + content-anchored minimap & bookmarks (New)**.
+- **Diagrams & Notes** — **Dockable shape bar with 8 flowchart/arch shapes & 4-way `+` connectors (New)**, **sticky notes, text boxes & linked note cards (New)**, **live Markdown embeds (New)**.
+- **Export & Controls** — **PNG / PDF to any Vault or local folder (New)**, **Copy Selection as HD Image (New)**, **ZH/EN with Follow Obsidian, adaptive toolbar size & Phone Reader-First mode with one-tap Quick Markup (New)**.
+
+## Built to Protect Your Notes · 绝不丢笔记
+
+- **100% Local-First** — No servers, no accounts, no telemetry, no network requests.
+- **Zero Legacy Damage** — Opening legacy `.board` files performs zero writes. Schema v6 keeps continuous v1–v5 migration, immutable pre-migration backups, and locked legacy stroke rendering. *If you use Obsidian Sync, please update **all** devices before editing **any** existing `.board` file (editing any v5 board upgrades it to v6, which v0.4.84 opens as read-only recovery).*
+- **Local Crash Recovery** — Local IndexedDB checkpoints (requires Obsidian 1.8.7+ with IndexedDB available; falls back to in-session memory recovery otherwise) and emergency session recovery protect unsaved strokes and uncommitted text drafts across crashes, forced closes, or disk write errors, saving verified recovery copies without ever overwriting original boards.
+- **Sync Conflict Protection** — Parallel edits across devices are preserved as conflict copies instead of being silently overwritten.
+
+## Quick Start · 3 步上手
+
+1. Open **Settings → Community plugins → Browse**, search **Infinite Whiteboard**, install and enable.
+2. Click the pen icon in the ribbon (or right-click any folder → **New infinite whiteboard**).
+3. Write, drop screenshots or notes, draw flowcharts — everything saves locally as `.board` and syncs across devices.
+
+> Need help or have an idea? Email **贤思齐** at [wuxiansiqi@gmail.com](mailto:wuxiansiqi@gmail.com).  
+> Tip: Tap **Saved** (top-right corner) **5 times** inside any board to open the diagnostics panel, then tap **Copy**.
+
+---
+
+<details>
+<summary>Development & License</summary>
+
+Minimum Obsidian version: `1.5.0` · Supported: iPadOS, macOS, Windows, iOS, Android · Schema: `v6`
 
 ```bash
 npm ci
@@ -61,14 +87,6 @@ npm run check
 npm run dev
 ```
 
-生产构建会生成 `manifest.json`、`main.js` 和 `styles.css`。官方发布使用与 Manifest `version` 完全一致的 Git 标签，并将这三个文件附加到 GitHub Release。
+Architecture: [ARCHITECTURE.md](./docs/ARCHITECTURE.md) · Changelog: [CHANGELOG.md](./CHANGELOG.md) · License: [MIT](./LICENSE)
 
-架构说明见 [ARCHITECTURE.md](./ARCHITECTURE.md)，完整版本记录见 [CHANGELOG.md](./CHANGELOG.md)。
-
-## 作者
-
-贤思齐
-
-## 许可证
-
-[MIT](./LICENSE)
+</details>

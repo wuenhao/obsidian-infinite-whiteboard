@@ -42,6 +42,16 @@ export class InputFlightRecorder {
     return ["Infinite Board input diagnostic", `startedAt: ${this.startedAt}`, header, "", events || "(no events)"].join("\n");
   }
 
+  tailLines(maxCount = 80): string[] {
+    const ordered = this.entries.length < this.limit || this.nextIndex === 0
+      ? this.entries
+      : this.entries.slice(this.nextIndex).concat(this.entries.slice(0, this.nextIndex));
+    const slice = maxCount > 0 && ordered.length > maxCount ? ordered.slice(ordered.length - maxCount) : ordered;
+    return slice.map((entry) =>
+      `${entry.sequence.toString().padStart(4, "0")} t=${entry.at.toFixed(1)}ms ${entry.event} | ${entry.details} | ${entry.state}`
+    );
+  }
+
   get size(): number {
     return this.entries.length;
   }

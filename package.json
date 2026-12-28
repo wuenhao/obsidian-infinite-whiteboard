@@ -1,14 +1,30 @@
 {
   "name": "obsidian-infinite-board",
-  "version": "0.4.84",
+  "version": "0.5.0",
   "private": true,
   "description": "An Apple Pencil-first infinite whiteboard for Obsidian.",
   "main": "main.js",
   "scripts": {
     "dev": "node esbuild.config.mjs",
     "build": "tsc --noEmit && node esbuild.config.mjs production",
-    "test": "node scripts/run-tests.mjs && node scripts/check-session-race.mjs",
+    "test": "node scripts/check-foundation.mjs",
+    "test:vault": "node scripts/create-test-vault.mjs",
+    "test:prepare-device": "node scripts/prepare-device-vault.mjs",
+    "test:verify-device": "node scripts/verify-device-vault.mjs",
+    "test:scale": "node scripts/check-large-geometry.mjs",
+    "test:ui": "node scripts/check-toolbar-browser.cjs",
+    "test:ui-spec": "node scripts/check-ui-spec.mjs",
+    "test:host": "node scripts/check-obsidian-host.mjs",
+    "test:render": "node scripts/check-render-compatibility.mjs",
+    "guide:build": "node scripts/build-handwritten-guide.mjs",
+    "test:features": "node scripts/check-acceptance-features.mjs",
+    "test:perf-budget": "node scripts/check-perf-budget.mjs",
+    "test:acceptance": "node scripts/run-acceptance.mjs",
+    "test:acceptance:ci": "node scripts/run-acceptance.mjs --skip-host",
+    "perf:compare": "node scripts/compare-foundation-performance.mjs",
+    "dev:install": "npm run build && node scripts/install-dev.mjs",
     "perf:baseline": "node scripts/run-tests.mjs performance",
+    "isolation:check": "node scripts/check-dev-isolation.mjs",
     "release:check": "node scripts/check-release.mjs",
     "release:package": "node scripts/package-release.mjs",
     "release:install": "node scripts/install-release.mjs",
@@ -24,7 +40,10 @@
   "devDependencies": {
     "@types/node": "^24.0.0",
     "esbuild": "^0.25.0",
+    "hanzi-writer-data": "^2.0.1",
+    "hersheytext": "^2.0.0",
     "obsidian": "latest",
+    "playwright": "1.65.1",
     "typescript": "^5.8.0"
   }
 }

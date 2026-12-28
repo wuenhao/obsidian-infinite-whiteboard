@@ -20,6 +20,7 @@ export interface ImageImportRequest {
   createId(prefix: string): string;
   now(): string;
   shouldContinue?(): boolean;
+  onBeforeWritePath?(path: string): void;
 }
 
 export interface ImageImportFailure {
@@ -59,6 +60,7 @@ export class ImageImportService {
         const extension = (extensionFromName || extensionForImageMime(file.type)).replace(/[^a-z0-9]/g, "") || "png";
         const path = `${request.folderPath}/${request.createId("image")}.${extension}`;
         const dimensions = await this.dimensions(file as File);
+        request.onBeforeWritePath?.(path);
         await this.storage.writeBinary(path, await file.arrayBuffer());
         writtenPaths.push(path);
         const scale = Math.min(1, 720 / Math.max(1, dimensions.width));

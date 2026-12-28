@@ -1,4 +1,5 @@
-import { BoardElement, BoardImage } from "../model/types";
+import { deepClone } from "../model/clone";
+import { BoardElement, BoardImage, BoxElement } from "../model/types";
 import { elementBounds, ImageCropHandle, translateElement } from "./geometry";
 
 export type LayerDirection = "front" | "back" | "forward" | "backward";
@@ -23,12 +24,16 @@ export function reorderElements(elements: BoardElement[], selectedIds: ReadonlyS
   return result;
 }
 
+function isBoundConnector(element: BoardElement): boolean {
+  return element.type === "shape" && Boolean(element.startElementId && element.endElementId);
+}
+
 function selectedEditable(elements: BoardElement[], selectedIds: ReadonlySet<string>): BoardElement[] {
-  return elements.filter((element) => selectedIds.has(element.id) && !element.locked);
+  return elements.filter((element) => selectedIds.has(element.id) && !element.locked && !isBoundConnector(element));
 }
 
 export function alignElements(elements: BoardElement[], selectedIds: ReadonlySet<string>, alignment: Alignment): BoardElement[] {
-  const result = elements.map((element) => selectedIds.has(element.id) && !element.locked ? structuredClone(element) : element);
+  const result = elements.map((element) => selectedIds.has(element.id) && !element.locked ? deepClone(element) : element);
   const selected = selectedEditable(result, selectedIds);
   if (selected.length < 2) return result;
   const bounds = selected.map(elementBounds);
@@ -48,13 +53,13 @@ export function alignElements(elements: BoardElement[], selectedIds: ReadonlySet
               : (bound.minY + bound.maxY) / 2;
     const horizontal = alignment === "left" || alignment === "right" || alignment === "center-x";
     const delta = target - current;
-    if (Math.abs(delta) > 1e-9) translateElement(element, structuredClone(element), horizontal ? delta : 0, horizontal ? 0 : delta);
+    if (Math.abs(delta) > 1e-9) translateElement(element, deepClone(element), horizontal ? delta : 0, horizontal ? 0 : delta);
   });
   return result;
 }
 
 export function distributeElements(elements: BoardElement[], selectedIds: ReadonlySet<string>, direction: Distribution): BoardElement[] {
-  const result = elements.map((element) => selectedIds.has(element.id) && !element.locked ? structuredClone(element) : element);
+  const result = elements.map((element) => selectedIds.has(element.id) && !element.locked ? deepClone(element) : element);
   const selected = selectedEditable(result, selectedIds);
   if (selected.length < 3) return result;
   const entries = selected.map((element) => ({ element, bounds: elementBounds(element) })).sort((left, right) =>
@@ -68,27 +73,65 @@ export function distributeElements(elements: BoardElement[], selectedIds: Readon
   for (const entry of entries) {
     const current = direction === "horizontal" ? entry.bounds.minX : entry.bounds.minY;
     const delta = cursor - current;
-    if (Math.abs(delta) > 1e-9) translateElement(entry.element, structuredClone(entry.element), direction === "horizontal" ? delta : 0, direction === "vertical" ? delta : 0);
+    if (Math.abs(delta) > 1e-9) translateElement(entry.element, deepClone(entry.element), direction === "horizontal" ? delta : 0, direction === "vertical" ? delta : 0);
     cursor += (direction === "horizontal" ? entry.bounds.maxX - entry.bounds.minX : entry.bounds.maxY - entry.bounds.minY) + gap;
   }
   return result;
 }
 
-export function rotateImage(image: BoardImage, degrees: number): BoardImage {
-  const result = structuredClone(image);
+export function rotateBox<T extends BoxElement>(box: T, degrees: number): T {
+  const result = deepClone(box);
   result.rotation = ((result.rotation + degrees) % 360 + 360) % 360;
   result.updatedAt = new Date().toISOString();
   return result;
 }
 
-export function rotateImageToPoint(image: BoardImage, point: { x: number; y: number }): BoardImage {
-  const centerX = image.x + image.width / 2;
-  const centerY = image.y + image.height / 2;
+export function snapRotationAngle(
+  degrees: number,
+  options?: { step?: number; snapThreshold?: number }
+): { angle: number; snapped: boolean } {
+  const norm = ((degrees % 360) + 360) % 360;
+  if (options?.step && options.step > 0) {
+    return { angle: (Math.round(norm / options.step) * options.step) % 360, snapped: true };
+  }
+  const threshold = options?.snapThreshold ?? 5;
+  const target = (Math.round(norm / 45) * 45) % 360;
+  const diff = Math.abs((((norm - target) + 540) % 360) - 180);
+  if (diff <= threshold) return { angle: target, snapped: true };
+  return { angle: norm, snapped: false };
+}
+
+export function rotateBoxFromBottomHandle<T extends BoxElement>(
+  box: T,
+  point: { x: number; y: number },
+  options?: { shiftKey?: boolean }
+): { box: T; angle: number; snapped: boolean } {
+  const centerX = box.x + box.width / 2;
+  const centerY = box.y + box.height / 2;
+  const rawDegrees = Math.atan2(point.y - centerY, point.x - centerX) * 180 / Math.PI - 90;
+  const snapped = snapRotationAngle(rawDegrees, options?.shiftKey ? { step: 15 } : { snapThreshold: 5 });
+  const result = deepClone(box);
+  result.rotation = snapped.angle;
+  result.updatedAt = new Date().toISOString();
+  return { box: result, angle: Math.round(snapped.angle) % 360, snapped: snapped.snapped };
+}
+
+export function rotateBoxToPoint<T extends BoxElement>(box: T, point: { x: number; y: number }): T {
+  const centerX = box.x + box.width / 2;
+  const centerY = box.y + box.height / 2;
   const degrees = Math.atan2(point.y - centerY, point.x - centerX) * 180 / Math.PI + 90;
-  const result = structuredClone(image);
+  const result = deepClone(box);
   result.rotation = ((degrees % 360) + 360) % 360;
   result.updatedAt = new Date().toISOString();
   return result;
+}
+
+export function rotateImage(image: BoardImage, degrees: number): BoardImage {
+  return rotateBox(image, degrees);
+}
+
+export function rotateImageToPoint(image: BoardImage, point: { x: number; y: number }): BoardImage {
+  return rotateBoxToPoint(image, point);
 }
 
 export function cropImageFromHandle(image: BoardImage, handle: ImageCropHandle, point: { x: number; y: number }, minimumSize: number): BoardImage {
@@ -124,7 +167,7 @@ export function cropImage(image: BoardImage, margins: CropMargins): BoardImage {
   const right = Math.min(0.9 - left, Math.max(0, margins.right));
   const top = Math.min(0.9, Math.max(0, margins.top));
   const bottom = Math.min(0.9 - top, Math.max(0, margins.bottom));
-  if (left + right + top + bottom <= 1e-9) return structuredClone(image);
+  if (left + right + top + bottom <= 1e-9) return deepClone(image);
   const widthScale = 1 - left - right;
   const heightScale = 1 - top - bottom;
   const centerX = image.x + image.width / 2;
@@ -134,7 +177,7 @@ export function cropImage(image: BoardImage, margins: CropMargins): BoardImage {
   const radians = image.rotation * Math.PI / 180;
   const shiftedCenterX = centerX + localShiftX * Math.cos(radians) - localShiftY * Math.sin(radians);
   const shiftedCenterY = centerY + localShiftX * Math.sin(radians) + localShiftY * Math.cos(radians);
-  const result = structuredClone(image);
+  const result = deepClone(image);
   result.width = image.width * widthScale;
   result.height = image.height * heightScale;
   result.x = shiftedCenterX - result.width / 2;
@@ -150,7 +193,7 @@ export function cropImage(image: BoardImage, margins: CropMargins): BoardImage {
 }
 
 export function resetImageCrop(image: BoardImage): BoardImage {
-  if (image.crop.x === 0 && image.crop.y === 0 && image.crop.width === 1 && image.crop.height === 1) return structuredClone(image);
+  if (image.crop.x === 0 && image.crop.y === 0 && image.crop.width === 1 && image.crop.height === 1) return deepClone(image);
   const fullWidth = image.width / image.crop.width;
   const fullHeight = image.height / image.crop.height;
   const visibleSourceCenterX = image.crop.x + image.crop.width / 2;
@@ -162,7 +205,7 @@ export function resetImageCrop(image: BoardImage): BoardImage {
   const currentCenterY = image.y + image.height / 2;
   const fullCenterX = currentCenterX + localShiftX * Math.cos(radians) - localShiftY * Math.sin(radians);
   const fullCenterY = currentCenterY + localShiftX * Math.sin(radians) + localShiftY * Math.cos(radians);
-  const result = structuredClone(image);
+  const result = deepClone(image);
   result.x = fullCenterX - fullWidth / 2;
   result.y = fullCenterY - fullHeight / 2;
   result.width = fullWidth;

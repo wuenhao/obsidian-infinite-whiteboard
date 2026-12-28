@@ -9,7 +9,7 @@ export interface SaveStateSnapshot {
   saving: boolean;
   resaveRequested: boolean;
   lastSavedContent: string;
-  pendingWriteContent: string;
+  pendingWriteContent: string | null;
   conflictDetected: boolean;
 }
 
@@ -21,7 +21,7 @@ export class BoardSaveState {
     saving: false,
     resaveRequested: false,
     lastSavedContent: "",
-    pendingWriteContent: "",
+    pendingWriteContent: null,
     conflictDetected: false
   };
 
@@ -36,7 +36,7 @@ export class BoardSaveState {
   get conflictDetected(): boolean { return this.state.conflictDetected; }
 
   initialize(content: string): void {
-    this.state = { ...this.state, dirty: false, saving: false, resaveRequested: false, lastSavedContent: content, pendingWriteContent: "", conflictDetected: false };
+    this.state = { ...this.state, dirty: false, saving: false, resaveRequested: false, lastSavedContent: content, pendingWriteContent: null, conflictDetected: false };
   }
 
   markDirty(enabled: boolean): boolean {
@@ -71,12 +71,12 @@ export class BoardSaveState {
 
   completeWrite(content: string, revisionAtStart: number): void {
     this.state.lastSavedContent = content;
-    this.state.pendingWriteContent = "";
+    this.state.pendingWriteContent = null;
     this.state.dirty = this.state.revision !== revisionAtStart;
   }
 
   failWrite(): void {
-    this.state.pendingWriteContent = "";
+    this.state.pendingWriteContent = null;
     this.state.dirty = true;
   }
 
@@ -87,9 +87,9 @@ export class BoardSaveState {
     return shouldResave;
   }
 
-  classifyExternal(content: string): ExternalContentDecision {
+  classifyExternal(content: string, hasLocalDraft = false): ExternalContentDecision {
     if (!isExternalContent(content, this.state.lastSavedContent, this.state.pendingWriteContent)) return "ignore";
-    return this.state.dirty || this.state.saving ? "conflict" : "reload";
+    return this.state.dirty || this.state.saving || hasLocalDraft ? "conflict" : "reload";
   }
 
   acceptExternal(content: string): void {

@@ -3,16 +3,24 @@
   overflow: hidden;
 }
 
+.workspace-leaf-content[data-type="infinite-board-view"] .view-actions > .view-action:not(.infinite-board-header-action):is(
+  [aria-label="More options"],
+  [aria-label="更多选项"]
+) {
+  display: none;
+}
+
 .infinite-board-view {
   --infinite-board-panel: color-mix(in srgb, var(--background-primary) 92%, transparent);
   --infinite-board-panel-solid: color-mix(in srgb, var(--background-primary) 98%, var(--background-secondary));
   --infinite-board-hairline: color-mix(in srgb, var(--background-modifier-border) 82%, transparent);
   --infinite-board-shadow: 0 12px 38px rgba(0, 0, 0, 0.16);
   --infinite-board-host-bottom: 0px;
+  --infinite-board-bottom-edge: calc(var(--infinite-board-host-bottom) + max(18px, env(safe-area-inset-bottom)));
   position: relative;
   width: 100%;
   height: 100%;
-  background: #f7f7f5;
+  background: var(--infinite-board-canvas-bg, #f7f7f5);
   user-select: none;
   -webkit-user-select: none;
   -webkit-touch-callout: none;
@@ -36,11 +44,18 @@
   height: 100%;
   margin: 0;
   overflow: hidden;
-  background: #f7f7f5;
+  background: var(--infinite-board-canvas-bg, #f7f7f5);
   user-select: none;
   -webkit-user-select: none;
   -webkit-touch-callout: none;
   overscroll-behavior: none;
+}
+
+.theme-dark .infinite-board-view,
+.theme-dark .infinite-board-input-document,
+.theme-dark .infinite-board-input-body,
+.theme-dark .infinite-board-input-frame {
+  background: var(--infinite-board-canvas-bg, #1e1e20);
 }
 
 .infinite-board-paste-proxy {
@@ -63,9 +78,13 @@
   width: 100%;
   height: 100%;
   border: 0;
-  background: #f7f7f5;
+  background: var(--infinite-board-canvas-bg, #f7f7f5);
   touch-action: none;
   -webkit-touch-callout: none;
+}
+
+.infinite-board-input-frame.is-ios-frame-resync {
+  transform: translate3d(0, 0.01px, 0);
 }
 
 .infinite-board-canvas[data-tool="ballpoint"],
@@ -109,7 +128,7 @@
 
 .infinite-board-toolbar {
   left: 50%;
-  bottom: calc(var(--infinite-board-host-bottom) + max(18px, env(safe-area-inset-bottom)));
+  bottom: var(--infinite-board-bottom-edge);
   transform: translateX(-50%);
 }
 
@@ -173,8 +192,8 @@
 }
 
 .infinite-board-utility-more-action.is-active {
-  color: var(--interactive-accent);
-  background: color-mix(in srgb, var(--interactive-accent) 13%, var(--background-primary));
+  color: #ffffff;
+  background: var(--freeform-blue, #007aff);
 }
 
 .infinite-board-utility-more-action svg,
@@ -242,7 +261,8 @@
   background: rgba(255, 232, 232, 0.96);
 }
 
-.infinite-board-header-action {
+.infinite-board-header-action,
+.workspace-leaf-content[data-type="infinite-board-view"] .view-actions > .clickable-icon.view-action.infinite-board-header-action {
   display: inline-flex;
   flex: 0 0 32px;
   align-items: center;
@@ -251,13 +271,64 @@
   height: 32px;
   padding: 0;
   margin-inline: 2px;
+  border-radius: 9px;
+  background-color: transparent;
+  box-shadow: none;
+  transition: background-color 120ms ease, color 120ms ease, box-shadow 120ms ease;
+}
+
+.workspace-leaf-content[data-type="infinite-board-view"] .view-actions > .clickable-icon.view-action.infinite-board-header-action:hover {
+  background-color: rgba(0, 0, 0, 0.06);
+}
+
+.theme-dark .workspace-leaf-content[data-type="infinite-board-view"] .view-actions > .clickable-icon.view-action.infinite-board-header-action:hover {
+  background-color: rgba(255, 255, 255, 0.1);
+}
+
+.infinite-board-header-action.is-active,
+.workspace-leaf-content[data-type="infinite-board-view"] .view-actions > .clickable-icon.view-action.infinite-board-header-action.is-active,
+.workspace-leaf-content[data-type="infinite-board-view"] .view-actions > .clickable-icon.view-action.infinite-board-header-action.is-active:hover,
+.workspace-leaf-content[data-type="infinite-board-view"] .view-actions > .clickable-icon.view-action.infinite-board-header-action.is-active:focus-visible {
+  background: #007aff;
+  background-color: #007aff;
+  color: #ffffff;
+  --icon-color: #ffffff;
+  --icon-color-hover: #ffffff;
+  --icon-color-active: #ffffff;
+  --icon-color-focus: #ffffff;
+  --icon-opacity: 1;
+  --icon-opacity-hover: 1;
+  box-shadow: 0 2px 6px rgba(0, 122, 255, 0.34);
+}
+
+.infinite-board-header-action.is-active > svg,
+.workspace-leaf-content[data-type="infinite-board-view"] .view-actions > .clickable-icon.view-action.infinite-board-header-action.is-active > svg {
+  color: #ffffff;
+  opacity: 1;
+}
+
+.theme-dark .infinite-board-header-action.is-active,
+.theme-dark .workspace-leaf-content[data-type="infinite-board-view"] .view-actions > .clickable-icon.view-action.infinite-board-header-action.is-active,
+.theme-dark .workspace-leaf-content[data-type="infinite-board-view"] .view-actions > .clickable-icon.view-action.infinite-board-header-action.is-active:hover,
+.theme-dark .workspace-leaf-content[data-type="infinite-board-view"] .view-actions > .clickable-icon.view-action.infinite-board-header-action.is-active:focus-visible {
+  background: #0a84ff;
+  background-color: #0a84ff;
+  color: #ffffff;
+  --icon-color: #ffffff;
+  --icon-color-hover: #ffffff;
+  --icon-color-active: #ffffff;
+  --icon-color-focus: #ffffff;
+  --icon-opacity: 1;
+  --icon-opacity-hover: 1;
+  box-shadow: 0 2px 6px rgba(10, 132, 255, 0.42);
 }
 
 @media (pointer: coarse) {
-  .infinite-board-header-action {
-    flex-basis: 44px;
-    width: 44px;
-    height: 44px;
+  .infinite-board-header-action,
+  .workspace-leaf-content[data-type="infinite-board-view"] .view-actions > .clickable-icon.view-action.infinite-board-header-action {
+    flex-basis: 40px;
+    width: 40px;
+    height: 40px;
   }
 }
 
@@ -273,24 +344,25 @@
   font-size: 12px;
 }
 
+/* Redesigned Apple Freeform Plugin Diagnostics Sheet */
 .infinite-board-diagnostics {
   position: absolute;
-  z-index: 6;
-  top: max(50px, calc(env(safe-area-inset-top) + 50px));
+  z-index: 19;
+  top: max(48px, calc(env(safe-area-inset-top) + 48px));
   right: 12px;
-  width: min(260px, calc(100% - 24px));
-  bottom: max(76px, calc(env(safe-area-inset-bottom) + 68px));
+  width: min(326px, calc(100% - 24px));
+  max-height: calc(100% - 132px);
   display: flex;
   flex-direction: column;
-  max-height: none;
   overflow: hidden;
-  padding: 12px 12px 0;
-  border: 1px solid rgba(0, 0, 0, 0.1);
-  border-radius: 14px;
-  color: #262628;
-  background: rgba(255, 255, 255, 0.94);
-  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.14);
-  backdrop-filter: blur(18px);
+  padding: 14px 12px 12px;
+  border: 0;
+  border-radius: 22px;
+  color: var(--freeform-label);
+  background: var(--freeform-sheet-bg);
+  box-shadow: var(--freeform-shadow);
+  backdrop-filter: var(--freeform-blur);
+  -webkit-backdrop-filter: var(--freeform-blur);
   font-size: 12px;
   pointer-events: auto;
 }
@@ -309,19 +381,16 @@
   white-space: pre;
 }
 
-.infinite-board-diagnostics-title {
-  flex: 0 0 auto;
-  font-size: 13px;
-  font-weight: 650;
-}
-
 .infinite-board-diagnostics-header {
   display: flex;
   flex: 0 0 auto;
   align-items: center;
   justify-content: space-between;
-  min-height: 40px;
-  margin: -7px -5px 8px 0;
+  padding: 0 2px 6px 6px;
+}
+
+.infinite-board-diagnostics-title {
+  flex: 0 0 auto;
 }
 
 .infinite-board-diagnostics-close {
@@ -336,52 +405,100 @@
   touch-action: pan-y;
 }
 
-.infinite-board-diagnostics-row {
-  display: flex;
-  justify-content: space-between;
-  gap: 16px;
-  padding: 3px 0;
-  color: #68686c;
+.infinite-board-diagnostics-card {
+  padding: 4px 11px;
 }
 
-.infinite-board-diagnostics-row span:last-child {
-  color: #202022;
+.infinite-board-diagnostics-card .infinite-board-freeform-divider {
+  margin: 4px 0;
+}
+
+.infinite-board-diagnostics-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 3px 0;
+  font-size: 11.5px;
+  line-height: 1.35;
+}
+
+.infinite-board-diagnostics-key {
+  flex: 0 0 auto;
+  color: var(--freeform-secondary);
+}
+
+.infinite-board-diagnostics-val {
+  min-width: 0;
+  text-align: right;
+  color: var(--freeform-label);
+  font-weight: 500;
   font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.infinite-board-diagnostics-events-card {
+  padding: 8px 10px;
 }
 
 .infinite-board-diagnostics-events {
-  margin-top: 8px;
-  padding-top: 8px;
-  border-top: 1px solid rgba(0, 0, 0, 0.08);
-  color: #505054;
+  color: var(--freeform-secondary);
   font-family: var(--font-monospace);
   font-size: 10px;
-  line-height: 1.45;
-  white-space: pre-line;
+  line-height: 1.48;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .infinite-board-diagnostics-actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 6px;
   flex: 0 0 auto;
-  margin: 10px -12px 0;
-  padding: 10px 12px max(10px, env(safe-area-inset-bottom));
-  border-top: 1px solid rgba(0, 0, 0, 0.1);
-  background: rgba(255, 255, 255, 0.98);
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 0.5px solid var(--freeform-sep);
   pointer-events: auto;
 }
 
-.infinite-board-diagnostics-actions .infinite-board-diagnostics-copy {
-  flex-basis: 100%;
+body .infinite-board-view .infinite-board-diagnostics-actions button.infinite-board-diagnostics-copy {
+  box-sizing: border-box;
+  appearance: none;
+  flex: 1 1 100%;
+  height: 36px;
+  min-height: 36px;
+  margin: 0;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 12px;
+  background: var(--freeform-blue);
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 600;
+  box-shadow: 0 1px 4px rgba(0, 122, 255, 0.28) !important;
+  cursor: pointer;
 }
 
-.infinite-board-diagnostics-actions button {
-  min-height: 44px;
-  flex: 1 1 105px;
-  padding: 6px 8px;
+body .infinite-board-view .infinite-board-diagnostics-actions button.infinite-board-diagnostics-btn {
+  box-sizing: border-box;
+  appearance: none;
+  flex: 1 1 100px;
+  height: 32px;
+  min-height: 32px;
+  margin: 0;
+  padding: 0 10px;
+  border: 0;
   border-radius: 10px;
-  font-size: 11px;
+  background: var(--freeform-fill);
+  color: var(--freeform-label);
+  font-size: 12px;
+  font-weight: 500;
+  box-shadow: none !important;
+  cursor: pointer;
+}
+
+body .infinite-board-view .infinite-board-diagnostics-actions button[hidden] {
+  display: none !important;
 }
 
 .infinite-board-brush-panel {
@@ -450,8 +567,8 @@
 }
 
 .infinite-board-selection-action.is-active {
-  color: var(--text-on-accent);
-  background: var(--interactive-accent);
+  color: #ffffff;
+  background: var(--freeform-blue, #007aff);
 }
 
 .infinite-board-selection-action:disabled {
@@ -463,16 +580,35 @@
 
 .infinite-board-selection-toolbar.is-single-image {
   width: max-content;
-  max-width: min(298px, calc(100% - 14px));
+  max-width: min(440px, calc(100% - 14px));
 }
 
 .infinite-board-selection-toolbar.is-multi-image {
   width: max-content;
-  max-width: min(392px, calc(100% - 14px));
+  max-width: min(560px, calc(100% - 14px));
 }
 
 .infinite-board-selection-toolbar.is-stroke-selection {
   width: max-content;
+  max-width: min(480px, calc(100% - 14px));
+}
+
+.infinite-board-selection-sep {
+  flex: 0 0 0.5px;
+  align-self: center;
+  width: 0.5px;
+  height: 18px;
+  margin: 0 3px;
+  background: var(--freeform-sep, rgba(60, 60, 67, 0.16));
+}
+
+.infinite-board-selection-sep[hidden] {
+  display: none;
+}
+
+.infinite-board-view .infinite-board-selection-action.is-danger:hover:not(:disabled) {
+  color: var(--freeform-red, #ff3b30);
+  background: rgba(255, 59, 48, 0.12);
 }
 
 .infinite-board-crop-modal {
@@ -526,14 +662,19 @@
   min-height: 44px;
 }
 
+.infinite-board-export-folder-setting .setting-item-control input[type="text"] {
+  min-width: 180px;
+}
+
 .infinite-board-selection-action:hover {
-  color: var(--interactive-accent);
-  background: var(--background-modifier-hover);
+  color: var(--freeform-blue, #007aff);
+  background: var(--freeform-hover, var(--background-modifier-hover));
 }
 
 .infinite-board-selection-action.is-active:hover {
-  color: var(--text-on-accent);
-  background: var(--interactive-accent-hover);
+  color: #ffffff;
+  background: var(--freeform-blue, #007aff);
+  filter: brightness(1.06);
 }
 
 .infinite-board-selection-action:disabled:hover {
@@ -650,8 +791,8 @@
 }
 
 .infinite-board-swatch.is-active {
-  border-color: var(--interactive-accent);
-  box-shadow: 0 0 0 2px var(--background-primary), 0 0 0 4px var(--interactive-accent);
+  border-color: var(--freeform-blue, #007aff);
+  box-shadow: 0 0 0 2px var(--freeform-card-bg, #ffffff), 0 0 0 3.8px var(--freeform-blue, #007aff);
 }
 
 .infinite-board-custom-color {
@@ -664,12 +805,12 @@
 }
 
 .infinite-board-custom-color.is-active {
-  border-color: var(--interactive-accent);
-  box-shadow: 0 0 0 2px var(--background-primary), 0 0 0 4px var(--interactive-accent);
+  border-color: var(--freeform-blue, #007aff);
+  box-shadow: 0 0 0 2px var(--freeform-card-bg, #ffffff), 0 0 0 3.8px var(--freeform-blue, #007aff);
 }
 
 .infinite-board-custom-color:focus-within {
-  outline: 2px solid var(--interactive-accent);
+  outline: 2px solid var(--freeform-blue, #007aff);
   outline-offset: 2px;
 }
 
@@ -707,9 +848,9 @@
 }
 
 .infinite-board-option.is-active {
-  border-color: color-mix(in srgb, var(--interactive-accent) 55%, transparent);
-  color: var(--interactive-accent);
-  background: color-mix(in srgb, var(--interactive-accent) 13%, var(--background-primary));
+  border-color: transparent;
+  color: #ffffff;
+  background: var(--freeform-blue, #007aff);
 }
 
 .infinite-board-file-input {
@@ -727,13 +868,13 @@
   z-index: 19;
   width: max-content;
   max-width: calc(100% - 20px);
-  padding: 4px;
-  border: 1px solid var(--infinite-board-hairline);
-  border-radius: 15px;
-  background: var(--infinite-board-panel);
-  box-shadow: var(--infinite-board-shadow);
-  backdrop-filter: blur(18px) saturate(1.25);
-  -webkit-backdrop-filter: blur(18px) saturate(1.25);
+  padding: 5px;
+  border: 0;
+  border-radius: 16px;
+  background: var(--freeform-pill-bg, var(--infinite-board-panel));
+  box-shadow: var(--freeform-pill-shadow, var(--infinite-board-shadow));
+  backdrop-filter: var(--freeform-blur, blur(32px) saturate(1.8));
+  -webkit-backdrop-filter: var(--freeform-blur, blur(32px) saturate(1.8));
 }
 
 .infinite-board-canvas-paste-menu[hidden],
@@ -849,16 +990,16 @@
 }
 
 .infinite-board-tool.is-active {
-  color: var(--interactive-accent);
-  background: color-mix(in srgb, var(--interactive-accent) 14%, transparent);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--interactive-accent) 20%, transparent);
+  color: #ffffff;
+  background: var(--freeform-blue, #007aff);
+  box-shadow: 0 1px 4px rgba(0, 122, 255, 0.28);
 }
 
 .infinite-board-tool:focus-visible,
 .infinite-board-selection-action:focus-visible,
 .infinite-board-option:focus-visible,
 .infinite-board-swatch:focus-visible {
-  outline: 2px solid var(--interactive-accent);
+  outline: 2px solid var(--freeform-blue, #007aff);
   outline-offset: 2px;
 }
 
@@ -878,8 +1019,11 @@
 }
 
 @media (max-width: 1024px), (pointer: coarse) {
+  .infinite-board-view {
+    --infinite-board-bottom-edge: calc(var(--infinite-board-host-bottom) + max(18px, calc(env(safe-area-inset-bottom) + 10px)));
+  }
+
   .infinite-board-toolbar {
-    bottom: calc(var(--infinite-board-host-bottom) + max(18px, calc(env(safe-area-inset-bottom) + 10px)));
     padding: 5px;
     border-radius: 15px;
   }
@@ -922,21 +1066,6 @@
   }
 }
 
-body.infinite-board-mobile-focus .mobile-navbar {
-  display: none !important;
-}
-
-body.infinite-board-mobile-focus .infinite-board-view {
-  --infinite-board-host-bottom: 0px;
-}
-
-body.infinite-board-mobile-focus .infinite-board-toolbar {
-  padding: 5px 7px;
-  border-radius: 18px;
-  background: var(--infinite-board-panel-solid);
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.12);
-}
-
 .infinite-board-view.is-tablet .infinite-board-toolbar,
 .infinite-board-view.is-tablet .infinite-board-utility-toolbar {
   gap: 6px;
@@ -957,11 +1086,7 @@ body.infinite-board-mobile-focus .infinite-board-toolbar {
   height: 27px;
 }
 
-/* Phone content already starts below iOS system chrome. Place the save chip
-   below the board's top controls instead of applying a second safe-area inset. */
-.infinite-board-view.is-phone .infinite-board-save-status {
-  top: 64px;
-}
+/* Phone content top/bottom safe spacing is unified in the phone section below. */
 
 /* Keep mobile chrome on inexpensive layers while the canvas is repainting. */
 .infinite-board-view:is(.is-phone, .is-tablet) {
@@ -1123,11 +1248,16 @@ body.infinite-board-mobile-focus .infinite-board-toolbar {
 }
 
 .infinite-board-toolbar .infinite-board-navigation-tool:hover,
-.infinite-board-toolbar .infinite-board-navigation-tool.is-active,
 .infinite-board-toolbar .infinite-board-toolbar-toggle:hover {
-  color: #626267;
+  color: var(--freeform-label, #1c1c1e);
   background: #e5e5e9;
   box-shadow: none;
+}
+
+body .infinite-board-view .infinite-board-toolbar .infinite-board-navigation-tool.is-active {
+  color: #ffffff;
+  background: var(--freeform-blue, #007aff);
+  box-shadow: 0 1px 4px rgba(0, 122, 255, 0.30);
 }
 
 .infinite-board-toolbar .infinite-board-navigation-tool svg,
@@ -1199,15 +1329,21 @@ body.infinite-board-mobile-focus .infinite-board-toolbar {
   display: block;
   width: 24px;
   height: 91px;
-  transform: translateX(-50%);
+  transform: translate3d(-50%, 0, 0);
   transform-origin: center bottom;
-  transition: bottom 150ms ease;
+  transition: transform 130ms cubic-bezier(0.22, 1, 0.36, 1);
   filter: drop-shadow(2px 1px 1.5px rgba(20, 24, 32, 0.16));
   pointer-events: none;
 }
 
-.infinite-board-stationery:hover .infinite-board-stationery-object { bottom: -12px; }
-.infinite-board-stationery.is-active .infinite-board-stationery-object { bottom: -2px; }
+@media (hover: hover) and (pointer: fine) {
+  .infinite-board-view:not(.is-phone):not(.is-tablet) .infinite-board-stationery:not(.is-active):hover .infinite-board-stationery-object {
+    transform: translate3d(-50%, -5px, 0);
+  }
+}
+.infinite-board-view .infinite-board-toolbar .infinite-board-stationery.is-active .infinite-board-stationery-object {
+  transform: translate3d(-50%, -16px, 0);
+}
 
 .infinite-board-stationery-body {
   position: absolute;
@@ -1389,7 +1525,6 @@ body.infinite-board-mobile-focus .infinite-board-toolbar {
 /* Reset legacy phone positioning after the responsive toolbar rules above.
    The dock remains centered and single-line at every host-pane width. */
 .infinite-board-toolbar,
-body.infinite-board-mobile-focus .infinite-board-toolbar,
 .infinite-board-view.is-tablet .infinite-board-toolbar {
   left:50%;
   right:auto;
@@ -1414,7 +1549,6 @@ body.infinite-board-mobile-focus .infinite-board-toolbar,
 }
 
 @container (max-width:600px) {
-  body.infinite-board-mobile-focus .infinite-board-toolbar,
   .infinite-board-view.is-tablet .infinite-board-toolbar {
     gap:6px;
     padding:0 10px;
@@ -1423,7 +1557,6 @@ body.infinite-board-mobile-focus .infinite-board-toolbar,
 
 @container (max-width:410px) {
   .infinite-board-toolbar,
-  body.infinite-board-mobile-focus .infinite-board-toolbar,
   .infinite-board-view.is-tablet .infinite-board-toolbar {
     gap:4px;
     padding:0 8px;
@@ -1433,7 +1566,6 @@ body.infinite-board-mobile-focus .infinite-board-toolbar,
 
 @container (max-width:350px) {
   .infinite-board-toolbar,
-  body.infinite-board-mobile-focus .infinite-board-toolbar,
   .infinite-board-view.is-tablet .infinite-board-toolbar {
     gap:2px;
     padding:0 4px;
@@ -1441,7 +1573,6 @@ body.infinite-board-mobile-focus .infinite-board-toolbar,
 }
 
 .infinite-board-toolbar.is-collapsed,
-body.infinite-board-mobile-focus .infinite-board-toolbar.is-collapsed,
 .infinite-board-view.is-desktop .infinite-board-toolbar.is-collapsed,
 .infinite-board-view.is-tablet .infinite-board-toolbar.is-collapsed {
   width:46px;
@@ -1522,7 +1653,10 @@ body.infinite-board-mobile-focus .infinite-board-toolbar.is-collapsed,
   pointer-events:none;
 }
 .infinite-board-view .infinite-board-toolbar-swatch.is-active .infinite-board-swatch-fill {
-  box-shadow:inset 0 0 0 2px var(--infinite-board-swatch-color), inset 0 0 0 4px var(--background-primary);
+  box-shadow: 0 0 0 2px var(--freeform-pill-solid, #ffffff), 0 0 0 3.8px var(--freeform-blue, #007aff);
+}
+.infinite-board-view .infinite-board-toolbar-swatch.infinite-board-more-colors.is-active .infinite-board-swatch-fill {
+  box-shadow: none;
 }
 .infinite-board-view .infinite-board-more-colors .infinite-board-swatch-fill {
   background:conic-gradient(#ffcc32,#56d96b,#29bfd7,#4d71ed,#b25ee4,#ff5e90,#ffcc32);
@@ -1536,7 +1670,14 @@ body.infinite-board-mobile-focus .infinite-board-toolbar.is-collapsed,
   width:min(288px,calc(100% - 20px));
   max-height:calc(100% - 154px);
   padding:16px;
-  border-radius:23px;
+  overflow-y:auto;
+  overscroll-behavior:contain;
+  border:0;
+  border-radius:22px;
+  background:var(--freeform-sheet-bg);
+  box-shadow:var(--freeform-shadow);
+  backdrop-filter:var(--freeform-blur);
+  -webkit-backdrop-filter:var(--freeform-blur);
   bottom:calc(var(--infinite-board-host-bottom) + max(128px,calc(env(safe-area-inset-bottom) + 120px)));
   margin-left:clamp(0px,calc((100cqw - 600px) * .5),142px);
 }
@@ -1547,9 +1688,16 @@ body.infinite-board-mobile-focus .infinite-board-toolbar.is-collapsed,
 .infinite-board-view .infinite-board-brush-header {
   height:32px;
   min-height:32px;
-  margin:0 0 12px;
+  margin:0 0 8px;
+  padding:0 2px 0 4px;
 }
-.infinite-board-view .infinite-board-brush-title { font-size:15px; font-weight:500; line-height:20px; }
+.infinite-board-view .infinite-board-brush-title {
+  font-size:16px;
+  font-weight:650;
+  letter-spacing:-0.015em;
+  line-height:20px;
+  color:var(--freeform-label);
+}
 .infinite-board-view .infinite-board-brush-panel .infinite-board-panel-close {
   flex:0 0 28px;
   width:28px;
@@ -1558,12 +1706,59 @@ body.infinite-board-mobile-focus .infinite-board-toolbar.is-collapsed,
   min-height:28px;
   border:0;
   border-radius:50%;
-  background:var(--background-secondary);
+  background:var(--freeform-fill);
+  color:var(--freeform-secondary);
+}
+.infinite-board-view .infinite-board-brush-panel .infinite-board-panel-close:hover {
+  color:var(--freeform-label);
+}
+.infinite-board-view .infinite-board-brush-card {
+  padding:8px 12px;
+}
+.infinite-board-view .infinite-board-brush-card .infinite-board-freeform-divider {
+  margin:7px 0;
+}
+.infinite-board-view .infinite-board-brush-panel .infinite-board-freeform-section-label {
+  margin:8px 0 4px 6px;
+}
+.infinite-board-view .infinite-board-brush-card .infinite-board-brush-section {
+  margin-top:0;
+}
+.infinite-board-view .infinite-board-brush-card .infinite-board-brush-label {
+  margin-bottom:6px;
+  font-size:12px;
+  font-weight:500;
+  color:var(--freeform-secondary);
 }
 .infinite-board-view .infinite-board-panel-close svg { width:15px; height:15px; }
-.infinite-board-view .infinite-board-brush-preview { height:72px; margin:0 0 8px; padding:0; }
-.infinite-board-view .infinite-board-brush-panel .infinite-board-range-section { margin-top:13px; }
-.infinite-board-view .infinite-board-range-heading { line-height:18px; margin-bottom:8px; }
+.infinite-board-view .infinite-board-brush-preview {
+  height:72px;
+  margin:0 0 10px;
+  padding:0;
+  border:0;
+  border-radius:14px;
+  overflow:hidden;
+  background:var(--infinite-board-canvas-bg, #f7f7f5);
+  box-shadow:var(--freeform-card-shadow);
+}
+.infinite-board-view .infinite-board-brush-preview-canvas {
+  display:block;
+  width:100%;
+  height:100%;
+}
+.infinite-board-view .infinite-board-brush-panel .infinite-board-range-section { margin-top:0; }
+.infinite-board-view .infinite-board-range-heading {
+  line-height:18px;
+  margin-bottom:4px;
+  font-size:12px;
+  font-weight:500;
+  color:var(--freeform-secondary);
+}
+.infinite-board-view .infinite-board-range-heading output {
+  font-variant-numeric:tabular-nums;
+  font-weight:600;
+  color:var(--freeform-label);
+}
 .infinite-board-view .infinite-board-brush-panel input.infinite-board-range[type="range"] {
   touch-action:none;
   appearance:none;
@@ -1571,16 +1766,17 @@ body.infinite-board-mobile-focus .infinite-board-toolbar.is-collapsed,
   display:block;
   width:100%;
   max-width:none;
-  height:6px;
-  margin:12px 0;
+  height:4px;
+  margin:10px 0 4px;
   padding:0;
   border:0;
-  border-radius:8px;
-  background:var(--background-modifier-border);
+  border-radius:999px;
+  background:var(--freeform-fill);
+  accent-color:var(--freeform-blue);
   box-shadow:none;
 }
 .infinite-board-view .infinite-board-brush-panel input.infinite-board-range::-webkit-slider-runnable-track {
-  height:6px;
+  height:4px;
   background:transparent;
   border:0;
 }
@@ -1589,16 +1785,17 @@ body.infinite-board-mobile-focus .infinite-board-toolbar.is-collapsed,
   -webkit-appearance:none;
   position:relative;
   top:0;
-  margin-top:-9px;
-  width:24px;
-  height:24px;
-  border:1px solid #d7d7dc;
+  margin-top:-8px;
+  width:20px;
+  height:20px;
+  border:0;
   border-radius:50%;
   background:#fff;
-  box-shadow:0 1px 4px #0002;
+  box-shadow:0 1px 4px rgba(0,0,0,0.22), 0 0 0 0.5px rgba(0,0,0,0.08);
 }
 .infinite-board-view .infinite-board-brush-panel input.infinite-board-range::-moz-range-thumb {
-  width:22px; height:22px; border:1px solid #d7d7dc; border-radius:50%; background:#fff;
+  width:20px; height:20px; border:0; border-radius:50%; background:#fff;
+  box-shadow:0 1px 4px rgba(0,0,0,0.22), 0 0 0 0.5px rgba(0,0,0,0.08);
 }
 .infinite-board-view .infinite-board-brush-panel input.is-opacity-range[type="range"] {
   height:16px;
@@ -1620,16 +1817,28 @@ body.infinite-board-mobile-focus .infinite-board-toolbar.is-collapsed,
   background:var(--infinite-board-cell-color);
 }
 .infinite-board-view .infinite-board-brush-panel .infinite-board-option {
-  min-height:36px;
-  padding:6px 10px;
+  min-width:0;
+  min-height:28px;
+  height:28px;
+  margin:0;
+  padding:0 10px;
+  border:0;
+  border-radius:7px;
+  background:transparent;
+  color:var(--freeform-label);
+  font-size:12px;
+  font-weight:500;
+  box-shadow:none !important;
 }
 .infinite-board-view .infinite-board-brush-panel .infinite-board-option.is-active {
-  color:var(--text-on-accent);
-  background:var(--interactive-accent);
+  color:#ffffff;
+  background:var(--freeform-blue);
+  font-weight:600;
+  box-shadow:0 1px 4px rgba(0, 122, 255, 0.28) !important;
 }
 .infinite-board-view .infinite-board-brush-panel button:focus-visible,
 .infinite-board-view .infinite-board-toolbar button:focus-visible {
-  outline:2px solid var(--interactive-accent);
+  outline:2px solid var(--freeform-blue);
   outline-offset:-2px;
 }
 @container (max-width:600px) {
@@ -1652,25 +1861,3178 @@ body.infinite-board-mobile-focus .infinite-board-toolbar.is-collapsed,
   .infinite-board-view .infinite-board-brush-panel .infinite-board-color-cell { height:40px; min-height:40px; }
 }
 
-/* Keep the actual ink black; a neutral rim separates it from a dark dock. */
+/* Keep the actual ink black on light paper; adapt visually on dark canvas. */
 .theme-dark .infinite-board-view .infinite-board-swatch-fill {
-  outline:1px solid #bfc1ca;
+  outline:1px solid rgba(255, 255, 255, 0.26);
   outline-offset:-1px;
 }
+.infinite-board-view.is-dark-canvas .infinite-board-toolbar-swatch[data-adaptive-ink="true"] .infinite-board-swatch-fill {
+  background: #f2f2f7;
+  outline: 1px solid rgba(0, 0, 0, 0.22);
+  outline-offset: -1px;
+}
+body .infinite-board-view.is-dark-canvas button.infinite-board-style-swatch[data-recolor="#1c1c1e"] {
+  background-color: #f2f2f7;
+}
+.infinite-board-view.is-dark-canvas .infinite-board-brush-panel .infinite-board-options {
+  background: var(--freeform-fill);
+}
+.infinite-board-view.is-dark-canvas {
+  --freeform-blue: #0a84ff;
+  --freeform-blue-soft: rgba(10, 132, 255, 0.22);
+  --freeform-green: #30d158;
+  --freeform-amber: #ffd60a;
+  --freeform-red: #ff453a;
+  --freeform-sheet-bg: rgba(34, 34, 38, 0.88);
+  --freeform-sheet-solid: #232327;
+  --freeform-card-bg: rgba(48, 48, 52, 0.96);
+  --freeform-sep: rgba(255, 255, 255, 0.11);
+  --freeform-pill-bg: rgba(42, 42, 46, 0.88);
+  --freeform-pill-solid: #2c2c30;
+  --freeform-label: #f2f2f7;
+  --freeform-secondary: #a1a1a6;
+  --freeform-tertiary: #636366;
+  --freeform-fill: rgba(120, 120, 128, 0.26);
+  --freeform-hover: rgba(255, 255, 255, 0.08);
+  --freeform-rim: inset 0 0.5px 0 rgba(255, 255, 255, 0.14);
+  --freeform-card-shadow: 0 1px 2px rgba(0, 0, 0, 0.24), 0 0 0 0.5px rgba(255, 255, 255, 0.075);
+  --freeform-pill-shadow: 0 2px 6px rgba(0, 0, 0, 0.28), 0 10px 26px rgba(0, 0, 0, 0.44), 0 0 0 0.5px rgba(255, 255, 255, 0.14);
+  --freeform-shadow: 0 4px 10px rgba(0, 0, 0, 0.28), 0 18px 44px rgba(0, 0, 0, 0.52), 0 0 0 0.5px rgba(255, 255, 255, 0.14);
+  --infinite-board-panel-solid: #26262a;
+}
 .theme-dark .infinite-board-view .infinite-board-toolbar .infinite-board-navigation-tool,
-.theme-dark .infinite-board-view .infinite-board-toolbar .infinite-board-toolbar-toggle {
+.theme-dark .infinite-board-view .infinite-board-toolbar .infinite-board-toolbar-toggle,
+.infinite-board-view.is-dark-canvas .infinite-board-toolbar .infinite-board-navigation-tool,
+.infinite-board-view.is-dark-canvas .infinite-board-toolbar .infinite-board-toolbar-toggle {
   background:#37373d;
   color:#c7c7d0;
 }
-.theme-dark .infinite-board-view .infinite-board-toolbar .infinite-board-navigation-tool.is-active {
-  background:#50505a;
-  color:#f4f4f7;
+.theme-dark .infinite-board-view .infinite-board-toolbar .infinite-board-navigation-tool.is-active,
+body .infinite-board-view.is-dark-canvas .infinite-board-toolbar .infinite-board-navigation-tool.is-active {
+  background: var(--freeform-blue, #0a84ff);
+  color: #ffffff;
+  box-shadow: 0 1px 4px rgba(10, 132, 255, 0.36);
 }
-.infinite-board-view.is-phone .infinite-board-save-status { top:94px; }
-body .infinite-board-view.is-phone .infinite-board-toolbar {
-  transform:translateX(-50%) scale(.88);
-  transform-origin:center bottom;
+.infinite-board-view.is-dark-canvas .infinite-board-toolbar {
+  background: #26262a;
+  box-shadow: var(--freeform-pill-shadow);
 }
-.infinite-board-view.is-phone .infinite-board-brush-panel {
-  bottom:calc(var(--infinite-board-host-bottom) + max(116px,calc(env(safe-area-inset-bottom) + 108px)));
+.infinite-board-view.is-dark-canvas .infinite-board-toolbar .infinite-board-toolbar-divider {
+  background: rgba(255, 255, 255, 0.14);
+}
+.infinite-board-view.is-dark-canvas .infinite-board-swatch-fill {
+  outline: 1px solid rgba(255, 255, 255, 0.26);
+  outline-offset: -1px;
+}
+.infinite-board-view.is-dark-canvas:is(.is-phone, .is-tablet) .infinite-board-save-status,
+.infinite-board-view.is-dark-canvas:is(.is-phone, .is-tablet) .infinite-board-diagnostics {
+  background: var(--freeform-pill-solid);
+  color: var(--freeform-secondary);
+}
+
+/* =====================================================================
+ * Apple Freeform (无边记) Visual System Tokens & Unified HMI Surfaces
+ * ===================================================================== */
+.infinite-board-view {
+  --freeform-blue: #007aff;
+  --freeform-blue-soft: rgba(0, 122, 255, 0.12);
+  --freeform-green: #34c759;
+  --freeform-amber: #ff9f0a;
+  --freeform-red: #ff3b30;
+  --freeform-sheet-bg: rgba(247, 247, 250, 0.84);
+  --freeform-sheet-solid: #f5f5f8;
+  --freeform-card-bg: rgba(255, 255, 255, 0.96);
+  --freeform-sep: rgba(60, 60, 67, 0.11);
+  --freeform-pill-bg: rgba(255, 255, 255, 0.86);
+  --freeform-pill-solid: #ffffff;
+  --freeform-label: #1c1c1e;
+  --freeform-secondary: #6e6e73;
+  --freeform-tertiary: #aeaeb2;
+  --freeform-fill: rgba(118, 118, 128, 0.11);
+  --freeform-hover: rgba(118, 118, 128, 0.08);
+  --freeform-rim: inset 0 0.5px 0 rgba(255, 255, 255, 0.88);
+  --freeform-blur: blur(32px) saturate(1.8);
+  --freeform-card-shadow: 0 1px 2px rgba(0, 0, 0, 0.04), 0 0 0 0.5px rgba(0, 0, 0, 0.055);
+  --freeform-shadow: 0 2px 6px rgba(0, 0, 0, 0.04), 0 14px 36px rgba(0, 0, 0, 0.13), 0 0 0 0.5px rgba(0, 0, 0, 0.08), inset 0 0.5px 0 rgba(255, 255, 255, 0.88);
+  --freeform-pill-shadow: 0 1px 3px rgba(0, 0, 0, 0.05), 0 6px 20px rgba(0, 0, 0, 0.09), 0 0 0 0.5px rgba(0, 0, 0, 0.07), inset 0 0.5px 0 rgba(255, 255, 255, 0.92);
+}
+
+.theme-dark .infinite-board-view {
+  --freeform-blue: #0a84ff;
+  --freeform-blue-soft: rgba(10, 132, 255, 0.22);
+  --freeform-green: #30d158;
+  --freeform-amber: #ffd60a;
+  --freeform-red: #ff453a;
+  --freeform-sheet-bg: rgba(34, 34, 38, 0.84);
+  --freeform-sheet-solid: #232327;
+  --freeform-card-bg: rgba(48, 48, 52, 0.94);
+  --freeform-sep: rgba(255, 255, 255, 0.11);
+  --freeform-pill-bg: rgba(42, 42, 46, 0.86);
+  --freeform-pill-solid: #2c2c30;
+  --freeform-label: #f2f2f7;
+  --freeform-secondary: #a1a1a6;
+  --freeform-tertiary: #636366;
+  --freeform-fill: rgba(120, 120, 128, 0.26);
+  --freeform-hover: rgba(255, 255, 255, 0.08);
+  --freeform-rim: inset 0 0.5px 0 rgba(255, 255, 255, 0.14);
+  --freeform-blur: blur(32px) saturate(1.8);
+  --freeform-card-shadow: 0 1px 2px rgba(0, 0, 0, 0.24), 0 0 0 0.5px rgba(255, 255, 255, 0.075);
+  --freeform-shadow: 0 2px 8px rgba(0, 0, 0, 0.22), 0 18px 44px rgba(0, 0, 0, 0.52), 0 0 0 0.5px rgba(255, 255, 255, 0.12), inset 0 0.5px 0 rgba(255, 255, 255, 0.14);
+  --freeform-pill-shadow: 0 2px 6px rgba(0, 0, 0, 0.24), 0 8px 24px rgba(0, 0, 0, 0.42), 0 0 0 0.5px rgba(255, 255, 255, 0.12), inset 0 0.5px 0 rgba(255, 255, 255, 0.15);
+}
+
+/* Status Pill — Apple Freeform subtle dot indicator */
+.infinite-board-view .infinite-board-save-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 0;
+  color: var(--freeform-secondary);
+  background: var(--freeform-pill-bg);
+  box-shadow: var(--freeform-pill-shadow);
+}
+
+.infinite-board-view .infinite-board-save-status::before {
+  content: "";
+  flex: 0 0 7px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--freeform-green);
+}
+
+.infinite-board-view .infinite-board-save-status.is-unsaved::before,
+.infinite-board-view .infinite-board-save-status.is-saving::before {
+  background: var(--freeform-amber);
+}
+
+.infinite-board-view .infinite-board-save-status.is-error::before,
+.infinite-board-view .infinite-board-save-status.is-conflict::before {
+  background: var(--freeform-red);
+}
+
+/* Align Brush Panel & Selection Toolbar to Apple System Blue */
+.infinite-board-view .infinite-board-brush-panel .infinite-board-option.is-active,
+.infinite-board-view .infinite-board-selection-action.is-active {
+  color: #ffffff;
+  background: var(--freeform-blue);
+}
+
+.infinite-board-view .infinite-board-selection-toolbar {
+  padding: 4px 5px;
+  gap: 2px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--freeform-pill-bg);
+  box-shadow: var(--freeform-pill-shadow);
+  backdrop-filter: var(--freeform-blur);
+  -webkit-backdrop-filter: var(--freeform-blur);
+}
+
+body .infinite-board-view button.infinite-board-selection-action {
+  box-sizing: border-box;
+  appearance: none;
+  flex: 0 0 34px;
+  width: 34px;
+  min-width: 34px;
+  max-width: 34px;
+  height: 34px;
+  min-height: 34px;
+  max-height: 34px;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  box-shadow: none !important;
+  color: var(--freeform-label);
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease, transform 110ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+body .infinite-board-view:is(.is-phone, .is-tablet) button.infinite-board-selection-action {
+  flex: 0 0 40px;
+  width: 40px;
+  min-width: 40px;
+  max-width: 40px;
+  height: 40px;
+  min-height: 40px;
+  max-height: 40px;
+}
+
+body .infinite-board-view button.infinite-board-selection-action > svg {
+  width: 17px;
+  height: 17px;
+  flex: 0 0 auto;
+  pointer-events: none;
+}
+
+body .infinite-board-view button.infinite-board-selection-action:active {
+  transform: scale(0.92);
+}
+
+body .infinite-board-view button.infinite-board-selection-action:hover:not(:disabled) {
+  color: var(--freeform-label);
+  background: var(--freeform-hover);
+}
+
+body .infinite-board-view button.infinite-board-selection-action[data-action="delete"]:hover:not(:disabled),
+body .infinite-board-view button.infinite-board-selection-action.is-danger:hover:not(:disabled) {
+  color: var(--freeform-red);
+  background: color-mix(in srgb, var(--freeform-red) 12%, transparent);
+}
+
+body .infinite-board-view button.infinite-board-selection-action.is-active,
+body .infinite-board-view button.infinite-board-selection-action.is-active:hover {
+  color: #ffffff;
+  background: var(--freeform-blue);
+}
+
+.infinite-board-view .infinite-board-toolbar {
+  border: 0;
+  background: var(--freeform-pill-bg);
+  box-shadow: var(--freeform-pill-shadow);
+  backdrop-filter: var(--freeform-blur);
+  -webkit-backdrop-filter: var(--freeform-blur);
+}
+
+.infinite-board-view:is(.is-phone, .is-tablet) .infinite-board-toolbar {
+  background: var(--freeform-pill-solid);
+  box-shadow: var(--freeform-pill-shadow);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+.infinite-board-view .infinite-board-brush-panel .infinite-board-options {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  padding: 2px;
+  border-radius: 10px;
+  background: var(--freeform-fill);
+  gap: 2px;
+}
+
+.infinite-board-view .infinite-board-brush-panel .infinite-board-panel-close {
+  background: var(--freeform-fill);
+  color: var(--freeform-secondary);
+}
+
+/* Iconic Apple Freeform Bottom-Right Zoom + Fit Pill (paired next to Minimap) */
+.infinite-board-zoom-pill {
+  position: absolute;
+  z-index: 5;
+  left: auto;
+  right: 64px;
+  bottom: var(--infinite-board-bottom-edge);
+  display: inline-flex;
+  align-items: center;
+  height: 40px;
+  padding: 0 4px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--freeform-pill-bg);
+  box-shadow: var(--freeform-pill-shadow);
+  backdrop-filter: var(--freeform-blur);
+  -webkit-backdrop-filter: var(--freeform-blur);
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+body .infinite-board-view button.infinite-board-zoom-btn {
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 32px;
+  height: 32px;
+  margin: 0;
+  padding: 0 5px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  box-shadow: none !important;
+  color: var(--freeform-label);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease, transform 110ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+body .infinite-board-view button.infinite-board-zoom-btn:hover {
+  background: var(--freeform-hover);
+}
+
+body .infinite-board-view button.infinite-board-zoom-btn:active {
+  transform: scale(0.92);
+}
+
+body .infinite-board-view button.infinite-board-zoom-btn > svg {
+  width: 15px;
+  height: 15px;
+  flex: 0 0 auto;
+}
+
+.infinite-board-zoom-divider {
+  flex: 0 0 1px;
+  width: 1px;
+  height: 16px;
+  margin: 0 2px;
+  background: var(--freeform-sep);
+}
+
+.infinite-board-zoom-value {
+  min-width: 44px;
+  padding: 0 5px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  color: var(--freeform-label);
+}
+
+.infinite-board-view.is-phone .infinite-board-zoom-pill {
+  top: 94px;
+  left: 12px;
+  right: auto;
+  bottom: auto;
+  height: 34px;
+}
+
+.infinite-board-view.is-phone .infinite-board-zoom-btn {
+  min-width: 28px;
+  height: 28px;
+  padding: 0 4px;
+}
+
+@container (max-width: 880px) {
+  .infinite-board-view:not(.is-phone) .infinite-board-zoom-pill {
+    top: max(10px, calc(env(safe-area-inset-top) + 10px));
+    left: 12px;
+    right: auto;
+    bottom: auto;
+    height: 34px;
+  }
+  .infinite-board-view:not(.is-phone) .infinite-board-zoom-btn {
+    min-width: 28px;
+    height: 28px;
+    padding: 0 4px;
+  }
+}
+
+/* Apple Freeform Grouped-Inset Board & Paper Popover */
+.infinite-board-canvas-menu {
+  position: absolute;
+  z-index: 10;
+  top: max(48px, calc(env(safe-area-inset-top) + 48px));
+  right: 12px;
+  width: min(312px, calc(100% - 24px));
+  max-height: calc(100% - 132px);
+  padding: 14px 12px 12px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border: 0;
+  border-radius: 22px;
+  color: var(--freeform-label);
+  background: var(--freeform-sheet-bg);
+  box-shadow: var(--freeform-shadow);
+  backdrop-filter: var(--freeform-blur);
+  -webkit-backdrop-filter: var(--freeform-blur);
+}
+
+.infinite-board-canvas-menu[hidden] {
+  display: none !important;
+}
+
+.infinite-board-view:is(.is-phone, .is-tablet) .infinite-board-canvas-menu,
+.infinite-board-view:is(.is-phone, .is-tablet) .infinite-board-zoom-pill {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+.infinite-board-view:is(.is-phone, .is-tablet) .infinite-board-canvas-menu {
+  background: var(--freeform-sheet-solid);
+}
+
+.infinite-board-view:is(.is-phone, .is-tablet) .infinite-board-zoom-pill {
+  background: var(--freeform-pill-solid);
+}
+
+.infinite-board-view.is-phone .infinite-board-canvas-menu {
+  top: 142px;
+  right: 10px;
+  left: auto;
+  width: min(316px, calc(100% - 20px));
+  max-height: calc(100% - 222px);
+}
+
+/* Explicit reset to kill Obsidian app.css button shadows/borders/centering */
+.infinite-board-view .infinite-board-canvas-menu button {
+  margin: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none !important;
+  color: inherit;
+  font-weight: 400;
+  text-shadow: none;
+}
+
+.infinite-board-freeform-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 2px 8px 6px;
+}
+
+.infinite-board-freeform-title {
+  font-size: 16px;
+  font-weight: 650;
+  letter-spacing: -0.015em;
+  color: var(--freeform-label);
+}
+
+.infinite-board-canvas-menu .infinite-board-freeform-close {
+  flex: 0 0 28px;
+  width: 28px;
+  min-width: 28px;
+  height: 28px;
+  min-height: 28px;
+  padding: 0;
+  border-radius: 50%;
+  background: var(--freeform-fill);
+  color: var(--freeform-secondary);
+}
+
+.infinite-board-canvas-menu .infinite-board-freeform-close:hover {
+  color: var(--freeform-label);
+}
+
+.infinite-board-freeform-section-label {
+  margin: 12px 0 6px 10px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--freeform-secondary);
+}
+
+.infinite-board-freeform-card {
+  border-radius: 14px;
+  background: var(--freeform-card-bg);
+  overflow: hidden;
+  box-shadow: var(--freeform-card-shadow);
+}
+
+.infinite-board-freeform-paper-card {
+  padding: 10px;
+}
+
+.infinite-board-freeform-feedback-card {
+  margin-top: 12px;
+}
+
+.infinite-board-freeform-divider {
+  height: 0.5px;
+  margin: 10px 0;
+  background: var(--freeform-sep);
+}
+
+.infinite-board-freeform-inset-sep {
+  height: 0.5px;
+  margin-left: 44px;
+  background: var(--freeform-sep);
+}
+
+.infinite-board-paper-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.infinite-board-view .infinite-board-canvas-menu .infinite-board-paper-card {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: center;
+  gap: 5px;
+  min-height: 60px;
+  padding: 4px;
+  border-radius: 10px;
+  background: transparent;
+  font-size: 11px;
+  color: var(--freeform-secondary);
+  text-align: center;
+  cursor: pointer;
+}
+
+.infinite-board-canvas-menu .infinite-board-paper-card:hover {
+  background: var(--freeform-hover);
+}
+
+.infinite-board-canvas-menu .infinite-board-paper-card.is-active {
+  color: var(--freeform-blue);
+  font-weight: 600;
+}
+
+.infinite-board-paper-thumb {
+  display: block;
+  width: 100%;
+  height: 36px;
+  border-radius: 8px;
+  border: 1px solid rgba(0, 0, 0, 0.10);
+  background-color: var(--paper-preview-bg, #f7f7f5);
+}
+
+.infinite-board-paper-thumb.is-dark {
+  border-color: rgba(255, 255, 255, 0.18);
+}
+
+.infinite-board-paper-sublabel {
+  margin: 0 2px 6px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--freeform-secondary);
+}
+
+.infinite-board-paper-hint {
+  margin: 10px 6px 2px;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--freeform-secondary);
+}
+
+.infinite-board-paper-card.is-active .infinite-board-paper-thumb {
+  border-color: var(--freeform-blue);
+  box-shadow: 0 0 0 2px var(--freeform-blue-soft);
+}
+
+.infinite-board-paper-thumb.is-grid {
+  background-image:
+    linear-gradient(to right, var(--paper-preview-line, #d8d8d4) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--paper-preview-line, #d8d8d4) 1px, transparent 1px);
+  background-size: var(--paper-preview-step, 9px) var(--paper-preview-step, 9px);
+}
+
+.infinite-board-paper-thumb.is-dots {
+  background-image: radial-gradient(var(--paper-preview-dot, var(--paper-preview-line, #9e9e98)) 1.35px, transparent 1.35px);
+  background-size: var(--paper-preview-step, 8px) var(--paper-preview-step, 8px);
+}
+
+.infinite-board-paper-thumb.is-ruled {
+  background-image: linear-gradient(to bottom, var(--paper-preview-line, #d8d8d4) 1px, transparent 1px);
+  background-size: 100% var(--paper-preview-step, 7px);
+}
+
+.infinite-board-density-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.infinite-board-density-row.is-disabled {
+  opacity: 0.45;
+}
+
+.infinite-board-density-label {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--freeform-secondary);
+  white-space: nowrap;
+  flex: 0 0 auto;
+}
+
+.infinite-board-density-track {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  flex: 1;
+  min-width: 0;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 9px;
+  background: var(--freeform-fill);
+}
+
+body .infinite-board-view .infinite-board-canvas-menu button.infinite-board-density-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 26px;
+  height: 26px;
+  margin: 0;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--freeform-label);
+  box-shadow: none !important;
+  cursor: pointer;
+}
+
+body .infinite-board-view .infinite-board-canvas-menu button.infinite-board-density-chip.is-active {
+  background: var(--freeform-blue);
+  color: #ffffff;
+  font-weight: 600;
+  box-shadow: 0 1px 4px rgba(0, 122, 255, 0.28) !important;
+}
+
+.theme-dark body .infinite-board-view .infinite-board-canvas-menu button.infinite-board-density-chip.is-active {
+  background: var(--freeform-blue);
+  color: #ffffff;
+  box-shadow: 0 1px 4px rgba(10, 132, 255, 0.34) !important;
+}
+
+body .infinite-board-view .infinite-board-canvas-menu button.infinite-board-density-chip:disabled {
+  cursor: default;
+}
+
+.infinite-board-tone-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.infinite-board-tone-row.is-dark-row {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+body .infinite-board-view .infinite-board-canvas-menu button.infinite-board-tone-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 5px 7px;
+  border-radius: 10px;
+  background: var(--freeform-hover);
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--freeform-label);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+body .infinite-board-view .infinite-board-canvas-menu button.infinite-board-tone-chip:hover {
+  background: var(--freeform-fill);
+}
+
+body .infinite-board-view .infinite-board-canvas-menu button.infinite-board-tone-chip.is-active {
+  background: var(--freeform-blue-soft);
+  color: var(--freeform-blue);
+  font-weight: 600;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--freeform-blue) 45%, transparent) !important;
+}
+
+.infinite-board-tone-dot {
+  flex: 0 0 14px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background-color: var(--tone-dot-bg, #f7f7f5);
+  border: 1px solid rgba(0, 0, 0, 0.18);
+  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.25);
+}
+
+.infinite-board-tone-dot.is-dark {
+  border-color: rgba(255, 255, 255, 0.28);
+  box-shadow: none;
+}
+
+.infinite-board-canvas-menu .infinite-board-freeform-row {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 10px;
+  width: 100%;
+  min-height: 44px;
+  height: auto;
+  padding: 9px 12px;
+  border-radius: 0;
+  background: transparent;
+  text-align: left;
+  white-space: normal;
+  cursor: pointer;
+}
+
+.infinite-board-canvas-menu .infinite-board-freeform-row:hover {
+  background: var(--freeform-hover);
+}
+
+.infinite-board-canvas-menu .infinite-board-freeform-row:active {
+  background: var(--freeform-fill);
+}
+
+.infinite-board-freeform-icon {
+  display: inline-grid;
+  flex: 0 0 22px;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  color: var(--freeform-blue);
+}
+
+.infinite-board-freeform-icon svg {
+  width: 18px;
+  height: 18px;
+}
+
+.infinite-board-freeform-copy {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding-right: 6px;
+}
+
+.infinite-board-freeform-row-title {
+  font-size: 13.5px;
+  font-weight: 450;
+  line-height: 1.3;
+  color: var(--freeform-label);
+  white-space: normal;
+  overflow-wrap: break-word;
+}
+
+.infinite-board-freeform-row-desc {
+  font-size: 11px;
+  line-height: 1.25;
+  color: var(--freeform-secondary);
+  white-space: normal;
+  overflow-wrap: break-word;
+}
+
+.infinite-board-freeform-grow {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.infinite-board-freeform-chevron {
+  display: inline-grid;
+  flex: 0 0 14px;
+  place-items: center;
+  color: var(--freeform-tertiary);
+}
+
+.infinite-board-freeform-chevron svg {
+  width: 14px;
+  height: 14px;
+}
+
+.infinite-board-freeform-value {
+  flex: 0 0 auto;
+  font-size: 12px;
+  color: var(--freeform-secondary);
+}
+
+/* Native iOS / macOS Switch Control */
+.infinite-board-ios-switch {
+  position: relative;
+  flex: 0 0 42px;
+  width: 42px;
+  height: 25px;
+  border-radius: 999px;
+  background: rgba(120, 120, 128, 0.24);
+  transition: background 0.18s ease;
+}
+
+.infinite-board-ios-switch.is-on {
+  background: var(--freeform-green);
+}
+
+.infinite-board-ios-switch-thumb {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 21px;
+  height: 21px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 2px 5px rgba(0, 0, 0, 0.22);
+  transition: transform 0.18s ease;
+}
+
+.infinite-board-ios-switch.is-on .infinite-board-ios-switch-thumb {
+  transform: translateX(17px);
+}
+
+.infinite-board-canvas-menu button:focus-visible,
+.infinite-board-zoom-pill button:focus-visible {
+  outline: 2px solid var(--freeform-blue);
+  outline-offset: -2px;
+}
+
+.theme-dark .infinite-board-paper-thumb {
+  border-color: rgba(255, 255, 255, 0.18);
+}
+
+.theme-dark .infinite-board-tone-dot {
+  border-color: rgba(255, 255, 255, 0.30);
+}
+
+.infinite-board-notice-link {
+  font-weight: 600;
+  text-decoration: underline;
+}
+
+.infinite-board-freeform-scale-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 44px;
+  padding: 8px 12px;
+}
+
+/* ===== Phase 2A/2B: Unified Apple Freeform Grouped-Inset Selection Popovers ===== */
+.infinite-board-style-popover,
+.infinite-board-arrange-popover,
+.infinite-board-more-popover {
+  position: absolute;
+  z-index: 16;
+  left: var(--ib-style-x, 12px);
+  top: var(--ib-style-y, 64px);
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  border-radius: 16px;
+  color: var(--freeform-label);
+  background: var(--freeform-pill-bg);
+  box-shadow: var(--freeform-shadow);
+  backdrop-filter: var(--freeform-blur);
+  -webkit-backdrop-filter: var(--freeform-blur);
+  white-space: nowrap;
+}
+
+.infinite-board-view .infinite-board-popover-card,
+.infinite-board-view .infinite-board-more-card {
+  background: transparent;
+  box-shadow: none;
+  border-radius: 0;
+}
+
+.infinite-board-popover-card {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  padding: 6px 12px;
+}
+
+.infinite-board-popover-card > .infinite-board-style-row {
+  padding: 6px 0;
+}
+
+.infinite-board-popover-card > .infinite-board-style-row:not([hidden]) ~ .infinite-board-style-row:not([hidden]) {
+  border-top: 0.5px solid var(--freeform-sep);
+}
+
+.infinite-board-popover-card > .infinite-board-arrange-row {
+  padding: 5px 0;
+}
+
+.infinite-board-popover-card > .infinite-board-arrange-row + .infinite-board-arrange-row {
+  border-top: 0.5px solid var(--freeform-sep);
+}
+
+.infinite-board-more-popover {
+  min-width: 196px;
+}
+
+.infinite-board-more-card {
+  display: flex;
+  flex-direction: column;
+  padding: 4px 0;
+  overflow: hidden;
+}
+
+.infinite-board-style-popover[hidden],
+.infinite-board-arrange-popover[hidden],
+.infinite-board-more-popover[hidden] {
+  display: none !important;
+}
+
+.infinite-board-font-presets {
+  gap: 2px;
+}
+
+body .infinite-board-view button.infinite-board-font-chip {
+  box-sizing: border-box;
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 30px;
+  height: 26px;
+  min-height: 26px;
+  margin: 0;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--freeform-label);
+  font-size: 12px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  box-shadow: none !important;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease, transform 110ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+body .infinite-board-view button.infinite-board-font-chip:hover {
+  background: var(--freeform-hover);
+}
+
+body .infinite-board-view button.infinite-board-font-chip.is-active {
+  color: #ffffff;
+  background: var(--freeform-blue);
+  box-shadow: 0 1px 4px rgba(0, 122, 255, 0.32) !important;
+}
+
+body .infinite-board-view button.infinite-board-font-step {
+  box-sizing: border-box;
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  height: 26px;
+  min-height: 26px;
+  margin: 0;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--freeform-label);
+  font-size: 11.5px;
+  font-weight: 600;
+  box-shadow: none !important;
+  cursor: pointer;
+}
+
+body .infinite-board-view button.infinite-board-font-step:hover {
+  background: var(--freeform-hover);
+}
+
+body .infinite-board-view button.infinite-board-font-step:active {
+  transform: scale(0.92);
+}
+
+.infinite-board-font-value {
+  min-width: 36px;
+}
+
+.infinite-board-arrange-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.infinite-board-arrange-group {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 10px;
+  background: var(--freeform-fill);
+}
+
+body .infinite-board-view button.infinite-board-arrange-btn {
+  box-sizing: border-box;
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  min-width: 36px;
+  height: 32px;
+  min-height: 32px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--freeform-label);
+  box-shadow: none !important;
+  cursor: pointer;
+}
+
+body .infinite-board-view button.infinite-board-arrange-btn:hover:not(:disabled) {
+  background: var(--freeform-card-bg);
+  color: var(--freeform-blue);
+}
+
+body .infinite-board-view button.infinite-board-arrange-btn:disabled {
+  opacity: 0.36;
+  cursor: default;
+}
+
+body .infinite-board-view button.infinite-board-arrange-btn > svg {
+  width: 17px;
+  height: 17px;
+  flex: 0 0 auto;
+}
+
+body .infinite-board-view button.infinite-board-more-row {
+  box-sizing: border-box;
+  position: relative;
+  appearance: none;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 10px;
+  width: 100%;
+  min-height: 38px;
+  height: 38px;
+  margin: 0;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--freeform-label);
+  font-size: 13px;
+  font-weight: 500;
+  text-align: left;
+  box-shadow: none !important;
+  cursor: pointer;
+}
+
+body .infinite-board-view button.infinite-board-more-row[hidden] {
+  display: none !important;
+}
+
+body .infinite-board-view button.infinite-board-more-row:not([hidden]) ~ button.infinite-board-more-row:not([hidden])::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 38px;
+  right: 0;
+  height: 0.5px;
+  background: var(--freeform-sep);
+  pointer-events: none;
+}
+
+body .infinite-board-view button.infinite-board-more-row:hover {
+  background: var(--freeform-hover);
+  color: var(--freeform-label);
+}
+
+.infinite-board-more-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 18px;
+  width: 18px;
+  height: 18px;
+  color: var(--freeform-blue);
+}
+
+.infinite-board-more-icon > svg {
+  width: 17px;
+  height: 17px;
+  flex: 0 0 auto;
+}
+
+body .infinite-board-view button.infinite-board-more-row:hover .infinite-board-more-icon {
+  color: var(--freeform-blue);
+}
+
+.infinite-board-style-swatches {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+body .infinite-board-view button.infinite-board-style-swatch {
+  box-sizing: border-box;
+  appearance: none;
+  flex: 0 0 22px;
+  width: 22px;
+  max-width: 22px;
+  height: 22px;
+  max-height: 22px;
+  min-width: 22px;
+  min-height: 22px;
+  margin: 0;
+  padding: 0;
+  border-radius: 50%;
+  border: 0;
+  background-color: var(--swatch-color, #1c1c1e);
+  box-shadow: inset 0 0 0 0.75px rgba(0, 0, 0, 0.16), 0 1px 2px rgba(0, 0, 0, 0.08) !important;
+  cursor: pointer;
+  transition: transform 0.12s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.12s ease;
+}
+
+body .infinite-board-view button.infinite-board-style-swatch:hover {
+  transform: scale(1.08);
+}
+
+body .infinite-board-view button.infinite-board-style-swatch:active {
+  transform: scale(0.92);
+}
+
+body .infinite-board-view button.infinite-board-style-swatch.is-active {
+  box-shadow: 0 0 0 2px var(--freeform-card-bg, #ffffff), 0 0 0 3.8px var(--freeform-blue, #007aff) !important;
+}
+
+.infinite-board-style-stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: 6px;
+  padding: 2px;
+  border-radius: 999px;
+  background: var(--freeform-fill);
+  border: 0;
+}
+
+body .infinite-board-view button.infinite-board-style-size-btn {
+  box-sizing: border-box;
+  appearance: none;
+  width: 24px;
+  min-width: 24px;
+  max-width: 24px;
+  height: 22px;
+  min-height: 22px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--freeform-label);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1;
+  box-shadow: none !important;
+  cursor: pointer;
+  transition: background-color 120ms ease, transform 110ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+body .infinite-board-view button.infinite-board-style-size-btn:active {
+  transform: scale(0.90);
+}
+
+body .infinite-board-view button.infinite-board-style-size-btn:hover {
+  background: var(--freeform-hover, rgba(0, 0, 0, 0.06));
+}
+
+.infinite-board-style-size-value {
+  min-width: 34px;
+  text-align: center;
+  font-size: 11.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--freeform-label);
+}
+
+/* ===== Phase 2A: Brush Favorites ===== */
+.infinite-board-preset-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+body .infinite-board-view .infinite-board-preset-chip,
+body .infinite-board-view button.infinite-board-preset-add {
+  box-sizing: border-box;
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 30px;
+  min-height: 30px;
+  padding: 0 4px 0 9px;
+  border-radius: 999px;
+  border: 0;
+  background: var(--freeform-card-bg);
+  color: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  box-shadow: var(--freeform-card-shadow) !important;
+  cursor: pointer;
+}
+
+.infinite-board-view:is(.is-tablet, .is-phone) .infinite-board-preset-chip,
+.infinite-board-view:is(.is-tablet, .is-phone) button.infinite-board-preset-add {
+  height: 34px;
+  min-height: 34px;
+}
+
+body .infinite-board-view button.infinite-board-preset-add {
+  padding: 0 10px;
+  color: var(--freeform-blue, #007aff);
+  font-weight: 600;
+}
+
+body .infinite-board-view button.infinite-board-preset-apply {
+  box-sizing: border-box;
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 100%;
+  min-height: 0;
+  padding: 0 2px 0 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none !important;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.infinite-board-preset-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background-color: var(--preset-color, #1c1c1e);
+  border: 1px solid rgba(0, 0, 0, 0.15);
+  flex: none;
+}
+
+body .infinite-board-view button.infinite-board-preset-remove,
+body .infinite-board-view button.infinite-board-bookmark-remove {
+  box-sizing: border-box;
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  box-shadow: none !important;
+  color: inherit;
+  opacity: 0.6;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+body .infinite-board-view button.infinite-board-preset-remove {
+  width: 24px;
+  min-width: 24px;
+  height: 24px;
+  min-height: 24px;
+}
+
+body .infinite-board-view button.infinite-board-bookmark-remove {
+  width: 22px;
+  min-width: 22px;
+  height: 22px;
+  min-height: 22px;
+}
+
+.infinite-board-view:is(.is-tablet, .is-phone) button.infinite-board-preset-remove {
+  width: 28px;
+  min-width: 28px;
+  height: 28px;
+  min-height: 28px;
+}
+
+.infinite-board-view:is(.is-tablet, .is-phone) button.infinite-board-bookmark-remove {
+  width: 26px;
+  min-width: 26px;
+  height: 26px;
+  min-height: 26px;
+}
+
+body .infinite-board-view button.infinite-board-preset-remove:hover,
+body .infinite-board-view button.infinite-board-preset-remove:active,
+body .infinite-board-view button.infinite-board-bookmark-remove:hover,
+body .infinite-board-view button.infinite-board-bookmark-remove:active {
+  background: rgba(128, 128, 128, 0.16);
+  opacity: 1;
+}
+
+body .infinite-board-view button.infinite-board-preset-remove svg,
+body .infinite-board-view button.infinite-board-bookmark-remove svg {
+  width: 12px;
+  height: 12px;
+  pointer-events: none;
+}
+
+/* ===== Phase 2A: Minimap & Bookmarks ===== */
+body .infinite-board-view button.infinite-board-minimap-toggle {
+  box-sizing: border-box;
+  appearance: none;
+  position: absolute;
+  z-index: 5;
+  right: 16px;
+  bottom: var(--infinite-board-bottom-edge);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  min-width: 40px;
+  max-width: 40px;
+  height: 40px;
+  min-height: 40px;
+  max-height: 40px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--freeform-pill-bg);
+  color: var(--freeform-label, inherit);
+  box-shadow: var(--freeform-pill-shadow) !important;
+  backdrop-filter: var(--freeform-blur);
+  -webkit-backdrop-filter: var(--freeform-blur);
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease, box-shadow 140ms ease, transform 110ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+body .infinite-board-view button.infinite-board-minimap-toggle:active {
+  transform: scale(0.92);
+}
+
+body .infinite-board-view button.infinite-board-minimap-toggle.is-active {
+  color: #ffffff;
+  background: var(--freeform-blue, #007aff);
+  border-color: transparent;
+}
+
+body .infinite-board-view button.infinite-board-minimap-toggle > svg {
+  width: 18px;
+  height: 18px;
+  flex: 0 0 auto;
+}
+
+body .infinite-board-view.is-phone button.infinite-board-minimap-toggle {
+  top: 94px;
+  right: 12px;
+  bottom: auto;
+  width: 34px;
+  min-width: 34px;
+  max-width: 34px;
+  height: 34px;
+  min-height: 34px;
+  max-height: 34px;
+}
+
+@container (max-width: 880px) {
+  body .infinite-board-view:not(.is-phone) button.infinite-board-minimap-toggle {
+    top: max(10px, calc(env(safe-area-inset-top) + 10px));
+    right: 12px;
+    bottom: auto;
+    width: 34px;
+    min-width: 34px;
+    max-width: 34px;
+    height: 34px;
+    min-height: 34px;
+    max-height: 34px;
+  }
+}
+
+.infinite-board-minimap {
+  position: absolute;
+  right: 16px;
+  bottom: calc(var(--infinite-board-bottom-edge) + 48px);
+  z-index: 18;
+  width: 202px;
+  padding: 11px 12px;
+  border: 0;
+  border-radius: 20px;
+  color: var(--freeform-label);
+  background: var(--freeform-sheet-bg);
+  box-shadow: var(--freeform-shadow);
+  backdrop-filter: var(--freeform-blur);
+  -webkit-backdrop-filter: var(--freeform-blur);
+}
+
+.infinite-board-view.is-phone .infinite-board-minimap {
+  top: 136px;
+  right: 12px;
+  bottom: auto;
+}
+
+.infinite-board-minimap[hidden] {
+  display: none;
+}
+
+.infinite-board-minimap-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 6px;
+}
+
+.infinite-board-minimap-title {
+  font-size: 13px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  color: var(--freeform-label);
+}
+
+.infinite-board-minimap-actions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+body .infinite-board-view button.infinite-board-minimap-add,
+body .infinite-board-view button.infinite-board-minimap-close {
+  box-sizing: border-box;
+  appearance: none;
+  border: none;
+  background: var(--freeform-blue-soft);
+  color: var(--freeform-blue, #007aff);
+  font-size: 11px;
+  font-weight: 600;
+  height: 24px;
+  min-height: 24px;
+  padding: 0 8px;
+  border-radius: 999px;
+  box-shadow: none !important;
+  cursor: pointer;
+}
+
+body .infinite-board-view button.infinite-board-minimap-close {
+  background: var(--freeform-fill);
+  color: var(--freeform-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  min-width: 24px;
+  height: 24px;
+  min-height: 24px;
+  padding: 0;
+  border-radius: 50%;
+}
+
+body .infinite-board-view button.infinite-board-minimap-close:hover {
+  color: var(--freeform-label);
+}
+
+body .infinite-board-view button.infinite-board-minimap-close > svg {
+  width: 14px;
+  height: 14px;
+  flex: 0 0 auto;
+}
+
+.infinite-board-minimap-canvas {
+  display: block;
+  width: 176px;
+  height: 104px;
+  border-radius: 11px;
+  border: 0;
+  box-shadow: var(--freeform-card-shadow);
+  cursor: pointer;
+  touch-action: none;
+}
+
+.infinite-board-bookmark-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 6px;
+}
+
+.infinite-board-bookmark-row[hidden] {
+  display: none;
+}
+
+body .infinite-board-view .infinite-board-bookmark-chip {
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 24px;
+  min-height: 24px;
+  padding: 0 2px 0 8px;
+  border-radius: 999px;
+  border: 0;
+  background: var(--freeform-card-bg);
+  color: inherit;
+  font-size: 11px;
+  font-weight: 500;
+  box-shadow: var(--freeform-card-shadow) !important;
+  cursor: pointer;
+}
+
+body .infinite-board-view button.infinite-board-bookmark-apply {
+  box-sizing: border-box;
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 100%;
+  min-height: 0;
+  padding: 0 2px 0 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none !important;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.infinite-board-bookmark-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--freeform-red, #ff3b30);
+  flex: none;
+}
+
+.infinite-board-bookmark-empty {
+  font-size: 11px;
+  color: var(--freeform-secondary, rgba(60, 60, 67, 0.56));
+  padding: 2px 2px 0;
+}
+
+/* ===== Phase 2A: Markdown Embed Preview Card ===== */
+.internal-embed.infinite-board-embed-host {
+  display: block;
+  padding: 0;
+  border: none;
+  background: transparent;
+  cursor: default;
+}
+
+.infinite-board-embed-card {
+  width: 100%;
+  border-radius: 16px;
+  overflow: hidden;
+  border: 1px solid var(--background-modifier-border);
+  background: var(--background-primary);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.05);
+  margin: 10px 0;
+  cursor: pointer;
+}
+
+.theme-dark .infinite-board-embed-card {
+  border-color: rgba(255, 255, 255, 0.12);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.28);
+}
+
+.infinite-board-embed-canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 2 / 1;
+}
+
+.infinite-board-embed-footer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 12px;
+  border-top: 1px solid var(--background-modifier-border);
+  background: var(--background-secondary);
+  font-size: 13px;
+}
+
+.theme-dark .infinite-board-embed-footer {
+  border-top-color: rgba(255, 255, 255, 0.10);
+  background: #232327;
+}
+
+.infinite-board-embed-title {
+  font-weight: 600;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.infinite-board-embed-meta {
+  color: var(--text-muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.infinite-board-embed-open {
+  appearance: none;
+  border: none;
+  border-radius: 999px;
+  padding: 4px 10px;
+  background: var(--freeform-blue, #007aff);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 600;
+  box-shadow: none !important;
+  cursor: pointer;
+}
+
+.infinite-board-view:is(.is-phone, .is-tablet) .infinite-board-style-popover {
+  background: var(--freeform-pill-solid, #ffffff);
+}
+
+.infinite-board-view:is(.is-phone, .is-tablet) .infinite-board-minimap {
+  background: var(--freeform-sheet-solid, #f2f2f7);
+}
+
+.infinite-board-view:is(.is-phone, .is-tablet) .infinite-board-minimap-toggle {
+  background: var(--freeform-pill-solid, #ffffff);
+}
+
+.infinite-board-view:is(.is-phone, .is-tablet) .infinite-board-style-popover,
+.infinite-board-view:is(.is-phone, .is-tablet) .infinite-board-arrange-popover,
+.infinite-board-view:is(.is-phone, .is-tablet) .infinite-board-more-popover,
+.infinite-board-view:is(.is-phone, .is-tablet) .infinite-board-minimap,
+.infinite-board-view:is(.is-phone, .is-tablet) .infinite-board-minimap-toggle {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+.theme-dark .infinite-board-style-swatch,
+.theme-dark .infinite-board-preset-dot {
+  border-color: rgba(255, 255, 255, 0.28);
+}
+
+/* ===== Phase 2B: Apple Freeform Bento Insert Menu ===== */
+.infinite-board-insert-menu {
+  width: min(304px, calc(100% - 24px));
+}
+
+.infinite-board-insert-bento {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.infinite-board-view .infinite-board-canvas-menu .infinite-board-bento-tile {
+  appearance: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  height: auto;
+  min-height: 86px;
+  width: 100%;
+  padding: 12px 8px 10px;
+  border-radius: 14px;
+  background: var(--freeform-card-bg);
+  color: var(--freeform-label);
+  border: 0;
+  box-shadow: var(--freeform-card-shadow) !important;
+  cursor: pointer;
+  transition: transform 120ms cubic-bezier(0.22, 1, 0.36, 1), background-color 120ms ease, box-shadow 140ms ease;
+}
+
+.infinite-board-view .infinite-board-canvas-menu .infinite-board-bento-tile:hover {
+  transform: translateY(-1px);
+  background: color-mix(in srgb, var(--freeform-card-bg) 95%, var(--freeform-blue));
+  box-shadow: 0 4px 14px rgba(0, 122, 255, 0.12), 0 0 0 1px rgba(0, 122, 255, 0.32) !important;
+}
+
+.infinite-board-bento-art {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 58px;
+  height: 44px;
+}
+
+.infinite-board-mini-sticky {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 4px;
+  width: 44px;
+  height: 38px;
+  padding: 6px;
+  border-radius: 4px;
+  background: linear-gradient(180deg, #fff8b8 0%, #ffea85 100%);
+  border: 1px solid rgba(0, 0, 0, 0.08);
+  box-shadow: 0 4px 10px rgba(0, 0, 0, 0.12);
+  transform: rotate(-3deg);
+}
+
+.infinite-board-mini-line {
+  display: block;
+  height: 2.5px;
+  width: 100%;
+  border-radius: 2px;
+  background: rgba(60, 60, 67, 0.28);
+}
+
+.infinite-board-mini-line.is-short { width: 58%; }
+.infinite-board-mini-line.is-med { width: 78%; }
+
+.infinite-board-mini-aa {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 46px;
+  height: 38px;
+  border-radius: 9px;
+  background: rgba(120, 120, 128, 0.10);
+  color: var(--freeform-label);
+  font-size: 21px;
+  font-weight: 600;
+  letter-spacing: -0.03em;
+}
+
+.infinite-board-mini-note {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 6px;
+  width: 50px;
+  height: 38px;
+  padding: 6px;
+  border-radius: 7px;
+  background: #ffffff;
+  border: 1px solid rgba(60, 60, 67, 0.14);
+  box-shadow: 0 4px 10px rgba(0, 0, 0, 0.10);
+}
+
+.infinite-board-mini-note-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.infinite-board-mini-note-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 2.5px;
+  background: var(--freeform-blue, #007aff);
+}
+
+.infinite-board-mini-photo {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 46px;
+  height: 38px;
+  border-radius: 9px;
+  background: rgba(0, 122, 255, 0.12);
+  color: var(--freeform-blue, #007aff);
+}
+
+.infinite-board-mini-photo svg {
+  width: 21px;
+  height: 21px;
+}
+
+.infinite-board-bento-label {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--freeform-label);
+}
+
+.infinite-board-style-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.infinite-board-style-fill-row[hidden] {
+  display: none;
+}
+
+.infinite-board-style-row-label {
+  min-width: 26px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--freeform-secondary, var(--text-muted));
+  white-space: nowrap;
+}
+
+.infinite-board-view .infinite-board-style-swatch.is-transparent {
+  background: linear-gradient(135deg, transparent 44%, #ff3b30 46%, #ff3b30 54%, transparent 56%), #ffffff;
+}
+
+/* ===== Phase 2B: Inline Text Editor with Touch Done Pill ===== */
+.infinite-board-text-editor {
+  position: absolute;
+  z-index: 25;
+  left: var(--ib-editor-x, 100px);
+  top: var(--ib-editor-y, 100px);
+  width: var(--ib-editor-w, 220px);
+  height: var(--ib-editor-h, 120px);
+  transform: rotate(var(--ib-editor-rot, 0deg));
+  transform-origin: center center;
+  border-radius: 10px;
+  border: 2px solid var(--freeform-blue, #007aff);
+  background: var(--ib-editor-bg, rgba(255, 255, 255, 0.96));
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.16), 0 0 0 3px rgba(0, 122, 255, 0.16);
+  overflow: visible;
+}
+
+.infinite-board-text-editor.is-sticky {
+  border-radius: 6px;
+}
+
+.infinite-board-text-editor.is-closing {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.infinite-board-text-editor.is-shape-label {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 12px;
+  border: 1.5px solid color-mix(in srgb, var(--freeform-blue, #007aff) 70%, transparent);
+  background: transparent;
+  box-shadow: 0 0 0 3px rgba(0, 122, 255, 0.12);
+}
+
+.infinite-board-text-editor.is-container-title,
+.infinite-board-text-editor.is-line-label {
+  display: flex;
+  align-items: center;
+  border-radius: 999px;
+  border: 1.5px solid var(--freeform-blue, #007aff);
+  background: var(--ib-editor-bg, rgba(255, 255, 255, 0.98));
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.12), 0 0 0 3px rgba(0, 122, 255, 0.14);
+}
+
+.infinite-board-text-editor-input {
+  width: 100%;
+  height: 100%;
+  padding: 8px 10px;
+  margin: 0;
+  border: 0;
+  outline: none;
+  resize: none;
+  border-radius: inherit;
+  background: transparent;
+  color: var(--ib-editor-color, #1c1c1e);
+  font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  font-size: var(--ib-editor-fs, 18px);
+  line-height: 1.38;
+  box-shadow: none !important;
+}
+
+.infinite-board-text-editor.is-sticky .infinite-board-text-editor-input {
+  padding: 18px;
+}
+
+.infinite-board-text-editor.is-shape-label .infinite-board-text-editor-input {
+  height: auto;
+  max-height: 100%;
+  padding: 4px 10px;
+  text-align: center;
+  font-weight: 500;
+  overflow-y: auto;
+}
+
+.infinite-board-text-editor.is-container-title .infinite-board-text-editor-input {
+  padding: 4px 12px;
+  text-align: left;
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+.infinite-board-text-editor.is-line-label .infinite-board-text-editor-input {
+  padding: 4px 12px;
+  text-align: center;
+  font-weight: 500;
+  line-height: 1.25;
+}
+
+body .infinite-board-view button.infinite-board-text-editor-done {
+  box-sizing: border-box;
+  appearance: none;
+  position: absolute;
+  z-index: 26;
+  left: var(--ib-done-x, 0px);
+  top: var(--ib-done-y, 0px);
+  height: 28px;
+  min-height: 28px;
+  margin: 0;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--freeform-blue, #007aff);
+  color: #ffffff;
+  font-size: 12.5px;
+  font-weight: 600;
+  box-shadow: 0 4px 14px rgba(0, 122, 255, 0.34) !important;
+  cursor: pointer;
+  transition: transform 110ms cubic-bezier(0.22, 1, 0.36, 1), filter 120ms ease;
+}
+
+body .infinite-board-view button.infinite-board-text-editor-done.is-closing {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+body .infinite-board-view button.infinite-board-text-editor-done:hover {
+  filter: brightness(1.06);
+}
+
+body .infinite-board-view button.infinite-board-text-editor-done:active {
+  transform: scale(0.94);
+}
+
+.theme-dark .infinite-board-mini-note {
+  background: #2c2c2e;
+  border-color: rgba(255, 255, 255, 0.16);
+}
+
+.theme-dark .infinite-board-mini-line {
+  background: rgba(255, 255, 255, 0.34);
+}
+
+.theme-dark .infinite-board-mini-sticky .infinite-board-mini-line {
+  background: rgba(60, 60, 67, 0.32);
+}
+
+.theme-dark .infinite-board-mini-note {
+  background: #3a3a40;
+  border-color: rgba(255, 255, 255, 0.16);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.28);
+}
+
+.theme-dark .infinite-board-mini-note .infinite-board-mini-line {
+  background: rgba(235, 235, 245, 0.36);
+}
+
+.infinite-board-view .infinite-board-paper-menu {
+  width: min(316px, calc(100% - 20px));
+}
+
+.infinite-board-embed-card {
+  transition: transform 0.14s ease, box-shadow 0.14s ease;
+}
+
+.infinite-board-embed-card:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.09);
+}
+
+/* =====================================================================
+ * GPU 轻量动效（仅 transform / opacity，严禁过渡 width/height/left/top）
+ * ===================================================================== */
+@keyframes ib-panel-enter {
+  from {
+    opacity: 0;
+    transform: scale(0.95);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes ib-shape-bar-enter-y {
+  from {
+    opacity: 0;
+    transform: translateY(-50%) scale(0.94);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(-50%) scale(1);
+  }
+}
+
+@keyframes ib-shape-bar-enter-x {
+  from {
+    opacity: 0;
+    transform: translateX(-50%) scale(0.94);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(-50%) scale(1);
+  }
+}
+
+@keyframes ib-connect-pulse {
+  0%, 100% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--freeform-blue) 48%, transparent);
+  }
+  50% {
+    box-shadow: 0 0 0 5px color-mix(in srgb, var(--freeform-blue) 0%, transparent);
+  }
+}
+
+.infinite-board-view .infinite-board-style-popover:not([hidden]),
+.infinite-board-view .infinite-board-canvas-menu:not([hidden]),
+.infinite-board-view .infinite-board-minimap:not([hidden]) {
+  animation: ib-panel-enter 160ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.infinite-board-view.is-connect-mode canvas {
+  cursor: crosshair;
+}
+
+/* =====================================================================
+ * 图形工具条：独立可停靠（左 / 上 / 右）、可收起、可关闭
+ * 所有按钮使用 body .infinite-board-view button.<class> (0,2,2)+ 特异度，
+ * 彻底压过 Obsidian iPad 的 .is-tablet button:not(.clickable-icon) (0,2,1)。
+ * ===================================================================== */
+.infinite-board-view .infinite-board-shape-bar {
+  box-sizing: border-box;
+  position: absolute;
+  z-index: 12;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  padding: 6px 5px;
+  max-height: calc(100% - 36px);
+  overflow: hidden;
+  border: 0;
+  border-radius: 999px;
+  color: var(--freeform-label);
+  background: var(--freeform-pill-bg);
+  box-shadow: var(--freeform-pill-shadow);
+  backdrop-filter: var(--freeform-blur);
+  -webkit-backdrop-filter: var(--freeform-blur);
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: none;
+  cursor: grab;
+}
+
+.infinite-board-view .infinite-board-shape-bar[hidden] {
+  display: none !important;
+}
+
+.infinite-board-view .infinite-board-shape-bar.is-dock-left {
+  left: 12px;
+  top: 0;
+  transform: translate3d(var(--ib-shape-x, 0px), var(--ib-shape-y, 120px), 0);
+}
+
+.infinite-board-view .infinite-board-shape-bar.is-dock-right {
+  right: 12px;
+  top: 0;
+  transform: translate3d(var(--ib-shape-x, 0px), var(--ib-shape-y, 120px), 0);
+}
+
+.infinite-board-view .infinite-board-shape-bar.is-snapping {
+  will-change: transform;
+  transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.infinite-board-view .infinite-board-shape-bar.is-dragging {
+  will-change: transform;
+  cursor: grabbing;
+  transition: none !important;
+}
+
+.infinite-board-view .infinite-board-shape-bar.is-dock-top {
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  flex-direction: row;
+  gap: 4px;
+  max-width: calc(100% - 24px);
+  max-height: none;
+  overflow-x: auto;
+  overflow-y: visible;
+  padding: 5px 8px;
+  border-radius: 999px;
+  touch-action: pan-x;
+  cursor: default;
+}
+
+.infinite-board-view .infinite-board-shape-bar.is-dock-top:not([hidden]) {
+  animation: ib-shape-bar-enter-x 170ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.infinite-board-shape-bar-grip {
+  width: 18px;
+  height: 3px;
+  border-radius: 999px;
+  background: var(--freeform-tertiary);
+  margin: 1px 0 3px;
+  flex: 0 0 auto;
+  cursor: grab;
+}
+
+.infinite-board-view .infinite-board-shape-bar.is-dock-top .infinite-board-shape-bar-grip,
+.infinite-board-view .infinite-board-shape-bar.is-collapsed .infinite-board-shape-bar-grip {
+  display: none;
+}
+
+.infinite-board-shape-bar-head {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  flex-shrink: 0;
+  padding-bottom: 4px;
+  border-bottom: 0.5px solid var(--freeform-sep);
+  cursor: grab;
+}
+
+.infinite-board-view .infinite-board-shape-bar.is-dock-top .infinite-board-shape-bar-head {
+  flex-direction: row;
+  gap: 2px;
+  padding-bottom: 0;
+  padding-right: 6px;
+  border-bottom: 0;
+  border-right: 0.5px solid var(--freeform-sep);
+  cursor: default;
+}
+
+.infinite-board-shape-bar-body {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: none;
+  touch-action: none;
+}
+
+.infinite-board-shape-bar-body::-webkit-scrollbar {
+  display: none;
+}
+
+.infinite-board-view .infinite-board-shape-bar.is-dock-top .infinite-board-shape-bar-body {
+  flex-direction: row;
+  align-items: center;
+  gap: 2px;
+  overflow-y: visible;
+  overflow-x: auto;
+  touch-action: pan-x;
+}
+
+.infinite-board-shape-bar-group {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.infinite-board-view .infinite-board-shape-bar.is-dock-top .infinite-board-shape-bar-group {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 1px;
+}
+
+.infinite-board-shape-bar-sep {
+  flex: 0 0 0.5px;
+  width: 20px;
+  height: 0.5px;
+  margin: 2px 0;
+  background: var(--freeform-sep);
+}
+
+.infinite-board-view .infinite-board-shape-bar.is-dock-top .infinite-board-shape-bar-sep {
+  flex: 0 0 0.5px;
+  width: 0.5px;
+  height: 18px;
+  margin: 0 3px;
+}
+
+body .infinite-board-view button.infinite-board-shape-bar-item,
+body .infinite-board-view button.infinite-board-shape-bar-connect,
+body .infinite-board-view .infinite-board-shape-bar.is-dock-top button.infinite-board-shape-bar-connect {
+  box-sizing: border-box;
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  min-width: 32px;
+  max-width: 32px;
+  height: 32px;
+  min-height: 32px;
+  max-height: 32px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  box-shadow: none !important;
+  color: var(--freeform-label);
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease, transform 110ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+body .infinite-board-view:is(.is-phone, .is-tablet) button.infinite-board-shape-bar-item,
+body .infinite-board-view:is(.is-phone, .is-tablet) button.infinite-board-shape-bar-connect {
+  width: 38px;
+  min-width: 38px;
+  max-width: 38px;
+  height: 38px;
+  min-height: 38px;
+  max-height: 38px;
+}
+
+body .infinite-board-view button.infinite-board-shape-bar-control {
+  box-sizing: border-box;
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  min-width: 26px;
+  max-width: 26px;
+  height: 26px;
+  min-height: 26px;
+  max-height: 26px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  box-shadow: none !important;
+  color: var(--freeform-secondary);
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease, transform 110ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+body .infinite-board-view button.infinite-board-shape-bar-control > svg {
+  width: 15px;
+  height: 15px;
+  flex: 0 0 auto;
+  pointer-events: none;
+}
+
+body .infinite-board-view button.infinite-board-shape-bar-item:hover,
+body .infinite-board-view button.infinite-board-shape-bar-connect:hover,
+body .infinite-board-view button.infinite-board-shape-bar-control:hover {
+  background: var(--freeform-hover);
+  color: var(--freeform-label);
+}
+
+body .infinite-board-view button.infinite-board-shape-bar-item:active,
+body .infinite-board-view button.infinite-board-shape-bar-connect:active,
+body .infinite-board-view button.infinite-board-shape-bar-control:active {
+  transform: scale(0.91);
+}
+
+body .infinite-board-view button.infinite-board-shape-bar-item.is-active,
+body .infinite-board-view button.infinite-board-shape-bar-item.is-active:hover,
+body .infinite-board-view button.infinite-board-shape-bar-connect.is-active,
+body .infinite-board-view button.infinite-board-shape-bar-connect.is-active:hover {
+  color: #ffffff;
+  border-color: transparent;
+  background: var(--freeform-blue);
+}
+
+body .infinite-board-view button.infinite-board-shape-bar-connect.is-active {
+  animation: ib-connect-pulse 1.5s ease-in-out infinite;
+}
+
+.infinite-board-shape-bar-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  pointer-events: none;
+}
+
+.infinite-board-shape-bar-icon > svg {
+  flex: 0 0 auto;
+}
+
+.infinite-board-view .infinite-board-shape-bar.is-collapsed {
+  width: 40px;
+  min-width: 40px;
+  height: 40px;
+  min-height: 40px;
+  padding: 0;
+  gap: 0;
+  border-radius: 999px;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  overflow: hidden;
+}
+
+.infinite-board-view .infinite-board-shape-bar.is-collapsed .infinite-board-shape-bar-head {
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  margin: 0;
+  gap: 0;
+  border: 0;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+body .infinite-board-view .infinite-board-shape-bar.is-collapsed button.infinite-board-shape-bar-control[data-shape-bar-collapse] {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  min-width: 40px;
+  max-width: 40px;
+  height: 40px;
+  min-height: 40px;
+  max-height: 40px;
+  margin: 0;
+  padding: 0;
+  line-height: 0;
+  border-radius: 999px;
+  color: var(--freeform-blue);
+}
+
+body .infinite-board-view .infinite-board-shape-bar.is-collapsed button.infinite-board-shape-bar-control[data-shape-bar-collapse] > svg {
+  display: block;
+  width: 18px;
+  height: 18px;
+  flex: 0 0 auto;
+}
+
+body .infinite-board-view .infinite-board-shape-bar.is-collapsed .infinite-board-shape-bar-body,
+body .infinite-board-view .infinite-board-shape-bar.is-collapsed button[data-shape-bar-dock],
+body .infinite-board-view .infinite-board-shape-bar.is-collapsed button[data-shape-bar-close] {
+  display: none;
+}
+
+/* 窄屏 / 手机：自动变成上部居中的横向单行胶囊 */
+@container (max-width: 720px) {
+  .infinite-board-view .infinite-board-shape-bar:not(.is-collapsed) {
+    top: 12px;
+    left: 50%;
+    right: auto;
+    transform: translateX(-50%);
+    flex-direction: row;
+    max-width: calc(100% - 16px);
+    max-height: none;
+    overflow-x: auto;
+    overflow-y: visible;
+    padding: 5px 7px;
+  }
+  .infinite-board-view .infinite-board-shape-bar:not(.is-collapsed):not([hidden]) {
+    animation: ib-shape-bar-enter-x 170ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+  .infinite-board-view .infinite-board-shape-bar .infinite-board-shape-bar-head {
+    padding-bottom: 0;
+    padding-right: 6px;
+    border-bottom: 0;
+    border-right: 1px solid var(--freeform-sep);
+  }
+  .infinite-board-view .infinite-board-shape-bar .infinite-board-shape-bar-body,
+  .infinite-board-view .infinite-board-shape-bar .infinite-board-shape-bar-group {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+  }
+  body .infinite-board-view .infinite-board-shape-bar .infinite-board-shape-bar-sep {
+    flex: 0 0 0.5px;
+    width: 0.5px;
+    height: 18px;
+    margin: 0 3px;
+  }
+  body .infinite-board-view .infinite-board-shape-bar button.infinite-board-shape-bar-connect {
+    width: 38px;
+    max-width: 38px;
+    height: 38px;
+    min-height: 38px;
+    max-height: 38px;
+  }
+}
+
+@media (max-width: 720px) {
+  .infinite-board-view .infinite-board-shape-bar:not(.is-collapsed) {
+    top: 12px;
+    left: 50%;
+    right: auto;
+    transform: translateX(-50%);
+    flex-direction: row;
+    max-width: calc(100% - 16px);
+    max-height: none;
+    overflow-x: auto;
+    overflow-y: visible;
+    padding: 5px 7px;
+  }
+  .infinite-board-view .infinite-board-shape-bar:not(.is-collapsed):not([hidden]) {
+    animation: ib-shape-bar-enter-x 170ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+  .infinite-board-view .infinite-board-shape-bar .infinite-board-shape-bar-head {
+    padding-bottom: 0;
+    padding-right: 6px;
+    border-bottom: 0;
+    border-right: 1px solid var(--freeform-sep);
+  }
+  .infinite-board-view .infinite-board-shape-bar .infinite-board-shape-bar-body,
+  .infinite-board-view .infinite-board-shape-bar .infinite-board-shape-bar-group {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+  }
+  .infinite-board-view .infinite-board-shape-bar .infinite-board-shape-bar-sep {
+    flex: 0 0 0.5px;
+    width: 0.5px;
+    height: 18px;
+    margin: 0 3px;
+  }
+  body .infinite-board-view .infinite-board-shape-bar button.infinite-board-shape-bar-connect {
+    width: 38px;
+    max-width: 38px;
+    height: 38px;
+    min-height: 38px;
+    max-height: 38px;
+  }
+}
+
+/* =====================================================================
+ * 四向 + 快捷延伸手柄（GPU translate3d 定位，避免 pan/zoom 触发布局）
+ * ===================================================================== */
+.infinite-board-view .infinite-board-quick-add-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 8;
+  pointer-events: none;
+}
+
+.infinite-board-view .infinite-board-quick-add-layer[hidden] {
+  display: none !important;
+}
+
+body .infinite-board-view button.infinite-board-quick-add {
+  box-sizing: border-box;
+  appearance: none;
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform: translate3d(var(--ib-quick-x, 0px), var(--ib-quick-y, 0px), 0) translate(-50%, -50%);
+  will-change: transform;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  min-width: 22px;
+  max-width: 22px;
+  height: 22px;
+  min-height: 22px;
+  max-height: 22px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--freeform-card-bg);
+  box-shadow: var(--freeform-pill-shadow);
+  color: var(--freeform-blue);
+  pointer-events: auto;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease, box-shadow 120ms ease;
+}
+
+body .infinite-board-view:is(.is-phone, .is-tablet) button.infinite-board-quick-add {
+  width: 28px;
+  min-width: 28px;
+  max-width: 28px;
+  height: 28px;
+  min-height: 28px;
+  max-height: 28px;
+}
+
+body .infinite-board-view:is(.is-phone, .is-tablet) button.infinite-board-quick-add::after {
+  content: "";
+  position: absolute;
+  inset: -8px;
+}
+
+body .infinite-board-view button.infinite-board-quick-add > svg {
+  width: 13px;
+  height: 13px;
+  flex: 0 0 auto;
+  pointer-events: none;
+  transition: transform 120ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+body .infinite-board-view button.infinite-board-quick-add:hover {
+  background: var(--freeform-blue);
+  color: #ffffff;
+}
+
+body .infinite-board-view button.infinite-board-quick-add:hover > svg {
+  transform: scale(1.16);
+}
+
+body .infinite-board-view button.infinite-board-quick-add:active > svg {
+  transform: scale(0.86);
+}
+
+/* =====================================================================
+ * 样式弹层第三行：连线方式 / 线条样式 / 图层
+ * ===================================================================== */
+.infinite-board-style-extra-row {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.infinite-board-style-extra-row[hidden],
+.infinite-board-style-extra-group[hidden] {
+  display: none !important;
+}
+
+.infinite-board-style-extra-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 9px;
+  background: var(--freeform-fill);
+}
+
+body .infinite-board-view button.infinite-board-style-chip {
+  box-sizing: border-box;
+  appearance: none;
+  height: 26px;
+  min-height: 26px;
+  margin: 0;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--freeform-label);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.2;
+  box-shadow: none !important;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease, box-shadow 120ms ease, transform 110ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+body .infinite-board-view button.infinite-board-style-chip:hover {
+  background: var(--freeform-hover);
+}
+
+body .infinite-board-view button.infinite-board-style-chip:active {
+  transform: scale(0.93);
+}
+
+body .infinite-board-view button.infinite-board-style-chip.is-active {
+  color: #ffffff;
+  background: var(--freeform-blue);
+  box-shadow: 0 1px 4px rgba(0, 122, 255, 0.32) !important;
+}
+
+/* 移动端性能规范：禁用毛玻璃，保持精致实色底与轻量阴影，避免 120Hz 书写时 CoreAnimation 反复模糊合成 */
+.infinite-board-view:is(.is-phone, .is-tablet) {
+  --freeform-blur: none;
+  --freeform-shadow: 0 4px 14px rgba(0, 0, 0, 0.12), 0 0 0 0.5px rgba(0, 0, 0, 0.08);
+  --freeform-pill-shadow: 0 2px 10px rgba(0, 0, 0, 0.10), 0 0 0 0.5px rgba(0, 0, 0, 0.07);
+}
+
+.theme-dark .infinite-board-view:is(.is-phone, .is-tablet) {
+  --freeform-blur: none;
+  --freeform-shadow: 0 4px 16px rgba(0, 0, 0, 0.36), 0 0 0 0.5px rgba(255, 255, 255, 0.12);
+  --freeform-pill-shadow: 0 2px 10px rgba(0, 0, 0, 0.30), 0 0 0 0.5px rgba(255, 255, 255, 0.12);
+}
+
+.infinite-board-view:is(.is-phone, .is-tablet) .infinite-board-style-popover:not([hidden]),
+.infinite-board-view:is(.is-phone, .is-tablet) .infinite-board-arrange-popover:not([hidden]),
+.infinite-board-view:is(.is-phone, .is-tablet) .infinite-board-more-popover:not([hidden]),
+.infinite-board-view:is(.is-phone, .is-tablet) .infinite-board-canvas-menu:not([hidden]),
+.infinite-board-view:is(.is-phone, .is-tablet) .infinite-board-minimap:not([hidden]),
+.infinite-board-view:is(.is-phone, .is-tablet) .infinite-board-shape-bar:not([hidden]),
+body .infinite-board-view:is(.is-phone, .is-tablet) button.infinite-board-shape-bar-connect.is-active {
+  animation: none !important;
+}
+
+body .infinite-board-view:is(.is-phone, .is-tablet) button.infinite-board-selection-action,
+body .infinite-board-view:is(.is-phone, .is-tablet) button.infinite-board-zoom-btn,
+body .infinite-board-view:is(.is-phone, .is-tablet) button.infinite-board-style-swatch,
+body .infinite-board-view:is(.is-phone, .is-tablet) button.infinite-board-style-size-btn,
+body .infinite-board-view:is(.is-phone, .is-tablet) button.infinite-board-minimap-toggle,
+body .infinite-board-view:is(.is-phone, .is-tablet) button.infinite-board-text-editor-done,
+body .infinite-board-view:is(.is-phone, .is-tablet) button.infinite-board-shape-bar-item,
+body .infinite-board-view:is(.is-phone, .is-tablet) button.infinite-board-shape-bar-control,
+body .infinite-board-view:is(.is-phone, .is-tablet) button.infinite-board-quick-add,
+body .infinite-board-view:is(.is-phone, .is-tablet) button.infinite-board-quick-add > svg,
+body .infinite-board-view:is(.is-phone, .is-tablet) button.infinite-board-style-chip,
+body .infinite-board-view:is(.is-phone, .is-tablet) button.infinite-board-font-chip,
+body .infinite-board-view:is(.is-phone, .is-tablet) button.infinite-board-font-step,
+body .infinite-board-view:is(.is-phone, .is-tablet) button.infinite-board-arrange-btn,
+body .infinite-board-view:is(.is-phone, .is-tablet) button.infinite-board-more-row,
+body .infinite-board-view:is(.is-phone, .is-tablet) button.infinite-board-paper-card,
+body .infinite-board-view:is(.is-phone, .is-tablet) button.infinite-board-tone-chip,
+body .infinite-board-view:is(.is-phone, .is-tablet) button.infinite-board-density-chip,
+body .infinite-board-view:is(.is-phone, .is-tablet) button.infinite-board-header-action,
+body .infinite-board-view:is(.is-phone, .is-tablet) button.infinite-board-option,
+body .infinite-board-view:is(.is-phone, .is-tablet) button.infinite-board-minimap-add,
+body .infinite-board-view:is(.is-phone, .is-tablet) button.infinite-board-minimap-close,
+body .infinite-board-view:is(.is-phone, .is-tablet) button.infinite-board-diagnostics-copy,
+body .infinite-board-view:is(.is-phone, .is-tablet) button.infinite-board-diagnostics-btn,
+.infinite-board-view:is(.is-phone, .is-tablet) .infinite-board-shape-bar.is-snapping {
+  transition: none !important;
+}
+
+.infinite-board-view:is(.is-phone, .is-tablet) .infinite-board-stationery-object {
+  filter: none;
+  transition: none;
+}
+
+.infinite-board-view:not(.is-phone) .infinite-board-toolbar button {
+  touch-action: manipulation;
+}
+
+.infinite-board-view.is-tablet .infinite-board-instrument-rail {
+  scroll-snap-type: none;
+  touch-action: manipulation;
+}
+
+.infinite-board-view:is(.is-phone, .is-tablet) .infinite-board-shape-bar,
+.infinite-board-view:is(.is-phone, .is-tablet) .infinite-board-quick-add,
+.infinite-board-view:is(.is-phone, .is-tablet) .infinite-board-brush-panel,
+.infinite-board-view:is(.is-phone, .is-tablet) .infinite-board-selection-toolbar,
+.infinite-board-view:is(.is-phone, .is-tablet) .infinite-board-canvas-paste-menu,
+.infinite-board-view:is(.is-phone, .is-tablet) .infinite-board-canvas-menu,
+.infinite-board-view:is(.is-phone, .is-tablet) .infinite-board-diagnostics,
+.infinite-board-view:is(.is-phone, .is-tablet) .infinite-board-style-popover,
+.infinite-board-view:is(.is-phone, .is-tablet) .infinite-board-arrange-popover,
+.infinite-board-view:is(.is-phone, .is-tablet) .infinite-board-more-popover,
+.infinite-board-view:is(.is-phone, .is-tablet) .infinite-board-minimap,
+.infinite-board-view:is(.is-phone, .is-tablet) .infinite-board-minimap-toggle,
+.infinite-board-view:is(.is-phone, .is-tablet) .infinite-board-zoom-pill,
+.infinite-board-view:is(.is-phone, .is-tablet) .infinite-board-save-status,
+.infinite-board-view:is(.is-phone, .is-tablet) .infinite-board-phone-reader-dock,
+.infinite-board-view:is(.is-phone, .is-tablet) .infinite-board-phone-annotate-bar,
+.infinite-board-view:is(.is-phone, .is-tablet) .infinite-board-phone-zoom-toast {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+.infinite-board-view:is(.is-phone, .is-tablet) .infinite-board-shape-bar,
+.infinite-board-view:is(.is-phone, .is-tablet) .infinite-board-brush-panel,
+.infinite-board-view:is(.is-phone, .is-tablet) .infinite-board-canvas-menu,
+.infinite-board-view:is(.is-phone, .is-tablet) .infinite-board-diagnostics,
+.infinite-board-view:is(.is-phone, .is-tablet) .infinite-board-minimap {
+  background: var(--freeform-sheet-solid);
+  box-shadow: var(--freeform-shadow);
+}
+
+.infinite-board-view:is(.is-phone, .is-tablet) .infinite-board-quick-add,
+.infinite-board-view:is(.is-phone, .is-tablet) .infinite-board-selection-toolbar,
+.infinite-board-view:is(.is-phone, .is-tablet) .infinite-board-style-popover,
+.infinite-board-view:is(.is-phone, .is-tablet) .infinite-board-arrange-popover,
+.infinite-board-view:is(.is-phone, .is-tablet) .infinite-board-more-popover,
+.infinite-board-view:is(.is-phone, .is-tablet) .infinite-board-canvas-paste-menu,
+.infinite-board-view:is(.is-phone, .is-tablet) .infinite-board-minimap-toggle,
+.infinite-board-view:is(.is-phone, .is-tablet) .infinite-board-zoom-pill,
+.infinite-board-view:is(.is-phone, .is-tablet) .infinite-board-save-status,
+.infinite-board-view:is(.is-phone, .is-tablet) .infinite-board-phone-reader-dock,
+.infinite-board-view:is(.is-phone, .is-tablet) .infinite-board-phone-annotate-bar,
+.infinite-board-view:is(.is-phone, .is-tablet) .infinite-board-phone-zoom-toast {
+  background: var(--freeform-pill-solid);
+  box-shadow: var(--freeform-pill-shadow);
+}
+
+.theme-dark .infinite-board-view button.infinite-board-style-swatch {
+  box-shadow: inset 0 0 0 0.75px rgba(255, 255, 255, 0.24), 0 1px 2px rgba(0, 0, 0, 0.22) !important;
+}
+
+.theme-dark .infinite-board-view button.infinite-board-style-swatch.is-active {
+  box-shadow: 0 0 0 2px var(--freeform-card-bg), 0 0 0 3.8px var(--freeform-blue) !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .infinite-board-view .infinite-board-style-popover:not([hidden]),
+  .infinite-board-view .infinite-board-canvas-menu:not([hidden]),
+  .infinite-board-view .infinite-board-minimap:not([hidden]),
+  .infinite-board-view .infinite-board-shape-bar:not([hidden]),
+  body .infinite-board-view button.infinite-board-shape-bar-connect.is-active {
+    animation: none !important;
+  }
+  body .infinite-board-view button.infinite-board-selection-action,
+  body .infinite-board-view button.infinite-board-zoom-btn,
+  body .infinite-board-view button.infinite-board-style-swatch,
+  body .infinite-board-view button.infinite-board-style-size-btn,
+  body .infinite-board-view button.infinite-board-minimap-toggle,
+  body .infinite-board-view button.infinite-board-text-editor-done,
+  body .infinite-board-view button.infinite-board-shape-bar-item,
+  body .infinite-board-view button.infinite-board-shape-bar-control,
+  body .infinite-board-view button.infinite-board-quick-add,
+  body .infinite-board-view button.infinite-board-quick-add > svg,
+  body .infinite-board-view button.infinite-board-style-chip {
+    transition: none !important;
+  }
+}
+
+/* =====================================================================
+ * 自适应跨端控件与笔盒尺寸（Windows / 窄屏 / 低屏 / 手动紧凑模式）
+ * ===================================================================== */
+.infinite-board-view {
+  --ib-dock-scale: 1;
+}
+
+.infinite-board-view:not(.is-phone):not(.is-tablet) .infinite-board-toolbar:not(.is-collapsed) {
+  transform: translateX(-50%) scale(var(--ib-dock-scale, 1));
+  transform-origin: center bottom;
+}
+
+/* Windows 桌面端自动采用紧凑比例（0.84），14 寸 Mac 与 12.9 寸 iPad 保持舒适原尺寸 */
+.infinite-board-view.is-desktop.is-win:not(.is-ui-standard) {
+  --ib-dock-scale: 0.84;
+}
+
+@container (max-width: 960px) {
+  .infinite-board-view.is-desktop:not(.is-ui-standard) {
+    --ib-dock-scale: 0.88;
+  }
+}
+
+@media (max-height: 720px) {
+  .infinite-board-view.is-desktop:not(.is-ui-standard) {
+    --ib-dock-scale: 0.86;
+  }
+}
+
+.infinite-board-view.is-ui-compact {
+  --ib-dock-scale: 0.84;
+}
+
+.infinite-board-view.is-ui-standard {
+  --ib-dock-scale: 1;
+}
+
+.infinite-board-view.is-ui-compact .infinite-board-brush-panel,
+.infinite-board-view.is-desktop.is-win:not(.is-ui-standard) .infinite-board-brush-panel {
+  bottom: calc(var(--infinite-board-bottom-edge) + 104px * var(--ib-dock-scale, 1));
+}
+
+.infinite-board-view.is-ui-compact:not(.is-phone) .infinite-board-zoom-pill,
+.infinite-board-view.is-desktop.is-win:not(.is-ui-standard) .infinite-board-zoom-pill {
+  height: 36px;
+}
+
+body .infinite-board-view.is-ui-compact:not(.is-phone) button.infinite-board-minimap-toggle,
+body .infinite-board-view.is-desktop.is-win:not(.is-ui-standard) button.infinite-board-minimap-toggle {
+  width: 36px;
+  min-width: 36px;
+  max-width: 36px;
+  height: 36px;
+  min-height: 36px;
+  max-height: 36px;
+}
+
+.infinite-board-view.is-ui-compact:not(.is-phone) .infinite-board-zoom-pill,
+.infinite-board-view.is-desktop.is-win:not(.is-ui-standard) .infinite-board-zoom-pill {
+  right: 60px;
+}
+
+.infinite-board-view .infinite-board-shape-bar.is-dock-left:not(.is-collapsed) .infinite-board-shape-bar-grip,
+.infinite-board-view .infinite-board-shape-bar.is-dock-right:not(.is-collapsed) .infinite-board-shape-bar-grip {
+  display: block;
+}
+
+@container (max-width: 720px) {
+  .infinite-board-view .infinite-board-shape-bar:not(.is-collapsed) .infinite-board-shape-bar-grip {
+    display: none;
+  }
+  .infinite-board-view .infinite-board-shape-bar:not(.is-collapsed) .infinite-board-shape-bar-head {
+    flex-direction: row;
+  }
+}
+
+@media (max-width: 720px) {
+  .infinite-board-view .infinite-board-shape-bar:not(.is-collapsed) .infinite-board-shape-bar-grip {
+    display: none;
+  }
+  .infinite-board-view .infinite-board-shape-bar:not(.is-collapsed) .infinite-board-shape-bar-head {
+    flex-direction: row;
+  }
+}
+
+/* =====================================================================
+ * Phone / Obsidian Mobile 1.12 Floating Navbar Coexistence & Hygiene
+ * Strictly scoped to .is-phone so Mac, iPad, and Windows stay untouched.
+ * ===================================================================== */
+.infinite-board-insert-shapes-card {
+  margin-top: 10px;
+}
+
+.infinite-board-phone-paper-card {
+  margin-bottom: 10px;
+}
+
+body.is-phone:not(.is-floating-nav) .workspace-leaf-content[data-type="infinite-board-view"] .view-header {
+  margin-top: 0;
+}
+
+body.is-phone .workspace-leaf-content[data-type="infinite-board-view"] .view-header {
+  display: flex;
+  align-items: center;
+  padding-bottom: 8px;
+  border-bottom: none;
+  background-color: var(--background-primary);
+  box-sizing: border-box;
+}
+
+body.is-phone .workspace-leaf-content[data-type="infinite-board-view"] .view-header-title-container {
+  display: none !important;
+}
+
+body.is-phone .workspace-leaf-content[data-type="infinite-board-view"] .view-header-left,
+body.is-phone .workspace-leaf-content[data-type="infinite-board-view"] .view-header-title-container,
+body.is-phone .workspace-leaf-content[data-type="infinite-board-view"] .view-actions {
+  display: flex;
+  align-items: center;
+  height: var(--view-header-height, 44px);
+  margin-top: 0;
+  margin-bottom: 0;
+  padding-top: 0;
+  padding-bottom: 0;
+}
+
+body.is-phone .workspace-leaf-content[data-type="infinite-board-view"] .view-header-title {
+  display: block;
+  margin: 0;
+  padding: 0;
+  line-height: 1.25;
+  align-self: center;
+}
+
+body.is-phone .workspace-leaf-content[data-type="infinite-board-view"] .view-actions > .clickable-icon.view-action.infinite-board-header-action {
+  flex: 0 0 34px;
+  width: 34px;
+  height: 34px;
+  margin-inline: 1px;
+}
+
+.is-mobile .infinite-board-view.is-phone,
+.infinite-board-view.is-phone {
+  --infinite-board-phone-top: 94px;
+  --infinite-board-host-bottom: calc(var(--mobile-navbar-height, 56px) + max(env(safe-area-inset-bottom, 0px), 16px));
+  --infinite-board-bottom-edge: max(120px, calc(var(--infinite-board-host-bottom) + 28px));
+}
+
+.is-phone.is-floating-nav .infinite-board-view.is-phone,
+.is-phone.auto-full-screen .infinite-board-view.is-phone {
+  --infinite-board-phone-top: calc(var(--safe-area-inset-top, 0px) + var(--view-header-height, 44px) + 12px);
+  --infinite-board-host-bottom: calc(max(0px, var(--safe-area-inset-bottom, 0px) - var(--keyboard-height, 0px)) + var(--navbar-height, 56px));
+  --infinite-board-bottom-edge: max(120px, calc(var(--infinite-board-host-bottom) + 28px));
+}
+
+/* Phone Inline Page Title (Obsidian Native Mobile style, below header) */
+.infinite-board-phone-title {
+  position: absolute;
+  top: calc(var(--infinite-board-phone-top) + 4px);
+  left: 16px;
+  max-width: calc(100% - 32px);
+  z-index: 6;
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 1.3;
+  letter-spacing: -0.015em;
+  color: var(--freeform-label);
+  opacity: 0.88;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+  user-select: none;
+}
+
+.infinite-board-view.is-phone.is-phone-annotate .infinite-board-phone-title {
+  opacity: 0;
+}
+
+/* Phone Reader-First Mode + Quick Annotate Mode (Option A) */
+.infinite-board-view.is-phone .infinite-board-toolbar,
+.infinite-board-view.is-phone .infinite-board-zoom-pill {
+  display: none !important;
+}
+
+.infinite-board-view.is-phone .infinite-board-save-status:not(.is-unsaved):not(.is-saving):not(.is-error):not(.is-conflict) {
+  display: none;
+}
+
+.infinite-board-view.is-phone .infinite-board-save-status:is(.is-unsaved, .is-saving, .is-error, .is-conflict) {
+  top: var(--infinite-board-phone-top);
+  left: 50%;
+  right: auto;
+  transform: translateX(-50%);
+  height: 30px;
+  padding: 0 12px;
+  font-size: 12px;
+  box-sizing: border-box;
+}
+
+.infinite-board-phone-reader-dock {
+  position: absolute;
+  right: 14px;
+  bottom: var(--infinite-board-bottom-edge);
+  z-index: 8;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 38px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--freeform-pill-solid);
+  color: var(--freeform-label);
+  box-shadow: var(--freeform-pill-shadow);
+}
+
+.infinite-board-view.is-phone.is-phone-annotate .infinite-board-phone-reader-dock {
+  display: none;
+}
+
+body .infinite-board-view.is-phone .infinite-board-phone-reader-dock button.infinite-board-phone-dock-btn,
+body .infinite-board-view.is-phone .infinite-board-phone-reader-dock button.infinite-board-minimap-toggle {
+  position: static;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  min-width: 32px;
+  max-width: 32px;
+  height: 32px;
+  min-height: 32px;
+  max-height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--freeform-label);
+  box-shadow: none !important;
+  cursor: pointer;
+}
+
+body .infinite-board-view.is-phone .infinite-board-phone-reader-dock button.infinite-board-minimap-toggle.is-active {
+  background: var(--freeform-blue);
+  color: #ffffff;
+}
+
+body .infinite-board-view.is-phone .infinite-board-phone-reader-dock button > svg {
+  width: 17px;
+  height: 17px;
+  flex: 0 0 auto;
+}
+
+.infinite-board-view.is-phone .infinite-board-minimap {
+  top: auto;
+  right: 14px;
+  bottom: calc(var(--infinite-board-bottom-edge) + 46px);
+}
+
+.infinite-board-phone-zoom-toast {
+  position: absolute;
+  right: 14px;
+  bottom: calc(var(--infinite-board-bottom-edge) + 46px);
+  z-index: 9;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  background: var(--freeform-pill-solid);
+  color: var(--freeform-label);
+  box-shadow: var(--freeform-pill-shadow);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.infinite-board-phone-zoom-toast.is-visible {
+  opacity: 1;
+}
+
+.infinite-board-view.is-phone.is-phone-annotate .infinite-board-phone-zoom-toast {
+  bottom: calc(var(--infinite-board-bottom-edge) + 58px);
+}
+
+.infinite-board-phone-annotate-bar {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: var(--infinite-board-bottom-edge);
+  z-index: 9;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 44px;
+  padding: 0 8px;
+  max-width: calc(100% - 16px);
+  overflow-x: auto;
+  scrollbar-width: none;
+  border-radius: 999px;
+  background: var(--freeform-pill-solid);
+  color: var(--freeform-label);
+  box-shadow: var(--freeform-pill-shadow);
+  box-sizing: border-box;
+}
+
+.infinite-board-phone-annotate-bar[hidden] {
+  display: none !important;
+}
+
+body .infinite-board-view.is-phone button.infinite-board-phone-tool {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 34px;
+  width: 34px;
+  min-width: 34px;
+  height: 34px;
+  min-height: 34px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--freeform-label);
+  box-shadow: none !important;
+  cursor: pointer;
+}
+
+body .infinite-board-view.is-phone button.infinite-board-phone-tool > svg {
+  width: 18px;
+  height: 18px;
+  flex: 0 0 auto;
+}
+
+body .infinite-board-view.is-phone button.infinite-board-phone-tool.is-active {
+  background: var(--freeform-blue);
+  color: #ffffff;
+}
+
+body .infinite-board-view.is-phone button.infinite-board-phone-close {
+  background: var(--freeform-fill);
+  color: var(--freeform-secondary);
+}
+
+.infinite-board-phone-bar-sep {
+  flex: 0 0 1px;
+  width: 1px;
+  height: 20px;
+  margin: 0 2px;
+  background: var(--freeform-sep);
+}
+
+body .infinite-board-view.is-phone button.infinite-board-phone-swatch {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 34px;
+  width: 34px;
+  min-width: 34px;
+  height: 36px;
+  min-height: 36px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  box-shadow: none !important;
+  cursor: pointer;
+}
+
+body .infinite-board-view.is-phone button.infinite-board-phone-swatch:disabled {
+  opacity: 0.35;
+}
+
+.infinite-board-phone-swatch-dot {
+  display: block;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.14);
+}
+
+@media (max-width: 360px) {
+  .infinite-board-phone-annotate-bar {
+    padding: 0 5px;
+    gap: 3px;
+    max-width: calc(100% - 12px);
+  }
+
+  .infinite-board-phone-bar-sep {
+    margin: 0 1px;
+  }
+
+  body .infinite-board-view.is-phone button.infinite-board-phone-tool {
+    flex: 0 0 30px;
+    width: 30px;
+    min-width: 30px;
+    height: 32px;
+    min-height: 32px;
+  }
+
+  body .infinite-board-view.is-phone button.infinite-board-phone-swatch {
+    flex: 0 0 28px;
+    width: 28px;
+    min-width: 28px;
+    height: 34px;
+    min-height: 34px;
+  }
+
+  .infinite-board-phone-swatch-dot {
+    width: 18px;
+    height: 18px;
+  }
+}
+
+body .infinite-board-view.is-phone button.infinite-board-phone-swatch[data-adaptive-ink="true"] .infinite-board-phone-swatch-dot {
+  background-color: #f2f2f7 !important;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.22);
+}
+
+body .infinite-board-view.is-phone button.infinite-board-phone-swatch.is-active .infinite-board-phone-swatch-dot {
+  box-shadow: 0 0 0 2px var(--freeform-pill-solid), 0 0 0 3.8px var(--freeform-blue);
+}
+
+.infinite-board-recovery-desc {
+  margin-bottom: 12px;
+  color: var(--text-muted);
+  font-size: 13px;
+}
+
+.infinite-board-recovery-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.infinite-board-recovery-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--background-modifier-border);
+  background: var(--background-secondary);
+}
+
+.infinite-board-recovery-path {
+  font-weight: 600;
+  word-break: break-all;
+}
+
+.infinite-board-recovery-meta {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.infinite-board-recovery-actions,
+.infinite-board-recovery-footer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.infinite-board-recovery-footer {
+  justify-content: flex-end;
+  margin-top: 12px;
+}
+
+.infinite-board-view.is-phone .infinite-board-brush-panel,
+.infinite-board-view.is-phone .infinite-board-diagnostics {
+  bottom: calc(var(--infinite-board-bottom-edge) + 58px);
+  max-height: calc(100% - var(--infinite-board-phone-top) - var(--infinite-board-bottom-edge) - 96px);
+}
+
+.infinite-board-view.is-phone .infinite-board-canvas-menu {
+  top: var(--infinite-board-phone-top);
+  right: 12px;
+  width: min(328px, calc(100% - 24px));
+  max-height: calc(100% - var(--infinite-board-phone-top) - var(--infinite-board-bottom-edge) - 16px);
+}
+
+.infinite-board-view.is-phone .infinite-board-shape-bar.is-dock-top {
+  top: calc(var(--infinite-board-phone-top) + 12px);
 }

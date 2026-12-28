@@ -19,6 +19,15 @@ class ReplaceBoardCommand implements Command<BoardData> {
   undo(): BoardData {
     return cloneBoard(this.before);
   }
+
+  collectAssetRefs(out: Set<string>): void {
+    for (const element of this.before.elements) {
+      if (element.type === "image") out.add(element.path);
+    }
+    for (const element of this.after.elements) {
+      if (element.type === "image") out.add(element.path);
+    }
+  }
 }
 
 type PendingEdit =
@@ -84,6 +93,17 @@ export class BoardHistory {
     this.commands.record(command);
   }
 
+  peekUndoPersistsToBoard(): boolean {
+    if (this.pending) return true;
+    const cmd = this.commands.peekUndo();
+    return cmd ? cmd.persistsToBoard !== false : true;
+  }
+
+  peekRedoPersistsToBoard(): boolean {
+    const cmd = this.commands.peekRedo();
+    return cmd ? cmd.persistsToBoard !== false : true;
+  }
+
   undo(current: BoardData): BoardData {
     this.commit(current);
     return this.commands.undo(current);
@@ -91,6 +111,17 @@ export class BoardHistory {
 
   redo(current: BoardData): BoardData {
     return this.commands.redo(current);
+  }
+
+  collectAssetRefs(): Set<string> {
+    const out = this.commands.collectAssetRefs();
+    if (this.pending) {
+      const list = this.pending.kind === "snapshot" ? this.pending.board.elements : this.pending.elements;
+      for (const element of list) {
+        if (element.type === "image") out.add(element.path);
+      }
+    }
+    return out;
   }
 
   clear(): void {
