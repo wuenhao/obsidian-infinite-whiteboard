@@ -481,6 +481,9 @@ export class BoardSyncController {
             this.protectedBackupPath ? "error" : (this.dirty ? "unsaved" : "saved"),
             this.protectedBackupPath ? t("save.backupReadOnlyDetail") : undefined
           );
+          if (this.canSave && this.dirty && !this.isSaving && !this.host.isInputActive()) {
+            this.host.onScheduleSave();
+          }
         }
         return;
       }

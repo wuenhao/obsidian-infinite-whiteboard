@@ -15,6 +15,7 @@ import {
 import { t } from "../i18n";
 import { createBoardRevision } from "./revision";
 import { isVaultRelativePath } from "./vault-path";
+import { isPaperStroke, versionStrokeId } from "../rendering/ink-version";
 import { makeId } from "./board";
 
 type UnknownRecord = Record<string, unknown>;
@@ -78,9 +79,9 @@ function repairStroke(value: UnknownRecord, seenIds: Set<string>, warnings: stri
     ? rawBrush.pressure
     : defaults.pressure;
   const now = new Date().toISOString();
-  let id = typeof value.id === "string" && value.id ? value.id : makeId("stroke");
+  let id = typeof value.id === "string" && value.id ? value.id : makeId("stroke", seenIds);
   if (seenIds.has(id)) {
-    id = makeId("stroke");
+    id = versionStrokeId(makeId("stroke", seenIds), isPaperStroke(id));
     warnings.push(t("repair.duplicateStrokeId", { index: index + 1 }));
   }
   seenIds.add(id);
@@ -133,9 +134,9 @@ function repairImage(value: UnknownRecord, seenIds: Set<string>, warnings: strin
   const cropWidth = Math.min(1 - cropX, Math.max(0.0001, finite(rawCrop.width, 1)));
   const cropHeight = Math.min(1 - cropY, Math.max(0.0001, finite(rawCrop.height, 1)));
   const now = new Date().toISOString();
-  let id = typeof value.id === "string" && value.id ? value.id : makeId("image");
+  let id = typeof value.id === "string" && value.id ? value.id : makeId("image", seenIds);
   if (seenIds.has(id)) {
-    id = makeId("image");
+    id = makeId("image", seenIds);
     warnings.push(t("repair.duplicateImageId", { index: index + 1 }));
   }
   seenIds.add(id);
@@ -158,9 +159,9 @@ function repairImage(value: UnknownRecord, seenIds: Set<string>, warnings: strin
 const REPAIR_SHAPE_KINDS = new Set<ShapeKind>(["rectangle", "ellipse", "diamond", "pill", "cylinder", "container", "line", "arrow"]);
 
 function allocateRepairId(value: UnknownRecord, prefix: string, seenIds: Set<string>, warnings: string[], index: number, label: string): string {
-  let id = typeof value.id === "string" && value.id ? value.id : makeId(prefix);
+  let id = typeof value.id === "string" && value.id ? value.id : makeId(prefix, seenIds);
   if (seenIds.has(id)) {
-    id = makeId(prefix);
+    id = makeId(prefix, seenIds);
     warnings.push(t("repair.duplicateElementId", { label, index: index + 1 }));
   }
   seenIds.add(id);

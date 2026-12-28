@@ -15,6 +15,7 @@ import {
 export class WelcomeGuideService {
   private openingWelcome: Promise<void> | null = null;
   private creatingWelcome: Promise<{ file: TFile; created: boolean }> | null = null;
+  private activeNotice: Notice | null = null;
   unloading = false;
 
   constructor(
@@ -35,8 +36,38 @@ export class WelcomeGuideService {
     }
   }
 
-  async provision(): Promise<void> {
+  private showNotice(message: string | DocumentFragment, duration: number): void {
+    this.activeNotice?.hide();
+    this.activeNotice = new Notice(message, duration);
+  }
+
+  dispose(): void {
+    this.unloading = true;
+    this.activeNotice?.hide();
+    this.activeNotice = null;
+  }
+
+  async provision(isExistingUser = false): Promise<void> {
     if (this.unloading || this.getSettings().onboarding.welcomeGuideVersion >= WELCOME_GUIDE_VERSION) return;
+    if (isExistingUser) {
+      // B02: existing users upgrading must never trigger silent data.json writes or folder/board creation on startup.
+      const fragment = document.createDocumentFragment();
+      fragment.append(t("welcome.updatedExisting"));
+      const link = document.createElement("a");
+      link.textContent = t("welcome.openNow");
+      link.href = "#";
+      link.className = "infinite-board-notice-link";
+      link.addEventListener("click", (event) => {
+        event.preventDefault();
+        if (this.unloading) return;
+        this.activeNotice?.hide();
+        this.activeNotice = null;
+        this.open();
+      });
+      fragment.append(link, t("welcome.feedbackSuffix", { email: FEEDBACK_EMAIL }));
+      this.showNotice(fragment, 12000);
+      return;
+    }
     try {
       const { created } = await this.ensureWelcomeGuide();
       if (this.unloading) return;
@@ -48,13 +79,16 @@ export class WelcomeGuideService {
       link.className = "infinite-board-notice-link";
       link.addEventListener("click", event => {
         event.preventDefault();
+        if (this.unloading) return;
+        this.activeNotice?.hide();
+        this.activeNotice = null;
         this.open();
       });
       fragment.append(link, t("welcome.feedbackSuffix", { email: FEEDBACK_EMAIL }));
-      new Notice(fragment, 12000);
+      this.showNotice(fragment, 12000);
     } catch (error) {
       console.error("Infinite Board: automatic welcome guide creation failed", error);
-      if (!this.unloading) new Notice(t("welcome.autoCreateFailed"), 7000);
+      if (!this.unloading) this.showNotice(t("welcome.autoCreateFailed"), 7000);
     }
   }
 

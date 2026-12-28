@@ -2417,12 +2417,15 @@ function makeBoardJson(docId, markerId, imagePath) {
   store.readSnapshot = async () => { throw new Error("readonly tx failed"); };
   // Render modal directly with memory item (skip persisted dedup by temporarily calling renderEntries with failing list)
   const origList = coord.listPendingMetadata.bind(coord);
+  const origListStatus = coord.listPendingMetadataStatus.bind(coord);
   coord.listPendingMetadata = async () => [];
+  coord.listPendingMetadataStatus = async () => ({ status: "ok", items: [] });
   const modal = new M.UnsavedRecoveryModal({}, mem, async () => {}, coord, async () => ({ unappliedDraft: null }));
   modal.contentEl = makeEl73("div");
   const listEl = makeEl73("div");
   await modal.renderEntries(listEl);
   coord.listPendingMetadata = origList;
+  coord.listPendingMetadataStatus = origListStatus;
   const row = listEl.children[0];
   const discardBtn = row.querySelector(".infinite-board-recovery-discard");
   discardBtn.dispatch("click"); // arm

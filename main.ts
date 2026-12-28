@@ -12,7 +12,7 @@ import { UnsavedBoardRecovery, UnsavedBoardSnapshot } from "./src/persistence/un
 import { RUNTIME_VERSION, runtimeMatchesManifest } from "./src/platform/runtime-integrity";
 import { registerBoardEmbedProcessor } from "./src/plugin/board-embed";
 import { registerPluginCommands } from "./src/plugin/commands";
-import { saveEmergencyUnsavedSnapshot, saveRecoveredSnapshotCopy } from "./src/plugin/recovery-copy-service";
+import { saveEmergencyUnsavedSnapshot, SaveRecoveredSnapshotResult, saveRecoveredSnapshotCopy } from "./src/plugin/recovery-copy-service";
 import { mergeSettings } from "./src/plugin/settings";
 import { InfiniteBoardSettingTab } from "./src/plugin/settings-tab";
 import { WelcomeGuideService } from "./src/plugin/welcome-service";
@@ -26,6 +26,9 @@ export default class InfiniteBoardPlugin extends Plugin {
   readonly inFlightAssets = new InFlightAssetRegistry();
   private saveSettingsTimer = 0;
   private ribbonIconEl: HTMLElement | null = null;
+  private hadPersistedSettings = false;
+  private startupRecoveryNotice: Notice | null = null;
+  private readonly activeRecoveryModals = new Set<UnsavedRecoveryModal>();
   private pendingSettingsSave: Promise<void> | null = null;
   private resolvePendingSettingsSave: (() => void) | null = null;
   private rejectPendingSettingsSave: ((error: unknown) => void) | null = null;
@@ -73,28 +76,50 @@ export default class InfiniteBoardPlugin extends Plugin {
     });
   }
 
+  openRecoveryModal(): void {
+    if (this.welcomeService.unloading) return;
+    const modal = new UnsavedRecoveryModal(
+      this.app,
+      this.unsavedRecovery,
+      (snapshot) => this.saveUnsavedSnapshot(snapshot),
+      this.recoveryCoordinator,
+      (snapshot) => this.savePersistedRecoverySnapshot(snapshot)
+    );
+    const origOnClose = modal.onClose.bind(modal);
+    modal.onClose = () => {
+      this.activeRecoveryModals.delete(modal);
+      origOnClose();
+    };
+    this.activeRecoveryModals.add(modal);
+    modal.open();
+  }
+
   private async initCrashRecovery(): Promise<void> {
     await this.recoveryCoordinator.init(this.app, this.manifest.id, Boolean(Platform.isMobile));
     const unresolved = await this.recoveryCoordinator.scanUnresolvedOnStartup(this.app);
     if (!unresolved.length || this.welcomeService.unloading) return;
+    this.startupRecoveryNotice?.hide();
     const frag = document.createDocumentFragment();
     frag.createSpan({ text: `${t("modal.recoveryFoundNotice", { count: unresolved.length })} ` });
     const btn = frag.createEl("button", { text: t("modal.recoveryViewBtn"), attr: { type: "button" } });
     const notice = new Notice(frag, 0);
+    this.startupRecoveryNotice = notice;
     btn.addEventListener("click", () => {
+      if (this.startupRecoveryNotice === notice) this.startupRecoveryNotice = null;
       notice.hide();
-      new UnsavedRecoveryModal(
-        this.app,
-        this.unsavedRecovery,
-        (snapshot) => this.saveUnsavedSnapshot(snapshot),
-        this.recoveryCoordinator,
-        (snapshot) => this.savePersistedRecoverySnapshot(snapshot)
-      ).open();
+      if (this.welcomeService.unloading) return;
+      this.openRecoveryModal();
     });
   }
 
   onunload(): void {
-    this.welcomeService.unloading = true;
+    this.welcomeService.dispose();
+    this.startupRecoveryNotice?.hide();
+    this.startupRecoveryNotice = null;
+    for (const modal of [...this.activeRecoveryModals]) {
+      this.activeRecoveryModals.delete(modal);
+      modal.close();
+    }
     this.recoveryCoordinator.dispose();
     if (this.saveSettingsTimer) {
       window.clearTimeout(this.saveSettingsTimer);
@@ -129,9 +154,8 @@ export default class InfiniteBoardPlugin extends Plugin {
     return { unappliedDraft: result.unappliedDraft, promotedSnapshot: result.promotedSnapshot };
   }
 
-  async savePersistedRecoverySnapshot(snapshot: RecoverySnapshotV1): Promise<{ unappliedDraft: { text: string } | null }> {
-    const result = await saveRecoveredSnapshotCopy(this.app, this.recoveryCoordinator, snapshot);
-    return { unappliedDraft: result.unappliedDraft };
+  savePersistedRecoverySnapshot(snapshot: RecoverySnapshotV1): Promise<SaveRecoveredSnapshotResult> {
+    return saveRecoveredSnapshotCopy(this.app, this.recoveryCoordinator, snapshot);
   }
 
   private enqueueSettingsWrite(): Promise<void> {
@@ -163,6 +187,7 @@ export default class InfiniteBoardPlugin extends Plugin {
 
   private async loadSettings(): Promise<void> {
     const loaded = (await this.loadData()) as Partial<PluginSettings> | null;
+    this.hadPersistedSettings = loaded !== null && typeof loaded === "object";
     this.settings = mergeSettings(loaded);
     setActiveLanguage(this.settings.language);
   }
@@ -211,7 +236,7 @@ export default class InfiniteBoardPlugin extends Plugin {
   }
 
   private provisionWelcomeGuide(): Promise<void> {
-    return this.welcomeService.provision();
+    return this.welcomeService.provision(this.hadPersistedSettings);
   }
 
   openWelcomeGuide(): void {

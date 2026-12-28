@@ -51,8 +51,18 @@ try {
   if (guideSupported) await page.keyboard.press("Escape");
   if (checkWelcome === "1" || checkWelcome === "upgrade") {
     const path = "Infinite Boards/无限白板入门.board";
+    if (checkWelcome === "upgrade") {
+      // B02: existing users upgrading must NOT trigger silent data.json writes or auto-create guide files on startup.
+      await page.waitForTimeout(300);
+      const rawAfterBoot = await readFile(join(vault, ".obsidian/plugins/infinite-board-dev/data.json"), "utf8");
+      assert.equal(rawAfterBoot, JSON.stringify(oldSettings), "upgrade startup must not rewrite existing data.json");
+      assert.equal(await page.evaluate(p => !!app.vault.getAbstractFileByPath(p), path), false, "upgrade startup must not auto-create guide board");
+      await page.evaluate(() => app.commands.executeCommandById("infinite-board-dev:open-welcome-guide"));
+    }
     await page.waitForFunction(path => !!app.vault.getAbstractFileByPath(path), path, { timeout: 15000 });
-    assert.notEqual(await page.evaluate(() => app.workspace.getActiveFile()?.path), path, "automatic creation must leave the active document alone");
+    if (checkWelcome === "1") {
+      assert.notEqual(await page.evaluate(() => app.workspace.getActiveFile()?.path), path, "automatic creation must leave the active document alone");
+    }
     const settings = await page.evaluate(async () => {
       const plugin = app.plugins.plugins["infinite-board-dev"];
       await (plugin.welcomeService?.creatingWelcome ?? plugin.creatingWelcome);
@@ -62,7 +72,9 @@ try {
     if (checkWelcome === "upgrade") {
       for (const [key, value] of Object.entries(oldSettings)) assert.deepEqual(settings[key], value);
     }
-    await page.evaluate(() => app.commands.executeCommandById("infinite-board-dev:open-welcome-guide"));
+    if (checkWelcome === "1") {
+      await page.evaluate(() => app.commands.executeCommandById("infinite-board-dev:open-welcome-guide"));
+    }
     await page.waitForFunction(path => app.workspace.getActiveFile()?.path === path && document.querySelector(".infinite-board-canvas"), path);
     const guide = await page.evaluate(async path => {
       const file = app.vault.getAbstractFileByPath(path);

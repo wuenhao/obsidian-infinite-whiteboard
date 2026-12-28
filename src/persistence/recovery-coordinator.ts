@@ -1033,13 +1033,27 @@ export class BoardRecoveryCoordinator {
     return ok;
   }
 
-  async listPendingMetadata(): Promise<RecoveryMetadata[]> {
-    if (!this.vaultScope) return [];
+  get degradedModeReason(): string | null {
+    return this.degradedReason;
+  }
+
+  async listPendingMetadataStatus(): Promise<{ status: "ok" | "error"; items: RecoveryMetadata[]; reason?: string }> {
+    if (!this.vaultScope) return { status: "ok", items: [] };
     try {
-      return await this.store.listPendingMetadata(this.vaultScope, this.channel);
-    } catch {
-      return [];
+      const items = await this.store.listPendingMetadata(this.vaultScope, this.channel);
+      return { status: "ok", items };
+    } catch (error) {
+      return {
+        status: "error",
+        items: [],
+        reason: error instanceof Error ? error.message : "read-failed"
+      };
     }
+  }
+
+  async listPendingMetadata(): Promise<RecoveryMetadata[]> {
+    const result = await this.listPendingMetadataStatus();
+    return result.items;
   }
 
   async readSnapshotStatus(snapshotId: string): Promise<RecoveryReadResult> {

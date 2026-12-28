@@ -460,6 +460,18 @@ export class BoardEmbedComponent extends MarkdownRenderChild implements Obsidian
 }
 
 export function registerBoardEmbedProcessor(plugin: Plugin, getSettings: () => PluginSettings): void {
+  const activeEmbeds = new Set<BoardEmbedComponent>();
+  const trackEmbed = (child: BoardEmbedComponent): BoardEmbedComponent => {
+    activeEmbeds.add(child);
+    child.register(() => activeEmbeds.delete(child));
+    return child;
+  };
+  const cleanupActiveEmbeds = (): void => {
+    for (const child of [...activeEmbeds]) {
+      activeEmbeds.delete(child);
+      try { child.unload(); } catch { /* best-effort teardown */ }
+    }
+  };
   const registry = (plugin.app as unknown as { embedRegistry?: ObsidianEmbedRegistry }).embedRegistry;
   // MIN7-02: require visible embedByExtension map + unregisterExtension so unload can strictly prove ownership.
   if (
@@ -470,7 +482,7 @@ export function registerBoardEmbedProcessor(plugin: Plugin, getSettings: () => P
     typeof registry.embedByExtension === "object"
   ) {
     const creator: ObsidianEmbedCreator = (ctx, file, subpath) =>
-      new BoardEmbedComponent(ctx, file, subpath, getSettings);
+      trackEmbed(new BoardEmbedComponent(ctx, file, subpath, getSettings));
     let registered = false;
     try {
       registry.registerExtension("board", creator);
@@ -480,6 +492,7 @@ export function registerBoardEmbedProcessor(plugin: Plugin, getSettings: () => P
     }
     if (registered) {
       plugin.register(() => {
+        cleanupActiveEmbeds();
         if (registry.embedByExtension?.["board"] === creator) {
           registry.unregisterExtension?.("board");
         }
@@ -488,6 +501,7 @@ export function registerBoardEmbedProcessor(plugin: Plugin, getSettings: () => P
     }
   }
 
+  plugin.register(cleanupActiveEmbeds);
   plugin.registerMarkdownPostProcessor((el, ctx) => {
     const embeds = el.querySelectorAll<HTMLElement>(".internal-embed");
     for (const embed of Array.from(embeds)) {
@@ -496,12 +510,12 @@ export function registerBoardEmbedProcessor(plugin: Plugin, getSettings: () => P
       const target = plugin.app.metadataCache.getFirstLinkpathDest(src, ctx.sourcePath);
       if (!(target instanceof TFile) || target.extension !== "board") continue;
       if (embed.dataset.infiniteBoardRendered === "true" || embed.querySelector(".infinite-board-embed-card")) continue;
-      const child = new BoardEmbedComponent(
+      const child = trackEmbed(new BoardEmbedComponent(
         { app: plugin.app, containerEl: embed, sourcePath: ctx.sourcePath },
         target,
         "",
         getSettings
-      );
+      ));
       ctx.addChild(child);
       void child.loadFile();
     }

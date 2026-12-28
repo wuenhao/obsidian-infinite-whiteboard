@@ -27,7 +27,7 @@ Infinite Whiteboard（无限白板）在 0.4.82 首次以官方 Community 目录
 
 ### 兼容性与多端升级提示
 - 持久格式升级至 **`schemaVersion: 6`**（含文字、便利贴、图形、连线与笔记卡片）：打开老画板 **0 写入**，仅在主动编辑并首次保存升级时创建并校验原字节备份；老笔迹渲染像素哈希基线与 Apple Pencil 冻结输入块均保持零改动。
-- **重要提醒**：使用 **Obsidian Sync** 的多设备用户，请在编辑含 `schema v6` 新元素的画板前，先将所有设备同步升级至本版本（旧版遇到未知高版本会自动进入只读保护）。
+- **重要提醒**：使用 **Obsidian Sync** 的多设备用户，请在编辑**任何**已有画板前，先将所有设备同步升级至本版本（旧版 `0.4.84` 无法编辑已升至 `schema v6` 的画板，哪怕只写一笔也会触发升级，旧版遇到高版本会自动进入只读恢复模式）。
 
 ### 验证范围说明
 - **自动化验证已通过（Gate 1–6）**：覆盖 `CR01`–`CR86`、17 组核心与数据安全测试、Chrome / WebKit 像素回归、三端 UI（含 Apple Pencil 静止长按粘贴守护）、明暗 HMI（含 `inkQualityCheck` / `calCrackPixels === 0`）、真实双引擎 IndexedDB（含 `CR77-IDB` 整页重载）、Gate 5 性能与体积预算（`main.js` `1,406,156 / 1,887,437 B`）、Gate 6 隔离 macOS Obsidian 宿主 E2E、`release:check` 与 `test:ui-spec`。*(注：最终发版前将在干净工作树与目标版本号下重跑一次 `npm run test:acceptance -- --strict` 生成 16/16 PASS 正式凭证。)*

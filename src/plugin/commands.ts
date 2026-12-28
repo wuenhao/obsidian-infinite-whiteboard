@@ -5,6 +5,7 @@ import { PluginSettings } from "../model/types";
 import { restoreBoardBundle } from "../persistence/board-bundle";
 import { BoardRecoveryCoordinator } from "../persistence/recovery-coordinator";
 import { RecoverySnapshotV1 } from "../persistence/recovery-types";
+import { SaveRecoveredSnapshotResult } from "./recovery-copy-service";
 import { UnsavedBoardRecovery, UnsavedBoardSnapshot } from "../persistence/unsaved-recovery";
 import { nextPaperPattern, paperPatternLabel } from "../rendering/paper-background";
 import { bundleStorage, RestoreBundleModal } from "../ui/board-modals";
@@ -28,8 +29,9 @@ export interface CommandPluginHost extends Plugin {
   refreshOpenViews(): void;
   createBoard(): Promise<void>;
   openWelcomeGuide(): void;
+  openRecoveryModal?(): void;
   saveUnsavedSnapshot(snapshot: UnsavedBoardSnapshot): Promise<{ unappliedDraft: { text: string } | null } | void>;
-  savePersistedRecoverySnapshot?(snapshot: RecoverySnapshotV1): Promise<{ unappliedDraft: { text: string } | null }>;
+  savePersistedRecoverySnapshot?(snapshot: RecoverySnapshotV1): Promise<SaveRecoveredSnapshotResult>;
 }
 
 export function registerPluginCommands(
@@ -81,15 +83,21 @@ export function registerPluginCommands(
   plugin.addCommand({
     id: "recover-unsaved-session",
     name: t("command.recoverUnsaved"),
-    callback: () => new UnsavedRecoveryModal(
-      plugin.app,
-      plugin.unsavedRecovery,
-      (snapshot) => plugin.saveUnsavedSnapshot(snapshot),
-      plugin.recoveryCoordinator,
-      plugin.savePersistedRecoverySnapshot
-        ? (snapshot) => plugin.savePersistedRecoverySnapshot!(snapshot)
-        : undefined
-    ).open()
+    callback: () => {
+      if (plugin.openRecoveryModal) {
+        plugin.openRecoveryModal();
+        return;
+      }
+      new UnsavedRecoveryModal(
+        plugin.app,
+        plugin.unsavedRecovery,
+        (snapshot) => plugin.saveUnsavedSnapshot(snapshot),
+        plugin.recoveryCoordinator,
+        plugin.savePersistedRecoverySnapshot
+          ? (snapshot) => plugin.savePersistedRecoverySnapshot!(snapshot)
+          : undefined
+      ).open();
+    }
   });
   plugin.addCommand({
     id: "export-active-board",

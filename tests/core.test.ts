@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { cloneBoard, emptyBoard, parseBoard, parseBoardWithSourceVersion } from "../src/model/board";
+import { cloneBoard, emptyBoard, makeId, parseBoard, parseBoardWithSourceVersion } from "../src/model/board";
 import { deepClone } from "../src/model/clone";
 import { clampEditorAndDoneToVisualViewport } from "../src/ui/editor-viewport-geometry";
 import { repairDamagedBoard } from "../src/model/board-repair";
@@ -1828,6 +1828,7 @@ test("repairDamagedBoard rescues valid data from malformed legacy JSON and retur
     ]
   });
   const repaired = repairDamagedBoard(damaged);
+  assert.ok(repaired);
   assert.ok(repaired);
   assert.equal(repaired.board.elements.length, 2);
   const stroke = repaired.board.elements[0] as Stroke;
@@ -4442,4 +4443,53 @@ test("LiveStrokeBounds includes sparse turns, retains out-and-back movement and 
   }
   assert.equal(bounds.moved(lineStroke("live", 0, 1).points, 8), false);
   bounds.clear();
+});
+
+test("Batch 1 B03/M10: history collects deleted image refs, makeId/InsertElements deduplicate, and repair preserves p1 prefix", () => {
+  const img: BoardImage = {
+    id: "img-history-1",
+    type: "image",
+    createdAt: "2026-12-28T00:00:00.000Z",
+    updatedAt: "2026-12-28T00:00:00.000Z",
+    path: "Test.assets/photo.png",
+    x: 10, y: 10, width: 100, height: 80, rotation: 0,
+    crop: { x: 0, y: 0, width: 1, height: 1 }
+  };
+  const board = emptyBoard();
+  board.elements = [img];
+  const history = new BoardHistory();
+  history.recordApplied(new DeleteElementsCommand([{ index: 0, element: img }]));
+  assert.equal(history.collectAssetRefs().has("Test.assets/photo.png"), true, "undo stack must retain deleted image ref");
+
+  // Move to redo stack: must remain protected.
+  const undone = history.undo({ ...board, elements: [] });
+  assert.equal(undone.elements.length, 1);
+  assert.equal(history.collectAssetRefs().has("Test.assets/photo.png"), true, "redo stack must retain image ref");
+
+  // M10: InsertElementsCommand deduplicates duplicate IDs within the same batch.
+  const s1 = lineStroke("dup-batch", 0, 10);
+  const s2 = lineStroke("dup-batch", 20, 30);
+  const inserted = new InsertElementsCommand([{ index: 0, element: s1 }, { index: 1, element: s2 }]).execute(emptyBoard());
+  assert.equal(inserted.elements.length, 1, "same-batch duplicate IDs must only insert once");
+
+  // M10: makeId avoids collisions against usedIds.
+  const used = new Set<string>(["stroke-a"]);
+  const next = makeId("stroke", used);
+  assert.ok(next.startsWith("stroke-") && !used.has(next));
+
+  // M10: repairDamagedBoard preserves stroke-ink-p1- prefix on duplicate ID repair.
+  const p1Id = versionStrokeId("stroke-same", true);
+  const p1A = lineStroke(p1Id, 0, 10);
+  const p1B = lineStroke(p1Id, 20, 30);
+  const repaired = repairDamagedBoard(JSON.stringify({
+    schemaVersion: 6,
+    updatedAt: "2026-12-28T00:00:00.000Z",
+    camera: { x: 0, y: 0, zoom: 1 },
+    elements: [p1A, p1B]
+  }));
+  assert.ok(repaired);
+  assert.equal(repaired.board.elements.length, 2);
+  assert.equal(isPaperStroke(repaired.board.elements[0].id), true);
+  assert.equal(isPaperStroke(repaired.board.elements[1].id), true, "duplicate repaired p1 stroke must keep p1 prefix");
+  assert.notEqual(repaired.board.elements[0].id, repaired.board.elements[1].id);
 });

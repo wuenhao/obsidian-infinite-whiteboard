@@ -328,6 +328,14 @@ export class SelectionActionsController {
     this.host.scheduleRender();
   }
 
+  collectClipboardAssetRefs(): Set<string> {
+    const refs = new Set<string>();
+    for (const element of this.elementClipboard) {
+      if (element.type === "image") refs.add(element.path);
+    }
+    return refs;
+  }
+
   copySelection(): void {
     const selected = this.selectedElements();
     if (!selected.length) return;
@@ -988,9 +996,12 @@ export class SelectionActionsController {
 
   private cloneWithOffset(sources: readonly BoardElement[], offset: number, now: string): BoardElement[] {
     const idMap = new Map<string, string>();
+    const usedIds = new Set(this.host.getData().elements.map((el) => el.id));
     const clones = sources.map((source): BoardElement => {
       const element = deepClone(source);
-      element.id = versionStrokeId(makeId(element.type), element.type === "stroke" && isPaperStroke(element.id));
+      const nextId = versionStrokeId(makeId(element.type, usedIds), element.type === "stroke" && isPaperStroke(element.id));
+      usedIds.add(nextId);
+      element.id = nextId;
       idMap.set(source.id, element.id);
       element.createdAt = now;
       element.updatedAt = now;

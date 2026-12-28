@@ -483,6 +483,8 @@ export const EN: Record<MessageKey, string> = {
   "modal.recoveryDraftCopied": "Draft text copied.",
   "modal.recoveryModePersistent": "Local storage",
   "modal.recoveryModeMemory": "Memory only",
+  "modal.recoveryDegradedNotice": "Persistent recovery is unavailable in this environment (requires Obsidian 1.8.7+ with IndexedDB). Snapshots stay in session memory only and clear on exit.",
+  "modal.recoveryReadError": "Failed to read local recovery storage. Please retry; existing records were not deleted.",
   "modal.recoveryMissingDraft": "Draft text was preserved, but its target element changed. Copy the draft manually.",
 
   "modal.notePickerPlaceholder": "Search and select a Markdown note…",

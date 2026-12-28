@@ -226,8 +226,17 @@ export function cloneBoard(data: BoardData): BoardData {
   return JSON.parse(JSON.stringify(data)) as BoardData;
 }
 
-export function makeId(prefix: string): string {
-  return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 9)}`;
+let idCounter = 0;
+
+export function makeId(prefix: string, usedIds?: ReadonlySet<string>): string {
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    const uuid = typeof globalThis.crypto?.randomUUID === "function"
+      ? globalThis.crypto.randomUUID().replace(/-/g, "").slice(0, 12)
+      : `${Date.now().toString(36)}-${(idCounter++).toString(36)}-${Math.random().toString(36).slice(2, 9)}`;
+    const candidate = `${prefix}-${uuid}`;
+    if (!usedIds?.has(candidate)) return candidate;
+  }
+  return `${prefix}-${Date.now().toString(36)}-${(idCounter++).toString(36)}-${Math.random().toString(36).slice(2, 11)}`;
 }
 
 export interface ParsedBoardResult {

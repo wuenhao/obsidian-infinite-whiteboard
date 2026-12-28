@@ -51,6 +51,15 @@ export class ReplaceElementsCommand implements Command<BoardData> {
     }
     return { ...state, elements, camera: camera ? { ...camera } : state.camera };
   }
+
+  collectAssetRefs(out: Set<string>): void {
+    for (const entry of this.before) {
+      if (entry.element.type === "image") out.add(entry.element.path);
+    }
+    for (const entry of this.after) {
+      if (entry.element.type === "image") out.add(entry.element.path);
+    }
+  }
 }
 
 export class UpdateElementsCommand implements Command<BoardData> {
@@ -84,6 +93,15 @@ export class UpdateElementsCommand implements Command<BoardData> {
       })
     };
   }
+
+  collectAssetRefs(out: Set<string>): void {
+    for (const element of this.before) {
+      if (element.type === "image") out.add(element.path);
+    }
+    for (const element of this.after) {
+      if (element.type === "image") out.add(element.path);
+    }
+  }
 }
 
 export interface IndexedElement {
@@ -113,6 +131,12 @@ export class DeleteElementsCommand implements Command<BoardData> {
     }
     return { ...state, elements };
   }
+
+  collectAssetRefs(out: Set<string>): void {
+    for (const entry of this.entries) {
+      if (entry.element.type === "image") out.add(entry.element.path);
+    }
+  }
 }
 
 export class InsertElementsCommand implements Command<BoardData> {
@@ -130,7 +154,10 @@ export class InsertElementsCommand implements Command<BoardData> {
     const existing = new Set(state.elements.map((element) => element.id));
     const elements = [...state.elements];
     for (const entry of [...this.entries].sort((a, b) => a.index - b.index)) {
-      if (!existing.has(entry.element.id)) elements.splice(Math.min(entry.index, elements.length), 0, deepClone(entry.element));
+      if (!existing.has(entry.element.id)) {
+        existing.add(entry.element.id);
+        elements.splice(Math.min(entry.index, elements.length), 0, deepClone(entry.element));
+      }
     }
     return { ...state, elements };
   }
@@ -138,6 +165,12 @@ export class InsertElementsCommand implements Command<BoardData> {
   undo(state: BoardData): BoardData {
     const ids = new Set(this.entries.map((entry) => entry.element.id));
     return { ...state, elements: state.elements.filter((element) => !ids.has(element.id)) };
+  }
+
+  collectAssetRefs(out: Set<string>): void {
+    for (const entry of this.entries) {
+      if (entry.element.type === "image") out.add(entry.element.path);
+    }
   }
 }
 

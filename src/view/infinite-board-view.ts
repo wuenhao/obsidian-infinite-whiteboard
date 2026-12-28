@@ -1,4 +1,4 @@
-import { isPaperStroke, versionStrokeId } from "../rendering/ink-version";
+import { versionStrokeId } from "../rendering/ink-version";
 import { deepClone } from "../model/clone";
 import * as obsidian from "obsidian";
 import {
@@ -40,7 +40,7 @@ import {
 } from "../rendering/canvas-painter";
 import { drawCalligraphyStroke, isCalligraphyBrush } from "../rendering/ink-engine";
 import { drawNoteCardElement, drawShapeElement, drawTextElement } from "../rendering/element-painter";
-import { adaptInkColorForCanvas, adaptStrokeForDarkCanvas, isNearBlackNeutral } from "../rendering/dark-theme-colors";
+import { adaptStrokeForDarkCanvas, isNearBlackNeutral } from "../rendering/dark-theme-colors";
 import { drawPaperBackground, isDarkPaper, isObsidianDarkTheme, paperBackgroundColor } from "../rendering/paper-background";
 import { SceneRenderer } from "../rendering/scene-renderer";
 import { ElementSpatialIndex } from "../rendering/spatial-index";
@@ -748,14 +748,16 @@ export class InfiniteBoardView extends FileView {
   }
 
   getLiveAssetRefs(): readonly string[] {
-    const refs: string[] = [];
+    const refs = new Set<string>();
     for (const element of this.data.elements) {
-      if (element.type === "image") refs.push(element.path);
+      if (element.type === "image") refs.add(element.path);
     }
+    for (const path of this.history.collectAssetRefs()) refs.add(path);
+    for (const path of this.selectionActions.collectClipboardAssetRefs()) refs.add(path);
     if (this.plugin.inFlightAssets) {
-      for (const path of this.plugin.inFlightAssets.snapshotPaths()) refs.push(path);
+      for (const path of this.plugin.inFlightAssets.snapshotPaths()) refs.add(path);
     }
-    return refs;
+    return [...refs];
   }
 
   getInFlightAssetRefs(): readonly string[] {
@@ -2195,80 +2197,17 @@ export class InfiniteBoardView extends FileView {
   private drawStaticElements(
     context: CanvasRenderingContext2D,
     elements: readonly BoardElement[],
-    zoom: number,
+    _zoom: number,
     darkCanvas: boolean,
     editingId: string | null,
     dragSet: ReadonlySet<string> | null,
     connectedDragIds: ReadonlySet<string> | null,
     cacheClip?: Bounds
   ): void {
-    const useLod = zoom <= 0.35 && elements.length >= 250;
-    const minStepSq = useLod ? (0.75 / Math.max(0.05, zoom)) ** 2 : 0;
-    let activeColor = "";
-    let activeWidth = -1;
-    let batchOpen = false;
-    const flushBatch = (): void => {
-      if (!batchOpen) return;
-      context.stroke();
-      batchOpen = false;
-    };
-    if (useLod) {
-      context.lineCap = "round";
-      context.lineJoin = "round";
-    }
     for (const element of elements) {
       if (element.id === this.currentStroke?.id) continue;
       if (dragSet?.has(element.id)) continue;
       if (connectedDragIds?.has(element.id)) continue;
-      if (useLod && element.type === "stroke" && !isPaperStroke(element.id)) {
-        const brush = resolveBrushForStroke(element, this.plugin.settings);
-        const size = brush.size;
-        if (brush.kind !== "highlighter" && brush.opacity >= 0.999 && size * zoom <= 1.8) {
-          const pts = element.points;
-          if (pts.length === 0) continue;
-          const color = adaptInkColorForCanvas(brush.color, darkCanvas);
-          const widthBucket = Math.max(0.55, Math.round(size * zoom * 4) / 4) / zoom;
-          if (!batchOpen || color !== activeColor || widthBucket !== activeWidth) {
-            flushBatch();
-            activeColor = color;
-            activeWidth = widthBucket;
-            context.strokeStyle = color;
-            context.lineWidth = widthBucket;
-            context.beginPath();
-            batchOpen = true;
-          }
-          if (pts.length === 1) {
-            context.moveTo(pts[0].x, pts[0].y);
-            context.lineTo(pts[0].x + 0.01, pts[0].y);
-          } else {
-            let px = pts[0].x;
-            let py = pts[0].y;
-            context.moveTo(px, py);
-            let hasMid = false;
-            for (let i = 1; i < pts.length - 1; i += 1) {
-              const nx = pts[i].x;
-              const ny = pts[i].y;
-              const dx = nx - px;
-              const dy = ny - py;
-              if (dx * dx + dy * dy >= minStepSq) {
-                if (hasMid) {
-                  context.quadraticCurveTo(px, py, (px + nx) * 0.5, (py + ny) * 0.5);
-                } else {
-                  context.lineTo((px + nx) * 0.5, (py + ny) * 0.5);
-                  hasMid = true;
-                }
-                px = nx;
-                py = ny;
-              }
-            }
-            const last = pts[pts.length - 1];
-            if (hasMid) context.quadraticCurveTo(px, py, last.x, last.y);
-            else context.lineTo(last.x, last.y);
-          }
-          continue;
-        }
-      }
-      flushBatch();
       if (cacheClip && element.type === "stroke" && element.brush?.inkEngine &&
           !this.spatialIndex.strokeHitsCache(element, cacheClip)) continue;
       visitElement(element, {
@@ -2279,7 +2218,6 @@ export class InfiniteBoardView extends FileView {
         shape: (shape) => drawShapeElement(context, shape, editingId === shape.id, this.orthoPointsFor(shape), darkCanvas)
       });
     }
-    flushBatch();
   }
 
   private render(): void {

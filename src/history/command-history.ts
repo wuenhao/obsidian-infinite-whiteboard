@@ -4,6 +4,7 @@ export interface Command<State> {
   readonly persistsToBoard?: boolean;
   execute(state: State): State;
   undo(state: State): State;
+  collectAssetRefs?(out: Set<string>): void;
 }
 
 interface HistoryEntry<State> {
@@ -62,6 +63,13 @@ export class CommandHistory<State> {
     const next = entry.command.execute(state);
     this.undoStack.push(entry);
     return next;
+  }
+
+  collectAssetRefs(): Set<string> {
+    const out = new Set<string>();
+    for (const entry of this.undoStack) entry.command.collectAssetRefs?.(out);
+    for (const entry of this.redoStack) entry.command.collectAssetRefs?.(out);
+    return out;
   }
 
   clear(): void {

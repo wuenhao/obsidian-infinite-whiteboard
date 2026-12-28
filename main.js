@@ -544,6 +544,8 @@ var EN = {
   "modal.recoveryDraftCopied": "Draft text copied.",
   "modal.recoveryModePersistent": "Local storage",
   "modal.recoveryModeMemory": "Memory only",
+  "modal.recoveryDegradedNotice": "Persistent recovery is unavailable in this environment (requires Obsidian 1.8.7+ with IndexedDB). Snapshots stay in session memory only and clear on exit.",
+  "modal.recoveryReadError": "Failed to read local recovery storage. Please retry; existing records were not deleted.",
   "modal.recoveryMissingDraft": "Draft text was preserved, but its target element changed. Copy the draft manually.",
   "modal.notePickerPlaceholder": "Search and select a Markdown note\u2026",
   "modal.notePickerEmpty": "No matching notes",
@@ -1208,6 +1210,8 @@ var ZH = {
   "modal.recoveryDraftCopied": "\u8349\u7A3F\u6587\u5B57\u5DF2\u590D\u5236\u3002",
   "modal.recoveryModePersistent": "\u672C\u673A\u6062\u590D\u5B58\u50A8",
   "modal.recoveryModeMemory": "\u4EC5\u5F53\u524D\u5185\u5B58",
+  "modal.recoveryDegradedNotice": "\u5F53\u524D\u73AF\u5883\u4E0D\u652F\u6301\u672C\u673A\u6301\u4E45\u6062\u590D\uFF08\u9700 Obsidian 1.8.7+ \u53CA IndexedDB\uFF09\uFF0C\u6062\u590D\u8BB0\u5F55\u4EC5\u4FDD\u5B58\u5728\u5F53\u524D\u4F1A\u8BDD\u5185\u5B58\u4E2D\uFF0C\u9000\u51FA Obsidian \u540E\u5C06\u6E05\u7A7A\u3002",
+  "modal.recoveryReadError": "\u8BFB\u53D6\u672C\u673A\u6062\u590D\u5B58\u50A8\u5931\u8D25\uFF0C\u8BF7\u91CD\u8BD5\uFF1B\u672A\u663E\u793A\u7684\u8BB0\u5F55\u672A\u88AB\u5220\u9664\u3002",
   "modal.recoveryMissingDraft": "\u672A\u63D0\u4EA4\u6587\u5B57\u5DF2\u4FDD\u7559\uFF0C\u4F46\u76EE\u6807\u5143\u7D20\u5DF2\u53D8\u5316\uFF0C\u8BF7\u590D\u5236\u8349\u7A3F\u6587\u5B57\u3002",
   "modal.notePickerPlaceholder": "\u641C\u7D22\u5E76\u9009\u62E9\u8981\u63D2\u5165\u7684 Markdown \u7B14\u8BB0\u2026",
   "modal.notePickerEmpty": "\u6CA1\u6709\u5339\u914D\u7684\u7B14\u8BB0",
@@ -1986,8 +1990,15 @@ function emptyBoard() {
 function cloneBoard(data) {
   return JSON.parse(JSON.stringify(data));
 }
-function makeId(prefix) {
-  return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 9)}`;
+var idCounter = 0;
+function makeId(prefix, usedIds) {
+  var _a;
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    const uuid = typeof ((_a = globalThis.crypto) == null ? void 0 : _a.randomUUID) === "function" ? globalThis.crypto.randomUUID().replace(/-/g, "").slice(0, 12) : `${Date.now().toString(36)}-${(idCounter++).toString(36)}-${Math.random().toString(36).slice(2, 9)}`;
+    const candidate = `${prefix}-${uuid}`;
+    if (!(usedIds == null ? void 0 : usedIds.has(candidate))) return candidate;
+  }
+  return `${prefix}-${Date.now().toString(36)}-${(idCounter++).toString(36)}-${Math.random().toString(36).slice(2, 11)}`;
 }
 function parseBoardWithSourceVersion(raw) {
   const source = JSON.parse(raw);
@@ -4217,13 +4228,25 @@ var BoardRecoveryCoordinator = class {
     }
     return ok;
   }
-  async listPendingMetadata() {
-    if (!this.vaultScope) return [];
+  get degradedModeReason() {
+    return this.degradedReason;
+  }
+  async listPendingMetadataStatus() {
+    if (!this.vaultScope) return { status: "ok", items: [] };
     try {
-      return await this.store.listPendingMetadata(this.vaultScope, this.channel);
-    } catch (e) {
-      return [];
+      const items = await this.store.listPendingMetadata(this.vaultScope, this.channel);
+      return { status: "ok", items };
+    } catch (error) {
+      return {
+        status: "error",
+        items: [],
+        reason: error instanceof Error ? error.message : "read-failed"
+      };
     }
+  }
+  async listPendingMetadata() {
+    const result = await this.listPendingMetadataStatus();
+    return result.items;
   }
   async readSnapshotStatus(snapshotId) {
     try {
@@ -8237,9 +8260,24 @@ var BoardEmbedComponent = class extends import_obsidian2.MarkdownRenderChild {
   }
 };
 function registerBoardEmbedProcessor(plugin, getSettings) {
+  const activeEmbeds = /* @__PURE__ */ new Set();
+  const trackEmbed = (child) => {
+    activeEmbeds.add(child);
+    child.register(() => activeEmbeds.delete(child));
+    return child;
+  };
+  const cleanupActiveEmbeds = () => {
+    for (const child of [...activeEmbeds]) {
+      activeEmbeds.delete(child);
+      try {
+        child.unload();
+      } catch (e) {
+      }
+    }
+  };
   const registry = plugin.app.embedRegistry;
   if (registry && typeof registry.registerExtension === "function" && typeof registry.unregisterExtension === "function" && registry.embedByExtension && typeof registry.embedByExtension === "object") {
-    const creator = (ctx, file, subpath) => new BoardEmbedComponent(ctx, file, subpath, getSettings);
+    const creator = (ctx, file, subpath) => trackEmbed(new BoardEmbedComponent(ctx, file, subpath, getSettings));
     let registered = false;
     try {
       registry.registerExtension("board", creator);
@@ -8250,6 +8288,7 @@ function registerBoardEmbedProcessor(plugin, getSettings) {
     if (registered) {
       plugin.register(() => {
         var _a, _b;
+        cleanupActiveEmbeds();
         if (((_a = registry.embedByExtension) == null ? void 0 : _a["board"]) === creator) {
           (_b = registry.unregisterExtension) == null ? void 0 : _b.call(registry, "board");
         }
@@ -8257,6 +8296,7 @@ function registerBoardEmbedProcessor(plugin, getSettings) {
       return;
     }
   }
+  plugin.register(cleanupActiveEmbeds);
   plugin.registerMarkdownPostProcessor((el, ctx) => {
     const embeds = el.querySelectorAll(".internal-embed");
     for (const embed of Array.from(embeds)) {
@@ -8265,12 +8305,12 @@ function registerBoardEmbedProcessor(plugin, getSettings) {
       const target = plugin.app.metadataCache.getFirstLinkpathDest(src, ctx.sourcePath);
       if (!(target instanceof import_obsidian2.TFile) || target.extension !== "board") continue;
       if (embed.dataset.infiniteBoardRendered === "true" || embed.querySelector(".infinite-board-embed-card")) continue;
-      const child = new BoardEmbedComponent(
+      const child = trackEmbed(new BoardEmbedComponent(
         { app: plugin.app, containerEl: embed, sourcePath: ctx.sourcePath },
         target,
         "",
         getSettings
-      );
+      ));
       ctx.addChild(child);
       void child.loadFile();
     }
@@ -9121,19 +9161,47 @@ var UnsavedRecoveryModal = class extends import_obsidian4.Modal {
     this.saveCopy = saveCopy;
     this.coordinator = coordinator;
     this.savePersistedCopy = savePersistedCopy;
+    this.degradedBannerEl = null;
   }
   onOpen() {
     this.setTitle(t("modal.unsavedTitle"));
     this.contentEl.addClass("infinite-board-recovery-modal");
     this.contentEl.createDiv({ cls: "infinite-board-recovery-desc", text: t("modal.unsavedDesc") });
+    this.degradedBannerEl = this.contentEl.createDiv({ cls: "infinite-board-recovery-warning" });
+    this.degradedBannerEl.hidden = true;
     const listEl = this.contentEl.createDiv({ cls: "infinite-board-recovery-list" });
     void this.renderEntries(listEl);
   }
   async renderEntries(listEl) {
-    var _a, _b, _c;
+    var _a, _b, _c, _d;
     listEl.empty();
+    if (this.degradedBannerEl) {
+      if ((_a = this.coordinator) == null ? void 0 : _a.degradedModeReason) {
+        this.degradedBannerEl.setText(t("modal.recoveryDegradedNotice"));
+        this.degradedBannerEl.hidden = false;
+      } else {
+        this.degradedBannerEl.hidden = true;
+      }
+    }
     const memoryItems = this.recovery.list();
-    const allPersisted = this.coordinator ? await this.coordinator.listPendingMetadata() : [];
+    let persistedReadFailed = false;
+    let allPersisted = [];
+    if (this.coordinator) {
+      const status = await this.coordinator.listPendingMetadataStatus();
+      if (status.status === "error") {
+        persistedReadFailed = true;
+      } else {
+        allPersisted = status.items;
+      }
+    }
+    if (persistedReadFailed) {
+      const errRow = listEl.createDiv({ cls: "infinite-board-recovery-error" });
+      errRow.createSpan({ text: `${t("modal.recoveryReadError")} ` });
+      const retryBtn = errRow.createEl("button", { text: t("modal.recoveryRetry"), attr: { type: "button" } });
+      retryBtn.addEventListener("click", () => {
+        void this.renderEntries(listEl);
+      });
+    }
     const seenScopes = /* @__PURE__ */ new Set();
     const persistedItems = [];
     for (const item of allPersisted) {
@@ -9146,10 +9214,12 @@ var UnsavedRecoveryModal = class extends import_obsidian4.Modal {
       persistedItems.push(item);
     }
     if (!memoryItems.length && !persistedItems.length) {
-      listEl.createDiv({ cls: "infinite-board-recovery-empty", text: t("modal.unsavedEmpty") });
+      if (!persistedReadFailed) {
+        listEl.createDiv({ cls: "infinite-board-recovery-empty", text: t("modal.unsavedEmpty") });
+      }
       return;
     }
-    const modeLabel = ((_a = this.coordinator) == null ? void 0 : _a.storageMode) === "indexeddb" ? t("modal.recoveryModePersistent") : t("modal.recoveryModeMemory");
+    const modeLabel = ((_b = this.coordinator) == null ? void 0 : _b.storageMode) === "indexeddb" ? t("modal.recoveryModePersistent") : t("modal.recoveryModeMemory");
     const persistedByPath = /* @__PURE__ */ new Map();
     for (const item of persistedItems) {
       const list = persistedByPath.get(item.sourcePath);
@@ -9163,7 +9233,7 @@ var UnsavedRecoveryModal = class extends import_obsidian4.Modal {
         uniqueMemoryItems.push(mem);
         continue;
       }
-      const memChecksum = computeContentChecksum(mem.raw, (_b = mem.draft) == null ? void 0 : _b.text);
+      const memChecksum = computeContentChecksum(mem.raw, (_c = mem.draft) == null ? void 0 : _c.text);
       let exactMatch = false;
       for (const meta of candidates) {
         if (meta.checksum !== memChecksum) continue;
@@ -9214,7 +9284,7 @@ var UnsavedRecoveryModal = class extends import_obsidian4.Modal {
       const saveBtn = actions.createEl("button", { text: t("modal.unsavedSave"), attr: { type: "button" } });
       if (meta.boardCopyVerified) {
         saveBtn.disabled = true;
-        void ((_c = this.coordinator) == null ? void 0 : _c.readSnapshot(meta.snapshotId).then((snap) => {
+        void ((_d = this.coordinator) == null ? void 0 : _d.readSnapshot(meta.snapshotId).then((snap) => {
           if (snap == null ? void 0 : snap.draft) renderOrphanDraftFallback(snap.draft.text);
         }));
       }
@@ -9536,13 +9606,19 @@ function registerPluginCommands(plugin, getActiveView) {
   plugin.addCommand({
     id: "recover-unsaved-session",
     name: t("command.recoverUnsaved"),
-    callback: () => new UnsavedRecoveryModal(
-      plugin.app,
-      plugin.unsavedRecovery,
-      (snapshot) => plugin.saveUnsavedSnapshot(snapshot),
-      plugin.recoveryCoordinator,
-      plugin.savePersistedRecoverySnapshot ? (snapshot) => plugin.savePersistedRecoverySnapshot(snapshot) : void 0
-    ).open()
+    callback: () => {
+      if (plugin.openRecoveryModal) {
+        plugin.openRecoveryModal();
+        return;
+      }
+      new UnsavedRecoveryModal(
+        plugin.app,
+        plugin.unsavedRecovery,
+        (snapshot) => plugin.saveUnsavedSnapshot(snapshot),
+        plugin.recoveryCoordinator,
+        plugin.savePersistedRecoverySnapshot ? (snapshot) => plugin.savePersistedRecoverySnapshot(snapshot) : void 0
+      ).open();
+    }
   });
   plugin.addCommand({
     id: "export-active-board",
@@ -10028,6 +10104,7 @@ var WelcomeGuideService = class {
     this.saveSettings = saveSettings;
     this.openingWelcome = null;
     this.creatingWelcome = null;
+    this.activeNotice = null;
     this.unloading = false;
   }
   async rememberWelcomeGuide() {
@@ -10040,8 +10117,38 @@ var WelcomeGuideService = class {
       console.error("Infinite Board: welcome version could not be saved", error);
     }
   }
-  async provision() {
+  showNotice(message, duration) {
+    var _a;
+    (_a = this.activeNotice) == null ? void 0 : _a.hide();
+    this.activeNotice = new import_obsidian8.Notice(message, duration);
+  }
+  dispose() {
+    var _a;
+    this.unloading = true;
+    (_a = this.activeNotice) == null ? void 0 : _a.hide();
+    this.activeNotice = null;
+  }
+  async provision(isExistingUser = false) {
     if (this.unloading || this.getSettings().onboarding.welcomeGuideVersion >= WELCOME_GUIDE_VERSION) return;
+    if (isExistingUser) {
+      const fragment = document.createDocumentFragment();
+      fragment.append(t("welcome.updatedExisting"));
+      const link = document.createElement("a");
+      link.textContent = t("welcome.openNow");
+      link.href = "#";
+      link.className = "infinite-board-notice-link";
+      link.addEventListener("click", (event) => {
+        var _a;
+        event.preventDefault();
+        if (this.unloading) return;
+        (_a = this.activeNotice) == null ? void 0 : _a.hide();
+        this.activeNotice = null;
+        this.open();
+      });
+      fragment.append(link, t("welcome.feedbackSuffix", { email: FEEDBACK_EMAIL }));
+      this.showNotice(fragment, 12e3);
+      return;
+    }
     try {
       const { created } = await this.ensureWelcomeGuide();
       if (this.unloading) return;
@@ -10052,14 +10159,18 @@ var WelcomeGuideService = class {
       link.href = "#";
       link.className = "infinite-board-notice-link";
       link.addEventListener("click", (event) => {
+        var _a;
         event.preventDefault();
+        if (this.unloading) return;
+        (_a = this.activeNotice) == null ? void 0 : _a.hide();
+        this.activeNotice = null;
         this.open();
       });
       fragment.append(link, t("welcome.feedbackSuffix", { email: FEEDBACK_EMAIL }));
-      new import_obsidian8.Notice(fragment, 12e3);
+      this.showNotice(fragment, 12e3);
     } catch (error) {
       console.error("Infinite Board: automatic welcome guide creation failed", error);
-      if (!this.unloading) new import_obsidian8.Notice(t("welcome.autoCreateFailed"), 7e3);
+      if (!this.unloading) this.showNotice(t("welcome.autoCreateFailed"), 7e3);
     }
   }
   open() {
@@ -10783,6 +10894,13 @@ var CommandHistory = class {
     this.undoStack.push(entry);
     return next;
   }
+  collectAssetRefs() {
+    var _a, _b, _c, _d;
+    const out = /* @__PURE__ */ new Set();
+    for (const entry of this.undoStack) (_b = (_a = entry.command).collectAssetRefs) == null ? void 0 : _b.call(_a, out);
+    for (const entry of this.redoStack) (_d = (_c = entry.command).collectAssetRefs) == null ? void 0 : _d.call(_c, out);
+    return out;
+  }
   clear() {
     this.undoStack = [];
     this.redoStack = [];
@@ -10820,6 +10938,14 @@ var ReplaceElementsCommand = class {
     }
     return { ...state, elements, camera: camera ? { ...camera } : state.camera };
   }
+  collectAssetRefs(out) {
+    for (const entry of this.before) {
+      if (entry.element.type === "image") out.add(entry.element.path);
+    }
+    for (const entry of this.after) {
+      if (entry.element.type === "image") out.add(entry.element.path);
+    }
+  }
 };
 var UpdateElementsCommand = class {
   constructor(before, after, label = t("cmd.transform")) {
@@ -10844,6 +10970,14 @@ var UpdateElementsCommand = class {
       })
     };
   }
+  collectAssetRefs(out) {
+    for (const element of this.before) {
+      if (element.type === "image") out.add(element.path);
+    }
+    for (const element of this.after) {
+      if (element.type === "image") out.add(element.path);
+    }
+  }
 };
 var DeleteElementsCommand = class {
   constructor(entries) {
@@ -10862,6 +10996,11 @@ var DeleteElementsCommand = class {
     }
     return { ...state, elements };
   }
+  collectAssetRefs(out) {
+    for (const entry of this.entries) {
+      if (entry.element.type === "image") out.add(entry.element.path);
+    }
+  }
 };
 var InsertElementsCommand = class {
   constructor(entries, label = t("cmd.insert")) {
@@ -10873,13 +11012,21 @@ var InsertElementsCommand = class {
     const existing = new Set(state.elements.map((element) => element.id));
     const elements = [...state.elements];
     for (const entry of [...this.entries].sort((a, b) => a.index - b.index)) {
-      if (!existing.has(entry.element.id)) elements.splice(Math.min(entry.index, elements.length), 0, deepClone(entry.element));
+      if (!existing.has(entry.element.id)) {
+        existing.add(entry.element.id);
+        elements.splice(Math.min(entry.index, elements.length), 0, deepClone(entry.element));
+      }
     }
     return { ...state, elements };
   }
   undo(state) {
     const ids = new Set(this.entries.map((entry) => entry.element.id));
     return { ...state, elements: state.elements.filter((element) => !ids.has(element.id)) };
+  }
+  collectAssetRefs(out) {
+    for (const entry of this.entries) {
+      if (entry.element.type === "image") out.add(entry.element.path);
+    }
   }
 };
 var ReorderElementsCommand = class {
@@ -10934,6 +11081,14 @@ var ReplaceBoardCommand = class {
   }
   undo() {
     return cloneBoard(this.before);
+  }
+  collectAssetRefs(out) {
+    for (const element of this.before.elements) {
+      if (element.type === "image") out.add(element.path);
+    }
+    for (const element of this.after.elements) {
+      if (element.type === "image") out.add(element.path);
+    }
   }
 };
 var HISTORY_MEMORY_BUDGET_BYTES = 32 * 1024 * 1024;
@@ -11009,6 +11164,16 @@ var BoardHistory = class {
   }
   redo(current) {
     return this.commands.redo(current);
+  }
+  collectAssetRefs() {
+    const out = this.commands.collectAssetRefs();
+    if (this.pending) {
+      const list = this.pending.kind === "snapshot" ? this.pending.board.elements : this.pending.elements;
+      for (const element of list) {
+        if (element.type === "image") out.add(element.path);
+      }
+    }
+    return out;
   }
   clear() {
     this.pending = null;
@@ -11504,7 +11669,12 @@ function registerInputWindowEvents(host) {
   registerScribbleGuard(inputDocument, "input", host);
   host.uiEvents.registerDomEvent(inputDocument, "selectstart", (event) => {
     var _a;
-    if ((_a = host.getPasteProxy()) == null ? void 0 : _a.contains(event.target)) return;
+    const target = event.target;
+    if ((_a = host.getPasteProxy()) == null ? void 0 : _a.contains(target)) return;
+    if (inputDocument === document) {
+      if (!(target instanceof Node) || !host.contentEl.contains(target)) return;
+      if (target instanceof HTMLElement && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)) return;
+    }
     event.preventDefault();
     host.traceInput("selectstart-blocked", `target=${formatTraceTarget(event.target)}`);
   }, { capture: true, passive: false });
@@ -13863,9 +14033,9 @@ function repairStroke(value, seenIds, warnings, index) {
   const rawBrush = isRecord3(value.brush) ? value.brush : {};
   const pressure = rawBrush.pressure === "off" || rawBrush.pressure === "soft" || rawBrush.pressure === "standard" || rawBrush.pressure === "strong" ? rawBrush.pressure : defaults.pressure;
   const now = (/* @__PURE__ */ new Date()).toISOString();
-  let id = typeof value.id === "string" && value.id ? value.id : makeId("stroke");
+  let id = typeof value.id === "string" && value.id ? value.id : makeId("stroke", seenIds);
   if (seenIds.has(id)) {
-    id = makeId("stroke");
+    id = versionStrokeId(makeId("stroke", seenIds), isPaperStroke(id));
     warnings.push(t("repair.duplicateStrokeId", { index: index + 1 }));
   }
   seenIds.add(id);
@@ -13913,9 +14083,9 @@ function repairImage(value, seenIds, warnings, index) {
   const cropWidth = Math.min(1 - cropX, Math.max(1e-4, finite2(rawCrop.width, 1)));
   const cropHeight = Math.min(1 - cropY, Math.max(1e-4, finite2(rawCrop.height, 1)));
   const now = (/* @__PURE__ */ new Date()).toISOString();
-  let id = typeof value.id === "string" && value.id ? value.id : makeId("image");
+  let id = typeof value.id === "string" && value.id ? value.id : makeId("image", seenIds);
   if (seenIds.has(id)) {
-    id = makeId("image");
+    id = makeId("image", seenIds);
     warnings.push(t("repair.duplicateImageId", { index: index + 1 }));
   }
   seenIds.add(id);
@@ -13936,9 +14106,9 @@ function repairImage(value, seenIds, warnings, index) {
 }
 var REPAIR_SHAPE_KINDS = /* @__PURE__ */ new Set(["rectangle", "ellipse", "diamond", "pill", "cylinder", "container", "line", "arrow"]);
 function allocateRepairId(value, prefix, seenIds, warnings, index, label) {
-  let id = typeof value.id === "string" && value.id ? value.id : makeId(prefix);
+  let id = typeof value.id === "string" && value.id ? value.id : makeId(prefix, seenIds);
   if (seenIds.has(id)) {
-    id = makeId(prefix);
+    id = makeId(prefix, seenIds);
     warnings.push(t("repair.duplicateElementId", { label, index: index + 1 }));
   }
   seenIds.add(id);
@@ -14639,7 +14809,15 @@ var BoardIoController = class {
     const startRevision = this.host.getData().revision.revisionId;
     const folderPath = (0, import_obsidian12.normalizePath)(`${(_b = (_a = file.parent) == null ? void 0 : _a.path) != null ? _b : ""}/${file.basename}.assets`);
     const folderPrefix = `${folderPath}/`;
-    const currentRefs = () => new Set(this.host.getData().elements.flatMap(referencedAssetPaths));
+    const currentRefs = () => {
+      var _a2, _b2;
+      const refs = new Set(this.host.getData().elements.flatMap(referencedAssetPaths));
+      const ownerLive = (_b2 = (_a2 = this.host.ownerView) == null ? void 0 : _a2.getLiveAssetRefs) == null ? void 0 : _b2.call(_a2);
+      if (ownerLive) {
+        for (const ref of ownerLive) refs.add(ref);
+      }
+      return refs;
+    };
     const diskRefs = new Set(diskBoard.elements.flatMap(referencedAssetPaths));
     const liveReferenced = currentRefs();
     for (const ref of diskRefs) liveReferenced.add(ref);
@@ -18802,6 +18980,9 @@ var BoardSyncController = class {
             this.protectedBackupPath ? "error" : this.dirty ? "unsaved" : "saved",
             this.protectedBackupPath ? t("save.backupReadOnlyDetail") : void 0
           );
+          if (this.canSave && this.dirty && !this.isSaving && !this.host.isInputActive()) {
+            this.host.onScheduleSave();
+          }
         }
         return;
       }
@@ -22318,6 +22499,13 @@ var SelectionActionsController = class {
     this.host.scheduleSave();
     this.host.scheduleRender();
   }
+  collectClipboardAssetRefs() {
+    const refs = /* @__PURE__ */ new Set();
+    for (const element of this.elementClipboard) {
+      if (element.type === "image") refs.add(element.path);
+    }
+    return refs;
+  }
   copySelection() {
     const selected = this.selectedElements();
     if (!selected.length) return;
@@ -22930,9 +23118,12 @@ var SelectionActionsController = class {
   }
   cloneWithOffset(sources, offset, now) {
     const idMap = /* @__PURE__ */ new Map();
+    const usedIds = new Set(this.host.getData().elements.map((el) => el.id));
     const clones = sources.map((source) => {
       const element = deepClone(source);
-      element.id = versionStrokeId(makeId(element.type), element.type === "stroke" && isPaperStroke(element.id));
+      const nextId = versionStrokeId(makeId(element.type, usedIds), element.type === "stroke" && isPaperStroke(element.id));
+      usedIds.add(nextId);
+      element.id = nextId;
       idMap.set(source.id, element.id);
       element.createdAt = now;
       element.updatedAt = now;
@@ -23676,14 +23867,16 @@ var InfiniteBoardView = class extends import_obsidian29.FileView {
     return "pen-tool";
   }
   getLiveAssetRefs() {
-    const refs = [];
+    const refs = /* @__PURE__ */ new Set();
     for (const element of this.data.elements) {
-      if (element.type === "image") refs.push(element.path);
+      if (element.type === "image") refs.add(element.path);
     }
+    for (const path of this.history.collectAssetRefs()) refs.add(path);
+    for (const path of this.selectionActions.collectClipboardAssetRefs()) refs.add(path);
     if (this.plugin.inFlightAssets) {
-      for (const path of this.plugin.inFlightAssets.snapshotPaths()) refs.push(path);
+      for (const path of this.plugin.inFlightAssets.snapshotPaths()) refs.add(path);
     }
-    return refs;
+    return [...refs];
   }
   getInFlightAssetRefs() {
     return this.plugin.inFlightAssets ? [...this.plugin.inFlightAssets.snapshotPaths()] : [];
@@ -25163,75 +25356,12 @@ var InfiniteBoardView = class extends import_obsidian29.FileView {
       this.render();
     });
   }
-  drawStaticElements(context, elements, zoom, darkCanvas, editingId, dragSet, connectedDragIds, cacheClip) {
+  drawStaticElements(context, elements, _zoom, darkCanvas, editingId, dragSet, connectedDragIds, cacheClip) {
     var _a, _b;
-    const useLod = zoom <= 0.35 && elements.length >= 250;
-    const minStepSq = useLod ? (0.75 / Math.max(0.05, zoom)) ** 2 : 0;
-    let activeColor = "";
-    let activeWidth = -1;
-    let batchOpen = false;
-    const flushBatch = () => {
-      if (!batchOpen) return;
-      context.stroke();
-      batchOpen = false;
-    };
-    if (useLod) {
-      context.lineCap = "round";
-      context.lineJoin = "round";
-    }
     for (const element of elements) {
       if (element.id === ((_a = this.currentStroke) == null ? void 0 : _a.id)) continue;
       if (dragSet == null ? void 0 : dragSet.has(element.id)) continue;
       if (connectedDragIds == null ? void 0 : connectedDragIds.has(element.id)) continue;
-      if (useLod && element.type === "stroke" && !isPaperStroke(element.id)) {
-        const brush2 = resolveBrushForStroke(element, this.plugin.settings);
-        const size = brush2.size;
-        if (brush2.kind !== "highlighter" && brush2.opacity >= 0.999 && size * zoom <= 1.8) {
-          const pts = element.points;
-          if (pts.length === 0) continue;
-          const color2 = adaptInkColorForCanvas(brush2.color, darkCanvas);
-          const widthBucket = Math.max(0.55, Math.round(size * zoom * 4) / 4) / zoom;
-          if (!batchOpen || color2 !== activeColor || widthBucket !== activeWidth) {
-            flushBatch();
-            activeColor = color2;
-            activeWidth = widthBucket;
-            context.strokeStyle = color2;
-            context.lineWidth = widthBucket;
-            context.beginPath();
-            batchOpen = true;
-          }
-          if (pts.length === 1) {
-            context.moveTo(pts[0].x, pts[0].y);
-            context.lineTo(pts[0].x + 0.01, pts[0].y);
-          } else {
-            let px = pts[0].x;
-            let py = pts[0].y;
-            context.moveTo(px, py);
-            let hasMid = false;
-            for (let i = 1; i < pts.length - 1; i += 1) {
-              const nx = pts[i].x;
-              const ny = pts[i].y;
-              const dx = nx - px;
-              const dy = ny - py;
-              if (dx * dx + dy * dy >= minStepSq) {
-                if (hasMid) {
-                  context.quadraticCurveTo(px, py, (px + nx) * 0.5, (py + ny) * 0.5);
-                } else {
-                  context.lineTo((px + nx) * 0.5, (py + ny) * 0.5);
-                  hasMid = true;
-                }
-                px = nx;
-                py = ny;
-              }
-            }
-            const last = pts[pts.length - 1];
-            if (hasMid) context.quadraticCurveTo(px, py, last.x, last.y);
-            else context.lineTo(last.x, last.y);
-          }
-          continue;
-        }
-      }
-      flushBatch();
       if (cacheClip && element.type === "stroke" && ((_b = element.brush) == null ? void 0 : _b.inkEngine) && !this.spatialIndex.strokeHitsCache(element, cacheClip)) continue;
       visitElement(element, {
         image: (image) => this.drawImage(context, image),
@@ -25241,7 +25371,6 @@ var InfiniteBoardView = class extends import_obsidian29.FileView {
         shape: (shape) => drawShapeElement(context, shape, editingId === shape.id, this.orthoPointsFor(shape), darkCanvas)
       });
     }
-    flushBatch();
   }
   render() {
     var _a, _b, _c;
@@ -26541,6 +26670,9 @@ var InfiniteBoardPlugin = class extends import_obsidian31.Plugin {
     this.inFlightAssets = new InFlightAssetRegistry();
     this.saveSettingsTimer = 0;
     this.ribbonIconEl = null;
+    this.hadPersistedSettings = false;
+    this.startupRecoveryNotice = null;
+    this.activeRecoveryModals = /* @__PURE__ */ new Set();
     this.pendingSettingsSave = null;
     this.resolvePendingSettingsSave = null;
     this.rejectPendingSettingsSave = null;
@@ -26587,27 +26719,50 @@ var InfiniteBoardPlugin = class extends import_obsidian31.Plugin {
       void this.initCrashRecovery();
     });
   }
+  openRecoveryModal() {
+    if (this.welcomeService.unloading) return;
+    const modal = new UnsavedRecoveryModal(
+      this.app,
+      this.unsavedRecovery,
+      (snapshot) => this.saveUnsavedSnapshot(snapshot),
+      this.recoveryCoordinator,
+      (snapshot) => this.savePersistedRecoverySnapshot(snapshot)
+    );
+    const origOnClose = modal.onClose.bind(modal);
+    modal.onClose = () => {
+      this.activeRecoveryModals.delete(modal);
+      origOnClose();
+    };
+    this.activeRecoveryModals.add(modal);
+    modal.open();
+  }
   async initCrashRecovery() {
+    var _a;
     await this.recoveryCoordinator.init(this.app, this.manifest.id, Boolean(import_obsidian31.Platform.isMobile));
     const unresolved = await this.recoveryCoordinator.scanUnresolvedOnStartup(this.app);
     if (!unresolved.length || this.welcomeService.unloading) return;
+    (_a = this.startupRecoveryNotice) == null ? void 0 : _a.hide();
     const frag = document.createDocumentFragment();
     frag.createSpan({ text: `${t("modal.recoveryFoundNotice", { count: unresolved.length })} ` });
     const btn = frag.createEl("button", { text: t("modal.recoveryViewBtn"), attr: { type: "button" } });
     const notice = new import_obsidian31.Notice(frag, 0);
+    this.startupRecoveryNotice = notice;
     btn.addEventListener("click", () => {
+      if (this.startupRecoveryNotice === notice) this.startupRecoveryNotice = null;
       notice.hide();
-      new UnsavedRecoveryModal(
-        this.app,
-        this.unsavedRecovery,
-        (snapshot) => this.saveUnsavedSnapshot(snapshot),
-        this.recoveryCoordinator,
-        (snapshot) => this.savePersistedRecoverySnapshot(snapshot)
-      ).open();
+      if (this.welcomeService.unloading) return;
+      this.openRecoveryModal();
     });
   }
   onunload() {
-    this.welcomeService.unloading = true;
+    var _a;
+    this.welcomeService.dispose();
+    (_a = this.startupRecoveryNotice) == null ? void 0 : _a.hide();
+    this.startupRecoveryNotice = null;
+    for (const modal of [...this.activeRecoveryModals]) {
+      this.activeRecoveryModals.delete(modal);
+      modal.close();
+    }
     this.recoveryCoordinator.dispose();
     if (this.saveSettingsTimer) {
       window.clearTimeout(this.saveSettingsTimer);
@@ -26638,9 +26793,8 @@ var InfiniteBoardPlugin = class extends import_obsidian31.Plugin {
     );
     return { unappliedDraft: result.unappliedDraft, promotedSnapshot: result.promotedSnapshot };
   }
-  async savePersistedRecoverySnapshot(snapshot) {
-    const result = await saveRecoveredSnapshotCopy(this.app, this.recoveryCoordinator, snapshot);
-    return { unappliedDraft: result.unappliedDraft };
+  savePersistedRecoverySnapshot(snapshot) {
+    return saveRecoveredSnapshotCopy(this.app, this.recoveryCoordinator, snapshot);
   }
   enqueueSettingsWrite() {
     const snapshot = deepClone(this.settings);
@@ -26669,6 +26823,7 @@ var InfiniteBoardPlugin = class extends import_obsidian31.Plugin {
   }
   async loadSettings() {
     const loaded = await this.loadData();
+    this.hadPersistedSettings = loaded !== null && typeof loaded === "object";
     this.settings = mergeSettings(loaded);
     setActiveLanguage(this.settings.language);
   }
@@ -26711,7 +26866,7 @@ var InfiniteBoardPlugin = class extends import_obsidian31.Plugin {
     }
   }
   provisionWelcomeGuide() {
-    return this.welcomeService.provision();
+    return this.welcomeService.provision(this.hadPersistedSettings);
   }
   openWelcomeGuide() {
     this.welcomeService.open();

@@ -40,20 +40,47 @@ export class UnsavedRecoveryModal extends Modal {
     super(app);
   }
 
+  private degradedBannerEl: HTMLElement | null = null;
+
   onOpen(): void {
     this.setTitle(t("modal.unsavedTitle"));
     this.contentEl.addClass("infinite-board-recovery-modal");
     this.contentEl.createDiv({ cls: "infinite-board-recovery-desc", text: t("modal.unsavedDesc") });
+    this.degradedBannerEl = this.contentEl.createDiv({ cls: "infinite-board-recovery-warning" });
+    this.degradedBannerEl.hidden = true;
     const listEl = this.contentEl.createDiv({ cls: "infinite-board-recovery-list" });
     void this.renderEntries(listEl);
   }
 
   private async renderEntries(listEl: HTMLElement): Promise<void> {
     listEl.empty();
+    if (this.degradedBannerEl) {
+      if (this.coordinator?.degradedModeReason) {
+        this.degradedBannerEl.setText(t("modal.recoveryDegradedNotice"));
+        this.degradedBannerEl.hidden = false;
+      } else {
+        this.degradedBannerEl.hidden = true;
+      }
+    }
     const memoryItems = this.recovery.list();
-    const allPersisted: RecoveryMetadata[] = this.coordinator
-      ? await this.coordinator.listPendingMetadata()
-      : [];
+    let persistedReadFailed = false;
+    let allPersisted: RecoveryMetadata[] = [];
+    if (this.coordinator) {
+      const status = await this.coordinator.listPendingMetadataStatus();
+      if (status.status === "error") {
+        persistedReadFailed = true;
+      } else {
+        allPersisted = status.items;
+      }
+    }
+    if (persistedReadFailed) {
+      const errRow = listEl.createDiv({ cls: "infinite-board-recovery-error" });
+      errRow.createSpan({ text: `${t("modal.recoveryReadError")} ` });
+      const retryBtn = errRow.createEl("button", { text: t("modal.recoveryRetry"), attr: { type: "button" } });
+      retryBtn.addEventListener("click", () => {
+        void this.renderEntries(listEl);
+      });
+    }
     // Show only the latest normal checkpoint per session scope, EXCEPT verified-board orphan drafts
     // (M4-03): every unresolved orphan draft remains individually visible until handled or dismissed.
     const seenScopes = new Set<string>();
@@ -69,7 +96,9 @@ export class UnsavedRecoveryModal extends Modal {
     }
 
     if (!memoryItems.length && !persistedItems.length) {
-      listEl.createDiv({ cls: "infinite-board-recovery-empty", text: t("modal.unsavedEmpty") });
+      if (!persistedReadFailed) {
+        listEl.createDiv({ cls: "infinite-board-recovery-empty", text: t("modal.unsavedEmpty") });
+      }
       return;
     }
 

@@ -481,6 +481,8 @@ export const ZH = {
   "modal.recoveryDraftCopied": "草稿文字已复制。",
   "modal.recoveryModePersistent": "本机恢复存储",
   "modal.recoveryModeMemory": "仅当前内存",
+  "modal.recoveryDegradedNotice": "当前环境不支持本机持久恢复（需 Obsidian 1.8.7+ 及 IndexedDB），恢复记录仅保存在当前会话内存中，退出 Obsidian 后将清空。",
+  "modal.recoveryReadError": "读取本机恢复存储失败，请重试；未显示的记录未被删除。",
   "modal.recoveryMissingDraft": "未提交文字已保留，但目标元素已变化，请复制草稿文字。",
 
   "modal.notePickerPlaceholder": "搜索并选择要插入的 Markdown 笔记…",

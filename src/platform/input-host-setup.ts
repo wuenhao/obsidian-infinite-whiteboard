@@ -222,7 +222,12 @@ export function registerInputWindowEvents(host: InputHostSetupCallbacks): void {
   }, { capture: true, passive: false });
   registerScribbleGuard(inputDocument, "input", host);
   host.uiEvents.registerDomEvent(inputDocument, "selectstart", (event) => {
-    if (host.getPasteProxy()?.contains(event.target as Node)) return;
+    const target = event.target as HTMLElement | null;
+    if (host.getPasteProxy()?.contains(target)) return;
+    if (inputDocument === document) {
+      if (!(target instanceof Node) || !host.contentEl.contains(target)) return;
+      if (target instanceof HTMLElement && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)) return;
+    }
     event.preventDefault();
     host.traceInput("selectstart-blocked", `target=${formatTraceTarget(event.target)}`);
   }, { capture: true, passive: false });

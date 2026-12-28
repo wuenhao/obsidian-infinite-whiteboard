@@ -324,7 +324,14 @@ export class BoardIoController {
     const startRevision = this.host.getData().revision.revisionId;
     const folderPath = normalizePath(`${file.parent?.path ?? ""}/${file.basename}.assets`);
     const folderPrefix = `${folderPath}/`;
-    const currentRefs = () => new Set(this.host.getData().elements.flatMap(referencedAssetPaths));
+    const currentRefs = () => {
+      const refs = new Set(this.host.getData().elements.flatMap(referencedAssetPaths));
+      const ownerLive = (this.host.ownerView as { getLiveAssetRefs?: () => readonly string[] } | undefined)?.getLiveAssetRefs?.();
+      if (ownerLive) {
+        for (const ref of ownerLive) refs.add(ref);
+      }
+      return refs;
+    };
     const diskRefs = new Set(diskBoard.elements.flatMap(referencedAssetPaths));
     const liveReferenced = currentRefs();
     for (const ref of diskRefs) liveReferenced.add(ref);

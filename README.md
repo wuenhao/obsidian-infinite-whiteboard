@@ -61,8 +61,8 @@ Full **Chinese & English** UI (follows Obsidian automatically), adaptive toolbar
 ## Built to Protect Your Notes · 绝不丢笔记
 
 - **100% Local-First** — No servers, no accounts, no telemetry, no network requests.
-- **Zero Legacy Damage** — Opening legacy `.board` files performs zero writes. Schema v6 keeps continuous v1–v5 migration, immutable pre-migration backups, and locked legacy stroke rendering. *If you use Obsidian Sync, please update all devices before editing boards with new schema v6 elements.*
-- **Local Crash Recovery** — Local IndexedDB checkpoints and emergency session recovery protect unsaved strokes and uncommitted text drafts across crashes, forced closes, or disk write errors, saving verified recovery copies without ever overwriting original boards.
+- **Zero Legacy Damage** — Opening legacy `.board` files performs zero writes. Schema v6 keeps continuous v1–v5 migration, immutable pre-migration backups, and locked legacy stroke rendering. *If you use Obsidian Sync, please update **all** devices before editing **any** existing `.board` file (editing any v5 board upgrades it to v6, which v0.4.84 opens as read-only recovery).*
+- **Local Crash Recovery** — Local IndexedDB checkpoints (requires Obsidian 1.8.7+ with IndexedDB available; falls back to in-session memory recovery otherwise) and emergency session recovery protect unsaved strokes and uncommitted text drafts across crashes, forced closes, or disk write errors, saving verified recovery copies without ever overwriting original boards.
 - **Sync Conflict Protection** — Parallel edits across devices are preserved as conflict copies instead of being silently overwritten.
 
 ## Quick Start · 3 步上手
