@@ -28,6 +28,8 @@ export interface SceneRenderFrame {
 export class SceneRenderer {
   private readonly cache = new SceneCache();
   private readonly metrics = new RenderMetrics();
+  private pendingStamps = 0;
+  private stampBounds: Bounds | null = null;
   private lastBlittedGeneration = -1;
   private lastBlittedSrcX = -1;
   private lastBlittedSrcY = -1;
@@ -64,11 +66,26 @@ export class SceneRenderer {
     const context = frame.context;
     const canPartialBlit = scene.reused
       && !scene.transformed
-      && gen === this.lastBlittedGeneration
+      && gen === this.lastBlittedGeneration + this.pendingStamps
       && srcX === this.lastBlittedSrcX
       && srcY === this.lastBlittedSrcY
       && frame.canvas.width === this.lastBlittedW
       && frame.canvas.height === this.lastBlittedH;
+
+    // Several dots (including down/up between RAFs) can stamp before the next blit.
+    // Reproject their union using the same snapped camera as live ink.
+    const stamp = this.stampBounds;
+    this.stampBounds = null;
+    this.pendingStamps = 0;
+    if (canPartialBlit && stamp && this.lastDynamicRect !== "full") {
+      this.lastBlittedGeneration = gen;
+      const prev = this.lastDynamicRect;
+      const x = Math.min(prev?.x ?? Infinity, (dynamicCamX + stamp.minX * frame.camera.zoom) * ratio - 2);
+      const y = Math.min(prev?.y ?? Infinity, (dynamicCamY + stamp.minY * frame.camera.zoom) * ratio - 2);
+      const right = Math.max(prev ? prev.x + prev.width : -Infinity, (dynamicCamX + stamp.maxX * frame.camera.zoom) * ratio + 2);
+      const bottom = Math.max(prev ? prev.y + prev.height : -Infinity, (dynamicCamY + stamp.maxY * frame.camera.zoom) * ratio + 2);
+      this.lastDynamicRect = { x, y, width: right - x, height: bottom - y };
+    }
 
     // Case 1: Idle presentation frame (tiny 2x2 blit satisfies WebKit Metal commit without copying millions of pixels).
     if (canPartialBlit && frame.dynamicDirtyRect === "none" && this.lastDynamicRect === null) {
@@ -203,20 +220,31 @@ export class SceneRenderer {
     canvas: HTMLCanvasElement,
     camera: Camera,
     draw: (context: CanvasRenderingContext2D) => void,
-    cssWidth?: number
+    cssWidth?: number,
+    bounds?: Bounds
   ): boolean {
-    return this.cache.stamp(canvas, camera, draw, cssWidth);
+    if (!this.cache.stamp(canvas, camera, draw, cssWidth)) return false;
+    if (bounds) {
+      this.pendingStamps++;
+      const old = this.stampBounds;
+      this.stampBounds = old ? {
+        minX: Math.min(old.minX, bounds.minX), minY: Math.min(old.minY, bounds.minY),
+        maxX: Math.max(old.maxX, bounds.maxX), maxY: Math.max(old.maxY, bounds.maxY)
+      } : bounds;
+    }
+    return true;
   }
 
   invalidate(): void {
+    this.pendingStamps = 0;
+    this.stampBounds = null;
     this.lastBlittedGeneration = -1;
     this.lastDynamicRect = "full";
     this.cache.invalidate();
   }
 
   release(): void {
-    this.lastBlittedGeneration = -1;
-    this.lastDynamicRect = "full";
+    this.invalidate();
     this.cache.release();
   }
 

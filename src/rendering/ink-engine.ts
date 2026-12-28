@@ -242,7 +242,7 @@ export function resampleCentripetal(points: readonly Point[], spacing: number, m
       if (result.length >= budget) break;
       const t = s / steps;
       const u = t1 + (t2 - t1) * t;
-      const pos = centripetalCatmullRomAt(p0, p1, p2, p3, t0, t1, t2, t3, u);
+      const pos = s === 0 ? p1 : centripetalCatmullRomAt(p0, p1, p2, p3, t0, t1, t2, t3, u);
       result.push({
         x: pos.x,
         y: pos.y,
@@ -410,6 +410,10 @@ export function computeCalligraphyRadii(
   return rawRadii;
 }
 
+export function calligraphySpacing(size: number): number {
+  return Math.max(0.5, Math.min(1.05, size * 0.26));
+}
+
 export function buildCalligraphyGeometry(
   points: readonly Point[],
   brush: BrushConfig,
@@ -418,7 +422,7 @@ export function buildCalligraphyGeometry(
   const opts: CalligraphyBuildOptions = typeof options === "boolean" ? { isComplete: options } : options;
   const cornerChord = Math.max(5.5, brush.size * 1.4);
   const stabilized = smoothCalligraphyPoints(points, brush.stabilization ?? (brush.kind === "pen" ? 0.38 : 0.48), cornerChord);
-  const baseSpacing = Math.max(0.5, Math.min(1.05, brush.size * 0.26));
+  const baseSpacing = calligraphySpacing(brush.size);
   let polyLen = 0;
   for (let i = 1; i < stabilized.length; i++) {
     polyLen += Math.hypot(stabilized[i].x - stabilized[i - 1].x, stabilized[i].y - stabilized[i - 1].y);
@@ -765,7 +769,7 @@ export function drawCalligraphyStroke(
     ctx.globalCompositeOperation = strokeCompositeOperation(brush.kind);
     ctx.fillStyle = brush.color;
     for (const path of resolved.bakedPaths) ctx.fill(path);
-    ctx.fill(resolved.tailPath);
+    for (const path of resolved.tailParts ?? [resolved.tailPath]) ctx.fill(path);
     ctx.restore();
     return resolved.outlineCount;
   }
@@ -790,7 +794,7 @@ export function drawCalligraphyStroke(
   if (isComplete && cached?.pointCount === stroke.points.length) {
     paths = cached.paths ?? [cached.path];
   } else {
-    const built = buildCalligraphyPaths(stroke.points, brush, isComplete);
+    const built = (isComplete && activeStrokeCache?.takeExact(stroke)) || buildCalligraphyPaths(stroke.points, brush, isComplete);
     paths = built.paths;
     outlineCount = built.outlineCount;
     if (isComplete) {

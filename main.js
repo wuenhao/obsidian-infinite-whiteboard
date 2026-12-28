@@ -5644,7 +5644,7 @@ function resampleCentripetal(points, spacing, maxSamples = MAX_CALLIGRAPHY_SAMPL
       if (result.length >= budget) break;
       const t4 = s / steps;
       const u = t1 + (t2 - t1) * t4;
-      const pos = centripetalCatmullRomAt(p0, p1, p2, p3, t0, t1, t2, t3, u);
+      const pos = s === 0 ? p1 : centripetalCatmullRomAt(p0, p1, p2, p3, t0, t1, t2, t3, u);
       result.push({
         x: pos.x,
         y: pos.y,
@@ -5787,12 +5787,15 @@ function computeCalligraphyRadii(samples, brush2, options = {}) {
   }
   return rawRadii;
 }
+function calligraphySpacing(size) {
+  return Math.max(0.5, Math.min(1.05, size * 0.26));
+}
 function buildCalligraphyGeometry(points, brush2, options = true) {
   var _a;
   const opts = typeof options === "boolean" ? { isComplete: options } : options;
   const cornerChord = Math.max(5.5, brush2.size * 1.4);
   const stabilized = smoothCalligraphyPoints(points, (_a = brush2.stabilization) != null ? _a : brush2.kind === "pen" ? 0.38 : 0.48, cornerChord);
-  const baseSpacing = Math.max(0.5, Math.min(1.05, brush2.size * 0.26));
+  const baseSpacing = calligraphySpacing(brush2.size);
   let polyLen = 0;
   for (let i = 1; i < stabilized.length; i++) {
     polyLen += Math.hypot(stabilized[i].x - stabilized[i - 1].x, stabilized[i].y - stabilized[i - 1].y);
@@ -6074,7 +6077,7 @@ function buildCalligraphyPaths(points, brush2, options = true) {
   };
 }
 function drawCalligraphyStroke(ctx, stroke, brush2, isComplete, strokePathCache, activeStrokeCache) {
-  var _a, _b;
+  var _a, _b, _c;
   if (stroke.points.length === 0) return 0;
   if (!isComplete && activeStrokeCache && stroke.points.length > 1) {
     const resolved = activeStrokeCache.resolve(stroke, brush2);
@@ -6083,7 +6086,7 @@ function drawCalligraphyStroke(ctx, stroke, brush2, isComplete, strokePathCache,
     ctx.globalCompositeOperation = strokeCompositeOperation(brush2.kind);
     ctx.fillStyle = brush2.color;
     for (const path of resolved.bakedPaths) ctx.fill(path);
-    ctx.fill(resolved.tailPath);
+    for (const path of (_a = resolved.tailParts) != null ? _a : [resolved.tailPath]) ctx.fill(path);
     ctx.restore();
     return resolved.outlineCount;
   }
@@ -6104,9 +6107,9 @@ function drawCalligraphyStroke(ctx, stroke, brush2, isComplete, strokePathCache,
   let paths;
   let outlineCount = 0;
   if (isComplete && (cached == null ? void 0 : cached.pointCount) === stroke.points.length) {
-    paths = (_a = cached.paths) != null ? _a : [cached.path];
+    paths = (_b = cached.paths) != null ? _b : [cached.path];
   } else {
-    const built = buildCalligraphyPaths(stroke.points, brush2, isComplete);
+    const built = isComplete && (activeStrokeCache == null ? void 0 : activeStrokeCache.takeExact(stroke)) || buildCalligraphyPaths(stroke.points, brush2, isComplete);
     paths = built.paths;
     outlineCount = built.outlineCount;
     if (isComplete) {
@@ -6114,7 +6117,7 @@ function drawCalligraphyStroke(ctx, stroke, brush2, isComplete, strokePathCache,
         const oldest = strokePathCache.keys().next().value;
         if (oldest !== void 0) strokePathCache.delete(oldest);
       }
-      const entry = { pointCount: stroke.points.length, path: (_b = paths[0]) != null ? _b : new Path2D(), paths };
+      const entry = { pointCount: stroke.points.length, path: (_c = paths[0]) != null ? _c : new Path2D(), paths };
       strokePathCache.set(stroke.id, entry);
     }
   }
@@ -6237,6 +6240,7 @@ function outlineToPath(points, allowFoldedCapsule = false) {
 var COMMIT_MARGIN = 24;
 var CHUNK_STEP = 64;
 var OVERLAP = 20;
+var EXACT_POINT_LIMIT = 2 * CHUNK_STEP;
 var ActiveStrokeCache = class {
   constructor() {
     this.state = null;
@@ -6245,9 +6249,11 @@ var ActiveStrokeCache = class {
     const points = stroke.points;
     const calligraphy = isCalligraphyBrush(brush2) && points.length > 1;
     const isOutline = calligraphy || brush2.kind !== "highlighter" && brush2.pressure !== "off" && points.length > 1;
-    if (!this.state || this.state.strokeId !== stroke.id || points.length < this.state.committedEnd) {
+    if (!this.state || this.state.strokeId !== stroke.id || this.state.points !== points || points.length < this.state.scannedPressureCount) {
       this.state = {
         strokeId: stroke.id,
+        points,
+        arcLength: 0,
         committedEnd: 0,
         bakedPaths: [],
         tailStart: 0,
@@ -6260,34 +6266,46 @@ var ActiveStrokeCache = class {
       };
     }
     const state = this.state;
-    if (points.length < state.scannedPressureCount) {
-      state.scannedPressureCount = 0;
-      state.minPressure = Number.POSITIVE_INFINITY;
-      state.maxPressure = Number.NEGATIVE_INFINITY;
-    }
     for (let i = state.scannedPressureCount; i < points.length; i++) {
+      if (calligraphy && i > 0 && i < EXACT_POINT_LIMIT) {
+        state.arcLength += Math.hypot(points[i].x - points[i - 1].x, points[i].y - points[i - 1].y);
+      }
       const rawP = points[i].pressure;
       const p = Number.isFinite(rawP) ? rawP < 0.02 ? 0.02 : rawP > 1 ? 1 : rawP : 0.35;
       if (p < state.minPressure) state.minPressure = p;
       if (p > state.maxPressure) state.maxPressure = p;
     }
     state.scannedPressureCount = points.length;
+    if (calligraphy && points.length <= EXACT_POINT_LIMIT && points.length + state.arcLength / calligraphySpacing(brush2.size) <= 768) {
+      if (!state.exact || state.tailLength !== points.length) {
+        state.exact = buildCalligraphyPaths(points, brush2);
+        state.tailLength = points.length;
+      }
+      const { paths, outlineCount } = state.exact;
+      return { bakedPaths: state.bakedPaths, tailPath: paths[0], tailParts: paths, outlineCount };
+    }
+    state.exact = void 0;
     const hasStylusPressure = state.maxPressure - state.minPressure > 0.04;
     const allowFoldedCapsule = brush2.inkEngine === "classic";
     while (points.length - state.committedEnd >= CHUNK_STEP + COMMIT_MARGIN) {
       const chunkStart = state.committedEnd === 0 ? 0 : Math.max(0, state.committedEnd - OVERLAP);
       const chunkEnd = state.committedEnd + CHUNK_STEP + OVERLAP;
       const slice = points.slice(chunkStart, Math.min(points.length, chunkEnd));
-      const path = calligraphy ? buildCalligraphyPath(slice, brush2, { isComplete: false, entryTaper: chunkStart === 0, exitTaper: false, hasStylusPressure }).path : isOutline ? outlineToPath(pressureOutline(slice, brush2.size, brush2.pressure), allowFoldedCapsule) : centerlineToPath(smoothCenterline(slice));
-      state.bakedPaths.push(path);
+      if (calligraphy) {
+        const { paths } = buildCalligraphyPaths(slice, brush2, { entryTaper: chunkStart === 0, exitTaper: false, hasStylusPressure });
+        for (const path of paths) state.bakedPaths.push(path);
+      } else {
+        state.bakedPaths.push(isOutline ? outlineToPath(pressureOutline(slice, brush2.size, brush2.pressure), allowFoldedCapsule) : centerlineToPath(smoothCenterline(slice)));
+      }
       state.committedEnd += CHUNK_STEP;
     }
     const tailStart = state.committedEnd === 0 ? 0 : Math.max(0, state.committedEnd - OVERLAP);
     if (state.tailStart !== tailStart || state.tailLength !== points.length - tailStart) {
       const tail = points.slice(tailStart);
       if (calligraphy) {
-        const built = buildCalligraphyPath(tail, brush2, { isComplete: false, entryTaper: tailStart === 0, exitTaper: true, hasStylusPressure });
-        state.tailPath = built.path;
+        const built = buildCalligraphyPaths(tail, brush2, tailStart ? { entryTaper: false, hasStylusPressure } : true);
+        state.tailParts = built.paths;
+        state.tailPath = built.paths[0];
         state.lastOutlineCount = built.outlineCount;
       } else if (isOutline) {
         const outline = pressureOutline(tail, brush2.size, brush2.pressure);
@@ -6304,8 +6322,16 @@ var ActiveStrokeCache = class {
     return {
       bakedPaths: state.bakedPaths,
       tailPath: state.tailPath,
+      tailParts: state.tailParts,
       outlineCount: state.lastOutlineCount
     };
+  }
+  // Only the just-finished, append-only stroke can promote its live geometry.
+  takeExact(stroke) {
+    const state = this.state;
+    if (!state || state.strokeId !== stroke.id) return;
+    this.state = null;
+    return state.points === stroke.points && state.tailLength === stroke.points.length ? state.exact : void 0;
   }
   invalidate(strokeId) {
     var _a;
@@ -6315,6 +6341,52 @@ var ActiveStrokeCache = class {
   }
   clear() {
     this.state = null;
+  }
+};
+var LiveStrokeBounds = class {
+  constructor() {
+    this.points = null;
+    this.count = 0;
+    this.minX = Infinity;
+    this.minY = Infinity;
+    this.maxX = -Infinity;
+    this.maxY = -Infinity;
+    this.reachSq = 0;
+  }
+  clear() {
+    this.points = null;
+    this.count = this.reachSq = 0;
+    this.minX = this.minY = Infinity;
+    this.maxX = this.maxY = -Infinity;
+  }
+  update(points) {
+    if (this.points !== points || points.length < this.count) {
+      this.clear();
+      this.points = points;
+    }
+    for (; this.count < points.length; this.count++) {
+      const { x, y } = points[this.count];
+      this.minX = Math.min(x, this.minX);
+      this.minY = Math.min(y, this.minY);
+      this.maxX = Math.max(x, this.maxX);
+      this.maxY = Math.max(y, this.maxY);
+      this.reachSq = Math.max(this.reachSq, (x - points[0].x) ** 2 + (y - points[0].y) ** 2);
+    }
+  }
+  moved(points, distance) {
+    this.update(points);
+    return this.reachSq > distance * distance;
+  }
+  bounds(stroke) {
+    var _a, _b;
+    this.update(stroke.points);
+    const w = this.maxX - this.minX;
+    const h = this.maxY - this.minY;
+    const diagonal = Math.hypot(w, h);
+    const size = Math.max(0.5, (_b = (_a = stroke.brush) == null ? void 0 : _a.size) != null ? _b : stroke.size);
+    const padX = size + Math.sqrt(w * diagonal) / 4;
+    const padY = size + Math.sqrt(h * diagonal) / 4;
+    return { minX: this.minX - padX, minY: this.minY - padY, maxX: this.maxX + padX, maxY: this.maxY + padY };
   }
 };
 
@@ -10051,6 +10123,7 @@ var SceneCache = class {
   resolve(source, camera, build, allowTransformFallback = false, overscanCss = 0, cssWidth, cssHeight) {
     const nextKey = sceneCacheKey(source.width, source.height, camera);
     const ratio = this.computeRatio(source, cssWidth);
+    if (ratio !== this.cachedRatio) this.valid = false;
     let padPx = 0;
     if (overscanCss > 0) {
       const rawPad = Math.round(overscanCss * ratio);
@@ -10067,7 +10140,7 @@ var SceneCache = class {
       this.valid = false;
       this.cachedCamera = null;
     }
-    if (this.valid && this.cachedCamera && this.cachedSourceWidth === source.width && this.cachedSourceHeight === source.height && Math.abs(camera.zoom - this.cachedCamera.zoom) < 1e-6) {
+    if (this.valid && this.cachedCamera && this.cachedSourceWidth === source.width && this.cachedSourceHeight === source.height && camera.zoom === this.cachedCamera.zoom) {
       if (padPx === 0 && canReuseSceneCache(this.valid, this.key, nextKey)) {
         return { canvas: this.canvas, reused: true, cachedCamera: this.cachedCamera, transformed: false, srcX: 0, srcY: 0, generation: this.generation };
       }
@@ -10105,11 +10178,11 @@ var SceneCache = class {
   canModifyAt(source, camera, cssWidth) {
     if (!this.valid || !this.canvas || !this.cachedCamera) return false;
     if (this.cachedSourceWidth !== source.width || this.cachedSourceHeight !== source.height) return false;
-    if (Math.abs(camera.zoom - this.cachedCamera.zoom) >= 1e-6) return false;
+    if (camera.zoom !== this.cachedCamera.zoom || this.computeRatio(source, cssWidth) !== this.cachedRatio) return false;
     if (this.canvas.width === source.width && this.canvas.height === source.height) {
       return this.key === sceneCacheKey(source.width, source.height, camera);
     }
-    const ratio = cssWidth && cssWidth > 0 ? source.width / Math.max(1, cssWidth) : this.cachedRatio;
+    const ratio = this.cachedRatio;
     const offsetX = Math.round((this.cachedCamera.x - camera.x) * ratio);
     const offsetY = Math.round((this.cachedCamera.y - camera.y) * ratio);
     return offsetX >= 0 && offsetY >= 0 && offsetX + source.width <= this.canvas.width && offsetY + source.height <= this.canvas.height;
@@ -10119,7 +10192,7 @@ var SceneCache = class {
     const context = this.canvas.getContext("2d");
     if (!context) return false;
     const cacheCamera = this.cachedCamera;
-    const ratio = this.computeRatio(source, cssWidth);
+    const ratio = this.cachedRatio;
     context.save();
     context.setTransform(ratio, 0, 0, ratio, 0, 0);
     context.translate(cacheCamera.x, cacheCamera.y);
@@ -10134,23 +10207,20 @@ var SceneCache = class {
     const context = this.canvas.getContext("2d");
     if (!context) return false;
     const cacheCamera = this.cachedCamera;
-    const ratio = this.computeRatio(source, cssWidth);
-    const cacheCssW = this.canvas.width / Math.max(0.01, ratio);
-    const cacheCssH = this.canvas.height / Math.max(0.01, ratio);
-    const rx = Math.floor(cacheCamera.x + worldBounds.minX * cacheCamera.zoom) - 2;
-    const ry = Math.floor(cacheCamera.y + worldBounds.minY * cacheCamera.zoom) - 2;
-    const rRight = Math.ceil(cacheCamera.x + worldBounds.maxX * cacheCamera.zoom) + 2;
-    const rBottom = Math.ceil(cacheCamera.y + worldBounds.maxY * cacheCamera.zoom) + 2;
-    const cx = Math.max(0, rx);
-    const cy = Math.max(0, ry);
-    const cw = Math.min(cacheCssW, rRight) - cx;
-    const ch = Math.min(cacheCssH, rBottom) - cy;
+    const ratio = this.cachedRatio;
+    const cacheCssW = this.canvas.width / ratio;
+    const cacheCssH = this.canvas.height / ratio;
+    const cx = Math.max(0, Math.floor((cacheCamera.x + worldBounds.minX * cacheCamera.zoom) * ratio) - 2);
+    const cy = Math.max(0, Math.floor((cacheCamera.y + worldBounds.minY * cacheCamera.zoom) * ratio) - 2);
+    const cw = Math.min(this.canvas.width, Math.ceil((cacheCamera.x + worldBounds.maxX * cacheCamera.zoom) * ratio) + 2) - cx;
+    const ch = Math.min(this.canvas.height, Math.ceil((cacheCamera.y + worldBounds.maxY * cacheCamera.zoom) * ratio) + 2) - cy;
     if (cw <= 0 || ch <= 0) return true;
     context.save();
-    context.setTransform(ratio, 0, 0, ratio, 0, 0);
+    context.setTransform(1, 0, 0, 1, 0, 0);
     context.beginPath();
     context.rect(cx, cy, cw, ch);
     context.clip();
+    context.setTransform(ratio, 0, 0, ratio, 0, 0);
     drawBackground(context, cacheCssW, cacheCssH, cacheCamera);
     context.save();
     context.translate(cacheCamera.x, cacheCamera.y);
@@ -10185,6 +10255,8 @@ var SceneRenderer = class {
   constructor() {
     this.cache = new SceneCache();
     this.metrics = new RenderMetrics();
+    this.pendingStamps = 0;
+    this.stampBounds = null;
     this.lastBlittedGeneration = -1;
     this.lastBlittedSrcX = -1;
     this.lastBlittedSrcY = -1;
@@ -10193,7 +10265,7 @@ var SceneRenderer = class {
     this.lastDynamicRect = "full";
   }
   render(frame) {
-    var _a, _b, _c, _d, _e;
+    var _a, _b, _c, _d, _e, _f, _g;
     const frameStartedAt = performance.now();
     const hasCssSize = Boolean(frame.cssWidth && frame.cssWidth > 0 && frame.cssHeight && frame.cssHeight > 0);
     const rect = hasCssSize ? { width: frame.cssWidth, height: frame.cssHeight } : frame.canvas.getBoundingClientRect();
@@ -10217,7 +10289,19 @@ var SceneRenderer = class {
     const dynamicCamX = !scene.transformed && scene.cachedCamera ? scene.cachedCamera.x - srcX / ratio : frame.camera.x;
     const dynamicCamY = !scene.transformed && scene.cachedCamera ? scene.cachedCamera.y - srcY / ratio : frame.camera.y;
     const context = frame.context;
-    const canPartialBlit = scene.reused && !scene.transformed && gen === this.lastBlittedGeneration && srcX === this.lastBlittedSrcX && srcY === this.lastBlittedSrcY && frame.canvas.width === this.lastBlittedW && frame.canvas.height === this.lastBlittedH;
+    const canPartialBlit = scene.reused && !scene.transformed && gen === this.lastBlittedGeneration + this.pendingStamps && srcX === this.lastBlittedSrcX && srcY === this.lastBlittedSrcY && frame.canvas.width === this.lastBlittedW && frame.canvas.height === this.lastBlittedH;
+    const stamp = this.stampBounds;
+    this.stampBounds = null;
+    this.pendingStamps = 0;
+    if (canPartialBlit && stamp && this.lastDynamicRect !== "full") {
+      this.lastBlittedGeneration = gen;
+      const prev = this.lastDynamicRect;
+      const x = Math.min((_e = prev == null ? void 0 : prev.x) != null ? _e : Infinity, (dynamicCamX + stamp.minX * frame.camera.zoom) * ratio - 2);
+      const y = Math.min((_f = prev == null ? void 0 : prev.y) != null ? _f : Infinity, (dynamicCamY + stamp.minY * frame.camera.zoom) * ratio - 2);
+      const right = Math.max(prev ? prev.x + prev.width : -Infinity, (dynamicCamX + stamp.maxX * frame.camera.zoom) * ratio + 2);
+      const bottom = Math.max(prev ? prev.y + prev.height : -Infinity, (dynamicCamY + stamp.maxY * frame.camera.zoom) * ratio + 2);
+      this.lastDynamicRect = { x, y, width: right - x, height: bottom - y };
+    }
     if (canPartialBlit && frame.dynamicDirtyRect === "none" && this.lastDynamicRect === null) {
       context.save();
       context.setTransform(1, 0, 0, 1, 0, 0);
@@ -10270,7 +10354,7 @@ var SceneRenderer = class {
     context.globalAlpha = 1;
     context.globalCompositeOperation = "source-over";
     if (scene.transformed && scene.cachedCamera) {
-      context.fillStyle = (_e = frame.paperColor) != null ? _e : "#f7f7f5";
+      context.fillStyle = (_g = frame.paperColor) != null ? _g : "#f7f7f5";
       context.fillRect(0, 0, frame.canvas.width, frame.canvas.height);
       context.imageSmoothingQuality = "low";
       const scale = frame.camera.zoom / scene.cachedCamera.zoom;
@@ -10323,17 +10407,29 @@ var SceneRenderer = class {
   patchRegion(canvas, camera, worldBounds, drawBackground, drawWorld, cssWidth) {
     return this.cache.patchRegion(canvas, camera, worldBounds, drawBackground, drawWorld, cssWidth);
   }
-  stampOnCache(canvas, camera, draw, cssWidth) {
-    return this.cache.stamp(canvas, camera, draw, cssWidth);
+  stampOnCache(canvas, camera, draw, cssWidth, bounds) {
+    if (!this.cache.stamp(canvas, camera, draw, cssWidth)) return false;
+    if (bounds) {
+      this.pendingStamps++;
+      const old = this.stampBounds;
+      this.stampBounds = old ? {
+        minX: Math.min(old.minX, bounds.minX),
+        minY: Math.min(old.minY, bounds.minY),
+        maxX: Math.max(old.maxX, bounds.maxX),
+        maxY: Math.max(old.maxY, bounds.maxY)
+      } : bounds;
+    }
+    return true;
   }
   invalidate() {
+    this.pendingStamps = 0;
+    this.stampBounds = null;
     this.lastBlittedGeneration = -1;
     this.lastDynamicRect = "full";
     this.cache.invalidate();
   }
   release() {
-    this.lastBlittedGeneration = -1;
-    this.lastDynamicRect = "full";
+    this.invalidate();
     this.cache.release();
   }
   metricsSnapshot() {
@@ -12773,9 +12869,9 @@ function tryArrow(points, pressure) {
     const pRight = { x: tip.x + Math.cos(baseAngle - spread) * headLen, y: tip.y + Math.sin(baseAngle - spread) * headLen };
     const t0 = points[0].time;
     const shaft = sampleSegment(shaftStart, tip, pressure, t0, 10, 3);
-    const leftWing = sampleSegment(tip, pLeft, pressure, t0 + 100, 10, 2);
-    const backTip = sampleSegment(pLeft, tip, pressure, t0 + 140, 10, 2);
-    const rightWing = sampleSegment(tip, pRight, pressure, t0 + 180, 10, 2);
+    const leftWing = sampleSegment(tip, pLeft, pressure, shaft[shaft.length - 1].time, 10, 2);
+    const backTip = sampleSegment(pLeft, tip, pressure, leftWing[leftWing.length - 1].time, 10, 2);
+    const rightWing = sampleSegment(tip, pRight, pressure, backTip[backTip.length - 1].time, 10, 2);
     return {
       kind: "arrow",
       points: [...shaft, ...leftWing.slice(1), ...backTip.slice(1), ...rightWing.slice(1)]
@@ -12823,7 +12919,7 @@ function tryRectangle(points, bounds, pressure) {
     const seg = sampleSegment(rectCorners[i], rectCorners[i + 1], pressure, t2, 8, 3);
     if (i > 0) out.push(...seg.slice(1));
     else out.push(...seg);
-    t2 += 40;
+    t2 = seg[seg.length - 1].time;
   }
   return { kind: "rectangle", points: out };
 }
@@ -13023,6 +13119,8 @@ var HoldToShapeScheduler = class {
     this.strokeId = null;
     this.lastMovedAt = 0;
     this.preview = null;
+    this.rejectedCount = 0;
+    this.previewStroke = null;
   }
   clear() {
     if (this.timer) window.clearTimeout(this.timer);
@@ -13030,7 +13128,9 @@ var HoldToShapeScheduler = class {
     this.anchor = null;
     this.strokeId = null;
     this.lastMovedAt = 0;
+    this.rejectedCount = 0;
     this.preview = null;
+    this.previewStroke = null;
   }
   isSnapped(strokeId) {
     var _a;
@@ -13039,6 +13139,12 @@ var HoldToShapeScheduler = class {
   getPreview(strokeId) {
     var _a;
     return ((_a = this.preview) == null ? void 0 : _a.strokeId) === strokeId ? this.preview : null;
+  }
+  displayStroke(raw) {
+    var _a;
+    const preview = this.getPreview(raw.id);
+    if (!preview) return raw;
+    return (_a = this.previewStroke) != null ? _a : this.previewStroke = buildSnappedStroke(raw, preview, raw.updatedAt);
   }
   consumeActivePreview() {
     if (!this.preview) return null;
@@ -13060,15 +13166,16 @@ var HoldToShapeScheduler = class {
       this.timer = 0;
     }
     this.preview = null;
+    this.previewStroke = null;
     this.anchor = nextAnchor ? { x: nextAnchor.x, y: nextAnchor.y } : null;
     this.lastMovedAt = typeof performance !== "undefined" ? performance.now() : Date.now();
     return true;
   }
   setAnchor(strokeId, point) {
+    this.clear();
     this.strokeId = strokeId;
     this.anchor = { x: point.x, y: point.y };
     this.lastMovedAt = typeof performance !== "undefined" ? performance.now() : Date.now();
-    this.preview = null;
   }
   schedule(stroke, zoom, isEnabled, isStillActive, onSnapped) {
     var _a;
@@ -13076,17 +13183,14 @@ var HoldToShapeScheduler = class {
     const now = typeof performance !== "undefined" ? performance.now() : Date.now();
     const latest = stroke.points[stroke.points.length - 1];
     if (this.strokeId !== stroke.id) {
-      this.strokeId = stroke.id;
-      this.anchor = { x: latest.x, y: latest.y };
-      this.lastMovedAt = now;
-      this.preview = null;
+      this.setAnchor(stroke.id, latest);
     }
     const stillnessRadius = STILLNESS_RADIUS_PX / Math.max(0.1, zoom);
     if (!this.anchor || Math.hypot(latest.x - this.anchor.x, latest.y - this.anchor.y) > stillnessRadius) {
       this.anchor = { x: latest.x, y: latest.y };
       this.lastMovedAt = now;
     }
-    if (this.timer) return;
+    if (this.timer || stroke.points.length === this.rejectedCount) return;
     this.armTimer(Math.max(40, HOLD_DELAY_MS - (now - this.lastMovedAt)), stroke, isEnabled, isStillActive, onSnapped);
   }
   armTimer(delayMs, stroke, isEnabled, isStillActive, onSnapped) {
@@ -13101,7 +13205,10 @@ var HoldToShapeScheduler = class {
         return;
       }
       const recognized = recognizeHoldShape(stroke.points);
-      if (!recognized) return;
+      if (!recognized) {
+        this.rejectedCount = stroke.points.length;
+        return;
+      }
       const latest = stroke.points[stroke.points.length - 1];
       this.preview = {
         strokeId: stroke.id,
@@ -16587,6 +16694,7 @@ var CanvasPasteController = class {
     const stylus = isStylusPointer(event);
     const directSystemPaste = useSystemPasteTarget(import_obsidian18.Platform.isIosApp, import_obsidian18.Platform.isTablet);
     if (stylus) {
+      this.cancelLongPress();
       if (!directSystemPaste || this.host.isPenActive()) return;
       const tool = (_c = (_b = (_a = this.host).getTool) == null ? void 0 : _b.call(_a)) != null ? _c : "pen";
       if (tool === "eraser" || tool === "laser") return;
@@ -16598,11 +16706,14 @@ var CanvasPasteController = class {
       }
     }
     this.cancelLongPress();
-    const point = this.host.eventPoint(event);
     const timer = window.setTimeout(() => {
       var _a2, _b2, _c2, _d, _e, _f, _g, _h;
       const press = this.longPress;
-      if (!press || press.pointerId !== event.pointerId) return;
+      if (!press || press.timer !== timer) return;
+      if (!this.host.isEditingAllowed()) {
+        this.cancelLongPress();
+        return;
+      }
       if (press.isStylus) {
         if (((_b2 = (_a2 = this.host).isDraggingSelection) == null ? void 0 : _b2.call(_a2)) || ((_d = (_c2 = this.host).hasHoldShapePreview) == null ? void 0 : _d.call(_c2)) || ((_f = (_e = this.host).hasActiveMovedStroke) == null ? void 0 : _f.call(_e))) {
           this.cancelLongPress(event.pointerId);
@@ -16624,7 +16735,7 @@ var CanvasPasteController = class {
       this.longPress = null;
       this.showMenu(event.clientX, event.clientY);
     }, 560);
-    this.longPress = { pointerId: event.pointerId, x: point.x, y: point.y, clientX: event.clientX, clientY: event.clientY, timer, ready: false, isStylus: stylus };
+    this.longPress = { pointerId: event.pointerId, clientX: event.clientX, clientY: event.clientY, timer, ready: false, isStylus: stylus };
   }
   updateLongPress(event) {
     var _a, _b, _c, _d, _e, _f;
@@ -16634,9 +16745,8 @@ var CanvasPasteController = class {
       this.cancelLongPress(event.pointerId);
       return;
     }
-    const point = this.host.eventPoint(event);
     const threshold = press.isStylus ? 8 : 10;
-    if (Math.hypot(point.x - press.x, point.y - press.y) > threshold) this.cancelLongPress(event.pointerId);
+    if (Math.hypot(event.clientX - press.clientX, event.clientY - press.clientY) > threshold) this.cancelLongPress(event.pointerId);
   }
   updateLongPressPoint(clientX, clientY) {
     var _a, _b, _c, _d, _e, _f;
@@ -16747,20 +16857,21 @@ var CanvasPasteController = class {
     this.menu.style.top = `${position.y}px`;
   }
   handleContextMenu(event) {
-    var _a, _b, _c, _d, _e, _f, _g;
+    var _a, _b, _c, _d, _e, _f, _g, _h, _i;
     event.preventDefault();
+    if (!this.host.isEditingAllowed()) return;
     if ((_a = this.longPress) == null ? void 0 : _a.isStylus) {
       const press = this.longPress;
-      if (((_c = (_b = this.host).isDraggingSelection) == null ? void 0 : _c.call(_b)) || ((_e = (_d = this.host).hasHoldShapePreview) == null ? void 0 : _e.call(_d))) {
+      if (((_c = (_b = this.host).isDraggingSelection) == null ? void 0 : _c.call(_b)) || ((_e = (_d = this.host).hasHoldShapePreview) == null ? void 0 : _e.call(_d)) || ((_g = (_f = this.host).hasActiveMovedStroke) == null ? void 0 : _g.call(_f))) {
         this.cancelLongPress(press.pointerId);
         return;
       }
       this.cancelLongPress(press.pointerId);
-      (_g = (_f = this.host).cancelStationaryStylusInputForPaste) == null ? void 0 : _g.call(_f);
+      (_i = (_h = this.host).cancelStationaryStylusInputForPaste) == null ? void 0 : _i.call(_h);
       this.requestSystemPaste(press.clientX, press.clientY);
       return;
     }
-    if (event.pointerType === "pen") return;
+    if (event.pointerType === "pen" || this.host.isPenActive()) return;
     if (useSystemPasteTarget(import_obsidian18.Platform.isIosApp, import_obsidian18.Platform.isTablet)) {
       const press = this.longPress;
       if (press) {
@@ -22776,6 +22887,7 @@ var InfiniteBoardView = class extends import_obsidian29.FileView {
     this.draftRevisionCounter = 0;
     this.committedDraftRevision = 0;
     this.strokePathCache = /* @__PURE__ */ new Map();
+    this.liveBounds = new LiveStrokeBounds();
     this.activeStrokeCache = new ActiveStrokeCache();
     this.holdShapeScheduler = new HoldToShapeScheduler();
     this.sceneRenderer = new SceneRenderer();
@@ -22936,6 +23048,7 @@ var InfiniteBoardView = class extends import_obsidian29.FileView {
       getMaxDpr: () => import_obsidian29.Platform.isIosApp || import_obsidian29.Platform.isMobile ? 2 : 3,
       isInputActive: () => this.isViewportInputActive(),
       onCameraSettled: () => {
+        if (this.deferredStaticStrokes.length) this.sceneRenderer.invalidate();
         if (this.pendingImageRefresh && !this.isViewportInputActive()) this.scheduleImageAssetRefresh();
       },
       onZoomChanged: (percent) => this.flashPhoneZoomToast(percent),
@@ -23021,7 +23134,6 @@ var InfiniteBoardView = class extends import_obsidian29.FileView {
       isEditingAllowed: () => this.editingAllowed,
       isPenActive: () => this.penPointer !== null,
       getTouchCount: () => this.touchPointers.size,
-      eventPoint: (event) => this.eventPoint(event),
       getCurrentSession: () => this.file ? this.boardSession.currentForFile(this.file) : null,
       isCurrentSession: (session) => this.boardSession.isCurrent(session),
       importImages: (files, expectedSession) => this.importImages(files, void 0, expectedSession),
@@ -23521,6 +23633,7 @@ var InfiniteBoardView = class extends import_obsidian29.FileView {
     this.history.clear();
     this.selection.clear();
     this.strokePathCache.clear();
+    this.liveBounds.clear();
     this.activeStrokeCache.clear();
     this.boardAssets.release();
     this.sceneRenderer.release();
@@ -23751,6 +23864,7 @@ var InfiniteBoardView = class extends import_obsidian29.FileView {
     if (this.presentationFrame) window.cancelAnimationFrame(this.presentationFrame);
     this.frame = this.presentationFrame = 0;
     this.strokePathCache.clear();
+    this.liveBounds.clear();
     this.activeStrokeCache.clear();
     this.touchPointers.clear();
     this.sceneRenderer.release();
@@ -24090,8 +24204,14 @@ var InfiniteBoardView = class extends import_obsidian29.FileView {
       onPointerDown: (event) => this.onPointerDown(event),
       onPointerMove: (event) => this.onPointerMove(event),
       onPointerUp: (event, kind) => this.onPointerUp(event, kind),
-      onTouchStart: (event, fallback) => this.onTouchStart(event, fallback),
-      onTouchMove: (event, fallback) => this.onTouchMove(event, fallback),
+      onTouchStart: (event, fallback) => {
+        if (fallback) this.cancelCanvasLongPress();
+        this.onTouchStart(event, fallback);
+      },
+      onTouchMove: (event, fallback) => {
+        this.onTouchMove(event, fallback);
+        if (this.currentStroke && this.activeInputSource === "touch") this.observeHoldToShape(this.currentStroke);
+      },
       onTouchEnd: (event, kind, fallback) => this.onTouchEnd(event, kind, fallback),
       onStylusTouchMove: (x, y) => this.pasteController.updateLongPressPoint(x, y),
       onStylusTouchEnd: () => this.cancelCanvasLongPress(),
@@ -24274,14 +24394,7 @@ var InfiniteBoardView = class extends import_obsidian29.FileView {
   hasActiveMovedStroke() {
     const stroke = this.currentStroke;
     if (!stroke || stroke.points.length <= 1) return false;
-    const origin = stroke.points[0];
-    const minWorldDistSq = (8 / Math.max(0.1, this.data.camera.zoom)) ** 2;
-    for (let i = 1; i < stroke.points.length; i += 1) {
-      const dx = stroke.points[i].x - origin.x;
-      const dy = stroke.points[i].y - origin.y;
-      if (dx * dx + dy * dy > minWorldDistSq) return true;
-    }
-    return false;
+    return this.liveBounds.moved(stroke.points, 8 / Math.max(0.1, this.data.camera.zoom));
   }
   cancelStationaryStylusInputForPaste() {
     const stroke = this.currentStroke;
@@ -24390,6 +24503,7 @@ var InfiniteBoardView = class extends import_obsidian29.FileView {
   setTool(tool, persist = true) {
     var _a, _b;
     const previousTool = this.tool;
+    if (previousTool !== tool) this.cancelCanvasLongPress();
     const transition = planToolTransition(previousTool, tool, this.drawingPointer !== null, this.activeInputPersistent);
     if (transition.finishActiveInput) {
       if (transition.cancelActiveSelection) this.cancelSelection();
@@ -24849,16 +24963,16 @@ var InfiniteBoardView = class extends import_obsidian29.FileView {
     this.scheduleRender();
   }
   commitPendingHoldShapeSnap() {
-    if (this.currentStroke) return false;
+    if (this.currentStroke) return;
     const preview = this.holdShapeScheduler.consumeActivePreview();
     if (!preview) {
       this.holdShapeScheduler.clear();
-      return false;
+      return;
     }
     const index = this.data.elements.findIndex((element) => element.id === preview.strokeId);
-    if (index < 0) return false;
+    if (index < 0) return;
     const rawStroke = this.data.elements[index];
-    if (!rawStroke || rawStroke.type !== "stroke") return false;
+    if (!rawStroke || rawStroke.type !== "stroke") return;
     const snappedStroke = buildSnappedStroke(rawStroke, preview);
     const command = new UpdateElementsCommand([rawStroke], [snappedStroke], t("history.holdToShape"));
     this.data.elements[index] = snappedStroke;
@@ -24866,28 +24980,28 @@ var InfiniteBoardView = class extends import_obsidian29.FileView {
     this.spatialIndex.upsert(snappedStroke);
     this.strokePathCache.delete(snappedStroke.id);
     this.activeStrokeCache.invalidate(snappedStroke.id);
-    return true;
   }
   invalidateSceneCache() {
     var _a;
-    const snapped = this.commitPendingHoldShapeSnap();
+    this.commitPendingHoldShapeSnap();
     this.orthoCache = null;
     this.elementLookupCache = null;
     const candidateId = this.lastDynamicStrokeId;
     this.lastDynamicStrokeId = null;
-    if (!snapped && candidateId && !this.currentStroke && !this.selectionActions.draggingSelectionActive && !((_a = this.textEditorOverlay) == null ? void 0 : _a.isActive()) && this.canvas) {
+    if (candidateId && !this.currentStroke && !this.selectionActions.draggingSelectionActive && !((_a = this.textEditorOverlay) == null ? void 0 : _a.isActive()) && this.canvas) {
       const lastEl = this.data.elements.length > 0 ? this.data.elements[this.data.elements.length - 1] : null;
       if ((lastEl == null ? void 0 : lastEl.type) === "stroke" && lastEl.id === candidateId) {
         if (this.deferredStaticStrokes.length === 0 && this.data.elements.length === this.lastStaticSceneCount + 1) {
           const stamped = this.sceneRenderer.stampOnCache(this.canvas, this.data.camera, (ctx) => {
-            this.drawStroke(ctx, lastEl, this.effectiveDarkCanvas());
-          }, this.viewport.lastCanvasCssWidth);
+            this.drawStroke(ctx, lastEl, this.effectiveDarkCanvas(), true);
+          }, this.viewport.lastCanvasCssWidth, this.liveBounds.bounds(lastEl));
           if (stamped) {
             this.lastStaticSceneCount += 1;
             this.flushDeferredAfterInput();
             return;
           }
-        } else if (this.viewport.cameraInteracting && this.deferredStaticStrokes.length < 32 && this.sceneRenderer.hasValidCache(this.canvas) && this.data.elements.length === this.lastStaticSceneCount + this.deferredStaticStrokes.length + 1) {
+        }
+        if (this.viewport.cameraInteracting && this.deferredStaticStrokes.length < 32 && this.sceneRenderer.hasValidCache(this.canvas) && this.data.elements.length === this.lastStaticSceneCount + this.deferredStaticStrokes.length + 1) {
           this.deferredStaticStrokes.push(lastEl);
           this.flushDeferredAfterInput();
           return;
@@ -24997,17 +25111,15 @@ var InfiniteBoardView = class extends import_obsidian29.FileView {
     flushBatch();
   }
   render() {
-    var _a, _b, _c, _d, _e;
+    var _a, _b, _c;
     if (!this.canvas || !this.context) return;
     const dragSet = this.selectionActions.draggingSelectionActive ? this.selection.selectedIds : null;
     const connectedDragIds = this.selectionActions.draggingSelectionActive && this.selectionActions.draggingConnectedIds.size > 0 ? this.selectionActions.draggingConnectedIds : null;
     const paper = this.plugin.settings.paper;
     const darkCanvas = this.effectiveDarkCanvas();
     const paperColor = this.effectiveCanvasBackground();
-    const strokeToDraw = this.currentStroke ? (() => {
-      const snapPreview = this.holdShapeScheduler.getPreview(this.currentStroke.id);
-      return snapPreview ? buildSnappedStroke(this.currentStroke, snapPreview, this.currentStroke.updatedAt) : this.currentStroke;
-    })() : null;
+    if (this.currentStroke) this.observeHoldToShape(this.currentStroke);
+    const strokeToDraw = this.currentStroke ? this.holdShapeScheduler.displayStroke(this.currentStroke) : null;
     const hasDrag = Boolean(dragSet || connectedDragIds);
     const hasDeferred = this.deferredStaticStrokes.length > 0;
     const hasLaser = this.laserController.hasStrokes;
@@ -25019,9 +25131,9 @@ var InfiniteBoardView = class extends import_obsidian29.FileView {
     } else if (strokeToDraw && !hasDrag && !hasDeferred && !hasLaser && !hasEraser && !hasSelectionOverlay) {
       const cssW = this.viewport.lastCanvasCssWidth > 0 ? this.viewport.lastCanvasCssWidth : this.canvas.clientWidth || 1;
       const ratio = this.canvas.width / Math.max(1, cssW);
-      const b = elementBounds(strokeToDraw);
+      const b = this.liveBounds.bounds(strokeToDraw);
       const cam = this.data.camera;
-      const padScreen = ((_b = (_a = strokeToDraw.brush) == null ? void 0 : _a.size) != null ? _b : strokeToDraw.size) * Math.max(1, cam.zoom) * 1.6 + 16;
+      const padScreen = 3 / ratio;
       const px0 = Math.max(0, Math.floor((cam.x + b.minX * cam.zoom - padScreen) * ratio));
       const py0 = Math.max(0, Math.floor((cam.y + b.minY * cam.zoom - padScreen) * ratio));
       const px1 = Math.min(this.canvas.width, Math.ceil((cam.x + b.maxX * cam.zoom + padScreen) * ratio));
@@ -25098,19 +25210,18 @@ var InfiniteBoardView = class extends import_obsidian29.FileView {
         if (this.currentStroke && strokeToDraw) {
           this.lastDynamicStrokeId = this.currentStroke.id;
           this.drawStroke(context, strokeToDraw, darkCanvas);
-          this.observeHoldToShape(this.currentStroke);
         }
         this.toolControllers.renderOverlays(context);
         this.drawEraserPreview(context);
         this.drawSelection(context);
       }
     });
-    if ((_c = this.textEditorOverlay) == null ? void 0 : _c.isActive()) this.textEditorOverlay.reposition(this.data.camera, void 0, darkCanvas);
+    if ((_a = this.textEditorOverlay) == null ? void 0 : _a.isActive()) this.textEditorOverlay.reposition(this.data.camera, void 0, darkCanvas);
     if (!this.currentStroke) {
       this.selectionToolbarView.update();
-      (_d = this.quickAddView) == null ? void 0 : _d.update();
+      (_b = this.quickAddView) == null ? void 0 : _b.update();
       this.updateZoomPill();
-      (_e = this.minimapView) == null ? void 0 : _e.scheduleUpdate();
+      (_c = this.minimapView) == null ? void 0 : _c.scheduleUpdate();
     }
   }
   visibleElements(cacheCamera, cacheCssW, cacheCssH) {
@@ -25126,7 +25237,7 @@ var InfiniteBoardView = class extends import_obsidian29.FileView {
     this.boardAssets.updateVisible(visible);
     return visible;
   }
-  drawStroke(ctx, stroke, darkCanvas = this.effectiveDarkCanvas()) {
+  drawStroke(ctx, stroke, darkCanvas = this.effectiveDarkCanvas(), stamping = false) {
     var _a;
     const isComplete = ((_a = this.currentStroke) == null ? void 0 : _a.id) !== stroke.id;
     const adapted = adaptStrokeForDarkCanvas(stroke, darkCanvas);
@@ -25137,7 +25248,7 @@ var InfiniteBoardView = class extends import_obsidian29.FileView {
       brush2,
       isComplete,
       this.strokePathCache,
-      isComplete ? null : this.activeStrokeCache
+      isComplete && !stamping ? null : this.activeStrokeCache
     ) : drawStrokeElement(
       ctx,
       adapted,
@@ -25194,8 +25305,8 @@ var InfiniteBoardView = class extends import_obsidian29.FileView {
     );
   }
   createPersistentStroke(point) {
+    this.liveBounds.clear();
     this.activeStrokeCache.clear();
-    this.holdShapeScheduler.clear();
     const kind = this.tool === "ballpoint" || this.tool === "highlighter" ? this.tool : "pen";
     const brush2 = deepClone(this.plugin.settings.brushes[kind]);
     const stroke = {
@@ -25741,7 +25852,10 @@ var InfiniteBoardView = class extends import_obsidian29.FileView {
     if (!last || last.timeStamp !== event.timeStamp || last.clientX !== event.clientX || last.clientY !== event.clientY) {
       samples.push(event);
     }
-    return samples.sort((a, b) => a.timeStamp - b.timeStamp);
+    for (let i = 1; i < samples.length; i++) {
+      if (samples[i].timeStamp < samples[i - 1].timeStamp) return samples.sort((a, b) => a.timeStamp - b.timeStamp);
+    }
+    return samples;
   }
   observeHoldToShape(stroke) {
     if (this.holdShapeScheduler.getPreview(stroke.id)) {
@@ -25771,13 +25885,15 @@ var InfiniteBoardView = class extends import_obsidian29.FileView {
   appendStrokeSamples(samples) {
     var _a;
     const stroke = this.currentStroke;
-    if (!stroke) return;
+    if (!stroke || !samples.length) return;
+    const { left, top } = this.canvas.getBoundingClientRect();
+    const worldPoint = (sample) => this.screenToWorld({ x: sample.clientX - left, y: sample.clientY - top });
     if (this.holdShapeScheduler.getPreview(stroke.id)) {
       if (samples.every((sample) => sample.type === "pointerup" || sample.type === "pointercancel")) return;
       let cancelPoint = null;
       for (const sample of samples) {
         if (sample.type === "pointerup" || sample.type === "pointercancel") continue;
-        const world = this.screenToWorld(this.eventPoint(sample));
+        const world = worldPoint(sample);
         if (this.holdShapeScheduler.shouldCancelPreview(stroke.id, world, this.data.camera.zoom)) {
           cancelPoint = world;
           break;
@@ -25791,7 +25907,7 @@ var InfiniteBoardView = class extends import_obsidian29.FileView {
     let appended = false;
     const minStep = Math.max(0.05, Math.min(0.45, 0.24 / Math.max(0.25, this.data.camera.zoom)));
     for (const sample of samples) {
-      const world = this.screenToWorld(this.eventPoint(sample));
+      const world = worldPoint(sample);
       const previous = stroke.points[stroke.points.length - 1];
       if (!previous || Math.hypot(world.x - previous.x, world.y - previous.y) > minStep) {
         stroke.points.push(this.makePoint(world, sample, (_a = previous == null ? void 0 : previous.pressure) != null ? _a : 0.25));
@@ -25845,7 +25961,13 @@ var InfiniteBoardView = class extends import_obsidian29.FileView {
         const paper = this.plugin.settings.paper;
         const paperColor = this.effectiveCanvasBackground();
         const darkCanvas = this.effectiveDarkCanvas();
-        const localElements = this.spatialIndex.query(this.data.elements, dirty);
+        const margin = 4 * cssW / (this.canvas.width * this.data.camera.zoom);
+        const localElements = this.spatialIndex.query(this.data.elements, {
+          minX: dirty.minX - margin,
+          minY: dirty.minY - margin,
+          maxX: dirty.maxX + margin,
+          maxY: dirty.maxY + margin
+        });
         const patched = this.sceneRenderer.patchRegion(
           this.canvas,
           this.data.camera,

@@ -17,7 +17,7 @@ import { SCHEMA_VERSION } from "../src/model/types";
 import { mergeSettings } from "../src/plugin/settings";
 import { buildCalligraphyGeometry, computeCalligraphyRadii, geometryToPaths, resampleCentripetal } from "../src/rendering/ink-engine";
 import { getFoldedCapsuleGeometry, pressureOutline, pressureScale, resampleCenterline, smoothCenterline, stabilizePressure } from "../src/rendering/stroke-geometry";
-import { ActiveStrokeCache, outlineToPath } from "../src/rendering/active-stroke-cache";
+import { ActiveStrokeCache, LiveStrokeBounds, outlineToPath } from "../src/rendering/active-stroke-cache";
 import { resolveBrushForStroke } from "../src/rendering/canvas-painter";
 import { applyIncrementalIndexAndCacheDiff, buildSnappedStroke, eraseStrokeSamplesBatch, HoldToShapeScheduler } from "../src/tools/board-edit-helpers";
 import { strokeCompositeOperation } from "../src/rendering/stroke-paint";
@@ -1881,7 +1881,14 @@ test("recognizeHoldShape snaps lines, circles, rectangles and rejects casual scr
     }
   }
   rect.push({ x: 0, y: 0, pressure: 0.5, time: rect.length * 8 });
-  assert.equal(recognizeHoldShape(rect)?.kind, "rectangle");
+  const rectangle = recognizeHoldShape(rect);
+  assert.equal(rectangle?.kind, "rectangle");
+  const arrow = recognizeHoldShape([[0, 0], [100, 0], [200, 0], [300, 0], [260, 30], [300, 0], [260, -30]]
+    .map(([x, y], time) => ({ x, y, time, pressure: 0.5 })));
+  assert.equal(arrow?.kind, "arrow");
+  for (const shape of [rectangle, arrow]) {
+    assert.ok(shape && shape.points.every((p, i, pts) => !i || p.time > pts[i - 1].time), "snap segments keep increasing time");
+  }
 
   const scribble = Array.from({ length: 24 }, (_, i) => ({ x: i * 8, y: (i % 2 === 0 ? -25 : 25), pressure: 0.5, time: i * 10 }));
   assert.equal(recognizeHoldShape(scribble), null);
@@ -2819,6 +2826,7 @@ test("HoldToShapeScheduler stores non-destructive preview after rapid moves and 
     assert.equal(stroke.brush?.stabilization, 0.4);
     // buildSnappedStroke produces snapped geometry with zeroed taper/stabilization without mutating raw stroke
     const snapped = buildSnappedStroke(stroke, preview);
+    assert.equal(scheduler.displayStroke(stroke), scheduler.displayStroke(stroke));
     assert.deepEqual(snapped.points, preview.points);
     assert.equal(snapped.brush?.taper, 0);
     assert.equal(snapped.brush?.stabilization, 0);
@@ -2830,6 +2838,7 @@ test("HoldToShapeScheduler stores non-destructive preview after rapid moves and 
     assert.equal(scheduler.cancelPreview(stroke.id, { x: 250, y: 40 }), true);
     assert.equal(scheduler.isSnapped(stroke.id), false);
     assert.equal(scheduler.getPreview(stroke.id), null);
+    assert.equal(scheduler.displayStroke(stroke), stroke);
     scheduler.clear();
   } finally {
     (globalThis as { window?: unknown }).window = prevWindow;
@@ -4007,6 +4016,13 @@ test("SceneCache overscan reuses 1:1 on small pans, stamps after pan, and rebuil
   assert.ok(ctxOps.includes("tr:150,150"));
   assert.ok(ctxOps.includes("draw"));
 
+  // A fractional CSS resize can preserve backing dimensions but change the transform.
+  assert.equal(cache.canModifyAt(source, { x: 120, y: 85, zoom: 1 }, 400.1), false);
+  assert.equal(cache.canModifyAt(source, { x: 120, y: 85, zoom: 1.0000001 }, 400), false);
+  const resized = cache.resolve(source, { x: 120, y: 85, zoom: 1 }, noop, true, 50, 400.1, 300);
+  assert.equal(resized.reused, false);
+  assert.equal(cache.resolve(source, { x: 120, y: 85, zoom: 1 }, noop, false, 50, 400, 300).reused, false);
+
   // Panning beyond the 50px margin triggers a rebuild.
   const far = cache.resolve(source, { x: 180, y: 100, zoom: 1 }, () => { builds += 1; }, false, 50, 400, 300);
   assert.equal(far.reused, false);
@@ -4051,6 +4067,7 @@ test("SceneCache.patchRegion clips to dirty world bounds, bumps generation, and 
   );
   assert.equal(ok, true);
   assert.ok(ops.includes("clip"));
+  assert.ok(ops.includes("rect:18,38,84,84"));
   assert.ok(ops.includes("bg"));
   assert.ok(ops.includes("world"));
   assert.equal(cache.patchRegion(source, { x: 0, y: 0, zoom: 2 }, { minX: 10, minY: 20, maxX: 50, maxY: 60 }, () => {}, () => {}, 400), false);
@@ -4116,6 +4133,21 @@ test("SceneRenderer uses 2x2 idle commit and clipped partial blit for active str
   assert.equal(blits.length, 1);
   assert.deepEqual(blits[0], [100, 50, 120, 80, 100, 50, 120, 80]);
   assert.equal(dynamicDraws, 1);
+
+  // Lift followed by a dot before the next RAF must copy both stamps and clear the old overlay.
+  blits.length = 0;
+  for (const x of [40, 140]) {
+    assert.ok(renderer.stampOnCache(canvas, baseFrame.camera, noop, 400, { minX: x, maxX: x + 4, minY: 28, maxY: 34 }));
+  }
+  renderer.render({ ...baseFrame, dynamicDirtyRect: "none" });
+  assert.deepEqual(blits[0], [78, 50, 212, 80, 78, 50, 212, 80]);
+  renderer.render({ ...baseFrame, dynamicDirtyRect: "none" });
+  assert.deepEqual(blits[1], [0, 0, 2, 2, 0, 0, 2, 2]);
+  // A patch between stamps must force the full blit.
+  renderer.patchRegion(canvas, baseFrame.camera, { minX: 0, minY: 0, maxX: 30, maxY: 30 }, noop, noop, 400);
+  renderer.stampOnCache(canvas, baseFrame.camera, noop, 400, { minX: 50, minY: 50, maxX: 51, maxY: 51 });
+  renderer.render({ ...baseFrame, dynamicDirtyRect: "none" });
+  assert.deepEqual(blits[2], [0, 0]);
   renderer.release();
 });
 
@@ -4175,17 +4207,35 @@ test("calligraphy geometry keeps smooth ribbons for realistic curves while prese
   assert.equal(hookGeom.hasFold, true, "sharp Chinese hook should mark a local fold");
   const prevArcPath2D = (globalThis as { Path2D?: unknown }).Path2D;
   let totalArcs = 0;
+  const areas: number[] = [];
   class CountingPath2D {
-    moveTo() {}
-    lineTo() {}
-    quadraticCurveTo() {}
-    arc() { totalArcs += 1; }
-    closePath() {}
+    private x = 0;
+    private y = 0;
+    private startX = 0;
+    private startY = 0;
+    private area = 0;
+    moveTo(x: number, y: number) {
+      this.x = this.startX = x;
+      this.y = this.startY = y;
+      this.area = 0;
+    }
+    lineTo(x: number, y: number) {
+      this.area += this.x * y - this.y * x;
+      this.x = x;
+      this.y = y;
+    }
+    quadraticCurveTo(_cx: number, _cy: number, x: number, y: number) { this.lineTo(x, y); }
+    arc(_x: number, _y: number, r: number, _a: number, _b: number, ccw: boolean) {
+      totalArcs++;
+      this.area += (ccw ? -1 : 1) * 2 * Math.PI * r * r;
+    }
+    closePath() { this.lineTo(this.startX, this.startY); areas.push(this.area); }
   }
   (globalThis as { Path2D?: unknown }).Path2D = CountingPath2D;
   try {
     const hookPaths = geometryToPaths(hookGeom);
     assert.equal(hookPaths.length, 1, "hybrid hook stroke should render in a single Path2D");
+    assert.ok(areas.length > totalArcs && areas.every(area => area > 0), "ribbons, circles and bridges wind clockwise together");
     assert.ok(totalArcs > 0 && totalArcs < 20, `expected local corner capsules only (<20 arcs), got ${totalArcs}`);
   } finally {
     if (prevArcPath2D === undefined) delete (globalThis as { Path2D?: unknown }).Path2D;
@@ -4262,6 +4312,20 @@ test("ActiveStrokeCache latches stroke-wide hasStylusPressure across baked chunk
       brush,
       points
     };
+    const short = { ...stroke, points: points.slice(0, 110) };
+    const live = cache.resolve(short, brush);
+    assert.equal(cache.resolve(short, brush).tailPath, live.tailPath);
+    assert.equal(cache.takeExact(short)?.paths[0], live.tailPath, "unchanged tip reuses the final path");
+    cache.resolve(short, brush);
+    short.points.push(points[110]);
+    assert.equal(cache.takeExact(short), undefined, "a final up sample requires a new path");
+    cache.resolve(short, brush);
+    assert.equal(cache.takeExact({ ...short, points: [...short.points] }), undefined, "preview arrays cannot promote stale ink");
+    const sparse = { ...stroke, points: Array.from({ length: 78 }, (_, i) => ({
+      x: 40 * (i % 2), y: i * 0.4, pressure: 0.8, time: i * 4
+    })) };
+    const parts = cache.resolve(sparse, { ...brush, stabilization: 0 }).tailParts;
+    assert.ok(parts && parts.length > 1, "fast folded tails must not produce a single unbounded capsule path");
     const resolved = cache.resolve(stroke, brush);
     assert.ok(resolved.bakedPaths.length >= 1, "long stroke must bake at least one prefix chunk");
     // Verify tail chunk uses stroke-wide pressure (0.5) instead of falling back to velocity mode.
@@ -4277,4 +4341,23 @@ test("ActiveStrokeCache latches stroke-wide hasStylusPressure across baked chunk
     if (prevPath2D === undefined) delete (globalThis as { Path2D?: unknown }).Path2D;
     else (globalThis as { Path2D?: unknown }).Path2D = prevPath2D;
   }
+});
+
+test("LiveStrokeBounds includes sparse turns, retains out-and-back movement and resets on preview changes", () => {
+  const bounds = new LiveStrokeBounds();
+  const stroke = lineStroke("live", 0, 4);
+  assert.equal(bounds.moved(stroke.points, 8), false);
+  stroke.points.push({ x: 180, y: -90, pressure: 1, time: 105 }, { x: 0, y: 0, pressure: 0.1, time: 110 });
+  assert.equal(bounds.moved(stroke.points, 8), true);
+  for (const brush of [
+    { ...mergeSettings(null).brushes.pen, size: 13.5, stabilization: 0.38, taper: 0.65 },
+    { ...mergeSettings(null).brushes.ballpoint, size: 2.5, stabilization: 0, taper: 0 }
+  ]) {
+    const box = bounds.bounds({ ...stroke, brush });
+    for (const p of buildCalligraphyGeometry(stroke.points, brush).outline) {
+      assert.ok(p.x >= box.minX && p.x <= box.maxX && p.y >= box.minY && p.y <= box.maxY);
+    }
+  }
+  assert.equal(bounds.moved(lineStroke("live", 0, 1).points, 8), false);
+  bounds.clear();
 });

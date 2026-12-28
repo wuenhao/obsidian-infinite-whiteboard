@@ -52,6 +52,7 @@ export class SceneCache {
   ): SceneCacheResult {
     const nextKey = sceneCacheKey(source.width, source.height, camera);
     const ratio = this.computeRatio(source, cssWidth);
+    if (ratio !== this.cachedRatio) this.valid = false;
     let padPx = 0;
     if (overscanCss > 0) {
       const rawPad = Math.round(overscanCss * ratio);
@@ -74,7 +75,7 @@ export class SceneCache {
       this.cachedCamera &&
       this.cachedSourceWidth === source.width &&
       this.cachedSourceHeight === source.height &&
-      Math.abs(camera.zoom - this.cachedCamera.zoom) < 1e-6
+      camera.zoom === this.cachedCamera.zoom
     ) {
       if (padPx === 0 && canReuseSceneCache(this.valid, this.key, nextKey)) {
         return { canvas: this.canvas, reused: true, cachedCamera: this.cachedCamera, transformed: false, srcX: 0, srcY: 0, generation: this.generation };
@@ -123,11 +124,11 @@ export class SceneCache {
   canModifyAt(source: HTMLCanvasElement, camera: Camera, cssWidth?: number): boolean {
     if (!this.valid || !this.canvas || !this.cachedCamera) return false;
     if (this.cachedSourceWidth !== source.width || this.cachedSourceHeight !== source.height) return false;
-    if (Math.abs(camera.zoom - this.cachedCamera.zoom) >= 1e-6) return false;
+    if (camera.zoom !== this.cachedCamera.zoom || this.computeRatio(source, cssWidth) !== this.cachedRatio) return false;
     if (this.canvas.width === source.width && this.canvas.height === source.height) {
       return this.key === sceneCacheKey(source.width, source.height, camera);
     }
-    const ratio = cssWidth && cssWidth > 0 ? source.width / Math.max(1, cssWidth) : this.cachedRatio;
+    const ratio = this.cachedRatio;
     const offsetX = Math.round((this.cachedCamera.x - camera.x) * ratio);
     const offsetY = Math.round((this.cachedCamera.y - camera.y) * ratio);
     return offsetX >= 0 && offsetY >= 0 && offsetX + source.width <= this.canvas.width && offsetY + source.height <= this.canvas.height;
@@ -143,7 +144,7 @@ export class SceneCache {
     const context = this.canvas!.getContext("2d");
     if (!context) return false;
     const cacheCamera = this.cachedCamera!;
-    const ratio = this.computeRatio(source, cssWidth);
+    const ratio = this.cachedRatio;
     context.save();
     context.setTransform(ratio, 0, 0, ratio, 0, 0);
     context.translate(cacheCamera.x, cacheCamera.y);
@@ -166,23 +167,21 @@ export class SceneCache {
     const context = this.canvas!.getContext("2d");
     if (!context) return false;
     const cacheCamera = this.cachedCamera!;
-    const ratio = this.computeRatio(source, cssWidth);
-    const cacheCssW = this.canvas!.width / Math.max(0.01, ratio);
-    const cacheCssH = this.canvas!.height / Math.max(0.01, ratio);
-    const rx = Math.floor(cacheCamera.x + worldBounds.minX * cacheCamera.zoom) - 2;
-    const ry = Math.floor(cacheCamera.y + worldBounds.minY * cacheCamera.zoom) - 2;
-    const rRight = Math.ceil(cacheCamera.x + worldBounds.maxX * cacheCamera.zoom) + 2;
-    const rBottom = Math.ceil(cacheCamera.y + worldBounds.maxY * cacheCamera.zoom) + 2;
-    const cx = Math.max(0, rx);
-    const cy = Math.max(0, ry);
-    const cw = Math.min(cacheCssW, rRight) - cx;
-    const ch = Math.min(cacheCssH, rBottom) - cy;
+    // Clip on backing-store pixel boundaries, including fractional CSS widths.
+    const ratio = this.cachedRatio;
+    const cacheCssW = this.canvas!.width / ratio;
+    const cacheCssH = this.canvas!.height / ratio;
+    const cx = Math.max(0, Math.floor((cacheCamera.x + worldBounds.minX * cacheCamera.zoom) * ratio) - 2);
+    const cy = Math.max(0, Math.floor((cacheCamera.y + worldBounds.minY * cacheCamera.zoom) * ratio) - 2);
+    const cw = Math.min(this.canvas!.width, Math.ceil((cacheCamera.x + worldBounds.maxX * cacheCamera.zoom) * ratio) + 2) - cx;
+    const ch = Math.min(this.canvas!.height, Math.ceil((cacheCamera.y + worldBounds.maxY * cacheCamera.zoom) * ratio) + 2) - cy;
     if (cw <= 0 || ch <= 0) return true;
     context.save();
-    context.setTransform(ratio, 0, 0, ratio, 0, 0);
+    context.setTransform(1, 0, 0, 1, 0, 0);
     context.beginPath();
     context.rect(cx, cy, cw, ch);
     context.clip();
+    context.setTransform(ratio, 0, 0, ratio, 0, 0);
     drawBackground(context, cacheCssW, cacheCssH, cacheCamera);
     context.save();
     context.translate(cacheCamera.x, cacheCamera.y);

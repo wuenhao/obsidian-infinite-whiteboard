@@ -14,7 +14,6 @@ export interface CanvasPasteHost {
   isEditingAllowed(): boolean;
   isPenActive(): boolean;
   getTouchCount(): number;
-  eventPoint(event: PointerEvent): ScreenPoint;
   getCurrentSession(): BoardSessionToken | null;
   isCurrentSession(session: BoardSessionToken): boolean;
   importImages(files: File[], expectedSession?: BoardSessionToken): Promise<void>;
@@ -33,7 +32,7 @@ export class CanvasPasteController {
   proxy: HTMLElement | null = null;
   private proxyTimer = 0;
   private point: ScreenPoint = { x: 0, y: 0 };
-  private longPress: { pointerId: number; x: number; y: number; clientX: number; clientY: number; timer: number; ready: boolean; isStylus: boolean } | null = null;
+  private longPress: { pointerId: number; clientX: number; clientY: number; timer: number; ready: boolean; isStylus: boolean } | null = null;
   private ignoreContextMenuUntil = 0;
 
   constructor(private readonly host: CanvasPasteHost) {}
@@ -85,6 +84,7 @@ export class CanvasPasteController {
     const stylus = isStylusPointer(event);
     const directSystemPaste = useSystemPasteTarget(Platform.isIosApp, Platform.isTablet);
     if (stylus) {
+      this.cancelLongPress();
       if (!directSystemPaste || this.host.isPenActive()) return;
       const tool = this.host.getTool?.() ?? "pen";
       if (tool === "eraser" || tool === "laser") return;
@@ -96,10 +96,13 @@ export class CanvasPasteController {
       }
     }
     this.cancelLongPress();
-    const point = this.host.eventPoint(event);
     const timer = window.setTimeout(() => {
       const press = this.longPress;
-      if (!press || press.pointerId !== event.pointerId) return;
+      if (!press || press.timer !== timer) return;
+      if (!this.host.isEditingAllowed()) {
+        this.cancelLongPress();
+        return;
+      }
       if (press.isStylus) {
         if (
           this.host.isDraggingSelection?.()
@@ -125,7 +128,7 @@ export class CanvasPasteController {
       this.longPress = null;
       this.showMenu(event.clientX, event.clientY);
     }, 560);
-    this.longPress = { pointerId: event.pointerId, x: point.x, y: point.y, clientX: event.clientX, clientY: event.clientY, timer, ready: false, isStylus: stylus };
+    this.longPress = { pointerId: event.pointerId, clientX: event.clientX, clientY: event.clientY, timer, ready: false, isStylus: stylus };
   }
 
   updateLongPress(event: PointerEvent): void {
@@ -135,9 +138,8 @@ export class CanvasPasteController {
       this.cancelLongPress(event.pointerId);
       return;
     }
-    const point = this.host.eventPoint(event);
     const threshold = press.isStylus ? 8 : 10;
-    if (Math.hypot(point.x - press.x, point.y - press.y) > threshold) this.cancelLongPress(event.pointerId);
+    if (Math.hypot(event.clientX - press.clientX, event.clientY - press.clientY) > threshold) this.cancelLongPress(event.pointerId);
   }
 
   updateLongPressPoint(clientX: number, clientY: number): void {
@@ -254,9 +256,10 @@ export class CanvasPasteController {
 
   handleContextMenu(event: MouseEvent): void {
     event.preventDefault();
+    if (!this.host.isEditingAllowed()) return;
     if (this.longPress?.isStylus) {
       const press = this.longPress;
-      if (this.host.isDraggingSelection?.() || this.host.hasHoldShapePreview?.()) {
+      if (this.host.isDraggingSelection?.() || this.host.hasHoldShapePreview?.() || this.host.hasActiveMovedStroke?.()) {
         this.cancelLongPress(press.pointerId);
         return;
       }
@@ -265,7 +268,7 @@ export class CanvasPasteController {
       this.requestSystemPaste(press.clientX, press.clientY);
       return;
     }
-    if ((event as PointerEvent).pointerType === "pen") return;
+    if ((event as PointerEvent).pointerType === "pen" || this.host.isPenActive()) return;
     if (useSystemPasteTarget(Platform.isIosApp, Platform.isTablet)) {
       const press = this.longPress;
       if (press) {

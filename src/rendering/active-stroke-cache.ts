@@ -1,5 +1,5 @@
 import { BrushConfig, Point, Stroke } from "../model/types";
-import { buildCalligraphyPath, isCalligraphyBrush } from "./ink-engine";
+import { buildCalligraphyPaths, calligraphySpacing, isCalligraphyBrush } from "./ink-engine";
 import { getFoldedCapsuleGeometry, pressureOutline, smoothCenterline } from "./stroke-geometry";
 
 export function centerlineToPath(points: Point[]): Path2D {
@@ -111,14 +111,19 @@ export function outlineToPath(points: Point[], allowFoldedCapsule = false): Path
 const COMMIT_MARGIN = 24;
 const CHUNK_STEP = 64;
 const OVERLAP = 20;
+const EXACT_POINT_LIMIT = 2 * CHUNK_STEP;
 
 interface ActiveStrokeState {
   strokeId: string;
+  points: Point[];
+  arcLength: number;
+  exact?: ReturnType<typeof buildCalligraphyPaths>;
   committedEnd: number;
   bakedPaths: Path2D[];
   tailStart: number;
   tailLength: number;
   tailPath: Path2D;
+  tailParts?: Path2D[];
   lastOutlineCount: number;
   scannedPressureCount: number;
   minPressure: number;
@@ -133,13 +138,15 @@ interface ActiveStrokeState {
 export class ActiveStrokeCache {
   private state: ActiveStrokeState | null = null;
 
-  resolve(stroke: Stroke, brush: BrushConfig): { bakedPaths: readonly Path2D[]; tailPath: Path2D; outlineCount: number } {
+  resolve(stroke: Stroke, brush: BrushConfig): { bakedPaths: readonly Path2D[]; tailPath: Path2D; tailParts?: readonly Path2D[]; outlineCount: number } {
     const points = stroke.points;
     const calligraphy = isCalligraphyBrush(brush) && points.length > 1;
     const isOutline = calligraphy || (brush.kind !== "highlighter" && brush.pressure !== "off" && points.length > 1);
-    if (!this.state || this.state.strokeId !== stroke.id || points.length < this.state.committedEnd) {
+    if (!this.state || this.state.strokeId !== stroke.id || this.state.points !== points || points.length < this.state.scannedPressureCount) {
       this.state = {
         strokeId: stroke.id,
+        points,
+        arcLength: 0,
         committedEnd: 0,
         bakedPaths: [],
         tailStart: 0,
@@ -153,18 +160,27 @@ export class ActiveStrokeCache {
     }
 
     const state = this.state;
-    if (points.length < state.scannedPressureCount) {
-      state.scannedPressureCount = 0;
-      state.minPressure = Number.POSITIVE_INFINITY;
-      state.maxPressure = Number.NEGATIVE_INFINITY;
-    }
     for (let i = state.scannedPressureCount; i < points.length; i++) {
+      if (calligraphy && i > 0 && i < EXACT_POINT_LIMIT) {
+        state.arcLength += Math.hypot(points[i].x - points[i - 1].x, points[i].y - points[i - 1].y);
+      }
       const rawP = points[i].pressure;
       const p = Number.isFinite(rawP) ? (rawP < 0.02 ? 0.02 : rawP > 1 ? 1 : rawP) : 0.35;
       if (p < state.minPressure) state.minPressure = p;
       if (p > state.maxPressure) state.maxPressure = p;
     }
     state.scannedPressureCount = points.length;
+    // Use the final pressure detection, taper and path partition for ordinary handwriting.
+    // Limit both raw input and estimated resampling work before switching to chunks.
+    if (calligraphy && points.length <= EXACT_POINT_LIMIT && points.length + state.arcLength / calligraphySpacing(brush.size) <= 768) {
+      if (!state.exact || state.tailLength !== points.length) {
+        state.exact = buildCalligraphyPaths(points, brush);
+        state.tailLength = points.length;
+      }
+      const { paths, outlineCount } = state.exact;
+      return { bakedPaths: state.bakedPaths, tailPath: paths[0], tailParts: paths, outlineCount };
+    }
+    state.exact = undefined;
     const hasStylusPressure = state.maxPressure - state.minPressure > 0.04;
     const allowFoldedCapsule = brush.inkEngine === "classic";
     // Bake settled prefix chunks whenever enough points accumulate behind the tip.
@@ -172,12 +188,15 @@ export class ActiveStrokeCache {
       const chunkStart = state.committedEnd === 0 ? 0 : Math.max(0, state.committedEnd - OVERLAP);
       const chunkEnd = state.committedEnd + CHUNK_STEP + OVERLAP;
       const slice = points.slice(chunkStart, Math.min(points.length, chunkEnd));
-      const path = calligraphy
-        ? buildCalligraphyPath(slice, brush, { isComplete: false, entryTaper: chunkStart === 0, exitTaper: false, hasStylusPressure }).path
-        : isOutline
+      if (calligraphy) {
+        // Apply the same capsule budget as static ink on sparse, high-speed folds.
+        const { paths } = buildCalligraphyPaths(slice, brush, { entryTaper: chunkStart === 0, exitTaper: false, hasStylusPressure });
+        for (const path of paths) state.bakedPaths.push(path);
+      } else {
+        state.bakedPaths.push(isOutline
           ? outlineToPath(pressureOutline(slice, brush.size, brush.pressure), allowFoldedCapsule)
-          : centerlineToPath(smoothCenterline(slice));
-      state.bakedPaths.push(path);
+          : centerlineToPath(smoothCenterline(slice)));
+      }
       state.committedEnd += CHUNK_STEP;
     }
 
@@ -185,8 +204,9 @@ export class ActiveStrokeCache {
     if (state.tailStart !== tailStart || state.tailLength !== points.length - tailStart) {
       const tail = points.slice(tailStart);
       if (calligraphy) {
-        const built = buildCalligraphyPath(tail, brush, { isComplete: false, entryTaper: tailStart === 0, exitTaper: true, hasStylusPressure });
-        state.tailPath = built.path;
+        const built = buildCalligraphyPaths(tail, brush, tailStart ? { entryTaper: false, hasStylusPressure } : true);
+        state.tailParts = built.paths;
+        state.tailPath = built.paths[0];
         state.lastOutlineCount = built.outlineCount;
       } else if (isOutline) {
         const outline = pressureOutline(tail, brush.size, brush.pressure);
@@ -204,8 +224,17 @@ export class ActiveStrokeCache {
     return {
       bakedPaths: state.bakedPaths,
       tailPath: state.tailPath,
+      tailParts: state.tailParts,
       outlineCount: state.lastOutlineCount
     };
+  }
+
+  // Only the just-finished, append-only stroke can promote its live geometry.
+  takeExact(stroke: Stroke): ReturnType<typeof buildCalligraphyPaths> | undefined {
+    const state = this.state;
+    if (!state || state.strokeId !== stroke.id) return;
+    this.state = null;
+    return state.points === stroke.points && state.tailLength === stroke.points.length ? state.exact : undefined;
   }
 
   invalidate(strokeId?: string): void {
@@ -216,5 +245,58 @@ export class ActiveStrokeCache {
 
   clear(): void {
     this.state = null;
+  }
+}
+
+// Live points are append-only. A snapped preview or another stroke has a different array.
+export class LiveStrokeBounds {
+  private points: Point[] | null = null;
+  private count = 0;
+  private minX = Infinity;
+  private minY = Infinity;
+  private maxX = -Infinity;
+  private maxY = -Infinity;
+  private reachSq = 0;
+
+  clear(): void {
+    this.points = null;
+    this.count = this.reachSq = 0;
+    this.minX = this.minY = Infinity;
+    this.maxX = this.maxY = -Infinity;
+  }
+
+  private update(points: Point[]): void {
+    if (this.points !== points || points.length < this.count) {
+      this.clear();
+      this.points = points;
+    }
+    for (; this.count < points.length; this.count++) {
+      const { x, y } = points[this.count];
+      this.minX = Math.min(x, this.minX);
+      this.minY = Math.min(y, this.minY);
+      this.maxX = Math.max(x, this.maxX);
+      this.maxY = Math.max(y, this.maxY);
+      this.reachSq = Math.max(this.reachSq, (x - points[0].x) ** 2 + (y - points[0].y) ** 2);
+    }
+  }
+
+  moved(points: Point[], distance: number): boolean {
+    this.update(points);
+    return this.reachSq > distance * distance;
+  }
+
+  bounds(stroke: Stroke) {
+    this.update(stroke.points);
+    // Smoothed knots stay inside the sample box. Allow cubic overshoot on sparse
+    // fast turns as well as the full pressure radius, in world units at any zoom.
+    const w = this.maxX - this.minX;
+    const h = this.maxY - this.minY;
+    const diagonal = Math.hypot(w, h);
+    const size = Math.max(0.5, stroke.brush?.size ?? stroke.size);
+    // Centripetal tangent contribution per axis <= sqrt(axis span * diagonal).
+    // The two Hermite tangent weights sum in magnitude to t(1-t) <= 1/4.
+    const padX = size + Math.sqrt(w * diagonal) / 4;
+    const padY = size + Math.sqrt(h * diagonal) / 4;
+    return { minX: this.minX - padX, minY: this.minY - padY, maxX: this.maxX + padX, maxY: this.maxY + padY };
   }
 }

@@ -168,6 +168,8 @@ export class HoldToShapeScheduler {
   private strokeId: string | null = null;
   private lastMovedAt = 0;
   private preview: HoldShapePreview | null = null;
+  private rejectedCount = 0;
+  private previewStroke: Stroke | null = null;
 
   clear(): void {
     if (this.timer) window.clearTimeout(this.timer);
@@ -175,7 +177,9 @@ export class HoldToShapeScheduler {
     this.anchor = null;
     this.strokeId = null;
     this.lastMovedAt = 0;
+    this.rejectedCount = 0;
     this.preview = null;
+    this.previewStroke = null;
   }
 
   isSnapped(strokeId: string): boolean {
@@ -184,6 +188,12 @@ export class HoldToShapeScheduler {
 
   getPreview(strokeId: string): HoldShapePreview | null {
     return this.preview?.strokeId === strokeId ? this.preview : null;
+  }
+
+  displayStroke(raw: Stroke): Stroke {
+    const preview = this.getPreview(raw.id);
+    if (!preview) return raw;
+    return this.previewStroke ??= buildSnappedStroke(raw, preview, raw.updatedAt);
   }
 
   consumeActivePreview(): HoldShapePreview | null {
@@ -206,16 +216,17 @@ export class HoldToShapeScheduler {
       this.timer = 0;
     }
     this.preview = null;
+    this.previewStroke = null;
     this.anchor = nextAnchor ? { x: nextAnchor.x, y: nextAnchor.y } : null;
     this.lastMovedAt = typeof performance !== "undefined" ? performance.now() : Date.now();
     return true;
   }
 
   setAnchor(strokeId: string, point: ScreenPoint): void {
+    this.clear();
     this.strokeId = strokeId;
     this.anchor = { x: point.x, y: point.y };
     this.lastMovedAt = typeof performance !== "undefined" ? performance.now() : Date.now();
-    this.preview = null;
   }
 
   schedule(
@@ -229,17 +240,14 @@ export class HoldToShapeScheduler {
     const now = typeof performance !== "undefined" ? performance.now() : Date.now();
     const latest = stroke.points[stroke.points.length - 1];
     if (this.strokeId !== stroke.id) {
-      this.strokeId = stroke.id;
-      this.anchor = { x: latest.x, y: latest.y };
-      this.lastMovedAt = now;
-      this.preview = null;
+      this.setAnchor(stroke.id, latest);
     }
     const stillnessRadius = STILLNESS_RADIUS_PX / Math.max(0.1, zoom);
     if (!this.anchor || Math.hypot(latest.x - this.anchor.x, latest.y - this.anchor.y) > stillnessRadius) {
       this.anchor = { x: latest.x, y: latest.y };
       this.lastMovedAt = now;
     }
-    if (this.timer) return;
+    if (this.timer || stroke.points.length === this.rejectedCount) return;
     this.armTimer(Math.max(40, HOLD_DELAY_MS - (now - this.lastMovedAt)), stroke, isEnabled, isStillActive, onSnapped);
   }
 
@@ -260,7 +268,10 @@ export class HoldToShapeScheduler {
         return;
       }
       const recognized = recognizeHoldShape(stroke.points);
-      if (!recognized) return;
+      if (!recognized) {
+        this.rejectedCount = stroke.points.length;
+        return;
+      }
       const latest = stroke.points[stroke.points.length - 1];
       this.preview = {
         strokeId: stroke.id,

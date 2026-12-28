@@ -29,7 +29,7 @@ import {
   Tool,
   UiScale
 } from "../model/types";
-import { ActiveStrokeCache } from "../rendering/active-stroke-cache";
+import { ActiveStrokeCache, LiveStrokeBounds } from "../rendering/active-stroke-cache";
 import {
   drawEraserPreviewOverlay,
   drawImageElement,
@@ -197,6 +197,7 @@ export class InfiniteBoardView extends FileView {
   private draftRevisionCounter = 0;
   private committedDraftRevision = 0;
   private strokePathCache = new Map<string, { pointCount: number; path: Path2D }>();
+  private readonly liveBounds = new LiveStrokeBounds();
   private readonly activeStrokeCache = new ActiveStrokeCache();
   private readonly holdShapeScheduler = new HoldToShapeScheduler();
   private readonly sceneRenderer = new SceneRenderer();
@@ -412,6 +413,8 @@ export class InfiniteBoardView extends FileView {
       getMaxDpr: () => (Platform.isIosApp || Platform.isMobile ? 2 : 3),
       isInputActive: () => this.isViewportInputActive(),
       onCameraSettled: () => {
+        // Returning inside overscan can otherwise reuse a cache missing deferred ink.
+        if (this.deferredStaticStrokes.length) this.sceneRenderer.invalidate();
         if (this.pendingImageRefresh && !this.isViewportInputActive()) this.scheduleImageAssetRefresh();
       },
       onZoomChanged: (percent) => this.flashPhoneZoomToast(percent),
@@ -487,7 +490,6 @@ export class InfiniteBoardView extends FileView {
       isEditingAllowed: () => this.editingAllowed,
       isPenActive: () => this.penPointer !== null,
       getTouchCount: () => this.touchPointers.size,
-      eventPoint: (event) => this.eventPoint(event),
       getCurrentSession: () => (this.file ? this.boardSession.currentForFile(this.file) : null),
       isCurrentSession: (session) => this.boardSession.isCurrent(session),
       importImages: (files, expectedSession) => this.importImages(files, undefined, expectedSession),
@@ -836,6 +838,7 @@ export class InfiniteBoardView extends FileView {
     this.history.clear();
     this.selection.clear();
     this.strokePathCache.clear();
+    this.liveBounds.clear();
     this.activeStrokeCache.clear();
     this.boardAssets.release();
     this.sceneRenderer.release();
@@ -1082,6 +1085,7 @@ export class InfiniteBoardView extends FileView {
     if (this.presentationFrame) window.cancelAnimationFrame(this.presentationFrame);
     this.frame = this.presentationFrame = 0;
     this.strokePathCache.clear();
+    this.liveBounds.clear();
     this.activeStrokeCache.clear();
     this.touchPointers.clear();
     this.sceneRenderer.release();
@@ -1375,8 +1379,14 @@ export class InfiniteBoardView extends FileView {
       onPointerDown: (event) => this.onPointerDown(event),
       onPointerMove: (event) => this.onPointerMove(event),
       onPointerUp: (event, kind) => this.onPointerUp(event, kind),
-      onTouchStart: (event, fallback) => this.onTouchStart(event, fallback),
-      onTouchMove: (event, fallback) => this.onTouchMove(event, fallback),
+      onTouchStart: (event, fallback) => {
+        if (fallback) this.cancelCanvasLongPress();
+        this.onTouchStart(event, fallback);
+      },
+      onTouchMove: (event, fallback) => {
+        this.onTouchMove(event, fallback);
+        if (this.currentStroke && this.activeInputSource === "touch") this.observeHoldToShape(this.currentStroke);
+      },
       onTouchEnd: (event, kind, fallback) => this.onTouchEnd(event, kind, fallback),
       onStylusTouchMove: (x, y) => this.pasteController.updateLongPressPoint(x, y),
       onStylusTouchEnd: () => this.cancelCanvasLongPress(),
@@ -1539,14 +1549,7 @@ export class InfiniteBoardView extends FileView {
   private hasActiveMovedStroke(): boolean {
     const stroke = this.currentStroke;
     if (!stroke || stroke.points.length <= 1) return false;
-    const origin = stroke.points[0];
-    const minWorldDistSq = (8 / Math.max(0.1, this.data.camera.zoom)) ** 2;
-    for (let i = 1; i < stroke.points.length; i += 1) {
-      const dx = stroke.points[i].x - origin.x;
-      const dy = stroke.points[i].y - origin.y;
-      if (dx * dx + dy * dy > minWorldDistSq) return true;
-    }
-    return false;
+    return this.liveBounds.moved(stroke.points, 8 / Math.max(0.1, this.data.camera.zoom));
   }
 
   private cancelStationaryStylusInputForPaste(): void {
@@ -1645,6 +1648,7 @@ export class InfiniteBoardView extends FileView {
 
   private setTool(tool: Tool, persist = true): void {
     const previousTool = this.tool;
+    if (previousTool !== tool) this.cancelCanvasLongPress();
     const transition = planToolTransition(previousTool, tool, this.drawingPointer !== null, this.activeInputPersistent);
     if (transition.finishActiveInput) {
       if (transition.cancelActiveSelection) this.cancelSelection();
@@ -2112,17 +2116,17 @@ export class InfiniteBoardView extends FileView {
     this.invalidateSceneCache();
     this.scheduleRender();
   }
-  private commitPendingHoldShapeSnap(): boolean {
-    if (this.currentStroke) return false;
+  private commitPendingHoldShapeSnap(): void {
+    if (this.currentStroke) return;
     const preview = this.holdShapeScheduler.consumeActivePreview();
     if (!preview) {
       this.holdShapeScheduler.clear();
-      return false;
+      return;
     }
     const index = this.data.elements.findIndex((element) => element.id === preview.strokeId);
-    if (index < 0) return false;
+    if (index < 0) return;
     const rawStroke = this.data.elements[index];
-    if (!rawStroke || rawStroke.type !== "stroke") return false;
+    if (!rawStroke || rawStroke.type !== "stroke") return;
     const snappedStroke = buildSnappedStroke(rawStroke, preview);
     const command = new UpdateElementsCommand([rawStroke], [snappedStroke], t("history.holdToShape"));
     this.data.elements[index] = snappedStroke;
@@ -2130,27 +2134,27 @@ export class InfiniteBoardView extends FileView {
     this.spatialIndex.upsert(snappedStroke);
     this.strokePathCache.delete(snappedStroke.id);
     this.activeStrokeCache.invalidate(snappedStroke.id);
-    return true;
   }
   private invalidateSceneCache(): void {
-    const snapped = this.commitPendingHoldShapeSnap();
+    this.commitPendingHoldShapeSnap();
     this.orthoCache = null;
     this.elementLookupCache = null;
     const candidateId = this.lastDynamicStrokeId;
     this.lastDynamicStrokeId = null;
-    if (!snapped && candidateId && !this.currentStroke && !this.selectionActions.draggingSelectionActive && !this.textEditorOverlay?.isActive() && this.canvas) {
+    if (candidateId && !this.currentStroke && !this.selectionActions.draggingSelectionActive && !this.textEditorOverlay?.isActive() && this.canvas) {
       const lastEl = this.data.elements.length > 0 ? this.data.elements[this.data.elements.length - 1] : null;
       if (lastEl?.type === "stroke" && lastEl.id === candidateId) {
         if (this.deferredStaticStrokes.length === 0 && this.data.elements.length === this.lastStaticSceneCount + 1) {
           const stamped = this.sceneRenderer.stampOnCache(this.canvas, this.data.camera, (ctx) => {
-            this.drawStroke(ctx, lastEl, this.effectiveDarkCanvas());
-          }, this.viewport.lastCanvasCssWidth);
+            this.drawStroke(ctx, lastEl, this.effectiveDarkCanvas(), true);
+          }, this.viewport.lastCanvasCssWidth, this.liveBounds.bounds(lastEl));
           if (stamped) {
             this.lastStaticSceneCount += 1;
             this.flushDeferredAfterInput();
             return;
           }
-        } else if (
+        }
+        if (
           this.viewport.cameraInteracting
           && this.deferredStaticStrokes.length < 32
           && this.sceneRenderer.hasValidCache(this.canvas)
@@ -2283,14 +2287,8 @@ export class InfiniteBoardView extends FileView {
     const paper = this.plugin.settings.paper;
     const darkCanvas = this.effectiveDarkCanvas();
     const paperColor = this.effectiveCanvasBackground();
-    const strokeToDraw = this.currentStroke
-      ? (() => {
-          const snapPreview = this.holdShapeScheduler.getPreview(this.currentStroke.id);
-          return snapPreview
-            ? buildSnappedStroke(this.currentStroke, snapPreview, this.currentStroke.updatedAt)
-            : this.currentStroke;
-        })()
-      : null;
+    if (this.currentStroke) this.observeHoldToShape(this.currentStroke);
+    const strokeToDraw = this.currentStroke ? this.holdShapeScheduler.displayStroke(this.currentStroke) : null;
     const hasDrag = Boolean(dragSet || connectedDragIds);
     const hasDeferred = this.deferredStaticStrokes.length > 0;
     const hasLaser = this.laserController.hasStrokes;
@@ -2306,9 +2304,9 @@ export class InfiniteBoardView extends FileView {
     } else if (strokeToDraw && !hasDrag && !hasDeferred && !hasLaser && !hasEraser && !hasSelectionOverlay) {
       const cssW = this.viewport.lastCanvasCssWidth > 0 ? this.viewport.lastCanvasCssWidth : (this.canvas.clientWidth || 1);
       const ratio = this.canvas.width / Math.max(1, cssW);
-      const b = elementBounds(strokeToDraw);
+      const b = this.liveBounds.bounds(strokeToDraw);
       const cam = this.data.camera;
-      const padScreen = (strokeToDraw.brush?.size ?? strokeToDraw.size) * Math.max(1, cam.zoom) * 1.6 + 16;
+      const padScreen = 3 / ratio;
       const px0 = Math.max(0, Math.floor((cam.x + b.minX * cam.zoom - padScreen) * ratio));
       const py0 = Math.max(0, Math.floor((cam.y + b.minY * cam.zoom - padScreen) * ratio));
       const px1 = Math.min(this.canvas.width, Math.ceil((cam.x + b.maxX * cam.zoom + padScreen) * ratio));
@@ -2385,7 +2383,6 @@ export class InfiniteBoardView extends FileView {
         if (this.currentStroke && strokeToDraw) {
           this.lastDynamicStrokeId = this.currentStroke.id;
           this.drawStroke(context, strokeToDraw, darkCanvas);
-          this.observeHoldToShape(this.currentStroke);
         }
         this.toolControllers.renderOverlays(context);
         this.drawEraserPreview(context);
@@ -2417,7 +2414,7 @@ export class InfiniteBoardView extends FileView {
     return visible;
   }
 
-  private drawStroke(ctx: CanvasRenderingContext2D, stroke: Stroke, darkCanvas = this.effectiveDarkCanvas()): void {
+  private drawStroke(ctx: CanvasRenderingContext2D, stroke: Stroke, darkCanvas = this.effectiveDarkCanvas(), stamping = false): void {
     const isComplete = this.currentStroke?.id !== stroke.id;
     const adapted = adaptStrokeForDarkCanvas(stroke, darkCanvas);
     const brush = resolveBrushForStroke(adapted, this.plugin.settings);
@@ -2428,7 +2425,7 @@ export class InfiniteBoardView extends FileView {
           brush,
           isComplete,
           this.strokePathCache,
-          isComplete ? null : this.activeStrokeCache
+          isComplete && !stamping ? null : this.activeStrokeCache
         )
       : drawStrokeElement(
           ctx,
@@ -2494,8 +2491,8 @@ export class InfiniteBoardView extends FileView {
   }
 
   private createPersistentStroke(point: Point): Stroke {
+    this.liveBounds.clear();
     this.activeStrokeCache.clear();
-    this.holdShapeScheduler.clear();
     const kind: BrushKind = this.tool === "ballpoint" || this.tool === "highlighter" ? this.tool : "pen";
     const brush = deepClone(this.plugin.settings.brushes[kind]);
     const stroke: Stroke = {
@@ -3066,7 +3063,10 @@ export class InfiniteBoardView extends FileView {
     if (!last || last.timeStamp !== event.timeStamp || last.clientX !== event.clientX || last.clientY !== event.clientY) {
       samples.push(event);
     }
-    return samples.sort((a, b) => a.timeStamp - b.timeStamp);
+    for (let i = 1; i < samples.length; i++) {
+      if (samples[i].timeStamp < samples[i - 1].timeStamp) return samples.sort((a, b) => a.timeStamp - b.timeStamp);
+    }
+    return samples;
   }
 
   private observeHoldToShape(stroke: Stroke): void {
@@ -3097,13 +3097,16 @@ export class InfiniteBoardView extends FileView {
 
   private appendStrokeSamples(samples: PointerEvent[]): void {
     const stroke = this.currentStroke;
-    if (!stroke) return;
+    if (!stroke || !samples.length) return;
+    // All coalesced samples in this synchronous batch share one canvas layout.
+    const { left, top } = this.canvas.getBoundingClientRect();
+    const worldPoint = (sample: PointerEvent) => this.screenToWorld({ x: sample.clientX - left, y: sample.clientY - top });
     if (this.holdShapeScheduler.getPreview(stroke.id)) {
       if (samples.every((sample) => sample.type === "pointerup" || sample.type === "pointercancel")) return;
       let cancelPoint: ScreenPoint | null = null;
       for (const sample of samples) {
         if (sample.type === "pointerup" || sample.type === "pointercancel") continue;
-        const world = this.screenToWorld(this.eventPoint(sample));
+        const world = worldPoint(sample);
         if (this.holdShapeScheduler.shouldCancelPreview(stroke.id, world, this.data.camera.zoom)) {
           cancelPoint = world;
           break;
@@ -3117,7 +3120,7 @@ export class InfiniteBoardView extends FileView {
     let appended = false;
     const minStep = Math.max(0.05, Math.min(0.45, 0.24 / Math.max(0.25, this.data.camera.zoom)));
     for (const sample of samples) {
-      const world = this.screenToWorld(this.eventPoint(sample));
+      const world = worldPoint(sample);
       const previous = stroke.points[stroke.points.length - 1];
       if (!previous || Math.hypot(world.x - previous.x, world.y - previous.y) > minStep) {
         stroke.points.push(this.makePoint(world, sample, previous?.pressure ?? 0.25));
@@ -3178,7 +3181,12 @@ export class InfiniteBoardView extends FileView {
         const paper = this.plugin.settings.paper;
         const paperColor = this.effectiveCanvasBackground();
         const darkCanvas = this.effectiveDarkCanvas();
-        const localElements = this.spatialIndex.query(this.data.elements, dirty);
+        // The device-pixel clip extends beyond the erased world bounds.
+        const margin = 4 * cssW / (this.canvas.width * this.data.camera.zoom);
+        const localElements = this.spatialIndex.query(this.data.elements, {
+          minX: dirty.minX - margin, minY: dirty.minY - margin,
+          maxX: dirty.maxX + margin, maxY: dirty.maxY + margin
+        });
         const patched = this.sceneRenderer.patchRegion(
           this.canvas,
           this.data.camera,

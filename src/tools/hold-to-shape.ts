@@ -121,9 +121,9 @@ function tryArrow(points: readonly Point[], pressure: number): RecognizedShape |
     const pRight = { x: tip.x + Math.cos(baseAngle - spread) * headLen, y: tip.y + Math.sin(baseAngle - spread) * headLen };
     const t0 = points[0].time;
     const shaft = sampleSegment(shaftStart, tip, pressure, t0, 10, 3);
-    const leftWing = sampleSegment(tip, pLeft, pressure, t0 + 100, 10, 2);
-    const backTip = sampleSegment(pLeft, tip, pressure, t0 + 140, 10, 2);
-    const rightWing = sampleSegment(tip, pRight, pressure, t0 + 180, 10, 2);
+    const leftWing = sampleSegment(tip, pLeft, pressure, shaft[shaft.length - 1].time, 10, 2);
+    const backTip = sampleSegment(pLeft, tip, pressure, leftWing[leftWing.length - 1].time, 10, 2);
+    const rightWing = sampleSegment(tip, pRight, pressure, backTip[backTip.length - 1].time, 10, 2);
     return {
       kind: "arrow",
       points: [...shaft, ...leftWing.slice(1), ...backTip.slice(1), ...rightWing.slice(1)]
@@ -176,7 +176,7 @@ function tryRectangle(points: readonly Point[], bounds: { minX: number; minY: nu
     const seg = sampleSegment(rectCorners[i], rectCorners[i + 1], pressure, t, 8, 3);
     if (i > 0) out.push(...seg.slice(1));
     else out.push(...seg);
-    t += 40;
+    t = seg[seg.length - 1].time;
   }
   return { kind: "rectangle", points: out };
 }

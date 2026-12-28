@@ -1055,6 +1055,62 @@ try {
     firePtr("pointerup", cRect.left + 80 + 260, cRect.top + 600, 402);
     const contFinalizedStroke = view.data.elements.at(-1);
     const contCommittedRaw = Boolean(contFinalizedStroke && contFinalizedStroke.points.length >= contRawCountBeforeMove + 1);
+    // Compare both phases with the same raster backend (Chrome may switch on repeated reads).
+    const liftCanvas = document.createElement("canvas");
+    liftCanvas.width = 240;
+    liftCanvas.height = 140;
+    const liftCtx = liftCanvas.getContext("2d", { willReadFrequently: true });
+    const penEvent = (type, id, x, y, pressure) => view.canvas.dispatchEvent(new PointerEvent(type, {
+      bubbles: true, cancelable: true, pointerId: id, pointerType: "pen", isPrimary: true,
+      button: 0, buttons: type === "pointerup" ? 0 : 1, pressure,
+      clientX: cRect.left + x, clientY: cRect.top + y
+    }));
+    const liftDiffs = [];
+    for (const [kind, size, pressure, stabilization, taper] of [
+      ["pen", 13.5, "strong", 0.38, 0.65], ["ballpoint", 2.5, "soft", 0, 0]
+    ]) {
+      const original = plugin.settings.brushes[kind];
+      plugin.settings.brushes[kind] = { ...original, kind, size, pressure, stabilization, taper, inkEngine: "calligraphy" };
+      view.setTool(kind, false);
+      penEvent("pointerdown", 403, 30, 30, 0.2);
+      for (let i = 1; i <= 100; i++) {
+        const x = i <= 60 ? 30 + 2 * i : 150 - Math.max(0, i - 92) * 2;
+        const y = i <= 60 ? 30 : 30 + Math.min(32, i - 60) * 2 - Math.max(0, i - 92);
+        penEvent("pointermove", 403, x, y, i < 50 ? 0.2 : 0.85);
+      }
+      const captureInk = (stroke) => {
+        liftCtx.clearRect(0, 0, 240, 140);
+        view.drawStroke(liftCtx, stroke, false);
+        return new Uint32Array(liftCtx.getImageData(0, 0, 240, 140).data.buffer);
+      };
+      const ink = view.currentStroke;
+      const live = captureInk(ink);
+      penEvent("pointerup", 403, 134, 86, 0);
+      const final = view.data.elements.at(-1);
+      const done = captureInk(final);
+      if (ink.id !== final.id || final.points.length !== 101 || !live.some(Boolean)) throw new Error("missing live pen samples");
+      liftDiffs.push(live.reduce((sum, px, i) => sum + Number(px !== done[i]), 0));
+      plugin.settings.brushes[kind] = original;
+    }
+    // Zoom then complete two strokes synchronously, without a presentation frame between them.
+    view.render();
+    const beforeDots = view.data.elements.length;
+    const buildsBefore = view.sceneRenderer.metricsSnapshot().sceneCacheBuilds;
+    view.canvas.dispatchEvent(new WheelEvent("wheel", { bubbles: true, cancelable: true, ctrlKey: true, deltaY: -24, clientX: cRect.left + 400, clientY: cRect.top + 350 }));
+    for (const id of [404, 405]) {
+      penEvent("pointerdown", id, id, 350, 0.6);
+      penEvent("pointerup", id, id === 404 ? id : id + 12, 350, 0);
+    }
+    view.render();
+    const dots = view.data.elements.slice(beforeDots);
+    const deferredCounts = [view.deferredStaticStrokes.length, view.sceneRenderer.metricsSnapshot().sceneCacheBuilds - buildsBefore];
+    await new Promise((resolve) => setTimeout(resolve, 240));
+    view.render();
+    const shortInk = [dots.length, dots[0]?.points.length, dots[1]?.points.length, ...deferredCounts, view.deferredStaticStrokes.length];
+    view.undo();
+    if (view.data.elements.length !== beforeDots + 1) throw new Error("short stroke undo");
+    view.redo();
+    if (view.data.elements.at(-1)?.id !== dots[1]?.id) throw new Error("short stroke redo");
     view.setTool("select");
 
     // 8i. Verify all 7 new polish/spec requirements:
@@ -1271,7 +1327,7 @@ try {
       contSnappedBeforeMove,
       contCanceledAfterMove,
       contRawAppended,
-      contCommittedRaw,
+      contCommittedRaw, liftDiffs, shortInk,
       paperActionIcon,
       settingsActionIcon,
       popoverCardsOk,
@@ -1427,6 +1483,9 @@ try {
   assert.equal(featureResult.contSnappedBeforeMove, true, "Second Hold-to-Shape stroke must enter snap preview before continued move");
   assert.equal(featureResult.contCanceledAfterMove, true, "Continuing to draw past cancel threshold must cancel Hold-to-Shape preview");
   assert.equal(featureResult.contRawAppended, true, "Continued move after canceling preview must append raw stroke sample");
+  assert.deepEqual(featureResult.liftDiffs, [0, 0], "pen and ballpoint must match final ink at lift");
+  assert.deepEqual(featureResult.shortInk, [2, 1, 2, 2, 0, 0], "zoom defers both sub-frame marks until settle without a scene rebuild");
+  console.log(label, { calCrackPixels: iq.calCrackPixels, liftDiffs: featureResult.liftDiffs, shortInk: featureResult.shortInk });
   assert.equal(featureResult.contCommittedRaw, true, "Pen-up after canceling preview must commit full raw stroke without losing samples");
   assert.equal(featureResult.paperActionIcon, "sticky-note", "Paper header button must use sticky-note paper icon");
   assert.equal(featureResult.settingsActionIcon, "settings", "Settings header button must use settings gear icon");

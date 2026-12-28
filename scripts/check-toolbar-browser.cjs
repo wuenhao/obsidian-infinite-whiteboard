@@ -470,6 +470,45 @@ const output = fs.mkdtempSync(path.join(os.tmpdir(), 'infinite-board-ui-'));
             return { shortTapHidden, moveHidden, holdVisible, dotRemoved, stillVisibleAfterLift };
           });
           assert.deepEqual(penPasteCheck, { shortTapHidden: true, moveHidden: true, holdVisible: true, dotRemoved: true, stillVisibleAfterLift: true }, 'Apple Pencil stationary long-press shows Paste menu without leaving a dot');
+          const rapidPen = await page.evaluate(async () => {
+            const view = window.ui;
+            const prev = view.tool;
+            const canvas = view.canvas;
+            const win = canvas.ownerDocument.defaultView;
+            const pen = (type, id, x) => new win.PointerEvent(type, {
+              pointerId: id, pointerType: 'pen', button: 0, buttons: type === 'pointerup' ? 0 : 1,
+              pressure: type === 'pointerup' ? 0 : 0.6, clientX: x, clientY: 180, bubbles: true, cancelable: true
+            });
+            const start = view.data.elements.length;
+            view.setTool('pen', false);
+            canvas.dispatchEvent(pen('pointerdown', 920, 200));
+            // One coalesced excursion comes back inside the paste threshold before the outer event.
+            const away = pen('pointermove', 920, 235);
+            const back = pen('pointermove', 920, 201);
+            Object.defineProperty(back, 'getCoalescedEvents', { value: () => [away, back] });
+            canvas.dispatchEvent(back);
+            canvas.dispatchEvent(new win.MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 201, clientY: 180 }));
+            const retained = view.currentStroke?.points.length === 3 && view.canvasPasteMenu.hidden;
+            canvas.dispatchEvent(pen('pointerup', 920, 201));
+            view.setTool('eraser', false);
+            canvas.dispatchEvent(pen('pointerdown', 921, 700));
+            canvas.dispatchEvent(pen('pointerup', 921, 700));
+            view.setTool('ballpoint', false);
+            canvas.dispatchEvent(pen('pointerdown', 922, 320));
+            canvas.dispatchEvent(pen('pointerup', 922, 320));
+            // Missing pointerdown: an isolated stylus touch must finish exactly one stroke.
+            for (const [type, x] of [['touchstart', 340], ['touchmove', 360], ['touchend', 362]]) {
+              const touch = { identifier: 923, touchType: 'stylus', clientX: x, clientY: 180, force: 0.65 };
+              const e = new win.Event(type, { bubbles: true, cancelable: true });
+              Object.defineProperties(e, { changedTouches: { value: [touch] }, touches: { value: type === 'touchend' ? [] : [touch] } });
+              canvas.dispatchEvent(e);
+            }
+            await new Promise(resolve => setTimeout(resolve, 610));
+            const marks = view.data.elements.slice(start).map(el => el.points.length);
+            view.setTool(prev, false);
+            return { retained, marks, released: !view.currentStroke && view.penPointer === null && view.canvasPasteMenu.hidden };
+          });
+          assert.deepEqual(rapidPen, { retained: true, marks: [3, 1, 3], released: true }, 'coalesced ink survives contextmenu, eraser switch, tap and stylus fallback');
           await page.evaluate(() => window.ui.hideCanvasPasteMenu());
         }
       }
