@@ -64,6 +64,24 @@ export class SceneRenderer {
     const dynamicCamX = !scene.transformed && scene.cachedCamera ? scene.cachedCamera.x - srcX / ratio : frame.camera.x;
     const dynamicCamY = !scene.transformed && scene.cachedCamera ? scene.cachedCamera.y - srcY / ratio : frame.camera.y;
     const context = frame.context;
+    if (scene.unavailable) {
+      // M05: graceful direct-render fallback when offscreen 2D context allocation fails.
+      context.save();
+      context.setTransform(ratio, 0, 0, ratio, 0, 0);
+      frame.drawBackground(context, rect.width, rect.height, frame.camera);
+      context.save();
+      context.translate(frame.camera.x, frame.camera.y);
+      context.scale(frame.camera.zoom, frame.camera.zoom);
+      frame.drawStaticWorld(context, frame.camera, rect.width, rect.height);
+      frame.drawDynamicWorld(context);
+      context.restore();
+      context.restore();
+      this.lastBlittedGeneration = -1;
+      this.pendingStamps = 0;
+      this.lastDynamicRect = "full";
+      this.metrics.recordFrame(performance.now() - frameStartedAt);
+      return;
+    }
     const canPartialBlit = scene.reused
       && !scene.transformed
       && gen === this.lastBlittedGeneration + this.pendingStamps

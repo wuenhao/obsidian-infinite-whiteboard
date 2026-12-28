@@ -207,6 +207,7 @@ export class InfiniteBoardView extends FileView {
   private deferredStaticStrokes: Stroke[] = [];
   private pendingImageRefresh = false;
   private imageRefreshTimer = 0;
+  private orientationResizeTimer = 0;
   private readonly laserController: LaserController;
   private readonly toolControllers = new ToolControllerRegistry();
   private laserFrame = 0;
@@ -669,7 +670,11 @@ export class InfiniteBoardView extends FileView {
     });
     this.registerDomEvent(window, "resize", () => this.resizeCanvas());
     this.registerDomEvent(window, "orientationchange", () => {
-      window.setTimeout(() => this.resizeCanvas(), 120);
+      if (this.orientationResizeTimer) window.clearTimeout(this.orientationResizeTimer);
+      this.orientationResizeTimer = window.setTimeout(() => {
+        this.orientationResizeTimer = 0;
+        this.resizeCanvas();
+      }, 120);
     });
     this.registerEvent(this.app.vault.on("modify", (file) => {
       if (file instanceof TFile) {
@@ -825,6 +830,10 @@ export class InfiniteBoardView extends FileView {
     this.deferredStaticStrokes.length = 0;
     window.clearTimeout(this.imageRefreshTimer);
     this.imageRefreshTimer = 0;
+    if (this.orientationResizeTimer) {
+      window.clearTimeout(this.orientationResizeTimer);
+      this.orientationResizeTimer = 0;
+    }
     this.pendingImageRefresh = false;
     this.shapeBarView?.setConnectModeActive(false);
     this.shapeBarView?.dispose();
@@ -1070,6 +1079,10 @@ export class InfiniteBoardView extends FileView {
     this.deferredStaticStrokes.length = 0;
     window.clearTimeout(this.imageRefreshTimer);
     this.imageRefreshTimer = 0;
+    if (this.orientationResizeTimer) {
+      window.clearTimeout(this.orientationResizeTimer);
+      this.orientationResizeTimer = 0;
+    }
     this.pendingImageRefresh = false;
     this.shapeBarView?.setConnectModeActive(false);
     this.shapeBarView?.dispose();
@@ -2182,6 +2195,10 @@ export class InfiniteBoardView extends FileView {
     this.deferredStaticStrokes.length = 0;
     window.clearTimeout(this.imageRefreshTimer);
     this.imageRefreshTimer = 0;
+    if (this.orientationResizeTimer) {
+      window.clearTimeout(this.orientationResizeTimer);
+      this.orientationResizeTimer = 0;
+    }
     this.pendingImageRefresh = false;
     this.spatialIndex.rebuild(this.data.elements);
   }
@@ -3127,8 +3144,8 @@ export class InfiniteBoardView extends FileView {
         const paper = this.plugin.settings.paper;
         const paperColor = this.effectiveCanvasBackground();
         const darkCanvas = this.effectiveDarkCanvas();
-        // The device-pixel clip extends beyond the erased world bounds.
-        const margin = 4 * cssW / (this.canvas.width * this.data.camera.zoom);
+        // M04: include conservative pressure expansion & spline overshoot so adjacent thick strokes are never clipped.
+        const margin = Math.max(4 * cssW / (this.canvas.width * this.data.camera.zoom), 48);
         const localElements = this.spatialIndex.query(this.data.elements, {
           minX: dirty.minX - margin, minY: dirty.minY - margin,
           maxX: dirty.maxX + margin, maxY: dirty.maxY + margin

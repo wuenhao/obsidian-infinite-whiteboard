@@ -42,6 +42,7 @@ const TOOL_KEY_MAP: Record<string, Tool> = {
 export function handleBoardKeyDown(event: KeyboardEvent, actions: BoardShortcutActions): void {
   const target = event.target as HTMLElement | null;
   if (
+    event.defaultPrevented ||
     actions.isTextEditing?.() ||
     event.isComposing ||
     target?.tagName === "TEXTAREA" ||
@@ -106,7 +107,7 @@ export function handleBoardKeyDown(event: KeyboardEvent, actions: BoardShortcutA
       return;
     }
     actions.clearSelection();
-  } else if (event.key === "Tab" && !command && actions.quickAddRight?.()) {
+  } else if (event.key === "Tab" && !command && !event.shiftKey && !event.altKey && !event.repeat && actions.quickAddRight?.()) {
     event.preventDefault();
   } else if ((event.key === "Enter" || event.key === "F2") && !command && !event.shiftKey && actions.editSelectedText?.()) {
     event.preventDefault();

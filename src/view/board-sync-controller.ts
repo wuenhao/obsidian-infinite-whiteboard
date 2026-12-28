@@ -236,11 +236,29 @@ export class BoardSyncController {
     const title = leaf?.querySelector<HTMLElement>(".view-header-title") ?? null;
     if (!title || title === this.boardTitleEl) return;
     this.boardTitleEl = title;
+    const prevAttrs = {
+      role: title.getAttribute("role"),
+      tabindex: title.getAttribute("tabindex"),
+      ariaLabel: title.getAttribute("aria-label"),
+      title: title.getAttribute("title")
+    };
     title.addClass("infinite-board-title-rename-target");
     title.setAttribute("role", "button");
     title.setAttribute("tabindex", "0");
     title.setAttribute("aria-label", t("save.renameAria"));
     title.setAttribute("title", t("save.renameTitle"));
+    const restoreAttr = (name: string, prev: string | null): void => {
+      if (prev === null) title.removeAttribute(name);
+      else title.setAttribute(name, prev);
+    };
+    uiEvents.register(() => {
+      title.removeClass("infinite-board-title-rename-target");
+      restoreAttr("role", prevAttrs.role);
+      restoreAttr("tabindex", prevAttrs.tabindex);
+      restoreAttr("aria-label", prevAttrs.ariaLabel);
+      restoreAttr("title", prevAttrs.title);
+      if (this.boardTitleEl === title) this.boardTitleEl = null;
+    });
     const open = (): void => this.openRenameBoardModal();
     uiEvents.registerDomEvent(title, "click", (event) => {
       event.preventDefault();

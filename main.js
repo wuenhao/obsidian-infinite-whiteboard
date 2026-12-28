@@ -7937,7 +7937,7 @@ function renderBoardPreviewToCanvas(canvas, board, settings, images = /* @__PURE
     visitElement(element, {
       image: (image) => {
         const img = images.get(image.path);
-        drawImageElement(ctx, image, img, img);
+        drawImageElement(ctx, image, img && typeof HTMLImageElement !== "undefined" && img instanceof HTMLImageElement ? img : void 0, img);
       },
       stroke: (stroke) => {
         const adapted = adaptStrokeForDarkCanvas(stroke, darkCanvas);
@@ -7959,6 +7959,29 @@ function renderBoardPreviewToCanvas(canvas, board, settings, images = /* @__PURE
   ctx.restore();
   return true;
 }
+function releaseEmbedImage(img) {
+  img.onload = null;
+  img.onerror = null;
+  img.src = "";
+}
+function downscaleEmbedImage(img, maxDim = PREVIEW_WIDTH) {
+  var _a;
+  const nw = img.naturalWidth;
+  const nh = img.naturalHeight;
+  const maxNatural = Math.max(nw, nh);
+  if (maxNatural <= maxDim || nw <= 0 || nh <= 0) return img;
+  const doc = (_a = img.ownerDocument) != null ? _a : typeof document !== "undefined" ? document : null;
+  if (!doc) return img;
+  const scale = maxDim / maxNatural;
+  const canvas = doc.createElement("canvas");
+  canvas.width = Math.max(1, Math.round(nw * scale));
+  canvas.height = Math.max(1, Math.round(nh * scale));
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return img;
+  ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+  releaseEmbedImage(img);
+  return canvas;
+}
 function loadEmbedImage(app, path) {
   const file = app.vault.getAbstractFileByPath(path);
   if (!(file instanceof import_obsidian2.TFile)) return Promise.resolve(null);
@@ -7971,8 +7994,12 @@ function loadEmbedImage(app, path) {
       window.clearTimeout(timer);
       img.onload = null;
       img.onerror = null;
-      if (!value) img.src = "";
-      resolve(value);
+      if (!value) {
+        img.src = "";
+        resolve(null);
+        return;
+      }
+      resolve(downscaleEmbedImage(value));
     };
     const timer = window.setTimeout(() => finish(null), 4e3);
     img.onload = () => finish(img.naturalWidth > 0 ? img : null);
@@ -7980,7 +8007,7 @@ function loadEmbedImage(app, path) {
     img.src = app.vault.getResourcePath(file);
   });
 }
-var EMBED_MAX_IMAGES = 64;
+var EMBED_MAX_IMAGES = 32;
 var EMBED_MAX_NOTES = 64;
 var EMBED_CONCURRENCY = 4;
 async function runBounded(items, concurrency, worker, shouldContinue) {
@@ -8016,10 +8043,13 @@ async function loadEmbedNotePreviews(app, paths, shouldContinue) {
   }, shouldContinue);
   return result;
 }
-function releaseEmbedImage(img) {
-  img.onload = null;
-  img.onerror = null;
-  img.src = "";
+function releaseEmbedSource(src) {
+  if (typeof HTMLCanvasElement !== "undefined" && src instanceof HTMLCanvasElement) {
+    src.width = 1;
+    src.height = 1;
+    return;
+  }
+  releaseEmbedImage(src);
 }
 function toEmbedImageMap(cache) {
   const out = /* @__PURE__ */ new Map();
@@ -8027,7 +8057,7 @@ function toEmbedImageMap(cache) {
   return out;
 }
 function releaseEmbedImages(map) {
-  for (const entry of map.values()) releaseEmbedImage(entry.img);
+  for (const entry of map.values()) releaseEmbedSource(entry.img);
   map.clear();
 }
 var BoardEmbedComponent = class extends import_obsidian2.MarkdownRenderChild {
@@ -8154,7 +8184,7 @@ var BoardEmbedComponent = class extends import_obsidian2.MarkdownRenderChild {
     if (evictImagePath) {
       const oldEntry = this.decodedImages.get(evictImagePath);
       if (oldEntry) {
-        releaseEmbedImage(oldEntry.img);
+        releaseEmbedSource(oldEntry.img);
         this.decodedImages.delete(evictImagePath);
       }
     }
@@ -8199,14 +8229,15 @@ var BoardEmbedComponent = class extends import_obsidian2.MarkdownRenderChild {
         const mtime = (_b = (_a2 = entry.stat) == null ? void 0 : _a2.mtime) != null ? _b : 0;
         const size = (_d = (_c = entry.stat) == null ? void 0 : _c.size) != null ? _d : 0;
         const existing = this.decodedImages.get(path);
-        if (existing && existing.file === entry && existing.mtime === mtime && existing.size === size && existing.img.complete && existing.img.naturalWidth > 0) {
+        const existingReady = existing && (typeof HTMLCanvasElement !== "undefined" && existing.img instanceof HTMLCanvasElement && existing.img.width > 0 || "complete" in existing.img && existing.img.complete && existing.img.naturalWidth > 0);
+        if (existing && existing.file === entry && existing.mtime === mtime && existing.size === size && existingReady) {
           nextImages.set(path, existing);
           return;
         }
         const img = await loadEmbedImage(this.app, path);
         if (!img) return;
         if (!stillCurrent()) {
-          releaseEmbedImage(img);
+          releaseEmbedSource(img);
           return;
         }
         newlyLoaded.push(img);
@@ -8215,11 +8246,11 @@ var BoardEmbedComponent = class extends import_obsidian2.MarkdownRenderChild {
       const noteTask = uniqueNotePaths.length > 0 ? loadEmbedNotePreviews(this.app, uniqueNotePaths, stillCurrent) : Promise.resolve(/* @__PURE__ */ new Map());
       const [, nextNotes] = await Promise.all([imageTask, noteTask]);
       if (!stillCurrent()) {
-        for (const img of newlyLoaded) releaseEmbedImage(img);
+        for (const img of newlyLoaded) releaseEmbedSource(img);
         return;
       }
       for (const [oldPath, oldEntry] of this.decodedImages) {
-        if (((_a = nextImages.get(oldPath)) == null ? void 0 : _a.img) !== oldEntry.img) releaseEmbedImage(oldEntry.img);
+        if (((_a = nextImages.get(oldPath)) == null ? void 0 : _a.img) !== oldEntry.img) releaseEmbedSource(oldEntry.img);
       }
       this.decodedImages = nextImages;
       this.notePreviews = nextNotes;
@@ -10385,8 +10416,16 @@ var SceneCache = class {
       return { canvas: this.canvas, reused: true, cachedCamera: this.cachedCamera, transformed: true, srcX: 0, srcY: 0, generation: this.generation };
     }
     this.valid = false;
-    const context = this.canvas.getContext("2d");
-    if (!context) return { canvas: this.canvas, reused: false, cachedCamera: null, transformed: false, srcX: 0, srcY: 0, generation: this.generation };
+    let context = this.canvas.getContext("2d");
+    if (!context && padPx > 0) {
+      padPx = 0;
+      this.canvas.width = source.width;
+      this.canvas.height = source.height;
+      context = this.canvas.getContext("2d");
+    }
+    if (!context) {
+      return { canvas: this.canvas, reused: false, cachedCamera: null, transformed: false, unavailable: true, srcX: 0, srcY: 0, generation: this.generation };
+    }
     const padCss = padPx / Math.max(0.01, ratio);
     const cacheCamera = { x: camera.x + padCss, y: camera.y + padCss, zoom: camera.zoom };
     const cacheCssW = cssWidth && cssWidth > 0 ? cssWidth + padCss * 2 : this.canvas.width / Math.max(0.01, ratio);
@@ -10518,6 +10557,23 @@ var SceneRenderer = class {
     const dynamicCamX = !scene.transformed && scene.cachedCamera ? scene.cachedCamera.x - srcX / ratio : frame.camera.x;
     const dynamicCamY = !scene.transformed && scene.cachedCamera ? scene.cachedCamera.y - srcY / ratio : frame.camera.y;
     const context = frame.context;
+    if (scene.unavailable) {
+      context.save();
+      context.setTransform(ratio, 0, 0, ratio, 0, 0);
+      frame.drawBackground(context, rect.width, rect.height, frame.camera);
+      context.save();
+      context.translate(frame.camera.x, frame.camera.y);
+      context.scale(frame.camera.zoom, frame.camera.zoom);
+      frame.drawStaticWorld(context, frame.camera, rect.width, rect.height);
+      frame.drawDynamicWorld(context);
+      context.restore();
+      context.restore();
+      this.lastBlittedGeneration = -1;
+      this.pendingStamps = 0;
+      this.lastDynamicRect = "full";
+      this.metrics.recordFrame(performance.now() - frameStartedAt);
+      return;
+    }
     const canPartialBlit = scene.reused && !scene.transformed && gen === this.lastBlittedGeneration + this.pendingStamps && srcX === this.lastBlittedSrcX && srcY === this.lastBlittedSrcY && frame.canvas.width === this.lastBlittedW && frame.canvas.height === this.lastBlittedH;
     const stamp = this.stampBounds;
     this.stampBounds = null;
@@ -13924,7 +13980,35 @@ var ImageAssetCache = class {
       const victim = offscreen != null ? offscreen : this.images.keys().next().value;
       if (victim === void 0) break;
       const isVisible = this.visible.has(victim);
-      const keepMipmap = isVisible && this.hasMipmapForPath(victim);
+      let keepMipmap = isVisible && this.hasMipmapForPath(victim);
+      if (isVisible && !keepMipmap) {
+        const victimImage = this.images.get(victim);
+        const doc = victimImage == null ? void 0 : victimImage.ownerDocument;
+        if (victimImage && doc && victimImage.complete && victimImage.naturalWidth > 0 && victimImage.naturalHeight > 0) {
+          const naturalMax = Math.max(victimImage.naturalWidth, victimImage.naturalHeight);
+          const tier = naturalMax > 1024 ? 512 : 256;
+          if (naturalMax > tier) {
+            const scale = tier / naturalMax;
+            const width = Math.max(1, Math.round(victimImage.naturalWidth * scale));
+            const height = Math.max(1, Math.round(victimImage.naturalHeight * scale));
+            const canvas = doc.createElement("canvas");
+            canvas.width = width;
+            canvas.height = height;
+            const ctx = canvas.getContext("2d");
+            if (ctx) {
+              ctx.drawImage(victimImage, 0, 0, width, height);
+              const key = this.mipmapKey(victim, tier);
+              this.dropMipmapKey(key);
+              const bytes = width * height * 4;
+              this.mipmaps.set(key, { path: victim, tier, canvas });
+              this.mipmapBytes.set(key, bytes);
+              this.totalMipmapBytes += bytes;
+              this.enforceMipmapBudget();
+              keepMipmap = true;
+            }
+          }
+        }
+      }
       if (isVisible) this.deferredOverBudget.add(victim);
       this.delete(victim, true, keepMipmap);
     }
@@ -18226,7 +18310,7 @@ var TOOL_KEY_MAP = {
 function handleBoardKeyDown(event, actions) {
   var _a, _b, _c, _d, _e, _f, _g, _h, _i, _j, _k, _l, _m;
   const target = event.target;
-  if (((_a = actions.isTextEditing) == null ? void 0 : _a.call(actions)) || event.isComposing || (target == null ? void 0 : target.tagName) === "TEXTAREA" || (target == null ? void 0 : target.tagName) === "INPUT" || (target == null ? void 0 : target.isContentEditable)) {
+  if (event.defaultPrevented || ((_a = actions.isTextEditing) == null ? void 0 : _a.call(actions)) || event.isComposing || (target == null ? void 0 : target.tagName) === "TEXTAREA" || (target == null ? void 0 : target.tagName) === "INPUT" || (target == null ? void 0 : target.isContentEditable)) {
     return;
   }
   const command = event.ctrlKey || event.metaKey;
@@ -18285,7 +18369,7 @@ function handleBoardKeyDown(event, actions) {
       return;
     }
     actions.clearSelection();
-  } else if (event.key === "Tab" && !command && ((_l = actions.quickAddRight) == null ? void 0 : _l.call(actions))) {
+  } else if (event.key === "Tab" && !command && !event.shiftKey && !event.altKey && !event.repeat && ((_l = actions.quickAddRight) == null ? void 0 : _l.call(actions))) {
     event.preventDefault();
   } else if ((event.key === "Enter" || event.key === "F2") && !command && !event.shiftKey && ((_m = actions.editSelectedText) == null ? void 0 : _m.call(actions))) {
     event.preventDefault();
@@ -18745,11 +18829,29 @@ var BoardSyncController = class {
     const title = (_a = leaf == null ? void 0 : leaf.querySelector(".view-header-title")) != null ? _a : null;
     if (!title || title === this.boardTitleEl) return;
     this.boardTitleEl = title;
+    const prevAttrs = {
+      role: title.getAttribute("role"),
+      tabindex: title.getAttribute("tabindex"),
+      ariaLabel: title.getAttribute("aria-label"),
+      title: title.getAttribute("title")
+    };
     title.addClass("infinite-board-title-rename-target");
     title.setAttribute("role", "button");
     title.setAttribute("tabindex", "0");
     title.setAttribute("aria-label", t("save.renameAria"));
     title.setAttribute("title", t("save.renameTitle"));
+    const restoreAttr = (name, prev) => {
+      if (prev === null) title.removeAttribute(name);
+      else title.setAttribute(name, prev);
+    };
+    uiEvents.register(() => {
+      title.removeClass("infinite-board-title-rename-target");
+      restoreAttr("role", prevAttrs.role);
+      restoreAttr("tabindex", prevAttrs.tabindex);
+      restoreAttr("aria-label", prevAttrs.ariaLabel);
+      restoreAttr("title", prevAttrs.title);
+      if (this.boardTitleEl === title) this.boardTitleEl = null;
+    });
     const open = () => this.openRenameBoardModal();
     uiEvents.registerDomEvent(title, "click", (event) => {
       event.preventDefault();
@@ -23219,6 +23321,7 @@ var InfiniteBoardView = class extends import_obsidian29.FileView {
     this.deferredStaticStrokes = [];
     this.pendingImageRefresh = false;
     this.imageRefreshTimer = 0;
+    this.orientationResizeTimer = 0;
     this.toolControllers = new ToolControllerRegistry();
     this.laserFrame = 0;
     this.activeInputPersistent = true;
@@ -23791,7 +23894,11 @@ var InfiniteBoardView = class extends import_obsidian29.FileView {
     });
     this.registerDomEvent(window, "resize", () => this.resizeCanvas());
     this.registerDomEvent(window, "orientationchange", () => {
-      window.setTimeout(() => this.resizeCanvas(), 120);
+      if (this.orientationResizeTimer) window.clearTimeout(this.orientationResizeTimer);
+      this.orientationResizeTimer = window.setTimeout(() => {
+        this.orientationResizeTimer = 0;
+        this.resizeCanvas();
+      }, 120);
     });
     this.registerEvent(this.app.vault.on("modify", (file) => {
       if (file instanceof import_obsidian29.TFile) {
@@ -23942,6 +24049,10 @@ var InfiniteBoardView = class extends import_obsidian29.FileView {
     this.deferredStaticStrokes.length = 0;
     window.clearTimeout(this.imageRefreshTimer);
     this.imageRefreshTimer = 0;
+    if (this.orientationResizeTimer) {
+      window.clearTimeout(this.orientationResizeTimer);
+      this.orientationResizeTimer = 0;
+    }
     this.pendingImageRefresh = false;
     (_e = this.shapeBarView) == null ? void 0 : _e.setConnectModeActive(false);
     (_f = this.shapeBarView) == null ? void 0 : _f.dispose();
@@ -24171,6 +24282,10 @@ var InfiniteBoardView = class extends import_obsidian29.FileView {
     this.deferredStaticStrokes.length = 0;
     window.clearTimeout(this.imageRefreshTimer);
     this.imageRefreshTimer = 0;
+    if (this.orientationResizeTimer) {
+      window.clearTimeout(this.orientationResizeTimer);
+      this.orientationResizeTimer = 0;
+    }
     this.pendingImageRefresh = false;
     (_k = this.shapeBarView) == null ? void 0 : _k.setConnectModeActive(false);
     (_l = this.shapeBarView) == null ? void 0 : _l.dispose();
@@ -25346,6 +25461,10 @@ var InfiniteBoardView = class extends import_obsidian29.FileView {
     this.deferredStaticStrokes.length = 0;
     window.clearTimeout(this.imageRefreshTimer);
     this.imageRefreshTimer = 0;
+    if (this.orientationResizeTimer) {
+      window.clearTimeout(this.orientationResizeTimer);
+      this.orientationResizeTimer = 0;
+    }
     this.pendingImageRefresh = false;
     this.spatialIndex.rebuild(this.data.elements);
   }
@@ -26229,7 +26348,7 @@ var InfiniteBoardView = class extends import_obsidian29.FileView {
         const paper = this.plugin.settings.paper;
         const paperColor = this.effectiveCanvasBackground();
         const darkCanvas = this.effectiveDarkCanvas();
-        const margin = 4 * cssW / (this.canvas.width * this.data.camera.zoom);
+        const margin = Math.max(4 * cssW / (this.canvas.width * this.data.camera.zoom), 48);
         const localElements = this.spatialIndex.query(this.data.elements, {
           minX: dirty.minX - margin,
           minY: dirty.minY - margin,

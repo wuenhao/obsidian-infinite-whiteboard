@@ -495,7 +495,35 @@ export class ImageAssetCache {
       const victim = offscreen ?? this.images.keys().next().value;
       if (victim === undefined) break;
       const isVisible = this.visible.has(victim);
-      const keepMipmap = isVisible && this.hasMipmapForPath(victim);
+      let keepMipmap = isVisible && this.hasMipmapForPath(victim);
+      if (isVisible && !keepMipmap) {
+        const victimImage = this.images.get(victim);
+        const doc = victimImage?.ownerDocument;
+        if (victimImage && doc && victimImage.complete && victimImage.naturalWidth > 0 && victimImage.naturalHeight > 0) {
+          const naturalMax = Math.max(victimImage.naturalWidth, victimImage.naturalHeight);
+          const tier = naturalMax > 1024 ? 512 : 256;
+          if (naturalMax > tier) {
+            const scale = tier / naturalMax;
+            const width = Math.max(1, Math.round(victimImage.naturalWidth * scale));
+            const height = Math.max(1, Math.round(victimImage.naturalHeight * scale));
+            const canvas = doc.createElement("canvas");
+            canvas.width = width;
+            canvas.height = height;
+            const ctx = canvas.getContext("2d");
+            if (ctx) {
+              ctx.drawImage(victimImage, 0, 0, width, height);
+              const key = this.mipmapKey(victim, tier);
+              this.dropMipmapKey(key);
+              const bytes = width * height * 4;
+              this.mipmaps.set(key, { path: victim, tier, canvas });
+              this.mipmapBytes.set(key, bytes);
+              this.totalMipmapBytes += bytes;
+              this.enforceMipmapBudget();
+              keepMipmap = true;
+            }
+          }
+        }
+      }
       if (isVisible) this.deferredOverBudget.add(victim);
       this.delete(victim, true, keepMipmap);
     }

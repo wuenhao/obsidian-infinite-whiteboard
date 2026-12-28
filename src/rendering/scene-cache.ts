@@ -6,6 +6,7 @@ export interface SceneCacheResult {
   reused: boolean;
   cachedCamera: Camera | null;
   transformed: boolean;
+  unavailable?: boolean;
   srcX?: number;
   srcY?: number;
   generation?: number;
@@ -100,8 +101,16 @@ export class SceneCache {
     }
 
     this.valid = false;
-    const context = this.canvas.getContext("2d");
-    if (!context) return { canvas: this.canvas, reused: false, cachedCamera: null, transformed: false, srcX: 0, srcY: 0, generation: this.generation };
+    let context = this.canvas.getContext("2d");
+    if (!context && padPx > 0) {
+      padPx = 0;
+      this.canvas.width = source.width;
+      this.canvas.height = source.height;
+      context = this.canvas.getContext("2d");
+    }
+    if (!context) {
+      return { canvas: this.canvas, reused: false, cachedCamera: null, transformed: false, unavailable: true, srcX: 0, srcY: 0, generation: this.generation };
+    }
     const padCss = padPx / Math.max(0.01, ratio);
     const cacheCamera: Camera = { x: camera.x + padCss, y: camera.y + padCss, zoom: camera.zoom };
     const cacheCssW = cssWidth && cssWidth > 0 ? cssWidth + padCss * 2 : this.canvas.width / Math.max(0.01, ratio);

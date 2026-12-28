@@ -72,7 +72,7 @@ Full **Chinese & English** UI (follows Obsidian automatically), adaptive toolbar
 3. Write, drop screenshots or notes, draw flowcharts — everything saves locally as `.board` and syncs across devices.
 
 > Need help or have an idea? Email **贤思齐** at [wuxiansiqi@gmail.com](mailto:wuxiansiqi@gmail.com).  
-> Tip: Tap **Saved** (top-right corner) **5 times** inside any board to copy diagnostics.
+> Tip: Tap **Saved** (top-right corner) **5 times** inside any board to open the diagnostics panel, then tap **Copy**.
 
 ---
 

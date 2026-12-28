@@ -4,8 +4,6 @@
 }
 
 .workspace-leaf-content[data-type="infinite-board-view"] .view-actions > .view-action:not(.infinite-board-header-action):is(
-  :has(> svg.lucide-more-vertical),
-  :has(> svg.lucide-more-horizontal),
   [aria-label="More options"],
   [aria-label="更多选项"]
 ) {
@@ -4327,6 +4325,12 @@ body .infinite-board-view:is(.is-phone, .is-tablet) button.infinite-board-quick-
   height: 28px;
   min-height: 28px;
   max-height: 28px;
+}
+
+body .infinite-board-view:is(.is-phone, .is-tablet) button.infinite-board-quick-add::after {
+  content: "";
+  position: absolute;
+  inset: -8px;
 }
 
 body .infinite-board-view button.infinite-board-quick-add > svg {

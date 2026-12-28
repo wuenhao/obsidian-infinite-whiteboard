@@ -19,7 +19,7 @@ export function renderBoardPreviewToCanvas(
   canvas: HTMLCanvasElement,
   board: BoardData,
   settings: PluginSettings,
-  images: ReadonlyMap<string, HTMLImageElement> = new Map(),
+  images: ReadonlyMap<string, HTMLImageElement | HTMLCanvasElement> = new Map(),
   notePreviews: ReadonlyMap<string, NotePreview> = new Map()
 ): boolean {
   const ctx = canvas.getContext("2d");
@@ -56,7 +56,7 @@ export function renderBoardPreviewToCanvas(
     visitElement(element, {
       image: (image) => {
         const img = images.get(image.path);
-        drawImageElement(ctx, image, img, img);
+        drawImageElement(ctx, image, img && typeof HTMLImageElement !== "undefined" && img instanceof HTMLImageElement ? img : undefined, img);
       },
       stroke: (stroke) => {
         const adapted = adaptStrokeForDarkCanvas(stroke, darkCanvas);
@@ -76,7 +76,31 @@ export function renderBoardPreviewToCanvas(
   return true;
 }
 
-function loadEmbedImage(app: App, path: string): Promise<HTMLImageElement | null> {
+function releaseEmbedImage(img: HTMLImageElement): void {
+  img.onload = null;
+  img.onerror = null;
+  img.src = "";
+}
+
+function downscaleEmbedImage(img: HTMLImageElement, maxDim = PREVIEW_WIDTH): HTMLImageElement | HTMLCanvasElement {
+  const nw = img.naturalWidth;
+  const nh = img.naturalHeight;
+  const maxNatural = Math.max(nw, nh);
+  if (maxNatural <= maxDim || nw <= 0 || nh <= 0) return img;
+  const doc = img.ownerDocument ?? (typeof document !== "undefined" ? document : null);
+  if (!doc) return img;
+  const scale = maxDim / maxNatural;
+  const canvas = doc.createElement("canvas");
+  canvas.width = Math.max(1, Math.round(nw * scale));
+  canvas.height = Math.max(1, Math.round(nh * scale));
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return img;
+  ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+  releaseEmbedImage(img);
+  return canvas;
+}
+
+function loadEmbedImage(app: App, path: string): Promise<HTMLImageElement | HTMLCanvasElement | null> {
   const file = app.vault.getAbstractFileByPath(path);
   if (!(file instanceof TFile)) return Promise.resolve(null);
   return new Promise((resolve) => {
@@ -88,8 +112,12 @@ function loadEmbedImage(app: App, path: string): Promise<HTMLImageElement | null
       window.clearTimeout(timer);
       img.onload = null;
       img.onerror = null;
-      if (!value) img.src = "";
-      resolve(value);
+      if (!value) {
+        img.src = "";
+        resolve(null);
+        return;
+      }
+      resolve(downscaleEmbedImage(value));
     };
     const timer = window.setTimeout(() => finish(null), 4000);
     img.onload = () => finish(img.naturalWidth > 0 ? img : null);
@@ -98,7 +126,7 @@ function loadEmbedImage(app: App, path: string): Promise<HTMLImageElement | null
   });
 }
 
-const EMBED_MAX_IMAGES = 64;
+const EMBED_MAX_IMAGES = 32;
 const EMBED_MAX_NOTES = 64;
 const EMBED_CONCURRENCY = 4;
 
@@ -146,27 +174,30 @@ async function loadEmbedNotePreviews(
   return result;
 }
 
-function releaseEmbedImage(img: HTMLImageElement): void {
-  img.onload = null;
-  img.onerror = null;
-  img.src = "";
+function releaseEmbedSource(src: HTMLImageElement | HTMLCanvasElement): void {
+  if (typeof HTMLCanvasElement !== "undefined" && src instanceof HTMLCanvasElement) {
+    src.width = 1;
+    src.height = 1;
+    return;
+  }
+  releaseEmbedImage(src as HTMLImageElement);
 }
 
 interface CachedEmbedImage {
-  readonly img: HTMLImageElement;
+  readonly img: HTMLImageElement | HTMLCanvasElement;
   readonly file: TFile;
   readonly mtime: number;
   readonly size: number;
 }
 
-function toEmbedImageMap(cache: ReadonlyMap<string, CachedEmbedImage>): Map<string, HTMLImageElement> {
-  const out = new Map<string, HTMLImageElement>();
+function toEmbedImageMap(cache: ReadonlyMap<string, CachedEmbedImage>): Map<string, HTMLImageElement | HTMLCanvasElement> {
+  const out = new Map<string, HTMLImageElement | HTMLCanvasElement>();
   for (const [path, entry] of cache) out.set(path, entry.img);
   return out;
 }
 
 function releaseEmbedImages(map: Map<string, CachedEmbedImage>): void {
-  for (const entry of map.values()) releaseEmbedImage(entry.img);
+  for (const entry of map.values()) releaseEmbedSource(entry.img);
   map.clear();
 }
 
@@ -338,7 +369,7 @@ export class BoardEmbedComponent extends MarkdownRenderChild implements Obsidian
     if (evictImagePath) {
       const oldEntry = this.decodedImages.get(evictImagePath);
       if (oldEntry) {
-        releaseEmbedImage(oldEntry.img);
+        releaseEmbedSource(oldEntry.img);
         this.decodedImages.delete(evictImagePath);
       }
     }
@@ -378,7 +409,7 @@ export class BoardEmbedComponent extends MarkdownRenderChild implements Obsidian
       const uniqueImagePaths = [...this.referencedImagePaths].slice(0, EMBED_MAX_IMAGES);
       const uniqueNotePaths = [...this.referencedNotePaths].slice(0, EMBED_MAX_NOTES);
       const nextImages = new Map<string, CachedEmbedImage>();
-      const newlyLoaded: HTMLImageElement[] = [];
+      const newlyLoaded: Array<HTMLImageElement | HTMLCanvasElement> = [];
 
       const imageTask = runBounded(uniqueImagePaths, EMBED_CONCURRENCY, async (path) => {
         const entry = this.app.vault.getAbstractFileByPath(path);
@@ -386,13 +417,16 @@ export class BoardEmbedComponent extends MarkdownRenderChild implements Obsidian
         const mtime = entry.stat?.mtime ?? 0;
         const size = entry.stat?.size ?? 0;
         const existing = this.decodedImages.get(path);
+        const existingReady = existing && (
+          (typeof HTMLCanvasElement !== "undefined" && existing.img instanceof HTMLCanvasElement && existing.img.width > 0) ||
+          ("complete" in existing.img && existing.img.complete && existing.img.naturalWidth > 0)
+        );
         if (
           existing &&
           existing.file === entry &&
           existing.mtime === mtime &&
           existing.size === size &&
-          existing.img.complete &&
-          existing.img.naturalWidth > 0
+          existingReady
         ) {
           nextImages.set(path, existing);
           return;
@@ -400,7 +434,7 @@ export class BoardEmbedComponent extends MarkdownRenderChild implements Obsidian
         const img = await loadEmbedImage(this.app, path);
         if (!img) return;
         if (!stillCurrent()) {
-          releaseEmbedImage(img);
+          releaseEmbedSource(img);
           return;
         }
         newlyLoaded.push(img);
@@ -413,11 +447,11 @@ export class BoardEmbedComponent extends MarkdownRenderChild implements Obsidian
 
       const [, nextNotes] = await Promise.all([imageTask, noteTask]);
       if (!stillCurrent()) {
-        for (const img of newlyLoaded) releaseEmbedImage(img);
+        for (const img of newlyLoaded) releaseEmbedSource(img);
         return;
       }
       for (const [oldPath, oldEntry] of this.decodedImages) {
-        if (nextImages.get(oldPath)?.img !== oldEntry.img) releaseEmbedImage(oldEntry.img);
+        if (nextImages.get(oldPath)?.img !== oldEntry.img) releaseEmbedSource(oldEntry.img);
       }
       this.decodedImages = nextImages;
       this.notePreviews = nextNotes;
