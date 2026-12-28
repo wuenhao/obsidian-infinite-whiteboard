@@ -389,83 +389,86 @@ try {
     const cornerPts = [];
     for (let i = 0; i <= 10; i++) cornerPts.push({ x: 10 + i * 5, y: 20, pressure: 0.5, time: i * 16 });
     for (let i = 1; i <= 10; i++) cornerPts.push({ x: 60, y: 20 + i * 5, pressure: 0.5, time: 160 + i * 16 });
-    const cornerGeom = window.Helpers.buildCalligraphyGeometry(cornerPts, penBrush, true);
-    let minCornerDist = Infinity;
-    for (const p of cornerGeom.samples) {
-      const d = Math.hypot(p.x - 60, p.y - 20);
-      if (d < minCornerDist) minCornerDist = d;
-    }
-
-    // Anti-jitter check: high stabilization reduces lateral variance vs 0
-    const jitterPts = Array.from({ length: 24 }, (_, i) => ({
-      x: 10 + i * 3,
-      y: 40 + (i % 2 === 0 ? 1.8 : -1.8),
-      pressure: 0.5,
-      time: i * 18
-    }));
-    const rawGeom = window.Helpers.buildCalligraphyGeometry(jitterPts, { ...penBrush, stabilization: 0 }, true);
-    const stabGeom = window.Helpers.buildCalligraphyGeometry(jitterPts, { ...penBrush, stabilization: 0.7 }, true);
-    const lateralStd = (pts) => {
-      const ys = pts.slice(4, pts.length - 4).map((p) => p.y);
-      const mean = ys.reduce((a, b) => a + b, 0) / ys.length;
-      return Math.sqrt(ys.reduce((a, y) => a + (y - mean) * (y - mean), 0) / ys.length);
-    };
-    const rawJitter = lateralStd(rawGeom.samples);
-    const stabJitter = lateralStd(stabGeom.samples);
-
-    // Velocity modulation check (constant pressure -> width varies with speed)
-    const velPts = [];
-    let vx = 10;
-    for (let i = 0; i <= 24; i++) {
-      const speed = i < 6 ? 1.2 : i < 16 ? 7.5 : 1.2;
-      vx += speed;
-      velPts.push({ x: vx, y: 40, pressure: 0.5, time: i * 8 });
-    }
-    const velGeom = window.Helpers.buildCalligraphyGeometry(velPts, { ...penBrush, taper: 0 }, true);
-    const midVelRadii = velGeom.radii.slice(4, velGeom.radii.length - 4);
-    const velRatio = Math.max(...midVelRadii) / Math.min(...midVelRadii);
-
-    // Speed-aware exit taper: fast flick tapers sharply, slow stop stays fuller
-    const fastFlickPts = Array.from({ length: 18 }, (_, i) => ({ x: 10 + i * 6, y: 30, pressure: 0.55, time: i * 6 }));
-    const slowStopPts = Array.from({ length: 18 }, (_, i) => ({ x: 10 + i * 6, y: 30, pressure: 0.55, time: i < 12 ? i * 6 : 72 + (i - 12) * 45 }));
-    const fastGeom = window.Helpers.buildCalligraphyGeometry(fastFlickPts, penBrush, true);
-    const slowGeom = window.Helpers.buildCalligraphyGeometry(slowStopPts, penBrush, true);
-    const fastEndR = fastGeom.radii[fastGeom.radii.length - 1];
-    const fastMidR = fastGeom.radii[Math.floor(fastGeom.radii.length / 2)];
-    const slowEndR = slowGeom.radii[slowGeom.radii.length - 1];
-
-    // Thick calligraphy zigzag zero white-crack pixel check
-    const calCanvas = document.createElement("canvas");
-    calCanvas.width = 240; calCanvas.height = 140;
-    const calCtx = calCanvas.getContext("2d");
-    calCtx.fillStyle = "#ffffff";
-    calCtx.fillRect(0, 0, 240, 140);
-    const calZzPts = Array.from({ length: 50 }, (_, i) => ({
-      x: 30 + i * 3.2,
-      y: 70 + Math.sin(i * 0.85) * 14,
-      pressure: i < 20 ? 0.2 : 0.9,
-      time: i * 5
-    }));
-    const calZz = window.Helpers.buildCalligraphyPath(calZzPts, { ...penBrush, size: 12 }, true);
-    calCtx.fillStyle = "#ff3b30";
-    calCtx.fill(calZz.path);
-    const calData = calCtx.getImageData(0, 0, 240, 140).data;
-    const isRedPx = (x, y) => { const idx = (y * 240 + x) * 4; return calData[idx] > 200 && calData[idx + 1] < 100 && calData[idx + 2] < 100; };
-    const isWhitePx = (x, y) => { const idx = (y * 240 + x) * 4; return calData[idx] > 240 && calData[idx + 1] > 240 && calData[idx + 2] > 240; };
-    let calCrackPixels = 0;
-    for (let y = 30; y < 110; y++) {
-      for (let x = 35; x < 185; x++) {
-        if (!isWhitePx(x, y)) continue;
-        let redSides = 0;
-        for (const [dx, dy] of [[1,0],[-1,0],[0,1],[0,-1]]) {
-          for (let step = 1; step <= 4; step++) {
-            const nx = x + dx * step, ny = y + dy * step;
-            if (nx >= 0 && nx < 240 && ny >= 0 && ny < 140 && isRedPx(nx, ny)) { redSides++; break; }
-          }
-        }
-        if (redSides === 4) calCrackPixels++;
+    const measureInk = (options) => {
+      const cornerGeom = window.Helpers.buildCalligraphyGeometry(cornerPts, penBrush, options);
+      let minCornerDist = Infinity;
+      for (const p of cornerGeom.samples) {
+        const d = Math.hypot(p.x - 60, p.y - 20);
+        if (d < minCornerDist) minCornerDist = d;
       }
-    }
+
+      // Anti-jitter check: high stabilization reduces lateral variance vs 0
+      const jitterPts = Array.from({ length: 24 }, (_, i) => ({
+        x: 10 + i * 3,
+        y: 40 + (i % 2 === 0 ? 1.8 : -1.8),
+        pressure: 0.5,
+        time: i * 18
+      }));
+      const rawGeom = window.Helpers.buildCalligraphyGeometry(jitterPts, { ...penBrush, stabilization: 0 }, options);
+      const stabGeom = window.Helpers.buildCalligraphyGeometry(jitterPts, { ...penBrush, stabilization: 0.7 }, options);
+      const lateralStd = (pts) => {
+        const ys = pts.slice(4, pts.length - 4).map((p) => p.y);
+        const mean = ys.reduce((a, b) => a + b, 0) / ys.length;
+        return Math.sqrt(ys.reduce((a, y) => a + (y - mean) * (y - mean), 0) / ys.length);
+      };
+      const rawJitter = lateralStd(rawGeom.samples);
+      const stabJitter = lateralStd(stabGeom.samples);
+
+      // Velocity modulation check (constant pressure -> width varies with speed)
+      const velPts = [];
+      let vx = 10;
+      for (let i = 0; i <= 24; i++) {
+        const speed = i < 6 ? 1.2 : i < 16 ? 7.5 : 1.2;
+        vx += speed;
+        velPts.push({ x: vx, y: 40, pressure: 0.5, time: i * 8 });
+      }
+      const velGeom = window.Helpers.buildCalligraphyGeometry(velPts, { ...penBrush, taper: 0 }, options);
+      const midVelRadii = velGeom.radii.slice(4, velGeom.radii.length - 4);
+      const velRatio = Math.max(...midVelRadii) / Math.min(...midVelRadii);
+
+      // Speed-aware exit taper: fast flick tapers sharply, slow stop stays fuller
+      const fastFlickPts = Array.from({ length: 18 }, (_, i) => ({ x: 10 + i * 6, y: 30, pressure: 0.55, time: i * 6 }));
+      const slowStopPts = Array.from({ length: 18 }, (_, i) => ({ x: 10 + i * 6, y: 30, pressure: 0.55, time: i < 12 ? i * 6 : 72 + (i - 12) * 45 }));
+      const fastGeom = window.Helpers.buildCalligraphyGeometry(fastFlickPts, penBrush, options);
+      const slowGeom = window.Helpers.buildCalligraphyGeometry(slowStopPts, penBrush, options);
+      const fastEndR = fastGeom.radii[fastGeom.radii.length - 1];
+      const fastMidR = fastGeom.radii[Math.floor(fastGeom.radii.length / 2)];
+      const slowEndR = slowGeom.radii[slowGeom.radii.length - 1];
+
+      // Thick calligraphy zigzag zero white-crack pixel check
+      const calCanvas = document.createElement("canvas");
+      calCanvas.width = 240; calCanvas.height = 140;
+      const calCtx = calCanvas.getContext("2d");
+      calCtx.fillStyle = "#ffffff";
+      calCtx.fillRect(0, 0, 240, 140);
+      const calZzPts = Array.from({ length: 50 }, (_, i) => ({
+        x: 30 + i * 3.2,
+        y: 70 + Math.sin(i * 0.85) * 14,
+        pressure: i < 20 ? 0.2 : 0.9,
+        time: i * 5
+      }));
+      const calZz = window.Helpers.buildCalligraphyPath(calZzPts, { ...penBrush, size: 12 }, options);
+      calCtx.fillStyle = "#ff3b30";
+      calCtx.fill(calZz.path);
+      const calData = calCtx.getImageData(0, 0, 240, 140).data;
+      const isRedPx = (x, y) => { const idx = (y * 240 + x) * 4; return calData[idx] > 200 && calData[idx + 1] < 100 && calData[idx + 2] < 100; };
+      const isWhitePx = (x, y) => { const idx = (y * 240 + x) * 4; return calData[idx] > 240 && calData[idx + 1] > 240 && calData[idx + 2] > 240; };
+      let calCrackPixels = 0;
+      for (let y = 30; y < 110; y++) {
+        for (let x = 35; x < 185; x++) {
+          if (!isWhitePx(x, y)) continue;
+          let redSides = 0;
+          for (const [dx, dy] of [[1,0],[-1,0],[0,1],[0,-1]]) {
+            for (let step = 1; step <= 4; step++) {
+              const nx = x + dx * step, ny = y + dy * step;
+              if (nx >= 0 && nx < 240 && ny >= 0 && ny < 140 && isRedPx(nx, ny)) { redSides++; break; }
+            }
+          }
+          if (redSides === 4) calCrackPixels++;
+        }
+      }
+      return { minCornerDist, rawJitter, stabJitter, velRatio, fastEndR, fastMidR, slowEndR, calCrackPixels };
+    };
 
     // Persistence round-trip: new calligraphy stroke keeps fields; legacy stroke stays undefined
     const roundTripBoard = {
@@ -529,14 +532,8 @@ try {
     const interactingAfterFit = view.viewport.cameraInteracting;
 
     const inkQualityCheck = {
-      minCornerDist,
-      rawJitter,
-      stabJitter,
-      velRatio,
-      fastEndR,
-      fastMidR,
-      slowEndR,
-      calCrackPixels,
+      ...measureInk(true),
+      paper: measureInk({ paper: true }),
       rtCalEngine: rtCalBrush?.inkEngine,
       rtCalStab: rtCalBrush?.stabilization,
       rtCalTaper: rtCalBrush?.taper,
@@ -1066,6 +1063,7 @@ try {
       clientX: cRect.left + x, clientY: cRect.top + y
     }));
     const liftDiffs = [];
+    const longLiftDiffs = [];
     for (const [kind, size, pressure, stabilization, taper] of [
       ["pen", 13.5, "strong", 0.38, 0.65], ["ballpoint", 2.5, "soft", 0, 0]
     ]) {
@@ -1090,6 +1088,23 @@ try {
       const done = captureInk(final);
       if (ink.id !== final.id || final.points.length !== 101 || !live.some(Boolean)) throw new Error("missing live pen samples");
       liftDiffs.push(live.reduce((sum, px, i) => sum + Number(px !== done[i]), 0));
+      if (!final.id.startsWith("stroke-ink-p1-")) throw new Error("new ink must keep its paper renderer");
+      penEvent("pointerdown", 404, 20, 70, 0.2);
+      let x, y;
+      for (let i = 1; i <= 310; i++) {
+        x = 20 + Math.min(i % 200, 200 - i % 200) * 2;
+        y = 70 + 35 * Math.sin(i * 0.08);
+        penEvent("pointermove", 404, x, y, i < 40 ? 0.2 : 0.85);
+        if (i % 31 === 0) captureInk(view.currentStroke);
+      }
+      const long = view.currentStroke;
+      const lastLive = captureInk(long);
+      penEvent("pointerup", 404, x, y, 0);
+      const completed = view.data.elements.at(-1);
+      if (completed.id !== long.id || completed.points.length < 300 || !lastLive.some(Boolean)) throw new Error("lost long stroke");
+      view.strokePathCache.delete(completed.id);
+      const rebuilt = captureInk(completed);
+      longLiftDiffs.push(lastLive.reduce((sum, px, i) => sum + Number(px !== rebuilt[i]), 0));
       plugin.settings.brushes[kind] = original;
     }
     // Zoom then complete two strokes synchronously, without a presentation frame between them.
@@ -1327,7 +1342,7 @@ try {
       contSnappedBeforeMove,
       contCanceledAfterMove,
       contRawAppended,
-      contCommittedRaw, liftDiffs, shortInk,
+      contCommittedRaw, liftDiffs, longLiftDiffs, shortInk,
       paperActionIcon,
       settingsActionIcon,
       popoverCardsOk,
@@ -1386,12 +1401,15 @@ try {
   assert.equal(featureResult.darkInkCheck.exportIsDark, true, "PNG export in dark mode must follow current dark screen background");
   // Phase 1 Handwriting Quality Assertions
   const iq = featureResult.inkQualityCheck;
-  assert.ok(iq.minCornerDist < 1.8, `calligraphy smoothing must preserve sharp 90deg corners: minCornerDist=${iq.minCornerDist}`);
-  assert.ok(iq.stabJitter < iq.rawJitter * 0.65, `stabilization must reduce hand jitter: stab=${iq.stabJitter} raw=${iq.rawJitter}`);
-  assert.ok(iq.velRatio >= 1.22, `constant-pressure stroke must modulate width by speed: velRatio=${iq.velRatio}`);
-  assert.ok(iq.fastEndR < iq.fastMidR * 0.55, `fast flick-out stroke must taper cleanly: end=${iq.fastEndR} mid=${iq.fastMidR}`);
-  assert.ok(iq.slowEndR > iq.fastEndR * 1.35, `slow deliberate stop must stay fuller than fast flick: slow=${iq.slowEndR} fast=${iq.fastEndR}`);
-  assert.equal(iq.calCrackPixels, 0, `thick calligraphy zigzag must have zero white cracks: cracks=${iq.calCrackPixels}`);
+  for (const sample of [iq, iq.paper]) {
+    assert.ok(sample.minCornerDist < 1.8, `calligraphy smoothing must preserve sharp 90deg corners: minCornerDist=${sample.minCornerDist}`);
+    assert.ok(sample.stabJitter < sample.rawJitter * 0.65, `stabilization must reduce hand jitter: stab=${sample.stabJitter} raw=${sample.rawJitter}`);
+    assert.ok(sample.velRatio >= 1.22, `constant-pressure stroke must modulate width by speed: velRatio=${sample.velRatio}`);
+    assert.ok(sample.fastEndR < sample.fastMidR * 0.55, `fast flick-out stroke must taper cleanly: end=${sample.fastEndR} mid=${sample.fastMidR}`);
+    assert.ok(sample.slowEndR > sample.fastEndR * 1.35, `slow deliberate stop must stay fuller than fast flick: slow=${sample.slowEndR} fast=${sample.fastEndR}`);
+    assert.equal(sample.calCrackPixels, 0, `thick calligraphy zigzag must have zero white cracks: cracks=${sample.calCrackPixels}`);
+  }
+  console.log(label, "paper", iq.paper);
   assert.equal(iq.rtCalEngine, "calligraphy", "serialization must preserve inkEngine on calligraphy strokes");
   assert.equal(iq.rtCalStab, 0.55, "serialization must preserve stabilization");
   assert.equal(iq.rtCalTaper, 0.7, "serialization must preserve taper");
@@ -1483,9 +1501,10 @@ try {
   assert.equal(featureResult.contSnappedBeforeMove, true, "Second Hold-to-Shape stroke must enter snap preview before continued move");
   assert.equal(featureResult.contCanceledAfterMove, true, "Continuing to draw past cancel threshold must cancel Hold-to-Shape preview");
   assert.equal(featureResult.contRawAppended, true, "Continued move after canceling preview must append raw stroke sample");
+  assert.deepEqual(featureResult.longLiftDiffs, [0, 0], "multi-chunk live ink must match cold reconstruction");
   assert.deepEqual(featureResult.liftDiffs, [0, 0], "pen and ballpoint must match final ink at lift");
   assert.deepEqual(featureResult.shortInk, [2, 1, 2, 2, 0, 0], "zoom defers both sub-frame marks until settle without a scene rebuild");
-  console.log(label, { calCrackPixels: iq.calCrackPixels, liftDiffs: featureResult.liftDiffs, shortInk: featureResult.shortInk });
+  console.log(label, { calCrackPixels: iq.calCrackPixels, liftDiffs: featureResult.liftDiffs, longLiftDiffs: featureResult.longLiftDiffs, shortInk: featureResult.shortInk });
   assert.equal(featureResult.contCommittedRaw, true, "Pen-up after canceling preview must commit full raw stroke without losing samples");
   assert.equal(featureResult.paperActionIcon, "sticky-note", "Paper header button must use sticky-note paper icon");
   assert.equal(featureResult.settingsActionIcon, "settings", "Settings header button must use settings gear icon");

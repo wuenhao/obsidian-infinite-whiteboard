@@ -1,3 +1,4 @@
+import { isPaperStroke, versionStrokeId } from "../rendering/ink-version";
 import { deepClone } from "../model/clone";
 import * as obsidian from "obsidian";
 import {
@@ -2198,7 +2199,8 @@ export class InfiniteBoardView extends FileView {
     darkCanvas: boolean,
     editingId: string | null,
     dragSet: ReadonlySet<string> | null,
-    connectedDragIds: ReadonlySet<string> | null
+    connectedDragIds: ReadonlySet<string> | null,
+    cacheClip?: Bounds
   ): void {
     const useLod = zoom <= 0.35 && elements.length >= 250;
     const minStepSq = useLod ? (0.75 / Math.max(0.05, zoom)) ** 2 : 0;
@@ -2218,7 +2220,7 @@ export class InfiniteBoardView extends FileView {
       if (element.id === this.currentStroke?.id) continue;
       if (dragSet?.has(element.id)) continue;
       if (connectedDragIds?.has(element.id)) continue;
-      if (useLod && element.type === "stroke") {
+      if (useLod && element.type === "stroke" && !isPaperStroke(element.id)) {
         const brush = resolveBrushForStroke(element, this.plugin.settings);
         const size = brush.size;
         if (brush.kind !== "highlighter" && brush.opacity >= 0.999 && size * zoom <= 1.8) {
@@ -2267,6 +2269,8 @@ export class InfiniteBoardView extends FileView {
         }
       }
       flushBatch();
+      if (cacheClip && element.type === "stroke" && element.brush?.inkEngine &&
+          !this.spatialIndex.strokeHitsCache(element, cacheClip)) continue;
       visitElement(element, {
         image: (image) => this.drawImage(context, image),
         stroke: (stroke) => this.drawStroke(context, stroke, darkCanvas),
@@ -2340,7 +2344,11 @@ export class InfiniteBoardView extends FileView {
           : -1;
         const visible = this.visibleElements(cacheCamera, cacheCssW, cacheCssH);
         const zoom = cacheCamera?.zoom ?? this.data.camera.zoom;
-        this.drawStaticElements(context, visible, zoom, darkCanvas, editingId, dragSet, connectedDragIds);
+        const clip = cacheCamera && cacheCssW && cacheCssH ? {
+          minX: (-cacheCamera.x - 2) / zoom, minY: (-cacheCamera.y - 2) / zoom,
+          maxX: (cacheCssW - cacheCamera.x + 2) / zoom, maxY: (cacheCssH - cacheCamera.y + 2) / zoom
+        } : undefined;
+        this.drawStaticElements(context, visible, zoom, darkCanvas, editingId, dragSet, connectedDragIds, clip);
       },
       drawDynamicWorld: (context) => {
         const editingId = this.textEditorOverlay?.activeElementId() ?? null;
@@ -2496,7 +2504,7 @@ export class InfiniteBoardView extends FileView {
     const kind: BrushKind = this.tool === "ballpoint" || this.tool === "highlighter" ? this.tool : "pen";
     const brush = deepClone(this.plugin.settings.brushes[kind]);
     const stroke: Stroke = {
-      id: makeId("stroke"),
+      id: versionStrokeId(makeId("stroke"), isCalligraphyBrush(brush) && brush.opacity === 1),
       type: "stroke",
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),

@@ -1,4 +1,4 @@
-import { BoardElement } from "../model/types";
+import { BoardElement, Stroke } from "../model/types";
 import { Bounds, boundsIntersect, elementBounds } from "../selection/geometry";
 
 interface CellRange {
@@ -141,6 +141,24 @@ export class ElementSpatialIndex {
 
   boundsOf(id: string): Bounds | undefined {
     return this.records.get(id)?.bounds;
+  }
+
+  // The asset query intentionally prefetches 80 CSS px beyond the cache.
+  // Avoid compiling expensive offscreen ink in that band or in forced selections.
+  strokeHitsCache(stroke: Stroke, clip: Bounds): boolean {
+    const record = this.records.get(stroke.id);
+    if (!record || record.element !== stroke) return true;
+    const b = record.bounds;
+    if (boundsIntersect(b, clip)) return true;
+    // Include pressure expansion and spline overshoot. Uniform Catmull-Rom's
+    // negative weights sum to at most 1/8. Centripetal tangents are bounded
+    // by twice the chord, with Hermite tangent weights summing to <= 1/4.
+    const w = b.maxX - b.minX, h = b.maxY - b.minY;
+    const r = stroke.brush?.size ?? stroke.size;
+    const extra = stroke.brush?.inkEngine === "calligraphy" ? Math.hypot(w, h) / 2 : 0;
+    const dx = r + (extra || w / 8), dy = r + (extra || h / 8);
+    return b.minX - dx <= clip.maxX && b.maxX + dx >= clip.minX &&
+      b.minY - dy <= clip.maxY && b.maxY + dy >= clip.minY;
   }
 
   private removeCells(id: string): void {

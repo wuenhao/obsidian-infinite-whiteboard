@@ -1,3 +1,4 @@
+import { isPaperStroke, versionStrokeId } from "../rendering/ink-version";
 import { deepClone } from "../model/clone";
 import { App, Notice, Platform, TFile } from "obsidian";
 import { t } from "../i18n";
@@ -989,7 +990,7 @@ export class SelectionActionsController {
     const idMap = new Map<string, string>();
     const clones = sources.map((source): BoardElement => {
       const element = deepClone(source);
-      element.id = makeId(element.type);
+      element.id = versionStrokeId(makeId(element.type), element.type === "stroke" && isPaperStroke(element.id));
       idMap.set(source.id, element.id);
       element.createdAt = now;
       element.updatedAt = now;

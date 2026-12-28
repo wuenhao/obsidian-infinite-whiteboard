@@ -15,7 +15,9 @@ import { ZH } from "../src/i18n/zh";
 import { EN } from "../src/i18n/en";
 import { SCHEMA_VERSION } from "../src/model/types";
 import { mergeSettings } from "../src/plugin/settings";
-import { buildCalligraphyGeometry, computeCalligraphyRadii, geometryToPaths, resampleCentripetal } from "../src/rendering/ink-engine";
+import { appendFoldedCapsules } from "../src/rendering/folded-capsules";
+import { isPaperStroke, versionStrokeId } from "../src/rendering/ink-version";
+import { PaperStrokePath, buildCalligraphyGeometry, computeCalligraphyRadii, geometryToPaths, resampleCentripetal } from "../src/rendering/ink-engine";
 import { getFoldedCapsuleGeometry, pressureOutline, pressureScale, resampleCenterline, smoothCenterline, stabilizePressure } from "../src/rendering/stroke-geometry";
 import { ActiveStrokeCache, LiveStrokeBounds, outlineToPath } from "../src/rendering/active-stroke-cache";
 import { resolveBrushForStroke } from "../src/rendering/canvas-painter";
@@ -4340,6 +4342,86 @@ test("ActiveStrokeCache latches stroke-wide hasStylusPressure across baked chunk
   } finally {
     if (prevPath2D === undefined) delete (globalThis as { Path2D?: unknown }).Path2D;
     else (globalThis as { Path2D?: unknown }).Path2D = prevPath2D;
+  }
+});
+
+test("cold scene clip skips prefetched strokes but retains edge ink and unknown bounds", () => {
+  const index = new ElementSpatialIndex();
+  const outside = lineStroke("prefetch", 152, 165);
+  const edge = lineStroke("edge", 101, 130);
+  index.rebuild([outside, edge]);
+  const clip = { minX: 0, minY: 0, maxX: 100, maxY: 100 };
+  assert.equal(index.strokeHitsCache(outside, clip), false);
+  assert.equal(index.strokeHitsCache(edge, clip), true);
+  assert.equal(index.strokeHitsCache({ ...outside }, clip), true);
+});
+
+test("paper renderer survives splitting without changing legacy IDs or raw samples", () => {
+  for (const paper of [false, true]) {
+    const stroke = lineStroke(versionStrokeId("stroke-original", paper), 0, 100);
+    const original = deepClone(stroke);
+    const result = eraseStrokeAt(stroke, { x: 50, y: 0 }, 9, () => "stroke-split");
+    assert.equal(result.fragments.length, 2);
+    assert.equal(result.fragments[0].id, stroke.id);
+    assert.equal(isPaperStroke(result.fragments[1].id), paper);
+    assert.deepEqual(stroke, original);
+  }
+});
+
+test("paper ink has deterministic prefix, final up-sample and cold geometry across frame cadences", () => {
+  const previous = globalThis.Path2D;
+  class RecordedPath {
+    commands: number[][] = [];
+    moveTo(...args: number[]) { this.commands.push([1, ...args]); }
+    lineTo(...args: number[]) { this.commands.push([2, ...args]); }
+    quadraticCurveTo(...args: number[]) { this.commands.push([3, ...args]); }
+    arc(...args: number[]) { this.commands.push([4, ...args]); }
+    closePath() { this.commands.push([5]); }
+    addPath(path: RecordedPath) { this.commands.push(...path.commands); }
+  }
+  (globalThis as { Path2D?: unknown }).Path2D = RecordedPath;
+  try {
+    const brush = { ...mergeSettings(null).brushes.pen, size: 13.5, pressure: "strong" as const,
+      inkEngine: "calligraphy" as const, stabilization: 0.38, taper: 0.65 };
+    const points = Array.from({ length: 322 }, (_, i) => ({
+      x: i * 2, y: 15 * Math.sin(i / 9), time: i * 4, pressure: i < 30 ? 0.2 : 0.85
+    }));
+    // Compare flattened commands, since reordering subpaths can change edge pixels
+    // even when coverage and nonzero winding are mathematically equivalent.
+    const indices = Array.from({ length: 35 }, (_, i) => i);
+    const radii = indices.map(i => 2 + i / 35);
+    const plain = new Path2D(), packed = new Path2D();
+    appendFoldedCapsules(plain, points, radii, indices, false);
+    appendFoldedCapsules(packed, points, radii, indices, true);
+    assert.deepEqual(packed, plain, "packing must preserve every disk and inter-pack bridge in order");
+    const original = deepClone(points);
+    const cold = new PaperStrokePath().finish(points, brush);
+    const replayed = [...points.slice(0, 128), ...points.slice(126)];
+    assert.deepEqual(new PaperStrokePath().finish(replayed, brush), cold);
+    const retrace = points.slice(126, 128).map(p => ({ ...p, time: p.time + 8 }));
+    const genuine = new PaperStrokePath().finish([...points.slice(0, 128), ...retrace], brush);
+    assert.ok(genuine.paths.length > 1, "forward-time retraces cross the chunk boundary");
+    for (const step of [7, 61, 129]) {
+      const stroke = lineStroke(versionStrokeId("stroke-new", true), 0, 1);
+      stroke.points = [];
+      const cache = new ActiveStrokeCache();
+      let prefix: Path2D | undefined;
+      for (let i = 0; i < points.length - 1; i += step) {
+        stroke.points.push(...points.slice(i, Math.min(i + step, points.length - 1)));
+        const live = cache.resolve(stroke, brush);
+        prefix ??= live.bakedPaths[0];
+        if (prefix) assert.equal(live.bakedPaths[0], prefix);
+      }
+      stroke.points.push(points[points.length - 1]);
+      const completed = cache.takeExact(stroke, brush);
+      assert.ok(prefix);
+      assert.equal(completed?.paths[0], prefix);
+      assert.deepEqual(completed, cold);
+    }
+    assert.deepEqual(points, original);
+  } finally {
+    if (previous === undefined) delete (globalThis as { Path2D?: unknown }).Path2D;
+    else globalThis.Path2D = previous;
   }
 });
 

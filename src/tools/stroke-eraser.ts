@@ -1,3 +1,4 @@
+import { isPaperStroke, versionStrokeId } from "../rendering/ink-version";
 import { Point, ScreenPoint, Stroke } from "../model/types";
 import { hitTestElement } from "../selection/geometry";
 
@@ -125,7 +126,7 @@ export function eraseStrokeAt(
   return {
     changed: true,
     fragments: pointFragments.map((points, index) => ({
-      id: index === 0 ? stroke.id : makeFragmentId(),
+      id: index === 0 ? stroke.id : versionStrokeId(makeFragmentId(), isPaperStroke(stroke.id)),
       type: "stroke",
       createdAt: stroke.createdAt,
       updatedAt,

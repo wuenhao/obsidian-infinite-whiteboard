@@ -72,7 +72,7 @@ function drawLiveBrushPreview(canvas: HTMLCanvasElement, brush: BrushConfig, dar
   ctx.save();
   ctx.globalAlpha = previewBrush.opacity;
   if (isCalligraphyBrush(previewBrush)) {
-    const built = buildCalligraphyPath(PREVIEW_SAMPLE_POINTS, previewBrush, true);
+    const built = buildCalligraphyPath(PREVIEW_SAMPLE_POINTS, previewBrush, { paper: brush.opacity === 1 });
     ctx.fillStyle = displayColor;
     ctx.fill(built.path);
   } else if (previewBrush.pressure !== "off") {

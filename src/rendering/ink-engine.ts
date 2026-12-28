@@ -1,6 +1,8 @@
+import { appendFoldedCapsules } from "./folded-capsules";
 import { BrushConfig, Point, Stroke } from "../model/types";
 import { strokeCompositeOperation } from "./stroke-paint";
-import { ActiveStrokeCache } from "./active-stroke-cache";
+import { isPaperStroke } from "./ink-version";
+import type { ActiveStrokeCache } from "./active-stroke-cache";
 
 export interface CalligraphyGeometry {
   samples: Point[];
@@ -10,9 +12,13 @@ export interface CalligraphyGeometry {
   left?: Point[];
   right?: Point[];
   foldedFlags?: Uint8Array;
+  paper?: boolean;
 }
 
 export interface CalligraphyBuildOptions {
+  paper?: boolean;
+  // Inclusive input knots. Neighbours outside this window only guide the filter.
+  core?: readonly [number, number];
   isComplete?: boolean;
   entryTaper?: boolean;
   exitTaper?: boolean;
@@ -157,6 +163,33 @@ export function smoothCalligraphyPoints(points: readonly Point[], stabilization 
   return out;
 }
 
+// Symmetric local smoothing avoids tracking lag. Weight by chord length so a
+// pause or uneven Pencil cadence cannot pull a straight line toward either end.
+function smoothPaperPoints(points: readonly Point[], stabilization: number, chord: number): Point[] {
+  let src = points.slice();
+  const gain = 0.12 + 0.36 * clamp(stabilization, 0, 1);
+  for (let pass = 0; pass < 2; pass++) {
+    const dst = src.slice();
+    for (let i = 1; i < src.length - 1; i++) {
+      const a = src[i - 1], p = src[i], b = src[i + 1];
+      const l = Math.hypot(a.x - p.x, a.y - p.y);
+      const r = Math.hypot(b.x - p.x, b.y - p.y);
+      if (l + r < 1e-5) continue;
+      const incoming = findChordDir(src, i, -1, chord, 8);
+      const outgoing = findChordDir(src, i, 1, chord, 8);
+      const dot = incoming && outgoing ? incoming.x * outgoing.x + incoming.y * outgoing.y : 1;
+      // Suppress tiny backtracks at contact while leaving a deliberate hook intact.
+      const contact = i < 4 && l + r < 0.65 * chord && Math.hypot(b.x - a.x, b.y - a.y) < 0.7 * (l + r);
+      const f = contact ? 0.72 : gain * (0.12 + 0.88 * smoothstep(0.05, 0.72, dot));
+      const t = l / (l + r);
+      dst[i] = { ...p, x: p.x + (a.x + (b.x - a.x) * t - p.x) * f,
+        y: p.y + (a.y + (b.y - a.y) * t - p.y) * f };
+    }
+    src = dst;
+  }
+  return src;
+}
+
 function centripetalCatmullRomAt(
   p0: Point,
   p1: Point,
@@ -188,7 +221,7 @@ function centripetalCatmullRomAt(
  * Centripetal Catmull-Rom spline resampling (alpha = 0.5) prevents cusps and
  * self-intersection loops around sharp Chinese character joints.
  */
-export function resampleCentripetal(points: readonly Point[], spacing: number, maxSamples = MAX_CALLIGRAPHY_SAMPLES * 2): Point[] {
+export function resampleCentripetal(points: readonly Point[], spacing: number, maxSamples = MAX_CALLIGRAPHY_SAMPLES * 2, knots?: number[]): Point[] {
   if (points.length < 2) return points.map((p) => ({ ...p }));
   const safeSpacing = Math.max(0.45, spacing);
   const hardLimit = Math.max(64, maxSamples);
@@ -204,12 +237,13 @@ export function resampleCentripetal(points: readonly Point[], spacing: number, m
     source = strided;
   }
 
+  const stepLimit = knots ? 10 : 48;
   let totalLength = 0;
   let estimatedSteps = 0;
   for (let i = 0; i < source.length - 1; i++) {
     const segLen = Math.hypot(source[i + 1].x - source[i].x, source[i + 1].y - source[i].y);
     if (Number.isFinite(segLen)) totalLength += segLen;
-    estimatedSteps += Math.max(1, Math.min(48, Math.ceil((Number.isFinite(segLen) ? segLen : 0) / safeSpacing)));
+    estimatedSteps += Math.max(1, Math.min(stepLimit, Math.ceil((Number.isFinite(segLen) ? segLen : 0) / safeSpacing)));
   }
 
   const effectiveSpacing = estimatedSteps > budget
@@ -221,6 +255,7 @@ export function resampleCentripetal(points: readonly Point[], spacing: number, m
   const result: Point[] = [];
   for (let i = 0; i < source.length - 1; i++) {
     if (result.length >= budget) break;
+    knots?.push(result.length);
     const p1 = source[i];
     const p2 = source[i + 1];
     const p0 = i > 0 ? source[i - 1] : { x: p1.x * 2 - p2.x, y: p1.y * 2 - p2.y, pressure: p1.pressure, time: p1.time };
@@ -233,7 +268,7 @@ export function resampleCentripetal(points: readonly Point[], spacing: number, m
     const remainingSegs = source.length - 1 - i;
     const remainingBudget = budget - result.length;
     const rawSteps = Number.isFinite(segLen)
-      ? Math.max(1, Math.min(48, Math.ceil(segLen / effectiveSpacing)))
+      ? Math.max(1, Math.min(stepLimit, Math.ceil(segLen / effectiveSpacing)))
       : 1;
     const steps = scaleSteps
       ? Math.max(1, Math.min(rawSteps, Math.max(1, remainingBudget - (remainingSegs - 1))))
@@ -251,6 +286,7 @@ export function resampleCentripetal(points: readonly Point[], spacing: number, m
       });
     }
   }
+  knots?.push(result.length);
   result.push({ ...source[source.length - 1] });
   return result;
 }
@@ -312,6 +348,15 @@ export function computeCalligraphyRadii(
     }
   }
   if (n > 1) rawSpeed[0] = rawSpeed[1];
+  if (options.paper) {
+    // Individual interpolated timestamps can be <0.25ms. Use a short
+    // arc-length window so fast flicks keep their speed through a bend.
+    for (let i = 0; i < n; i++) {
+      const a = Math.max(0, i - 3), b = Math.min(n - 1, i + 3);
+      const dt = samples[b].time - samples[a].time;
+      if (dt > 0.25) rawSpeed[i] = clamp((arc[b] - arc[a]) / dt, 0, 3.2);
+    }
+  }
   const totalLen = arc[n - 1];
 
   // Smooth speed with a lightweight EMA.
@@ -346,7 +391,9 @@ export function computeCalligraphyRadii(
       signal = 1 - 0.58 * Math.pow(vNorm, 0.85);
     }
     const scale = brush.pressure === "off" ? 1 : range.min + (range.max - range.min) * clamp(signal, 0, 1);
-    rawRadii[i] = baseRadius * scale;
+    // Soft ballpoint keeps a full ink line even on light strokes.
+    rawRadii[i] = baseRadius * (options.paper && brush.kind === "ballpoint" && brush.pressure === "soft"
+      ? 1.025 + (scale - 1) * 0.78 : scale);
   }
 
   // Natural entry & exit taper, scaled down cleanly for tiny dots.
@@ -375,7 +422,11 @@ export function computeCalligraphyRadii(
         exitVCount += 1;
       }
       const exitV = exitVCount > 0 ? exitVSum / exitVCount : 0;
-      const flickFactor = clamp((exitV - 0.15) / 0.85, 0, 1);
+      let flickFactor = clamp((exitV - 0.15) / 0.85, 0, 1);
+      if (options.paper && brush.kind === "pen") {
+        const release = filteredP[tailFrom] - filteredP[n - 1];
+        flickFactor = Math.max(smoothstep(0, 1, flickFactor), smoothstep(0.06, 0.35, release));
+      }
 
       const fullExitDist = Math.min(
         totalLen * (0.16 + 0.18 * flickFactor),
@@ -387,7 +438,9 @@ export function computeCalligraphyRadii(
       );
 
       const exitDist = isComplete ? fullExitDist : Math.min(totalLen * 0.14, fullExitDist * 0.35);
-      const exitMin = isComplete ? fullExitMin : Math.max(0.45, 1 - (1 - fullExitMin) * 0.45);
+      const tip = options.paper && brush.kind === "pen"
+        ? fullExitMin * (1 - 0.35 * taper * flickFactor) : fullExitMin;
+      const exitMin = isComplete ? tip : Math.max(0.45, 1 - (1 - fullExitMin) * 0.45);
       for (let i = n - 1; i >= 0; i--) {
         const distFromEnd = totalLen - arc[i];
         if (distFromEnd >= exitDist) break;
@@ -421,18 +474,28 @@ export function buildCalligraphyGeometry(
 ): CalligraphyGeometry {
   const opts: CalligraphyBuildOptions = typeof options === "boolean" ? { isComplete: options } : options;
   const cornerChord = Math.max(5.5, brush.size * 1.4);
-  const stabilized = smoothCalligraphyPoints(points, brush.stabilization ?? (brush.kind === "pen" ? 0.38 : 0.48), cornerChord);
+  const stabilization = brush.stabilization ?? (brush.kind === "pen" ? 0.38 : 0.48);
+  const stabilized = opts.paper ? smoothPaperPoints(points, stabilization, cornerChord)
+    : smoothCalligraphyPoints(points, stabilization, cornerChord);
   const baseSpacing = calligraphySpacing(brush.size);
   let polyLen = 0;
   for (let i = 1; i < stabilized.length; i++) {
     polyLen += Math.hypot(stabilized[i].x - stabilized[i - 1].x, stabilized[i].y - stabilized[i - 1].y);
   }
   const spacing = Math.max(baseSpacing, polyLen / MAX_CALLIGRAPHY_SAMPLES);
-  const samples = resampleCentripetal(stabilized, spacing);
+  const knots: number[] | undefined = opts.paper ? [] : undefined;
+  let samples = resampleCentripetal(stabilized, spacing, undefined, knots);
   if (samples.length < 2) {
     return { samples, radii: samples.map(() => Math.max(0.25, brush.size / 2)), outline: samples.map((p) => ({ ...p })), hasFold: false };
   }
-  const radii = computeCalligraphyRadii(samples, brush, opts);
+  let radii = computeCalligraphyRadii(samples, brush, opts);
+  if (opts.core && knots) {
+    // Keep the seam inside both paths, away from either rounded cap.
+    const from = Math.max(0, knots[opts.core[0]] - 2);
+    const to = knots[opts.core[1]] + 3;
+    samples = samples.slice(from, to);
+    radii = radii.slice(from, to);
+  }
 
   const tangentSpan = Math.max(1, Math.min(3, Math.round(1.6 / Math.max(0.45, spacing))));
   const left: Point[] = [];
@@ -505,10 +568,12 @@ export function buildCalligraphyGeometry(
   }
 
   const outline: Point[] = [...left];
-  const capSteps = 6;
+  const capSteps = opts.paper ? 12 : 6;
   const end = samples[samples.length - 1];
   const endBefore = samples[samples.length - 2];
-  const endAngle = Math.atan2(end.y - endBefore.y, end.x - endBefore.x);
+  const edge = left[left.length - 1];
+  const endAngle = opts.paper ? Math.atan2(end.x - edge.x, edge.y - end.y)
+    : Math.atan2(end.y - endBefore.y, end.x - endBefore.x);
   const endR = radii[radii.length - 1];
   for (let step = 1; step <= capSteps; step++) {
     const angle = endAngle + Math.PI / 2 - (Math.PI * step) / capSteps;
@@ -517,52 +582,15 @@ export function buildCalligraphyGeometry(
   for (let i = right.length - 2; i >= 0; i--) outline.push(right[i]);
   const start = samples[0];
   const startAfter = samples[1];
-  const startAngle = Math.atan2(startAfter.y - start.y, startAfter.x - start.x);
+  const startAngle = opts.paper ? Math.atan2(start.x - left[0].x, left[0].y - start.y)
+    : Math.atan2(startAfter.y - start.y, startAfter.x - start.x);
   const startR = radii[0];
   for (let step = 1; step <= capSteps; step++) {
     const angle = startAngle - Math.PI / 2 - (Math.PI * step) / capSteps;
     outline.push({ ...start, x: start.x + Math.cos(angle) * startR, y: start.y + Math.sin(angle) * startR });
   }
 
-  return { samples, radii, outline, hasFold, left, right, foldedFlags };
-}
-
-function appendFoldedCapsules(path: Path2D, samples: readonly Point[], radii: readonly number[], indices: readonly number[]): void {
-  for (let k = 0; k < indices.length; k++) {
-    const idx = indices[k];
-    const p = samples[idx];
-    const r = radii[idx];
-    if (r <= 0) continue;
-    path.moveTo(p.x + r, p.y);
-    path.arc(p.x, p.y, r, 0, Math.PI * 2, false);
-    path.closePath();
-  }
-  for (let k = 0; k < indices.length - 1; k++) {
-    const i0 = indices[k];
-    const i1 = indices[k + 1];
-    const p0 = samples[i0];
-    const p1 = samples[i1];
-    const r0 = radii[i0];
-    const r1 = radii[i1];
-    const dx = p1.x - p0.x;
-    const dy = p1.y - p0.y;
-    const dist = Math.hypot(dx, dy);
-    if (dist > Math.abs(r1 - r0) + 1e-4) {
-      const ux = dx / dist;
-      const uy = dy / dist;
-      const sinA = clamp((r0 - r1) / dist, -1, 1);
-      const cosA = Math.sqrt(Math.max(0, 1 - sinA * sinA));
-      const n1x = ux * sinA - uy * cosA;
-      const n1y = uy * sinA + ux * cosA;
-      const n2x = ux * sinA + uy * cosA;
-      const n2y = uy * sinA - ux * cosA;
-      path.moveTo(p0.x + n2x * r0, p0.y + n2y * r0);
-      path.lineTo(p1.x + n2x * r1, p1.y + n2y * r1);
-      path.lineTo(p1.x + n1x * r1, p1.y + n1y * r1);
-      path.lineTo(p0.x + n1x * r0, p0.y + n1y * r0);
-      path.closePath();
-    }
-  }
+  return { samples, radii, outline, hasFold, left, right, foldedFlags, paper: opts.paper };
 }
 
 function collectFoldedIndices(samples: readonly Point[], radii: readonly number[]): number[] {
@@ -586,17 +614,19 @@ function appendSmoothRibbonSpanCW(
   left: readonly Point[],
   right: readonly Point[],
   startIdx: number,
-  endIdx: number
+  endIdx: number,
+  paper: boolean
 ): void {
   if (endIdx <= startIdx) return;
   const pts: Point[] = [];
   // Top/right edge forward (startIdx -> endIdx)
   for (let i = startIdx; i <= endIdx; i++) pts.push(right[i]);
   // Clockwise end cap (endAngle - PI/2 -> endAngle + PI/2)
-  const capSteps = 6;
+  const capSteps = paper ? 12 : 6;
   const end = samples[endIdx];
   const endBefore = samples[Math.max(startIdx, endIdx - 1)];
-  const endAngle = Math.atan2(end.y - endBefore.y, end.x - endBefore.x);
+  const endAngle = paper ? Math.atan2(end.x - left[endIdx].x, left[endIdx].y - end.y)
+    : Math.atan2(end.y - endBefore.y, end.x - endBefore.x);
   const endR = radii[endIdx];
   for (let step = 1; step <= capSteps; step++) {
     const angle = endAngle - Math.PI / 2 + (Math.PI * step) / capSteps;
@@ -607,7 +637,8 @@ function appendSmoothRibbonSpanCW(
   // Clockwise start cap (startAngle + PI/2 -> startAngle + 3*PI/2)
   const start = samples[startIdx];
   const startAfter = samples[Math.min(endIdx, startIdx + 1)];
-  const startAngle = Math.atan2(startAfter.y - start.y, startAfter.x - start.x);
+  const startAngle = paper ? Math.atan2(start.x - left[startIdx].x, left[startIdx].y - start.y)
+    : Math.atan2(startAfter.y - start.y, startAfter.x - start.x);
   const startR = radii[startIdx];
   for (let step = 1; step <= capSteps; step++) {
     const angle = startAngle + Math.PI / 2 + (Math.PI * step) / capSteps;
@@ -653,7 +684,7 @@ function appendHybridFoldedStroke(
       const b = i - 1;
       const s = Math.max(0, a - 1);
       const e = Math.min(n - 1, b + 1);
-      appendSmoothRibbonSpanCW(path, samples, radii, left, right, s, e);
+      appendSmoothRibbonSpanCW(path, samples, radii, left, right, s, e, !!geom.paper);
     } else {
       const c = i;
       while (i < n && mask[i]) i += 1;
@@ -751,6 +782,78 @@ export function buildCalligraphyPaths(
   };
 }
 
+// Paper v1 uses identical windows for live, lift, reload and export. Every
+// prefix has fixed lookahead regardless of event coalescing or frame cadence.
+export class PaperStrokePath {
+  private readonly pending: Point[] = [];
+  private readonly bakedPaths: Path2D[] = [];
+  private scanned = 0;
+  private peakTime = -Infinity;
+  private tail?: ReturnType<typeof buildCalligraphyPaths>;
+  private minPressure = 1;
+  private maxPressure = 0;
+
+  // A coalesced batch may start by replaying earlier Pencil samples. Only
+  // suppress exact repeats across a clock rewind, never a genuine retrace.
+  private replay(points: Point[], i: number): boolean {
+    const p = points[i];
+    if (p.time > this.peakTime) {
+      this.peakTime = p.time;
+      return false;
+    }
+    if (p.time === this.peakTime && points[i - 1]?.time === p.time) return false;
+    for (let j = i - 1; j >= 0 && j >= i - 8; j--) {
+      const q = points[j];
+      if (q.time === p.time && q.x === p.x && q.y === p.y && q.pressure === p.pressure) return true;
+    }
+    return false;
+  }
+
+  private build(brush: BrushConfig, start: number, end: number, last: boolean) {
+    const slice = last ? this.pending : this.pending.slice(0, end + 17);
+    // Only latch pressure through the current window, independent of how
+    // many additional points were delivered by this particular event.
+    let min = this.minPressure, max = this.maxPressure;
+    for (const p of slice) {
+      const v = Number.isFinite(p.pressure) ? clamp(p.pressure, 0.02, 1) : 0.35;
+      min = Math.min(min, v);
+      max = Math.max(max, v);
+    }
+    if (!last) {
+      this.minPressure = min;
+      this.maxPressure = max;
+    }
+    return buildCalligraphyPaths(slice, brush, {
+      paper: true, core: [start, end], entryTaper: !start,
+      exitTaper: last, hasStylusPressure: max - min > 0.04
+    });
+  }
+
+  resolve(points: Point[], brush: BrushConfig) {
+    let start = this.bakedPaths.length ? 16 : 0;
+    for (; this.scanned < points.length; this.scanned++) {
+      if (this.replay(points, this.scanned)) continue;
+      this.pending.push(points[this.scanned]);
+      this.tail = undefined;
+      // 96 settled intervals, 16 neighbours on each side, 32 left for the tip.
+      if (this.pending.length - start > 128) {
+        const end = start + 96;
+        this.bakedPaths.push(...this.build(brush, start, end, false).paths);
+        this.pending.splice(0, end - 16);
+        start = 16;
+      }
+    }
+    this.tail ??= this.build(brush, start, this.pending.length - 1, true);
+    const { paths, outlineCount } = this.tail;
+    return { bakedPaths: this.bakedPaths, tailPath: paths[0], tailParts: paths, outlineCount };
+  }
+
+  finish(points: Point[], brush: BrushConfig) {
+    const { bakedPaths, tailParts, outlineCount } = this.resolve(points, brush);
+    return { paths: bakedPaths.concat(tailParts), outlineCount };
+  }
+}
+
 type CalligraphyCacheEntry = { pointCount: number; path: Path2D; paths?: Path2D[] };
 
 export function drawCalligraphyStroke(
@@ -794,7 +897,9 @@ export function drawCalligraphyStroke(
   if (isComplete && cached?.pointCount === stroke.points.length) {
     paths = cached.paths ?? [cached.path];
   } else {
-    const built = (isComplete && activeStrokeCache?.takeExact(stroke)) || buildCalligraphyPaths(stroke.points, brush, isComplete);
+    const built = (isComplete && activeStrokeCache?.takeExact(stroke, brush)) ||
+      (isPaperStroke(stroke.id) ? new PaperStrokePath().finish(stroke.points, brush)
+        : buildCalligraphyPaths(stroke.points, brush, isComplete));
     paths = built.paths;
     outlineCount = built.outlineCount;
     if (isComplete) {
