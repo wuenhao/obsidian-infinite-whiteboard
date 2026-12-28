@@ -5680,30 +5680,94 @@ function smoothCalligraphyPoints(points, stabilization = 0.38, cornerChord = 6.5
   return out;
 }
 function smoothPaperPoints(points, stabilization, chord) {
-  let src = points.slice();
-  const gain = 0.12 + 0.36 * clamp(stabilization, 0, 1);
-  for (let pass = 0; pass < 2; pass++) {
-    const dst = src.slice();
-    for (let i = 1; i < src.length - 1; i++) {
-      const a = src[i - 1], p = src[i], b = src[i + 1];
-      const l = Math.hypot(a.x - p.x, a.y - p.y);
-      const r = Math.hypot(b.x - p.x, b.y - p.y);
-      if (l + r < 1e-5) continue;
-      const incoming = findChordDir(src, i, -1, chord, 8);
-      const outgoing = findChordDir(src, i, 1, chord, 8);
-      const dot = incoming && outgoing ? incoming.x * outgoing.x + incoming.y * outgoing.y : 1;
-      const contact = i < 4 && l + r < 0.65 * chord && Math.hypot(b.x - a.x, b.y - a.y) < 0.7 * (l + r);
-      const f = contact ? 0.72 : gain * (0.12 + 0.88 * smoothstep(0.05, 0.72, dot));
+  const n = points.length;
+  const stab = clamp(stabilization, 0, 1);
+  if (n < 3 || stab <= 1e-3) return points.slice();
+  const arc = new Array(n).fill(0);
+  for (let i = 1; i < n; i++) {
+    arc[i] = arc[i - 1] + Math.hypot(points[i].x - points[i - 1].x, points[i].y - points[i - 1].y);
+  }
+  const macroChord = Math.max(10, chord * 1.6);
+  const cornerStrength = new Array(n).fill(0);
+  cornerStrength[0] = 1;
+  cornerStrength[n - 1] = 1;
+  for (let i = 1; i < n - 1; i++) {
+    const incoming = findChordDir(points, i, -1, macroChord, 6);
+    const outgoing = findChordDir(points, i, 1, macroChord, 6);
+    let corner = 0;
+    if (incoming && outgoing) {
+      const dot = incoming.x * outgoing.x + incoming.y * outgoing.y;
+      corner = 1 - smoothstep(0.22, 0.6, dot);
+    }
+    const prev = points[i - 1];
+    const curr = points[i];
+    const dt = Math.max(0, curr.time - prev.time);
+    const dist2 = Math.hypot(curr.x - prev.x, curr.y - prev.y);
+    if (dt > 65 && dist2 / Math.max(1, dt) < 0.06) {
+      corner = Math.max(corner, 0.85);
+    }
+    cornerStrength[i] = corner;
+  }
+  const R = Math.min(8, Math.max(2, Math.round(2 + 6 * stab)));
+  const sigmaArc = 2 + 18 * Math.pow(stab, 1.2);
+  const sigmaIdx = 1 + 5 * Math.pow(stab, 1.1);
+  const invTwoSigmaArcSq = 0.5 / (sigmaArc * sigmaArc);
+  const invTwoSigmaIdxSq = 0.5 / (sigmaIdx * sigmaIdx);
+  const strength = smoothstep(0, 0.08, stab);
+  const dst = points.slice();
+  for (let i = 1; i < n - 1; i++) {
+    const p = points[i];
+    const a = points[i - 1];
+    const b = points[i + 1];
+    const l = Math.hypot(a.x - p.x, a.y - p.y);
+    const r = Math.hypot(b.x - p.x, b.y - p.y);
+    if (stab > 0.05 && i < 4 && l + r > 1e-5 && l + r < 0.65 * chord && Math.hypot(b.x - a.x, b.y - a.y) < 0.7 * (l + r)) {
       const t2 = l / (l + r);
       dst[i] = {
         ...p,
-        x: p.x + (a.x + (b.x - a.x) * t2 - p.x) * f,
-        y: p.y + (a.y + (b.y - a.y) * t2 - p.y) * f
+        x: p.x + (a.x + (b.x - a.x) * t2 - p.x) * 0.72,
+        y: p.y + (a.y + (b.y - a.y) * t2 - p.y) * 0.72
       };
+      continue;
     }
-    src = dst;
+    const mix = (1 - cornerStrength[i]) * strength;
+    if (mix <= 1e-3) continue;
+    const avail = Math.min(R, i, n - 1 - i);
+    let sumW = 1;
+    let sumX = p.x;
+    let sumY = p.y;
+    let leftBarrier = 1;
+    let rightBarrier = 1;
+    const centerArc = arc[i];
+    for (let d = 1; d <= avail; d++) {
+      const li = i - d;
+      leftBarrier *= 1 - 0.9 * cornerStrength[li];
+      if (leftBarrier > 1e-3) {
+        const dsL = centerArc - arc[li];
+        const wL = leftBarrier * Math.exp(-(dsL * dsL * invTwoSigmaArcSq + d * d * invTwoSigmaIdxSq));
+        sumW += wL;
+        sumX += points[li].x * wL;
+        sumY += points[li].y * wL;
+      }
+      const ri = i + d;
+      rightBarrier *= 1 - 0.9 * cornerStrength[ri];
+      if (rightBarrier > 1e-3) {
+        const dsR = arc[ri] - centerArc;
+        const wR = rightBarrier * Math.exp(-(dsR * dsR * invTwoSigmaArcSq + d * d * invTwoSigmaIdxSq));
+        sumW += wR;
+        sumX += points[ri].x * wR;
+        sumY += points[ri].y * wR;
+      }
+    }
+    const avgX = sumX / sumW;
+    const avgY = sumY / sumW;
+    dst[i] = {
+      ...p,
+      x: p.x + (avgX - p.x) * mix,
+      y: p.y + (avgY - p.y) * mix
+    };
   }
-  return src;
+  return dst;
 }
 function centripetalCatmullRomAt(p0, p1, p2, p3, t0, t1, t2, t3, u) {
   const lerpPt = (ax, ay, bx, by, ta, tb) => {
@@ -15787,21 +15851,15 @@ var import_obsidian14 = require("obsidian");
 function isConfigurableTool(tool) {
   return tool === "ballpoint" || tool === "pen" || tool === "highlighter" || tool === "laser" || tool === "eraser" || tool === "select";
 }
-var PREVIEW_SAMPLE_POINTS = [
-  { x: 18, y: 44, pressure: 0.22, time: 0 },
-  { x: 34, y: 34, pressure: 0.42, time: 28 },
-  { x: 56, y: 21, pressure: 0.68, time: 58 },
-  { x: 82, y: 17, pressure: 0.85, time: 92 },
-  { x: 112, y: 26, pressure: 0.72, time: 130 },
-  { x: 140, y: 38, pressure: 0.48, time: 162 },
-  { x: 162, y: 42, pressure: 0.78, time: 205 },
-  { x: 188, y: 29, pressure: 0.66, time: 242 },
-  { x: 214, y: 18, pressure: 0.82, time: 278 },
-  { x: 238, y: 36, pressure: 0.64, time: 312 },
-  { x: 256, y: 45, pressure: 0.44, time: 334 },
-  { x: 278, y: 36, pressure: 0.28, time: 350 },
-  { x: 298, y: 22, pressure: 0.14, time: 362 }
-];
+var PREVIEW_SAMPLE_POINTS = Array.from({ length: 33 }, (_, i) => {
+  const t2 = i / 32;
+  const x = 18 + t2 * 282;
+  const baseY = 32 - 14 * Math.sin(t2 * Math.PI * 2) + 4 * Math.sin(t2 * Math.PI * 4);
+  const edgeFade = Math.sin(t2 * Math.PI);
+  const tremor = edgeFade * 2.1 * Math.sin(i * 1.45) + edgeFade * 0.7 * Math.cos(i * 2.3);
+  const pressure = i < 25 ? 0.24 + 0.62 * Math.sin(i / 24 * Math.PI * 0.85) : Math.max(0.12, 0.65 * (1 - (i - 24) / 9));
+  return { x, y: baseY + tremor, pressure, time: i * 11 };
+});
 function drawLiveBrushPreview(canvas, brush2, darkCanvas) {
   const ctx = canvas.getContext("2d");
   if (!ctx) return;

@@ -31,7 +31,7 @@ import { isExternalContent, serializeBoard, serializeBoardUncached } from "../sr
 import { boundsIntersect, boxBottomRotationHandlePoint, boxHandlePoints, boxLocalToWorld, computeOrthogonalConnectorPoints, elementBounds, elementIntersectsBounds, elementIntersectsLasso, hitTestElement, imageCropHandlePoints, imageRotationHandlePoint, lineEndpoints, orthogonalConnectorPolylines, resizeBoxFromHandle, resizeImageFromHandle, scaleElementFromAnchor, supportsQuickAddHandles, syncConnectedShapes, syncConnectorGeometry, translateElement, updateLineEndpoint } from "../src/selection/geometry";
 import { computeAlignmentGuides } from "../src/selection/alignment-guides";
 import { createConnectorElement, createShapeElement, flipConnectorDirection, planQuickAdd } from "../src/selection/flowchart";
-import { BoardImage, BoardNoteCard, BoardShape, BoardText, Stroke } from "../src/model/types";
+import { BoardImage, BoardNoteCard, BoardShape, BoardText, Point, Stroke } from "../src/model/types";
 import { alignElements, cropImage, cropImageFromHandle, distributeElements, reorderElements, resetImageCrop, rotateBoxFromBottomHandle, rotateBoxToPoint, rotateImage, rotateImageToPoint, snapRotationAngle } from "../src/selection/operations";
 import { handleBoardKeyDown } from "../src/view/board-keyboard-shortcuts";
 import { buildNoteExcerpt } from "../src/assets/note-excerpt";
@@ -4541,7 +4541,94 @@ test("paper ink has deterministic prefix, final up-sample and cold geometry acro
     assert.deepEqual(points, original);
   } finally {
     if (previous === undefined) delete (globalThis as { Path2D?: unknown }).Path2D;
-    else globalThis.Path2D = previous;
+    else (globalThis as { Path2D?: unknown }).Path2D = previous;
+  }
+});
+
+test("stabilization smoothly damps multi-sample hand tremor for pen and ballpoint while preserving corners and chunk seams", () => {
+  const lateralStd = (pts: readonly Point[]) => {
+    const mid = pts.slice(Math.floor(pts.length * 0.25), Math.ceil(pts.length * 0.75));
+    const ys = mid.map((p) => p.y);
+    const mean = ys.reduce((a, b) => a + b, 0) / ys.length;
+    return Math.sqrt(ys.reduce((a, y) => a + (y - mean) * (y - mean), 0) / ys.length);
+  };
+  for (const period of [12, 16]) {
+    const wobble = Array.from({ length: 84 }, (_, i) => ({
+      x: 10 + i * 2.5,
+      y: 50 + 3 * Math.sin((i * Math.PI * 2) / period),
+      pressure: 0.5,
+      time: i * 8
+    }));
+    const rawStd = lateralStd(wobble);
+    for (const kind of ["pen", "ballpoint"] as const) {
+      const baseBrush = {
+        ...mergeSettings(null).brushes[kind],
+        size: kind === "pen" ? 3.6 : 2.2,
+        pressure: "standard" as const,
+        inkEngine: "calligraphy" as const,
+        taper: 0
+      };
+      const stds = [0, 0.38, 0.7, 1].map((stab) => {
+        const geom = buildCalligraphyGeometry(wobble, { ...baseBrush, stabilization: stab }, { paper: true });
+        return lateralStd(geom.samples);
+      });
+      // 0% stabilization must preserve raw stroke amplitude (allowing slight arc-length resampling weighting).
+      assert.ok(Math.abs(stds[0] - rawStd) < 0.15, `${kind} p=${period}: 0% must stay raw (${stds[0]} vs ${rawStd})`);
+      // Strictly monotonic damping as stabilization increases.
+      assert.ok(stds[1] < stds[0] && stds[2] < stds[1] && stds[3] < stds[2], `${kind} p=${period}: must decrease monotonically ${stds.join(" -> ")}`);
+      if (period === 12) {
+        assert.ok(stds[3] < rawStd * 0.30, `${kind} p=${period}: 100% must cut tremor >70% (${stds[3]} vs ${rawStd})`);
+      }
+    }
+  }
+
+  // Sharp 90° corner must stay crisp even at 100% stabilization.
+  const corner: Point[] = [];
+  for (let i = 0; i <= 14; i++) corner.push({ x: 20 + i * 4, y: 20, pressure: 0.6, time: i * 10 });
+  for (let i = 1; i <= 14; i++) corner.push({ x: 76, y: 20 + i * 4, pressure: 0.6, time: (14 + i) * 10 });
+  for (const kind of ["pen", "ballpoint"] as const) {
+    const brush = { ...mergeSettings(null).brushes[kind], stabilization: 1 };
+    const geom = buildCalligraphyGeometry(corner, brush, { paper: true });
+    const minCornerDist = Math.min(...geom.samples.map((p) => Math.hypot(p.x - 76, p.y - 20)));
+    assert.ok(minCornerDist < 1.0, `${kind} 100% stabilization rounded 90° corner: ${minCornerDist}`);
+  }
+
+  // Chunked live vs cold PaperStrokePath must stay bit-identical across stab=0, 0.48, 1.0.
+  const previous = (globalThis as { Path2D?: unknown }).Path2D;
+  class RecordingPath2D {
+    commands: Array<[string, ...unknown[]]> = [];
+    moveTo(...args: unknown[]) { this.commands.push(["M", ...args]); }
+    lineTo(...args: unknown[]) { this.commands.push(["L", ...args]); }
+    quadraticCurveTo(...args: unknown[]) { this.commands.push(["Q", ...args]); }
+    arc(...args: unknown[]) { this.commands.push(["A", ...args]); }
+    closePath() { this.commands.push(["Z"]); }
+    addPath(p: RecordingPath2D) { this.commands.push(...p.commands); }
+  }
+  (globalThis as { Path2D?: unknown }).Path2D = RecordingPath2D;
+  try {
+    const longPts = Array.from({ length: 322 }, (_, i) => ({
+      x: i * 2.2,
+      y: 25 + 14 * Math.sin(i / 11) + 2.5 * Math.sin((i * Math.PI * 2) / 12),
+      time: i * 6,
+      pressure: 0.3 + 0.5 * Math.abs(Math.sin(i / 18))
+    }));
+    for (const stab of [0, 0.48, 1]) {
+      const brush = { ...mergeSettings(null).brushes.ballpoint, stabilization: stab };
+      const cold = new PaperStrokePath().finish(longPts, brush);
+      const stroke = lineStroke(versionStrokeId("stroke-stab", true), 0, 1);
+      stroke.points = [];
+      const cache = new ActiveStrokeCache();
+      for (let i = 0; i < longPts.length - 1; i += 29) {
+        stroke.points.push(...longPts.slice(i, Math.min(i + 29, longPts.length - 1)));
+        cache.resolve(stroke, brush);
+      }
+      stroke.points.push(longPts[longPts.length - 1]);
+      const completed = cache.takeExact(stroke, brush);
+      assert.deepEqual(completed, cold, `PaperStrokePath chunk mismatch at stab=${stab}`);
+    }
+  } finally {
+    if (previous === undefined) delete (globalThis as { Path2D?: unknown }).Path2D;
+    else (globalThis as { Path2D?: unknown }).Path2D = previous;
   }
 });
 

@@ -26,22 +26,18 @@ export interface BrushPanelActions {
   applyPreset(preset: BrushPreset): void;
 }
 
-/** Realistic synthetic handwriting sample: gentle entry -> firm curve -> crisp sweep -> flick-out tail. */
-const PREVIEW_SAMPLE_POINTS: readonly Point[] = [
-  { x: 18, y: 44, pressure: 0.22, time: 0 },
-  { x: 34, y: 34, pressure: 0.42, time: 28 },
-  { x: 56, y: 21, pressure: 0.68, time: 58 },
-  { x: 82, y: 17, pressure: 0.85, time: 92 },
-  { x: 112, y: 26, pressure: 0.72, time: 130 },
-  { x: 140, y: 38, pressure: 0.48, time: 162 },
-  { x: 162, y: 42, pressure: 0.78, time: 205 },
-  { x: 188, y: 29, pressure: 0.66, time: 242 },
-  { x: 214, y: 18, pressure: 0.82, time: 278 },
-  { x: 238, y: 36, pressure: 0.64, time: 312 },
-  { x: 256, y: 45, pressure: 0.44, time: 334 },
-  { x: 278, y: 36, pressure: 0.28, time: 350 },
-  { x: 298, y: 22, pressure: 0.14, time: 362 }
-];
+/** Dense synthetic handwriting sample with realistic subtle hand tremor so dragging Stabilization visibly responds. */
+const PREVIEW_SAMPLE_POINTS: readonly Point[] = Array.from({ length: 33 }, (_, i) => {
+  const t = i / 32;
+  const x = 18 + t * 282;
+  const baseY = 32 - 14 * Math.sin(t * Math.PI * 2.0) + 4 * Math.sin(t * Math.PI * 4.0);
+  const edgeFade = Math.sin(t * Math.PI);
+  const tremor = edgeFade * 2.1 * Math.sin(i * 1.45) + edgeFade * 0.7 * Math.cos(i * 2.3);
+  const pressure = i < 25
+    ? 0.24 + 0.62 * Math.sin((i / 24) * Math.PI * 0.85)
+    : Math.max(0.12, 0.65 * (1 - (i - 24) / 9));
+  return { x, y: baseY + tremor, pressure, time: i * 11 };
+});
 
 function drawLiveBrushPreview(canvas: HTMLCanvasElement, brush: BrushConfig, darkCanvas: boolean): void {
   const ctx = canvas.getContext("2d");

@@ -163,31 +163,111 @@ export function smoothCalligraphyPoints(points: readonly Point[], stabilization 
   return out;
 }
 
-// Symmetric local smoothing avoids tracking lag. Weight by chord length so a
-// pause or uneven Pencil cadence cannot pull a straight line toward either end.
+// Symmetric, corner-clamped Gaussian stabilizer with strictly finite support
+// (R <= 8 plus corner lookup maxSteps = 6 -> 14 <= PaperStrokePath's 16-pt halo),
+// guaranteeing bit-identical chunk seams while smoothing real multi-sample tremor.
 function smoothPaperPoints(points: readonly Point[], stabilization: number, chord: number): Point[] {
-  let src = points.slice();
-  const gain = 0.12 + 0.36 * clamp(stabilization, 0, 1);
-  for (let pass = 0; pass < 2; pass++) {
-    const dst = src.slice();
-    for (let i = 1; i < src.length - 1; i++) {
-      const a = src[i - 1], p = src[i], b = src[i + 1];
-      const l = Math.hypot(a.x - p.x, a.y - p.y);
-      const r = Math.hypot(b.x - p.x, b.y - p.y);
-      if (l + r < 1e-5) continue;
-      const incoming = findChordDir(src, i, -1, chord, 8);
-      const outgoing = findChordDir(src, i, 1, chord, 8);
-      const dot = incoming && outgoing ? incoming.x * outgoing.x + incoming.y * outgoing.y : 1;
-      // Suppress tiny backtracks at contact while leaving a deliberate hook intact.
-      const contact = i < 4 && l + r < 0.65 * chord && Math.hypot(b.x - a.x, b.y - a.y) < 0.7 * (l + r);
-      const f = contact ? 0.72 : gain * (0.12 + 0.88 * smoothstep(0.05, 0.72, dot));
-      const t = l / (l + r);
-      dst[i] = { ...p, x: p.x + (a.x + (b.x - a.x) * t - p.x) * f,
-        y: p.y + (a.y + (b.y - a.y) * t - p.y) * f };
-    }
-    src = dst;
+  const n = points.length;
+  const stab = clamp(stabilization, 0, 1);
+  if (n < 3 || stab <= 0.001) return points.slice();
+
+  const arc = new Array<number>(n).fill(0);
+  for (let i = 1; i < n; i++) {
+    arc[i] = arc[i - 1] + Math.hypot(points[i].x - points[i - 1].x, points[i].y - points[i - 1].y);
   }
-  return src;
+
+  // Macroscopic corner & dwell detection so small ballpoint tremors are never
+  // mistaken for sharp corners while real 90° joints stay razor sharp.
+  const macroChord = Math.max(10, chord * 1.6);
+  const cornerStrength = new Array<number>(n).fill(0);
+  cornerStrength[0] = 1;
+  cornerStrength[n - 1] = 1;
+  for (let i = 1; i < n - 1; i++) {
+    const incoming = findChordDir(points, i, -1, macroChord, 6);
+    const outgoing = findChordDir(points, i, 1, macroChord, 6);
+    let corner = 0;
+    if (incoming && outgoing) {
+      const dot = incoming.x * outgoing.x + incoming.y * outgoing.y;
+      corner = 1 - smoothstep(0.22, 0.60, dot);
+    }
+    const prev = points[i - 1];
+    const curr = points[i];
+    const dt = Math.max(0, curr.time - prev.time);
+    const dist = Math.hypot(curr.x - prev.x, curr.y - prev.y);
+    if (dt > 65 && dist / Math.max(1, dt) < 0.06) {
+      corner = Math.max(corner, 0.85);
+    }
+    cornerStrength[i] = corner;
+  }
+
+  const R = Math.min(8, Math.max(2, Math.round(2 + 6 * stab)));
+  const sigmaArc = 2.0 + 18.0 * Math.pow(stab, 1.2);
+  const sigmaIdx = 1.0 + 5.0 * Math.pow(stab, 1.1);
+  const invTwoSigmaArcSq = 0.5 / (sigmaArc * sigmaArc);
+  const invTwoSigmaIdxSq = 0.5 / (sigmaIdx * sigmaIdx);
+  const strength = smoothstep(0, 0.08, stab);
+
+  const dst = points.slice();
+  for (let i = 1; i < n - 1; i++) {
+    const p = points[i];
+    const a = points[i - 1];
+    const b = points[i + 1];
+    const l = Math.hypot(a.x - p.x, a.y - p.y);
+    const r = Math.hypot(b.x - p.x, b.y - p.y);
+    // Suppress tiny micro-backtracks at touchdown when stabilization is active.
+    if (stab > 0.05 && i < 4 && l + r > 1e-5 && l + r < 0.65 * chord && Math.hypot(b.x - a.x, b.y - a.y) < 0.7 * (l + r)) {
+      const t = l / (l + r);
+      dst[i] = {
+        ...p,
+        x: p.x + (a.x + (b.x - a.x) * t - p.x) * 0.72,
+        y: p.y + (a.y + (b.y - a.y) * t - p.y) * 0.72
+      };
+      continue;
+    }
+
+    const mix = (1 - cornerStrength[i]) * strength;
+    if (mix <= 0.001) continue;
+
+    // Symmetric half-window prevents straight segments near endpoints from drifting.
+    const avail = Math.min(R, i, n - 1 - i);
+    let sumW = 1;
+    let sumX = p.x;
+    let sumY = p.y;
+    let leftBarrier = 1;
+    let rightBarrier = 1;
+    const centerArc = arc[i];
+
+    for (let d = 1; d <= avail; d++) {
+      const li = i - d;
+      leftBarrier *= 1 - 0.9 * cornerStrength[li];
+      if (leftBarrier > 0.001) {
+        const dsL = centerArc - arc[li];
+        const wL = leftBarrier * Math.exp(-(dsL * dsL * invTwoSigmaArcSq + d * d * invTwoSigmaIdxSq));
+        sumW += wL;
+        sumX += points[li].x * wL;
+        sumY += points[li].y * wL;
+      }
+
+      const ri = i + d;
+      rightBarrier *= 1 - 0.9 * cornerStrength[ri];
+      if (rightBarrier > 0.001) {
+        const dsR = arc[ri] - centerArc;
+        const wR = rightBarrier * Math.exp(-(dsR * dsR * invTwoSigmaArcSq + d * d * invTwoSigmaIdxSq));
+        sumW += wR;
+        sumX += points[ri].x * wR;
+        sumY += points[ri].y * wR;
+      }
+    }
+
+    const avgX = sumX / sumW;
+    const avgY = sumY / sumW;
+    dst[i] = {
+      ...p,
+      x: p.x + (avgX - p.x) * mix,
+      y: p.y + (avgY - p.y) * mix
+    };
+  }
+  return dst;
 }
 
 function centripetalCatmullRomAt(
