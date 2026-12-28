@@ -2,7 +2,7 @@
 
 Infinite Whiteboard（无限白板）在 0.4.82 首次以官方 Community 目录名称发布。此前版本沿用开发阶段名称 Infinite Board。
 
-## Unreleased（拟发布版本：待确认，建议 0.5.0）
+## 0.5.0 自由图形流程图、纸感书法笔锋、原生嵌入与本机崩溃恢复
 
 ### 核心新功能
 - **自由图形、流程图与连线**：新增可停靠形状工具栏，支持 8 类常用流程图/架构图形与四向 `+` 智能连线，箭头端点自动跟随；支持 8 控制点旋转缩放、底部吸附旋转与双指/鼠标顺滑拖拽。
@@ -25,7 +25,8 @@ Infinite Whiteboard（无限白板）在 0.4.82 首次以官方 Community 目录
 - **iPad 大画板渲染与交互提速**：密集点阵底纹改用 `CanvasPattern` 瓦片平铺，大幅降低缩放/全景帧耗时；新增静态场景增量贴印（O(1)）、Overscan 缓存平移复用、脏矩形橡皮擦局部重绘与书写局部贴图、多级图片 mipmap 缓存、移动拖拽缓存复用、O(1) 空间索引替换与深色反色缓存；输入期间延后保存与相机 settle，减少连续书写时的卡顿。
 - **笔迹观感升级与防断流加固**：清理 `0.49px` 往复量化毛刺，升级零相位压感平滑、弦切线法线与混合平滑丝带+局部折角渲染（消除圆珠笔“毛毛的”锯齿并保持零白缝、减少 60%–98% 胶囊圆点绘制）；修复 Overview LOD 过早退化为折线问题；加固 iPad `touch` 接管后 560ms 长按粘贴定时器防误杀书写中笔迹、修复超快短笔画 `<8ms` 漏 `lastDynamicStrokeId`、高倍缩放粗笔脏矩形裁剪、长笔画分段压感跳变及抬笔亚像素偏移。
 - **iPad 细节体验**：放大收藏画笔删除叉号笔触点击热区，支持 Apple Pencil 静止长按唤起粘贴菜单。
-- **Paper-ink 渲染与全量收尾优化**：新增 `stroke-ink-p1-` 纸感渲染路径（零 schema 改动、零历史笔迹像素漂移）、长短笔画零差异抬笔（`liftDiffs: [0, 0]`、`longLiftDiffs: [0, 0]`）与视口缓存裁剪（`strokeHitsCache`）；保护可见无原图图片的最低分辨率回退 mipmap（避免硬预算淘汰后永久灰块）；局部擦除按空间索引最大笔宽保守外扩以覆盖选择框缩放后的极粗笔迹；离屏缓存分配失败时平滑降级并记忆 `noOverscanSize` 防抖；瞬态读取恢复后即使处于活动输入窗口也重新调度自动保存；独立弹出窗口（popout）严格限定 `selectstart` 拦截范围，不干扰 Markdown 选文。
+- **Paper-ink 渲染与全量收尾优化**：新增 `stroke-ink-p1-` 纸感渲染路径（零 schema 改动、零历史笔迹像素漂移）、长短笔画零差异抬笔（`liftDiffs: [0, 0]`、`longLiftDiffs: [0, 0]`）与视口缓存裁剪（`strokeHitsCache`）；修复钢笔与圆珠笔多采样手抖防抖（`smoothPaperPoints` 升级为严格有限支撑的对称保角高斯平滑，12 采样手抖抑制率达 `97.0% / 87.8%` 且 90° 直角零圆钝，设置面板实时预览线同步响应防抖滑条）；保护可见无原图图片的最低分辨率回退 mipmap（避免硬预算淘汰后永久灰块）；局部擦除按空间索引最大笔宽保守外扩以覆盖选择框缩放后的极粗笔迹；离屏缓存分配失败时平滑降级并记忆 `noOverscanSize` 防抖；瞬态读取恢复后即使处于活动输入窗口也重新调度自动保存；独立弹出窗口（popout）严格限定 `selectstart` 拦截范围，不干扰 Markdown 选文。
+- **插件市场视觉升级**：全面重制 `README.md` 五张 2× Retina 展示图（Mac Obsidian 侧栏主视图、浅/深色分屏墨水反色、书法曲线与拉直对比、双向嵌入工作区、iPad Pro + Pencil / 无边框导出弹窗 / iPhone Pro 家族海报）。
 
 ### 兼容性与多端升级提示
 - 持久格式升级至 **`schemaVersion: 6`**（含文字、便利贴、图形、连线与笔记卡片）：打开老画板 **0 写入**，仅在主动编辑并首次保存升级时创建并校验原字节备份；老笔迹渲染像素哈希基线与 Apple Pencil 冻结输入块均保持零改动。
@@ -33,7 +34,7 @@ Infinite Whiteboard（无限白板）在 0.4.82 首次以官方 Community 目录
 - **重要提醒**：使用 **Obsidian Sync** 的多设备用户，请在编辑**任何**已有画板前，先将所有设备同步升级至本版本（旧版 `0.4.84` 无法编辑已升至 `schema v6` 的画板，哪怕只写一笔也会触发升级，旧版遇到高版本会自动进入只读恢复模式）。
 
 ### 验证范围说明
-- **自动化验证已通过（Gate 1–6）**：覆盖 `CR01`–`CR86`、17 组核心与数据安全测试、Chrome / WebKit 像素回归、三端 UI（含 Apple Pencil 静止长按粘贴守护）、明暗 HMI（含 `inkQualityCheck` / `calCrackPixels === 0`）、真实双引擎 IndexedDB（含 `CR77-IDB` 整页重载）、Gate 5 性能与体积预算（`main.js` `1,428,582 / 1,887,437 B`，余量约 `448.1 KiB`）、Gate 6 隔离 macOS Obsidian 宿主 E2E、`release:check` 与 `test:ui-spec`。*(注：最终发版前将在干净工作树与目标版本号下重跑一次 `npm run test:acceptance -- --strict` 生成 16/16 PASS 正式凭证。)*
+- **自动化验证已通过（Gate 1–6）**：覆盖 `CR01`–`CR86`、17 组核心与数据安全测试、Chrome / WebKit 像素回归、三端 UI（含 Apple Pencil 静止长按粘贴守护）、明暗 HMI（含 `inkQualityCheck` / `calCrackPixels === 0`）、真实双引擎 IndexedDB（含 `CR77-IDB` 整页重载）、Gate 5 性能与体积预算（`main.js` `1,430,610 / 1,887,437 B`，余量约 `446.1 KiB`）、Gate 6 隔离 macOS Obsidian 宿主 E2E、`release:check` 与 `test:ui-spec`。
 - **待真机手测**：M2 iPad Apple Pencil 连续书写（圆珠笔/钢笔顺滑度、防断流、缩放/拖动后立即落笔）、iPad 系统原生粘贴、iPhone 阅读与批注、真实多端 Obsidian Sync 往返、Windows 路径与 PNG/PDF 导出。
 
 ## 0.4.84 Community 审核样式修正

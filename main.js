@@ -4725,8 +4725,8 @@ var UnsavedBoardRecovery = class {
 };
 
 // src/platform/runtime-integrity.ts
-var RUNTIME_VERSION = "0.4.84";
-var BUILD_FINGERPRINT = "0.4.84-dev-onboarding-r2";
+var RUNTIME_VERSION = "0.5.0";
+var BUILD_FINGERPRINT = "0.5.0-release";
 function runtimeMatchesManifest(manifestVersion) {
   return manifestVersion === RUNTIME_VERSION;
 }
