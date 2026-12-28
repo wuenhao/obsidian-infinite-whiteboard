@@ -2,9 +2,7 @@ import assert from "node:assert/strict";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { randomUUID } from "node:crypto";
-import { requireBranch } from "./install-safety.mjs";
 
-await requireBranch("dev");
 const target = process.argv[2] ?? "";
 assert.ok(isAbsolute(target), "usage: npm run test:vault -- <absolute NEW test Vault directory>");
 // Non-recursive creation refuses every existing Vault, including the daily one.
