@@ -140,6 +140,8 @@ export class DeleteElementsCommand implements Command<BoardData> {
 }
 
 export class InsertElementsCommand implements Command<BoardData> {
+  // recordApplied() also accepts strokes already inserted by the input handler.
+  private insertedIds: Set<string> | null = null;
   readonly label: string;
   readonly estimatedBytes: number;
   private readonly entries: IndexedElement[];
@@ -152,18 +154,21 @@ export class InsertElementsCommand implements Command<BoardData> {
 
   execute(state: BoardData): BoardData {
     const existing = new Set(state.elements.map((element) => element.id));
+    const inserted = new Set<string>();
     const elements = [...state.elements];
     for (const entry of [...this.entries].sort((a, b) => a.index - b.index)) {
       if (!existing.has(entry.element.id)) {
         existing.add(entry.element.id);
+        inserted.add(entry.element.id);
         elements.splice(Math.min(entry.index, elements.length), 0, deepClone(entry.element));
       }
     }
+    this.insertedIds = inserted;
     return { ...state, elements };
   }
 
   undo(state: BoardData): BoardData {
-    const ids = new Set(this.entries.map((entry) => entry.element.id));
+    const ids = this.insertedIds ?? new Set(this.entries.map((entry) => entry.element.id));
     return { ...state, elements: state.elements.filter((element) => !ids.has(element.id)) };
   }
 

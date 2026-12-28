@@ -82,25 +82,25 @@ function releaseEmbedImage(img: HTMLImageElement): void {
   img.src = "";
 }
 
-function downscaleEmbedImage(img: HTMLImageElement, maxDim = PREVIEW_WIDTH): HTMLImageElement | HTMLCanvasElement {
+function downscaleEmbedImage(img: HTMLImageElement, maxDim: number): HTMLImageElement | HTMLCanvasElement | null {
   const nw = img.naturalWidth;
   const nh = img.naturalHeight;
   const maxNatural = Math.max(nw, nh);
-  if (maxNatural <= maxDim || nw <= 0 || nh <= 0) return img;
+  if (nw <= 0 || nh <= 0) return null;
+  if (maxNatural <= maxDim) return img;
   const doc = img.ownerDocument ?? (typeof document !== "undefined" ? document : null);
-  if (!doc) return img;
+  if (!doc) return null;
   const scale = maxDim / maxNatural;
   const canvas = doc.createElement("canvas");
   canvas.width = Math.max(1, Math.round(nw * scale));
   canvas.height = Math.max(1, Math.round(nh * scale));
   const ctx = canvas.getContext("2d");
-  if (!ctx) return img;
+  if (!ctx) return null;
   ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-  releaseEmbedImage(img);
   return canvas;
 }
 
-function loadEmbedImage(app: App, path: string): Promise<HTMLImageElement | HTMLCanvasElement | null> {
+function loadEmbedImage(app: App, path: string, maxDim: number): Promise<HTMLImageElement | HTMLCanvasElement | null> {
   const file = app.vault.getAbstractFileByPath(path);
   if (!(file instanceof TFile)) return Promise.resolve(null);
   return new Promise((resolve) => {
@@ -112,12 +112,14 @@ function loadEmbedImage(app: App, path: string): Promise<HTMLImageElement | HTML
       window.clearTimeout(timer);
       img.onload = null;
       img.onerror = null;
-      if (!value) {
-        img.src = "";
-        resolve(null);
-        return;
+      let preview: HTMLImageElement | HTMLCanvasElement | null = null;
+      try {
+        if (value) preview = downscaleEmbedImage(value, maxDim);
+      } catch {
+        // A failed canvas allocation must not retain the full image or stall the queue.
       }
-      resolve(downscaleEmbedImage(value));
+      if (preview !== img) releaseEmbedImage(img);
+      resolve(preview);
     };
     const timer = window.setTimeout(() => finish(null), 4000);
     img.onload = () => finish(img.naturalWidth > 0 ? img : null);
@@ -126,7 +128,10 @@ function loadEmbedImage(app: App, path: string): Promise<HTMLImageElement | HTML
   });
 }
 
-const EMBED_MAX_IMAGES = 32;
+// Bound retained previews per embed, including square images. Decode in small
+// rolling batches so increasing the path count never increases concurrency.
+const EMBED_PIXEL_BUDGET = 8 * 1024 * 1024;
+const EMBED_IMAGE_CONCURRENCY = 2;
 const EMBED_MAX_NOTES = 64;
 const EMBED_CONCURRENCY = 4;
 
@@ -175,12 +180,12 @@ async function loadEmbedNotePreviews(
 }
 
 function releaseEmbedSource(src: HTMLImageElement | HTMLCanvasElement): void {
-  if (typeof HTMLCanvasElement !== "undefined" && src instanceof HTMLCanvasElement) {
+  if (!("naturalWidth" in src)) {
     src.width = 1;
     src.height = 1;
     return;
   }
-  releaseEmbedImage(src as HTMLImageElement);
+  releaseEmbedImage(src);
 }
 
 interface CachedEmbedImage {
@@ -406,32 +411,33 @@ export class BoardEmbedComponent extends MarkdownRenderChild implements Obsidian
       );
       renderBoardPreviewToCanvas(canvas, board, this.getSettings(), toEmbedImageMap(this.decodedImages), this.notePreviews);
 
-      const uniqueImagePaths = [...this.referencedImagePaths].slice(0, EMBED_MAX_IMAGES);
+      const uniqueImagePaths = [...this.referencedImagePaths];
+      const maxDim = Math.max(1, Math.min(PREVIEW_WIDTH,
+        Math.floor(Math.sqrt(EMBED_PIXEL_BUDGET / Math.max(1, uniqueImagePaths.length)))));
       const uniqueNotePaths = [...this.referencedNotePaths].slice(0, EMBED_MAX_NOTES);
       const nextImages = new Map<string, CachedEmbedImage>();
       const newlyLoaded: Array<HTMLImageElement | HTMLCanvasElement> = [];
 
-      const imageTask = runBounded(uniqueImagePaths, EMBED_CONCURRENCY, async (path) => {
+      // Recheck cached sizes when a board gains images and the per-path share shrinks.
+      for (const [path, cached] of this.decodedImages) {
+        const img = cached.img;
+        const dim = "naturalWidth" in img ? Math.max(img.naturalWidth, img.naturalHeight) : Math.max(img.width, img.height);
+        const file = this.referencedImagePaths.has(path) && this.app.vault.getAbstractFileByPath(path);
+        if (file instanceof TFile && file === cached.file && cached.mtime === (file.stat?.mtime ?? 0) && cached.size === (file.stat?.size ?? 0)
+            && dim > 0 && dim <= maxDim && (!("complete" in img) || img.complete)) {
+          nextImages.set(path, cached);
+        } else {
+          releaseEmbedSource(img);
+          this.decodedImages.delete(path);
+        }
+      }
+      const imageTask = runBounded(uniqueImagePaths, EMBED_IMAGE_CONCURRENCY, async (path) => {
+        if (nextImages.has(path)) return;
         const entry = this.app.vault.getAbstractFileByPath(path);
         if (!(entry instanceof TFile)) return;
         const mtime = entry.stat?.mtime ?? 0;
         const size = entry.stat?.size ?? 0;
-        const existing = this.decodedImages.get(path);
-        const existingReady = existing && (
-          (typeof HTMLCanvasElement !== "undefined" && existing.img instanceof HTMLCanvasElement && existing.img.width > 0) ||
-          ("complete" in existing.img && existing.img.complete && existing.img.naturalWidth > 0)
-        );
-        if (
-          existing &&
-          existing.file === entry &&
-          existing.mtime === mtime &&
-          existing.size === size &&
-          existingReady
-        ) {
-          nextImages.set(path, existing);
-          return;
-        }
-        const img = await loadEmbedImage(this.app, path);
+        const img = await loadEmbedImage(this.app, path, maxDim);
         if (!img) return;
         if (!stillCurrent()) {
           releaseEmbedSource(img);
@@ -449,9 +455,6 @@ export class BoardEmbedComponent extends MarkdownRenderChild implements Obsidian
       if (!stillCurrent()) {
         for (const img of newlyLoaded) releaseEmbedSource(img);
         return;
-      }
-      for (const [oldPath, oldEntry] of this.decodedImages) {
-        if (nextImages.get(oldPath)?.img !== oldEntry.img) releaseEmbedSource(oldEntry.img);
       }
       this.decodedImages = nextImages;
       this.notePreviews = nextNotes;

@@ -999,7 +999,7 @@ export class SelectionActionsController {
     const usedIds = new Set(this.host.getData().elements.map((el) => el.id));
     const clones = sources.map((source): BoardElement => {
       const element = deepClone(source);
-      const nextId = versionStrokeId(makeId(element.type, usedIds), element.type === "stroke" && isPaperStroke(element.id));
+      const nextId = makeId(versionStrokeId(element.type, element.type === "stroke" && isPaperStroke(element.id)), usedIds);
       usedIds.add(nextId);
       element.id = nextId;
       idMap.set(source.id, element.id);

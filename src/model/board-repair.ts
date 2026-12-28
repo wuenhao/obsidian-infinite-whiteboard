@@ -81,7 +81,7 @@ function repairStroke(value: UnknownRecord, seenIds: Set<string>, warnings: stri
   const now = new Date().toISOString();
   let id = typeof value.id === "string" && value.id ? value.id : makeId("stroke", seenIds);
   if (seenIds.has(id)) {
-    id = versionStrokeId(makeId("stroke", seenIds), isPaperStroke(id));
+    id = makeId(versionStrokeId("stroke", isPaperStroke(id)), seenIds);
     warnings.push(t("repair.duplicateStrokeId", { index: index + 1 }));
   }
   seenIds.add(id);

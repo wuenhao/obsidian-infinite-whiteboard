@@ -96,11 +96,26 @@ export default class InfiniteBoardPlugin extends Plugin {
 
   private async initCrashRecovery(): Promise<void> {
     await this.recoveryCoordinator.init(this.app, this.manifest.id, Boolean(Platform.isMobile));
-    const unresolved = await this.recoveryCoordinator.scanUnresolvedOnStartup(this.app);
-    if (!unresolved.length || this.welcomeService.unloading) return;
+    if (!this.welcomeService.unloading) await this.scanStartupRecovery();
+  }
+
+  private async scanStartupRecovery(): Promise<void> {
+    const { unresolved, readFailed } = await this.recoveryCoordinator.scanUnresolvedOnStartup(this.app);
+    if ((!unresolved.length && !readFailed) || this.welcomeService.unloading) return;
     this.startupRecoveryNotice?.hide();
     const frag = document.createDocumentFragment();
-    frag.createSpan({ text: `${t("modal.recoveryFoundNotice", { count: unresolved.length })} ` });
+    if (readFailed) {
+      frag.createSpan({ text: `${t("modal.recoveryReadError")} ` });
+      const retry = frag.createEl("button", { text: t("modal.recoveryRetry"), attr: { type: "button" } });
+      retry.addEventListener("click", () => {
+        if (this.welcomeService.unloading || retry.disabled) return;
+        retry.disabled = true;
+        notice.hide();
+        this.startupRecoveryNotice = null;
+        void this.scanStartupRecovery();
+      });
+    }
+    if (unresolved.length) frag.createSpan({ text: `${t("modal.recoveryFoundNotice", { count: unresolved.length })} ` });
     const btn = frag.createEl("button", { text: t("modal.recoveryViewBtn"), attr: { type: "button" } });
     const notice = new Notice(frag, 0);
     this.startupRecoveryNotice = notice;

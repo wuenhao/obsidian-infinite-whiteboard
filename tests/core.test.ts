@@ -791,6 +791,26 @@ test("scene cache reuse requires both valid content and an unchanged camera key"
   assert.equal(canReuseSceneCache(true, key, sceneCacheKey(2048, 1536, { x: 11, y: 20, zoom: 1 })), false);
 });
 
+test("M05 scene cache remembers failed overscan until viewport resize", () => {
+  const widths: number[] = [];
+  const surface = {
+    width: 0, height: 0,
+    getContext() { widths.push(this.width); return this.width === 900 ? null : {}; }
+  };
+  const source = { width: 800, height: 600, ownerDocument: { createElement: () => surface } } as unknown as HTMLCanvasElement;
+  const cache = new SceneCache();
+  const resolve = () => cache.resolve(source, { x: 0, y: 0, zoom: 1 }, () => {}, false, 50);
+  assert.equal(resolve().srcX, 0);
+  assert.equal(resolve().reused, true);
+  cache.invalidate();
+  assert.equal(resolve().srcX, 0);
+  assert.deepEqual(widths, [900, 800, 800]);
+  source.width = 810;
+  assert.equal(resolve().srcX, 50);
+  assert.equal(surface.width, 910);
+  cache.release();
+});
+
 test("scene cache builds once, reuses, invalidates and releases its backing canvas", () => {
   let builds = 0;
   let created = 0;
@@ -1741,6 +1761,44 @@ test("imported images use element history and preserve later edits on undo", () 
   assert.equal(board.elements[1], later);
   board = history.redo(board);
   assert.deepEqual(board.elements.map((element) => element.id), ["existing", "import-a", "import-b", "later"]);
+});
+
+test("R01 undo and redo own only successful inserts, including collisions with existing IDs", () => {
+  const original = lineStroke("A", 0, 10);
+  const board = { ...emptyBoard(), elements: [original] };
+  const command = new InsertElementsCommand([
+    { index: 0, element: lineStroke("A", 30, 40) },
+    { index: 1, element: lineStroke("B", 50, 60) }
+  ]);
+  const after = command.execute(board);
+  assert.deepEqual(after.elements.map(e => e.id), ["A", "B"]);
+  const undone = command.undo(after);
+  assert.deepEqual(undone.elements, [original]);
+  assert.deepEqual(command.undo(command.execute(undone)).elements, [original]);
+  const candidates: string[] = [];
+  const id = makeId(versionStrokeId("stroke", true), {
+    has: candidate => candidates.push(candidate) === 1
+  });
+  assert.equal(candidates.length, 2);
+  assert.ok(candidates.every(isPaperStroke));
+  assert.equal(id, candidates[1]);
+  if (typeof globalThis.crypto?.randomUUID === "function") {
+    assert.match(id, /^stroke-ink-p1-stroke-[a-f0-9-]{36}$/);
+  }
+});
+
+test("R05 spatial index tracks scaled stroke widths across edits and rebuilds", () => {
+  const index = new ElementSpatialIndex();
+  const stroke = lineStroke("wide", 0, 100);
+  index.rebuild([stroke]);
+  assert.ok(index.has(stroke.id));
+  index.upsert({ ...stroke, size: 420 });
+  assert.equal(index.maxStrokeWidth, 420);
+  index.replace(stroke.id, [lineStroke("fragment", 0, 10)]);
+  assert.ok(!index.has(stroke.id) && index.has("fragment"));
+  assert.ok(index.maxStrokeWidth >= 2);
+  index.rebuild([stroke]);
+  assert.equal(index.maxStrokeWidth, 2);
 });
 
 test("spatial index returns only elements intersecting queried cells", () => {
@@ -3571,6 +3629,67 @@ test("MAJOR-01 oversized visible image defers without reload thrash; MAJOR-03 fl
   const narrow = clampEditorAndDoneToVisualViewport(0, 0, 220, 100, 90, { left: 0, top: 0, width: 120, height: 400 }, { offsetLeft: 0, offsetTop: 0, width: 120, height: 300 }, { width: 64, height: 28 });
   assert.ok(narrow.h <= 96.01 && narrow.w <= 240.01, `CR50 narrow split-screen rotated AABB must fit inside 96x240: ${JSON.stringify(narrow)}`);
   assert.ok(narrow.doneX >= 12 - 0.5 && narrow.doneX + 64 <= 108 + 0.5, "CR50 narrow split-screen Done button must fit inside viewport");
+});
+
+test("R03 failed fallback allocation retries once without changing the visible set", () => {
+  for (const recovers of [true, false]) {
+    const retries: Array<() => void> = [];
+    const images: HTMLImageElement[] = [];
+    const doc = { createElement: () => ({
+      getContext: () => recovers && images.length > 1 ? { drawImage() {} } : null
+    }) };
+    const cache = new ImageAssetCache(
+      { resourceUrl: p => p, onReady() {} },
+      () => {
+        const img = { complete: true, naturalWidth: 2048, naturalHeight: 2048, ownerDocument: doc } as unknown as HTMLImageElement;
+        images.push(img);
+        return img;
+      },
+      { schedule: cb => retries.push(cb), cancel() {} },
+      { maxImages: 1, maxDecodedBytes: 1024, hardMaxDecodedBytes: 1024, maxMipmapBytes: 256 ** 2 * 4 }
+    );
+    cache.retainVisible(["large"]);
+    images[0].onload?.({} as Event);
+    assert.equal(retries.length, 1);
+    retries[0]();
+    images[1].onload?.({} as Event);
+    cache.retainVisible(["large"]);
+    assert.equal(Boolean(cache.getRenderSource("large", 100, 100)), recovers);
+    assert.equal(retries.length, 1);
+    assert.equal(images.length, 2);
+    cache.release();
+  }
+});
+
+test("R03 visible fallbacks survive competing large tiers and out-of-order loads", () => {
+  const doc = { createElement: () => ({ width: 0, height: 0, getContext: () => ({ drawImage() {} }) }) };
+  const images: HTMLImageElement[] = [];
+  const cache = new ImageAssetCache(
+    { resourceUrl: p => p, onReady() {} },
+    () => {
+      const img = { complete: true, naturalWidth: 2048, naturalHeight: 2048, ownerDocument: doc } as unknown as HTMLImageElement;
+      images.push(img);
+      return img;
+    },
+    { schedule: () => 1, cancel() {} },
+    { maxImages: 3, maxConcurrentLoads: 3, maxDecodedBytes: 16 * 1024 ** 2, hardMaxDecodedBytes: 16 * 1024 ** 2,
+      maxMipmapBytes: 3 * 256 ** 2 * 4 }
+  );
+  const paths = ["pending", "first", "second"];
+  cache.retainVisible(paths);
+  const settle = (i: number) => images[i].onload?.({} as Event);
+  settle(1);
+  settle(2);
+  assert.equal(cache.get("pending"), images[0], "do not evict an in-flight decode");
+  settle(0);
+  const floor = cache.getRenderSource("first", 100, 100) as HTMLCanvasElement;
+  assert.equal(floor.width, 256);
+  assert.equal(cache.getRenderSource("pending", 900, 900), images[0], "never return a discarded 1px canvas");
+  assert.equal(cache.getRenderSource("first", 100, 100), floor);
+  assert.equal(floor.width, 256);
+  cache.retainVisible(paths);
+  assert.equal(images.length, 3);
+  cache.release();
 });
 
 test("iPad multi-tier image mipmap reuses nearby tiers and survives hard-budget eviction", () => {

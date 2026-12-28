@@ -483,6 +483,41 @@ function makeBoardRaw(strokeId = "s1") {
     assert.equal(comp.decodedImages.size, 0, "CR76 (M7-04): deleted image must stay evicted from cache");
     comp.unload();
 
+    // R04: 33 distinct large images all get a budgeted preview, including the last path.
+    ctx.Image = class extends MockImage {
+      constructor() { super(); this.naturalWidth = this.naturalHeight = 4096; }
+    };
+    const manyBoard = M.emptyBoard();
+    for (let i = 1; i <= 33; i++) {
+      const path = `Boards/ImgRace.assets/${i}.png`;
+      appFiles.set(path, new TestFile(path));
+      manyBoard.elements.push({ ...board.elements[0], id: `image-${i}`, path, x: i * 110 });
+    }
+    app.vault.read = async () => M.serializeBoard(manyBoard);
+    const newEmbed = () => new M.BoardEmbedComponent({ app, containerEl: makeMockEl("span"), sourcePath: "Note.md" }, boardFile, "", () => M.DEFAULT_SETTINGS);
+    const many = newEmbed();
+    many.load();
+    await many.loadFile();
+    assert.equal(many.decodedImages.size, 33);
+    assert.ok(many.decodedImages.get(manyBoard.elements[32].path).img.width > 1);
+    const pixels = [...many.decodedImages.values()].reduce((sum, { img }) => sum + img.width * img.height, 0);
+    assert.ok(pixels <= 8 * 1024 * 1024);
+    assert.ok(createdImages.slice(-33).every(img => !img.src), "release oversized originals");
+    many.unload();
+
+    const previousCreate = ctx.document.createElement;
+    ctx.document.createElement = () => ({ getContext: () => null });
+    try {
+      const failed = newEmbed();
+      failed.load();
+      await failed.loadFile();
+      assert.equal(failed.decodedImages.size, 0);
+      assert.ok(createdImages.slice(-33).every(img => !img.src), "failed thumbnails must also release originals");
+      failed.unload();
+    } finally {
+      ctx.document.createElement = previousCreate;
+    }
+
     // MIN7-02: embedRegistry missing embedByExtension falls back cleanly to post-processor
     let fallbackRegistered = false;
     M.registerBoardEmbedProcessor({

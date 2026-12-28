@@ -2459,7 +2459,7 @@ export class InfiniteBoardView extends FileView {
     const kind: BrushKind = this.tool === "ballpoint" || this.tool === "highlighter" ? this.tool : "pen";
     const brush = deepClone(this.plugin.settings.brushes[kind]);
     const stroke: Stroke = {
-      id: versionStrokeId(makeId("stroke"), isCalligraphyBrush(brush) && brush.opacity === 1),
+      id: makeId(versionStrokeId("stroke", isCalligraphyBrush(brush) && brush.opacity === 1), this.spatialIndex),
       type: "stroke",
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
@@ -3113,6 +3113,12 @@ export class InfiniteBoardView extends FileView {
 
   private eraseSamplesAt(samples: readonly ScreenPoint[], radius: number): void {
     const dirtyOut: { bounds: Bounds | null } = { bounds: null };
+    // The eraser adds the source stroke's version after allocation. Reserve both
+    // possible forms until the batch is committed to the spatial index.
+    const fragments = new Set<string>();
+    const usedIds = {
+      has: (id: string) => fragments.has(id) || this.spatialIndex.has(id) || this.spatialIndex.has(versionStrokeId(id, true))
+    };
     const nextElements = eraseStrokeSamplesBatch(
       this.data.elements,
       samples,
@@ -3120,7 +3126,11 @@ export class InfiniteBoardView extends FileView {
       this.plugin.settings.eraser.mode === "stroke",
       this.spatialIndex,
       this.strokePathCache,
-      () => makeId("stroke"),
+      () => {
+        const id = makeId("stroke", usedIds);
+        fragments.add(id);
+        return id;
+      },
       dirtyOut
     );
     if (!nextElements) return;
@@ -3144,8 +3154,9 @@ export class InfiniteBoardView extends FileView {
         const paper = this.plugin.settings.paper;
         const paperColor = this.effectiveCanvasBackground();
         const darkCanvas = this.effectiveDarkCanvas();
-        // M04: include conservative pressure expansion & spline overshoot so adjacent thick strokes are never clipped.
-        const margin = Math.max(4 * cssW / (this.canvas.width * this.data.camera.zoom), 48);
+        // Selection scaling can exceed the brush UI limit. Include pressure
+        // overhang beyond the indexed half-width plus the device-pixel clip.
+        const margin = this.spatialIndex.maxStrokeWidth + 4 * cssW / (this.canvas.width * this.data.camera.zoom);
         const localElements = this.spatialIndex.query(this.data.elements, {
           minX: dirty.minX - margin, minY: dirty.minY - margin,
           maxX: dirty.maxX + margin, maxY: dirty.maxY + margin

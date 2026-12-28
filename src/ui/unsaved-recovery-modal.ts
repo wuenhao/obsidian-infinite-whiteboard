@@ -20,6 +20,13 @@ function draftsEqual(
   return a.elementId === b.elementId && a.text === b.text && a.draftRevision === b.draftRevision;
 }
 
+function sameRecoveryVersion(mem: UnsavedBoardSnapshot, snap: RecoverySnapshotV1): boolean {
+  const key = `${snap.writerId}:${snap.sessionId}`;
+  return (mem.key === key || mem.key.startsWith(`${key}::orphan::`)) &&
+    (mem.editRevision === snap.editRevision || (mem.editRevision === undefined && mem.mirrorId === snap.snapshotId)) &&
+    mem.sourcePath === snap.sourcePath && mem.raw === snap.raw && draftsEqual(mem.draft, snap.draft);
+}
+
 /** Recovery dialog supporting both persistent (IndexedDB) and in-memory snapshots. */
 export class UnsavedRecoveryModal extends Modal {
   constructor(
@@ -114,6 +121,8 @@ export class UnsavedRecoveryModal extends Modal {
       else persistedByPath.set(item.sourcePath, [item]);
     }
     const uniqueMemoryItems: UnsavedBoardSnapshot[] = [];
+    // Bind aliases to the exact objects verified for this rendering of the dialog.
+    const verifiedMirrors = new Map<UnsavedBoardSnapshot, string>();
     for (const mem of memoryItems) {
       const candidates = persistedByPath.get(mem.sourcePath);
       if (!candidates?.length || !this.coordinator) {
@@ -125,19 +134,13 @@ export class UnsavedRecoveryModal extends Modal {
       for (const meta of candidates) {
         if (meta.checksum !== memChecksum) continue;
         const fullSnap = await this.coordinator.readSnapshot(meta.snapshotId);
-        if (fullSnap && fullSnap.raw === mem.raw && draftsEqual(fullSnap.draft, mem.draft)) {
-          const expectedKey = `${fullSnap.writerId}:${fullSnap.sessionId}`;
-          const sameIdentity =
-            (mem.key === expectedKey || mem.key.startsWith(`${expectedKey}::orphan::`)) &&
-            (mem.editRevision === undefined || mem.editRevision === fullSnap.editRevision);
-          if (sameIdentity) {
-            if (mem.mirrorId && mem.mirrorId !== fullSnap.snapshotId) {
-              // M9-01: register verified duplicate alias if async stale linking previously failed.
-              this.coordinator.registerVerifiedDuplicateAlias(fullSnap.snapshotId, mem.mirrorId);
-            }
-            exactMatch = true;
-            break;
+        if (fullSnap && sameRecoveryVersion(mem, fullSnap)) {
+          verifiedMirrors.set(mem, fullSnap.snapshotId);
+          if (mem.mirrorId && mem.mirrorId !== fullSnap.snapshotId) {
+            this.coordinator.registerVerifiedDuplicateAlias(fullSnap.snapshotId, mem.mirrorId);
           }
+          exactMatch = true;
+          break;
         }
       }
       if (!exactMatch) uniqueMemoryItems.push(mem);
@@ -186,11 +189,12 @@ export class UnsavedRecoveryModal extends Modal {
         rowBusy = true;
         saveBtn.disabled = true;
         if (discardBtn) discardBtn.disabled = true;
-        const finishVerifiedRow = (snapshot: { sourcePath: string; raw: string; draft?: { elementId: string; text: string; draftRevision: number } } | null): void => {
+        const finishVerifiedRow = (snapshot: RecoverySnapshotV1 | null): void => {
           if (snapshot) {
             // Clear any identical in-memory duplicate only after verified disk readback & ACK succeeded.
             for (const mem of this.recovery.list()) {
-              if (mem.sourcePath === snapshot.sourcePath && mem.raw === snapshot.raw && draftsEqual(mem.draft, snapshot.draft)) {
+              if ((mem.mirrorId === snapshot.snapshotId || verifiedMirrors.get(mem) === snapshot.snapshotId) &&
+                  sameRecoveryVersion(mem, snapshot)) {
                 this.recovery.complete(mem);
               }
             }

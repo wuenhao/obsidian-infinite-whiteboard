@@ -58,6 +58,12 @@ export class ElementSpatialIndex {
   private readonly orderById = new Map<string, number>();
   private readonly orderSpanById = new Map<string, number>();
   private nextOrder = 0;
+  // High-water mark since rebuild. Removing a wide stroke can only overestimate.
+  private widestStroke = 0;
+
+  get maxStrokeWidth(): number { return this.widestStroke; }
+
+  has(id: string): boolean { return this.records.has(id); }
 
   constructor(private readonly cellSize = 512) {}
 
@@ -67,6 +73,9 @@ export class ElementSpatialIndex {
   }
 
   upsert(element: BoardElement): void {
+    if (element.type === "stroke") {
+      this.widestStroke = Math.max(this.widestStroke, element.brush?.size ?? element.size);
+    }
     if (!this.orderById.has(element.id)) {
       this.orderById.set(element.id, this.nextOrder);
       this.orderSpanById.set(element.id, 1);
@@ -200,6 +209,7 @@ export class ElementSpatialIndex {
     this.elementCells.clear();
     this.globalIds.clear();
     this.records.clear();
+    this.widestStroke = 0;
     this.orderById.clear();
     this.orderSpanById.clear();
     this.nextOrder = 0;

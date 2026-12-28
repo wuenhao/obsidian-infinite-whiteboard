@@ -222,11 +222,12 @@ export function registerInputWindowEvents(host: InputHostSetupCallbacks): void {
   }, { capture: true, passive: false });
   registerScribbleGuard(inputDocument, "input", host);
   host.uiEvents.registerDomEvent(inputDocument, "selectstart", (event) => {
-    const target = event.target as HTMLElement | null;
+    const target = event.target as Node | null;
     if (host.getPasteProxy()?.contains(target)) return;
-    if (inputDocument === document) {
-      if (!(target instanceof Node) || !host.contentEl.contains(target)) return;
-      if (target instanceof HTMLElement && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)) return;
+    if (!host.useIosTouchEvents || inputDocument === host.contentEl.ownerDocument) {
+      const el = target?.nodeType === 1 ? target as HTMLElement : target?.parentElement;
+      if (!el || !host.contentEl.contains(el)) return;
+      if (el.isContentEditable || el.closest("input, textarea, select, [contenteditable]:not([contenteditable=false])")) return;
     }
     event.preventDefault();
     host.traceInput("selectstart-blocked", `target=${formatTraceTarget(event.target)}`);

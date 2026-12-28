@@ -1195,10 +1195,11 @@ export class BoardRecoveryCoordinator {
    * Startup reconciliation (CR23): if the target file on disk already matches a
    * persisted snapshot byte-for-byte and has no draft, auto-acknowledge cleanly.
    */
-  async scanUnresolvedOnStartup(app: App): Promise<RecoveryMetadata[]> {
-    const pending = await this.listPendingMetadata();
+  async scanUnresolvedOnStartup(app: App): Promise<{ unresolved: RecoveryMetadata[]; readFailed: boolean }> {
+    const pending = await this.listPendingMetadataStatus();
     const unresolved: RecoveryMetadata[] = [];
-    for (const meta of pending) {
+    let readFailed = pending.status === "error";
+    for (const meta of pending.items) {
       if (meta.hasDraft) {
         unresolved.push(meta);
         continue;
@@ -1209,19 +1210,20 @@ export class BoardRecoveryCoordinator {
         continue;
       }
       try {
-        const snap = await this.readSnapshot(meta.snapshotId);
-        if (!snap) continue;
-        const diskRaw = await app.vault.read(entry);
-        if (diskRaw === snap.raw) {
-          await this.acknowledgeSaved(meta.scopeKey, meta.sequence, meta.snapshotId);
-          continue;
+        const result = await this.readSnapshotStatus(meta.snapshotId);
+        if (result.status === "missing") continue;
+        if (result.status === "error") {
+          readFailed = true;
+        } else if (await app.vault.read(entry) === result.snapshot.raw) {
+          if (await this.acknowledgeSaved(meta.scopeKey, meta.sequence, meta.snapshotId)) continue;
+          readFailed = true;
         }
       } catch {
         // Keep unresolved if disk cannot be read safely.
       }
       unresolved.push(meta);
     }
-    return unresolved;
+    return { unresolved, readFailed };
   }
 
   async listProtectedAssetState(): Promise<{ refs: ReadonlySet<string>; fingerprint: string }> {

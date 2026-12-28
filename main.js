@@ -1994,11 +1994,15 @@ var idCounter = 0;
 function makeId(prefix, usedIds) {
   var _a;
   for (let attempt = 0; attempt < 8; attempt += 1) {
-    const uuid = typeof ((_a = globalThis.crypto) == null ? void 0 : _a.randomUUID) === "function" ? globalThis.crypto.randomUUID().replace(/-/g, "").slice(0, 12) : `${Date.now().toString(36)}-${(idCounter++).toString(36)}-${Math.random().toString(36).slice(2, 9)}`;
+    const uuid = typeof ((_a = globalThis.crypto) == null ? void 0 : _a.randomUUID) === "function" ? globalThis.crypto.randomUUID() : `${Date.now().toString(36)}-${(idCounter++).toString(36)}-${Math.random().toString(36).slice(2, 9)}`;
     const candidate = `${prefix}-${uuid}`;
     if (!(usedIds == null ? void 0 : usedIds.has(candidate))) return candidate;
   }
-  return `${prefix}-${Date.now().toString(36)}-${(idCounter++).toString(36)}-${Math.random().toString(36).slice(2, 11)}`;
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    const candidate = `${prefix}-${Date.now().toString(36)}-${(idCounter++).toString(36)}-${Math.random().toString(36).slice(2, 11)}`;
+    if (!(usedIds == null ? void 0 : usedIds.has(candidate))) return candidate;
+  }
+  throw new Error("Unable to allocate a unique element ID");
 }
 function parseBoardWithSourceVersion(raw) {
   const source = JSON.parse(raw);
@@ -4381,9 +4385,10 @@ var BoardRecoveryCoordinator = class {
    * persisted snapshot byte-for-byte and has no draft, auto-acknowledge cleanly.
    */
   async scanUnresolvedOnStartup(app) {
-    const pending = await this.listPendingMetadata();
+    const pending = await this.listPendingMetadataStatus();
     const unresolved = [];
-    for (const meta of pending) {
+    let readFailed = pending.status === "error";
+    for (const meta of pending.items) {
       if (meta.hasDraft) {
         unresolved.push(meta);
         continue;
@@ -4394,18 +4399,19 @@ var BoardRecoveryCoordinator = class {
         continue;
       }
       try {
-        const snap = await this.readSnapshot(meta.snapshotId);
-        if (!snap) continue;
-        const diskRaw = await app.vault.read(entry);
-        if (diskRaw === snap.raw) {
-          await this.acknowledgeSaved(meta.scopeKey, meta.sequence, meta.snapshotId);
-          continue;
+        const result = await this.readSnapshotStatus(meta.snapshotId);
+        if (result.status === "missing") continue;
+        if (result.status === "error") {
+          readFailed = true;
+        } else if (await app.vault.read(entry) === result.snapshot.raw) {
+          if (await this.acknowledgeSaved(meta.scopeKey, meta.sequence, meta.snapshotId)) continue;
+          readFailed = true;
         }
       } catch (e) {
       }
       unresolved.push(meta);
     }
-    return unresolved;
+    return { unresolved, readFailed };
   }
   async listProtectedAssetState() {
     var _a;
@@ -7964,25 +7970,25 @@ function releaseEmbedImage(img) {
   img.onerror = null;
   img.src = "";
 }
-function downscaleEmbedImage(img, maxDim = PREVIEW_WIDTH) {
+function downscaleEmbedImage(img, maxDim) {
   var _a;
   const nw = img.naturalWidth;
   const nh = img.naturalHeight;
   const maxNatural = Math.max(nw, nh);
-  if (maxNatural <= maxDim || nw <= 0 || nh <= 0) return img;
+  if (nw <= 0 || nh <= 0) return null;
+  if (maxNatural <= maxDim) return img;
   const doc = (_a = img.ownerDocument) != null ? _a : typeof document !== "undefined" ? document : null;
-  if (!doc) return img;
+  if (!doc) return null;
   const scale = maxDim / maxNatural;
   const canvas = doc.createElement("canvas");
   canvas.width = Math.max(1, Math.round(nw * scale));
   canvas.height = Math.max(1, Math.round(nh * scale));
   const ctx = canvas.getContext("2d");
-  if (!ctx) return img;
+  if (!ctx) return null;
   ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-  releaseEmbedImage(img);
   return canvas;
 }
-function loadEmbedImage(app, path) {
+function loadEmbedImage(app, path, maxDim) {
   const file = app.vault.getAbstractFileByPath(path);
   if (!(file instanceof import_obsidian2.TFile)) return Promise.resolve(null);
   return new Promise((resolve) => {
@@ -7994,12 +8000,13 @@ function loadEmbedImage(app, path) {
       window.clearTimeout(timer);
       img.onload = null;
       img.onerror = null;
-      if (!value) {
-        img.src = "";
-        resolve(null);
-        return;
+      let preview = null;
+      try {
+        if (value) preview = downscaleEmbedImage(value, maxDim);
+      } catch (e) {
       }
-      resolve(downscaleEmbedImage(value));
+      if (preview !== img) releaseEmbedImage(img);
+      resolve(preview);
     };
     const timer = window.setTimeout(() => finish(null), 4e3);
     img.onload = () => finish(img.naturalWidth > 0 ? img : null);
@@ -8007,7 +8014,8 @@ function loadEmbedImage(app, path) {
     img.src = app.vault.getResourcePath(file);
   });
 }
-var EMBED_MAX_IMAGES = 32;
+var EMBED_PIXEL_BUDGET = 8 * 1024 * 1024;
+var EMBED_IMAGE_CONCURRENCY = 2;
 var EMBED_MAX_NOTES = 64;
 var EMBED_CONCURRENCY = 4;
 async function runBounded(items, concurrency, worker, shouldContinue) {
@@ -8044,7 +8052,7 @@ async function loadEmbedNotePreviews(app, paths, shouldContinue) {
   return result;
 }
 function releaseEmbedSource(src) {
-  if (typeof HTMLCanvasElement !== "undefined" && src instanceof HTMLCanvasElement) {
+  if (!("naturalWidth" in src)) {
     src.width = 1;
     src.height = 1;
     return;
@@ -8195,7 +8203,7 @@ var BoardEmbedComponent = class extends import_obsidian2.MarkdownRenderChild {
     }, 180);
   }
   async reload() {
-    var _a;
+    var _a, _b, _c, _d;
     if (this.disposed || !this.canvasEl || !this.titleEl || !this.metaEl) return;
     const seq = ++this.loadSeq;
     const stillCurrent = () => !this.disposed && seq === this.loadSeq;
@@ -8218,23 +8226,33 @@ var BoardEmbedComponent = class extends import_obsidian2.MarkdownRenderChild {
         cardCount > 0 ? t("embed.metaFull", { strokes: strokeCount, images: imageElements.length, cards: cardCount }) : t("embed.metaBasic", { strokes: strokeCount, images: imageElements.length })
       );
       renderBoardPreviewToCanvas(canvas, board, this.getSettings(), toEmbedImageMap(this.decodedImages), this.notePreviews);
-      const uniqueImagePaths = [...this.referencedImagePaths].slice(0, EMBED_MAX_IMAGES);
+      const uniqueImagePaths = [...this.referencedImagePaths];
+      const maxDim = Math.max(1, Math.min(
+        PREVIEW_WIDTH,
+        Math.floor(Math.sqrt(EMBED_PIXEL_BUDGET / Math.max(1, uniqueImagePaths.length)))
+      ));
       const uniqueNotePaths = [...this.referencedNotePaths].slice(0, EMBED_MAX_NOTES);
       const nextImages = /* @__PURE__ */ new Map();
       const newlyLoaded = [];
-      const imageTask = runBounded(uniqueImagePaths, EMBED_CONCURRENCY, async (path) => {
-        var _a2, _b, _c, _d;
+      for (const [path, cached] of this.decodedImages) {
+        const img = cached.img;
+        const dim = "naturalWidth" in img ? Math.max(img.naturalWidth, img.naturalHeight) : Math.max(img.width, img.height);
+        const file = this.referencedImagePaths.has(path) && this.app.vault.getAbstractFileByPath(path);
+        if (file instanceof import_obsidian2.TFile && file === cached.file && cached.mtime === ((_b = (_a = file.stat) == null ? void 0 : _a.mtime) != null ? _b : 0) && cached.size === ((_d = (_c = file.stat) == null ? void 0 : _c.size) != null ? _d : 0) && dim > 0 && dim <= maxDim && (!("complete" in img) || img.complete)) {
+          nextImages.set(path, cached);
+        } else {
+          releaseEmbedSource(img);
+          this.decodedImages.delete(path);
+        }
+      }
+      const imageTask = runBounded(uniqueImagePaths, EMBED_IMAGE_CONCURRENCY, async (path) => {
+        var _a2, _b2, _c2, _d2;
+        if (nextImages.has(path)) return;
         const entry = this.app.vault.getAbstractFileByPath(path);
         if (!(entry instanceof import_obsidian2.TFile)) return;
-        const mtime = (_b = (_a2 = entry.stat) == null ? void 0 : _a2.mtime) != null ? _b : 0;
-        const size = (_d = (_c = entry.stat) == null ? void 0 : _c.size) != null ? _d : 0;
-        const existing = this.decodedImages.get(path);
-        const existingReady = existing && (typeof HTMLCanvasElement !== "undefined" && existing.img instanceof HTMLCanvasElement && existing.img.width > 0 || "complete" in existing.img && existing.img.complete && existing.img.naturalWidth > 0);
-        if (existing && existing.file === entry && existing.mtime === mtime && existing.size === size && existingReady) {
-          nextImages.set(path, existing);
-          return;
-        }
-        const img = await loadEmbedImage(this.app, path);
+        const mtime = (_b2 = (_a2 = entry.stat) == null ? void 0 : _a2.mtime) != null ? _b2 : 0;
+        const size = (_d2 = (_c2 = entry.stat) == null ? void 0 : _c2.size) != null ? _d2 : 0;
+        const img = await loadEmbedImage(this.app, path, maxDim);
         if (!img) return;
         if (!stillCurrent()) {
           releaseEmbedSource(img);
@@ -8248,9 +8266,6 @@ var BoardEmbedComponent = class extends import_obsidian2.MarkdownRenderChild {
       if (!stillCurrent()) {
         for (const img of newlyLoaded) releaseEmbedSource(img);
         return;
-      }
-      for (const [oldPath, oldEntry] of this.decodedImages) {
-        if (((_a = nextImages.get(oldPath)) == null ? void 0 : _a.img) !== oldEntry.img) releaseEmbedSource(oldEntry.img);
       }
       this.decodedImages = nextImages;
       this.notePreviews = nextNotes;
@@ -9185,6 +9200,10 @@ function draftsEqual2(a, b) {
   if (!a || !b) return false;
   return a.elementId === b.elementId && a.text === b.text && a.draftRevision === b.draftRevision;
 }
+function sameRecoveryVersion(mem, snap) {
+  const key = `${snap.writerId}:${snap.sessionId}`;
+  return (mem.key === key || mem.key.startsWith(`${key}::orphan::`)) && (mem.editRevision === snap.editRevision || mem.editRevision === void 0 && mem.mirrorId === snap.snapshotId) && mem.sourcePath === snap.sourcePath && mem.raw === snap.raw && draftsEqual2(mem.draft, snap.draft);
+}
 var UnsavedRecoveryModal = class extends import_obsidian4.Modal {
   constructor(app, recovery, saveCopy, coordinator, savePersistedCopy) {
     super(app);
@@ -9258,6 +9277,7 @@ var UnsavedRecoveryModal = class extends import_obsidian4.Modal {
       else persistedByPath.set(item.sourcePath, [item]);
     }
     const uniqueMemoryItems = [];
+    const verifiedMirrors = /* @__PURE__ */ new Map();
     for (const mem of memoryItems) {
       const candidates = persistedByPath.get(mem.sourcePath);
       if (!(candidates == null ? void 0 : candidates.length) || !this.coordinator) {
@@ -9269,16 +9289,13 @@ var UnsavedRecoveryModal = class extends import_obsidian4.Modal {
       for (const meta of candidates) {
         if (meta.checksum !== memChecksum) continue;
         const fullSnap = await this.coordinator.readSnapshot(meta.snapshotId);
-        if (fullSnap && fullSnap.raw === mem.raw && draftsEqual2(fullSnap.draft, mem.draft)) {
-          const expectedKey = `${fullSnap.writerId}:${fullSnap.sessionId}`;
-          const sameIdentity = (mem.key === expectedKey || mem.key.startsWith(`${expectedKey}::orphan::`)) && (mem.editRevision === void 0 || mem.editRevision === fullSnap.editRevision);
-          if (sameIdentity) {
-            if (mem.mirrorId && mem.mirrorId !== fullSnap.snapshotId) {
-              this.coordinator.registerVerifiedDuplicateAlias(fullSnap.snapshotId, mem.mirrorId);
-            }
-            exactMatch = true;
-            break;
+        if (fullSnap && sameRecoveryVersion(mem, fullSnap)) {
+          verifiedMirrors.set(mem, fullSnap.snapshotId);
+          if (mem.mirrorId && mem.mirrorId !== fullSnap.snapshotId) {
+            this.coordinator.registerVerifiedDuplicateAlias(fullSnap.snapshotId, mem.mirrorId);
           }
+          exactMatch = true;
+          break;
         }
       }
       if (!exactMatch) uniqueMemoryItems.push(mem);
@@ -9327,7 +9344,7 @@ var UnsavedRecoveryModal = class extends import_obsidian4.Modal {
         const finishVerifiedRow = (snapshot) => {
           if (snapshot) {
             for (const mem of this.recovery.list()) {
-              if (mem.sourcePath === snapshot.sourcePath && mem.raw === snapshot.raw && draftsEqual2(mem.draft, snapshot.draft)) {
+              if ((mem.mirrorId === snapshot.snapshotId || verifiedMirrors.get(mem) === snapshot.snapshotId) && sameRecoveryVersion(mem, snapshot)) {
                 this.recovery.complete(mem);
               }
             }
@@ -10371,6 +10388,7 @@ var SceneCache = class {
     this.cachedSourceHeight = 0;
     this.cachedRatio = 1;
     this.generation = 0;
+    this.noOverscanSize = null;
   }
   computeRatio(source, cssWidth) {
     if (cssWidth && cssWidth > 0) return source.width / Math.max(1, cssWidth);
@@ -10385,7 +10403,10 @@ var SceneCache = class {
     const ratio = this.computeRatio(source, cssWidth);
     if (ratio !== this.cachedRatio) this.valid = false;
     let padPx = 0;
-    if (overscanCss > 0) {
+    if (this.noOverscanSize && (source.width !== this.noOverscanSize.width || source.height !== this.noOverscanSize.height)) {
+      this.noOverscanSize = null;
+    }
+    if (overscanCss > 0 && !this.noOverscanSize) {
       const rawPad = Math.round(overscanCss * ratio);
       if (source.width + rawPad * 2 <= MAX_OVERSCAN_CACHE_WIDTH && source.height + rawPad * 2 <= MAX_OVERSCAN_CACHE_HEIGHT) {
         padPx = rawPad;
@@ -10418,6 +10439,7 @@ var SceneCache = class {
     this.valid = false;
     let context = this.canvas.getContext("2d");
     if (!context && padPx > 0) {
+      this.noOverscanSize = { width: source.width, height: source.height };
       padPx = 0;
       this.canvas.width = source.width;
       this.canvas.height = source.height;
@@ -10508,6 +10530,7 @@ var SceneCache = class {
       this.canvas.height = 1;
     }
     this.canvas = null;
+    this.noOverscanSize = null;
     this.valid = false;
     this.key = "";
     this.cachedCamera = null;
@@ -10762,12 +10785,24 @@ var ElementSpatialIndex = class {
     this.orderById = /* @__PURE__ */ new Map();
     this.orderSpanById = /* @__PURE__ */ new Map();
     this.nextOrder = 0;
+    // High-water mark since rebuild. Removing a wide stroke can only overestimate.
+    this.widestStroke = 0;
+  }
+  get maxStrokeWidth() {
+    return this.widestStroke;
+  }
+  has(id) {
+    return this.records.has(id);
   }
   rebuild(elements) {
     this.clear();
     for (const element of elements) this.upsert(element);
   }
   upsert(element) {
+    var _a, _b;
+    if (element.type === "stroke") {
+      this.widestStroke = Math.max(this.widestStroke, (_b = (_a = element.brush) == null ? void 0 : _a.size) != null ? _b : element.size);
+    }
     if (!this.orderById.has(element.id)) {
       this.orderById.set(element.id, this.nextOrder);
       this.orderSpanById.set(element.id, 1);
@@ -10896,6 +10931,7 @@ var ElementSpatialIndex = class {
     this.elementCells.clear();
     this.globalIds.clear();
     this.records.clear();
+    this.widestStroke = 0;
     this.orderById.clear();
     this.orderSpanById.clear();
     this.nextOrder = 0;
@@ -11060,23 +11096,29 @@ var DeleteElementsCommand = class {
 };
 var InsertElementsCommand = class {
   constructor(entries, label = t("cmd.insert")) {
+    // recordApplied() also accepts strokes already inserted by the input handler.
+    this.insertedIds = null;
     this.label = label;
     this.entries = entries.map((entry) => ({ index: entry.index, element: deepClone(entry.element) }));
     this.estimatedBytes = estimatedBytes(this.entries);
   }
   execute(state) {
     const existing = new Set(state.elements.map((element) => element.id));
+    const inserted = /* @__PURE__ */ new Set();
     const elements = [...state.elements];
     for (const entry of [...this.entries].sort((a, b) => a.index - b.index)) {
       if (!existing.has(entry.element.id)) {
         existing.add(entry.element.id);
+        inserted.add(entry.element.id);
         elements.splice(Math.min(entry.index, elements.length), 0, deepClone(entry.element));
       }
     }
+    this.insertedIds = inserted;
     return { ...state, elements };
   }
   undo(state) {
-    const ids = new Set(this.entries.map((entry) => entry.element.id));
+    var _a;
+    const ids = (_a = this.insertedIds) != null ? _a : new Set(this.entries.map((entry) => entry.element.id));
     return { ...state, elements: state.elements.filter((element) => !ids.has(element.id)) };
   }
   collectAssetRefs(out) {
@@ -11727,9 +11769,10 @@ function registerInputWindowEvents(host) {
     var _a;
     const target = event.target;
     if ((_a = host.getPasteProxy()) == null ? void 0 : _a.contains(target)) return;
-    if (inputDocument === document) {
-      if (!(target instanceof Node) || !host.contentEl.contains(target)) return;
-      if (target instanceof HTMLElement && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)) return;
+    if (!host.useIosTouchEvents || inputDocument === host.contentEl.ownerDocument) {
+      const el = (target == null ? void 0 : target.nodeType) === 1 ? target : target == null ? void 0 : target.parentElement;
+      if (!el || !host.contentEl.contains(el)) return;
+      if (el.isContentEditable || el.closest("input, textarea, select, [contenteditable]:not([contenteditable=false])")) return;
     }
     event.preventDefault();
     host.traceInput("selectstart-blocked", `target=${formatTraceTarget(event.target)}`);
@@ -13689,6 +13732,7 @@ var ImageAssetCache = class {
     this.inFlightLoads = /* @__PURE__ */ new Set();
     this.loadQueue = [];
     this.deferredOverBudget = /* @__PURE__ */ new Set();
+    this.fallbackRetried = /* @__PURE__ */ new Set();
     this.visible = /* @__PURE__ */ new Set();
     this.visibilityManaged = false;
     this.decodedBytes = 0;
@@ -13728,7 +13772,10 @@ var ImageAssetCache = class {
         }
       }
     }
-    if (changed) this.deferredOverBudget.clear();
+    if (changed) {
+      this.deferredOverBudget.clear();
+      this.fallbackRetried.clear();
+    }
     this.visible = nextVisible;
     for (const path of this.retryTimers.keys()) {
       if (!this.visible.has(path)) this.clearRetry(path);
@@ -13752,9 +13799,9 @@ var ImageAssetCache = class {
   mipmapKey(path, tier) {
     return `${path}\0${tier}`;
   }
-  hasMipmapForPath(path) {
+  hasMipmapForPath(path, maxTier = Infinity) {
     for (const entry of this.mipmaps.values()) {
-      if (entry.path === path) return true;
+      if (entry.path === path && entry.tier <= maxTier) return true;
     }
     return false;
   }
@@ -13786,16 +13833,15 @@ var ImageAssetCache = class {
   getRenderSource(path, screenWidthPx, screenHeightPx, targetDoc) {
     var _a;
     const image = this.get(path);
-    if (!image) {
+    if (!(image == null ? void 0 : image.complete) || !image.naturalWidth || !image.naturalHeight) {
       const retained = (_a = this.findReusableMipmap(path, 0, targetDoc)) != null ? _a : this.findReusableMipmap(path, 0);
       if (retained) {
         this.mipmaps.delete(retained.key);
         this.mipmaps.set(retained.key, retained.entry);
         return retained.entry.canvas;
       }
-      return void 0;
+      return image;
     }
-    if (!image.complete || !image.naturalWidth || !image.naturalHeight) return image;
     const needed = Math.max(screenWidthPx, screenHeightPx);
     const naturalMax = Math.max(image.naturalWidth, image.naturalHeight);
     if (needed <= 0 || naturalMax <= needed * 1.4) return image;
@@ -13815,22 +13861,42 @@ var ImageAssetCache = class {
       return reusable.entry.canvas;
     }
     if (!doc) return image;
-    const scale = tier / naturalMax;
+    const canvas = this.createMipmap(path, image, doc, tier, false);
+    if (!canvas) return image;
+    this.enforceMipmapBudget();
+    return this.mipmaps.has(this.mipmapKey(path, tier)) ? canvas : image;
+  }
+  createMipmap(path, image, doc, tier, fallback) {
+    var _a;
+    const scale = tier / Math.max(image.naturalWidth, image.naturalHeight);
     const width = Math.max(1, Math.round(image.naturalWidth * scale));
     const height = Math.max(1, Math.round(image.naturalHeight * scale));
+    const bytes = width * height * 4;
+    if (!fallback && this.totalMipmapBytes + bytes > this.maxMipmapBytes) {
+      let available = this.maxMipmapBytes - this.totalMipmapBytes;
+      for (const [key2, entry] of this.mipmaps) {
+        if (entry.tier >= tier && (!this.visible.has(entry.path) || this.estimatedBytes.has(entry.path))) {
+          available += (_a = this.mipmapBytes.get(key2)) != null ? _a : 0;
+        }
+      }
+      if (available < bytes) return null;
+    }
     const canvas = doc.createElement("canvas");
     canvas.width = width;
     canvas.height = height;
     const ctx = canvas.getContext("2d");
-    if (!ctx) return image;
-    ctx.drawImage(image, 0, 0, width, height);
+    if (!ctx) return null;
+    try {
+      ctx.drawImage(image, 0, 0, width, height);
+    } catch (e) {
+      canvas.width = canvas.height = 1;
+      return null;
+    }
     const key = this.mipmapKey(path, tier);
     this.dropMipmapKey(key);
-    const bytes = width * height * 4;
     this.mipmaps.set(key, { path, tier, canvas });
     this.mipmapBytes.set(key, bytes);
     this.totalMipmapBytes += bytes;
-    this.enforceMipmapBudget();
     return canvas;
   }
   load(path) {
@@ -13911,11 +13977,25 @@ var ImageAssetCache = class {
     }
   }
   enforceMipmapBudget() {
-    while (this.totalMipmapBytes > this.maxMipmapBytes && this.mipmaps.size > 0) {
-      const oldest = this.mipmaps.keys().next().value;
-      if (oldest === void 0) break;
-      this.dropMipmapKey(oldest);
+    if (this.totalMipmapBytes <= this.maxMipmapBytes) return;
+    const floors = /* @__PURE__ */ new Map();
+    for (const entry of this.mipmaps.values()) {
+      if (!this.visible.has(entry.path) || this.estimatedBytes.has(entry.path)) continue;
+      const floor = floors.get(entry.path);
+      if (!floor || entry.tier < floor.tier) floors.set(entry.path, entry);
     }
+    const victims = [...this.mipmaps].sort(([, a], [, b]) => Number(floors.get(a.path) === a) - Number(floors.get(b.path) === b) || b.tier - a.tier);
+    for (const [key, entry] of victims) {
+      if (this.totalMipmapBytes <= this.maxMipmapBytes) break;
+      this.dropMipmapKey(key);
+      if (floors.get(entry.path) === entry) this.retryFallback(entry.path);
+    }
+  }
+  retryFallback(path) {
+    if (!this.deferredOverBudget.has(path) || this.fallbackRetried.has(path)) return;
+    this.fallbackRetried.add(path);
+    this.deferredOverBudget.delete(path);
+    this.scheduleRetry(path);
   }
   delete(path, preserveDeferred = false, preserveMipmaps = false) {
     var _a;
@@ -13928,7 +14008,10 @@ var ImageAssetCache = class {
     this.inFlightLoads.delete(path);
     const queuedIdx = this.loadQueue.indexOf(path);
     if (queuedIdx >= 0) this.loadQueue.splice(queuedIdx, 1);
-    if (!preserveDeferred) this.deferredOverBudget.delete(path);
+    if (!preserveDeferred) {
+      this.deferredOverBudget.delete(path);
+      this.fallbackRetried.delete(path);
+    }
     if (!preserveMipmaps) this.dropMipmapsForPath(path);
     this.images.delete(path);
     this.decodedBytes -= (_a = this.estimatedBytes.get(path)) != null ? _a : 0;
@@ -13943,6 +14026,7 @@ var ImageAssetCache = class {
     this.retryAttempts.clear();
     this.inFlightLoads.clear();
     this.deferredOverBudget.clear();
+    this.fallbackRetried.clear();
     this.loadQueue.length = 0;
     this.totalMipmapBytes = 0;
     this.visible.clear();
@@ -13977,40 +14061,22 @@ var ImageAssetCache = class {
     const hardLimit = this.hardMaxDecodedBytes;
     while (this.decodedBytes > hardLimit && this.images.size > 0) {
       const offscreen = [...this.images.keys()].find((path) => !this.visible.has(path));
-      const victim = offscreen != null ? offscreen : this.images.keys().next().value;
+      const victim = offscreen != null ? offscreen : [...this.images.keys()].find((path) => this.estimatedBytes.has(path));
       if (victim === void 0) break;
       const isVisible = this.visible.has(victim);
-      let keepMipmap = isVisible && this.hasMipmapForPath(victim);
-      if (isVisible && !keepMipmap) {
-        const victimImage = this.images.get(victim);
-        const doc = victimImage == null ? void 0 : victimImage.ownerDocument;
-        if (victimImage && doc && victimImage.complete && victimImage.naturalWidth > 0 && victimImage.naturalHeight > 0) {
-          const naturalMax = Math.max(victimImage.naturalWidth, victimImage.naturalHeight);
-          const tier = naturalMax > 1024 ? 512 : 256;
-          if (naturalMax > tier) {
-            const scale = tier / naturalMax;
-            const width = Math.max(1, Math.round(victimImage.naturalWidth * scale));
-            const height = Math.max(1, Math.round(victimImage.naturalHeight * scale));
-            const canvas = doc.createElement("canvas");
-            canvas.width = width;
-            canvas.height = height;
-            const ctx = canvas.getContext("2d");
-            if (ctx) {
-              ctx.drawImage(victimImage, 0, 0, width, height);
-              const key = this.mipmapKey(victim, tier);
-              this.dropMipmapKey(key);
-              const bytes = width * height * 4;
-              this.mipmaps.set(key, { path: victim, tier, canvas });
-              this.mipmapBytes.set(key, bytes);
-              this.totalMipmapBytes += bytes;
-              this.enforceMipmapBudget();
-              keepMipmap = true;
-            }
-          }
+      const image = this.images.get(victim);
+      if (isVisible && (image == null ? void 0 : image.complete) && image.ownerDocument && image.naturalWidth && image.naturalHeight) {
+        const naturalMax = Math.max(image.naturalWidth, image.naturalHeight);
+        const fairTier = Math.floor(Math.sqrt(this.maxMipmapBytes / (4 * this.visible.size)));
+        const tier = Math.min(naturalMax, naturalMax > 1024 ? 512 : 256, fairTier);
+        if (tier > 0 && !this.hasMipmapForPath(victim, tier)) {
+          this.createMipmap(victim, image, image.ownerDocument, tier, true);
         }
       }
       if (isVisible) this.deferredOverBudget.add(victim);
-      this.delete(victim, true, keepMipmap);
+      this.delete(victim, true, isVisible);
+      this.enforceMipmapBudget();
+      if (isVisible && !this.hasMipmapForPath(victim)) this.retryFallback(victim);
     }
   }
 };
@@ -14119,7 +14185,7 @@ function repairStroke(value, seenIds, warnings, index) {
   const now = (/* @__PURE__ */ new Date()).toISOString();
   let id = typeof value.id === "string" && value.id ? value.id : makeId("stroke", seenIds);
   if (seenIds.has(id)) {
-    id = versionStrokeId(makeId("stroke", seenIds), isPaperStroke(id));
+    id = makeId(versionStrokeId("stroke", isPaperStroke(id)), seenIds);
     warnings.push(t("repair.duplicateStrokeId", { index: index + 1 }));
   }
   seenIds.add(id);
@@ -19082,7 +19148,7 @@ var BoardSyncController = class {
             this.protectedBackupPath ? "error" : this.dirty ? "unsaved" : "saved",
             this.protectedBackupPath ? t("save.backupReadOnlyDetail") : void 0
           );
-          if (this.canSave && this.dirty && !this.isSaving && !this.host.isInputActive()) {
+          if (this.canSave && this.dirty && !this.isSaving) {
             this.host.onScheduleSave();
           }
         }
@@ -23223,7 +23289,7 @@ var SelectionActionsController = class {
     const usedIds = new Set(this.host.getData().elements.map((el) => el.id));
     const clones = sources.map((source) => {
       const element = deepClone(source);
-      const nextId = versionStrokeId(makeId(element.type, usedIds), element.type === "stroke" && isPaperStroke(element.id));
+      const nextId = makeId(versionStrokeId(element.type, element.type === "stroke" && isPaperStroke(element.id)), usedIds);
       usedIds.add(nextId);
       element.id = nextId;
       idMap.set(source.id, element.id);
@@ -25697,7 +25763,7 @@ var InfiniteBoardView = class extends import_obsidian29.FileView {
     const kind = this.tool === "ballpoint" || this.tool === "highlighter" ? this.tool : "pen";
     const brush2 = deepClone(this.plugin.settings.brushes[kind]);
     const stroke = {
-      id: versionStrokeId(makeId("stroke"), isCalligraphyBrush(brush2) && brush2.opacity === 1),
+      id: makeId(versionStrokeId("stroke", isCalligraphyBrush(brush2) && brush2.opacity === 1), this.spatialIndex),
       type: "stroke",
       createdAt: (/* @__PURE__ */ new Date()).toISOString(),
       updatedAt: (/* @__PURE__ */ new Date()).toISOString(),
@@ -26325,6 +26391,10 @@ var InfiniteBoardView = class extends import_obsidian29.FileView {
   eraseSamplesAt(samples, radius) {
     var _a;
     const dirtyOut = { bounds: null };
+    const fragments = /* @__PURE__ */ new Set();
+    const usedIds = {
+      has: (id) => fragments.has(id) || this.spatialIndex.has(id) || this.spatialIndex.has(versionStrokeId(id, true))
+    };
     const nextElements = eraseStrokeSamplesBatch(
       this.data.elements,
       samples,
@@ -26332,7 +26402,11 @@ var InfiniteBoardView = class extends import_obsidian29.FileView {
       this.plugin.settings.eraser.mode === "stroke",
       this.spatialIndex,
       this.strokePathCache,
-      () => makeId("stroke"),
+      () => {
+        const id = makeId("stroke", usedIds);
+        fragments.add(id);
+        return id;
+      },
       dirtyOut
     );
     if (!nextElements) return;
@@ -26348,7 +26422,7 @@ var InfiniteBoardView = class extends import_obsidian29.FileView {
         const paper = this.plugin.settings.paper;
         const paperColor = this.effectiveCanvasBackground();
         const darkCanvas = this.effectiveDarkCanvas();
-        const margin = Math.max(4 * cssW / (this.canvas.width * this.data.camera.zoom), 48);
+        const margin = this.spatialIndex.maxStrokeWidth + 4 * cssW / (this.canvas.width * this.data.camera.zoom);
         const localElements = this.spatialIndex.query(this.data.elements, {
           minX: dirty.minX - margin,
           minY: dirty.minY - margin,
@@ -26856,13 +26930,27 @@ var InfiniteBoardPlugin = class extends import_obsidian31.Plugin {
     modal.open();
   }
   async initCrashRecovery() {
-    var _a;
     await this.recoveryCoordinator.init(this.app, this.manifest.id, Boolean(import_obsidian31.Platform.isMobile));
-    const unresolved = await this.recoveryCoordinator.scanUnresolvedOnStartup(this.app);
-    if (!unresolved.length || this.welcomeService.unloading) return;
+    if (!this.welcomeService.unloading) await this.scanStartupRecovery();
+  }
+  async scanStartupRecovery() {
+    var _a;
+    const { unresolved, readFailed } = await this.recoveryCoordinator.scanUnresolvedOnStartup(this.app);
+    if (!unresolved.length && !readFailed || this.welcomeService.unloading) return;
     (_a = this.startupRecoveryNotice) == null ? void 0 : _a.hide();
     const frag = document.createDocumentFragment();
-    frag.createSpan({ text: `${t("modal.recoveryFoundNotice", { count: unresolved.length })} ` });
+    if (readFailed) {
+      frag.createSpan({ text: `${t("modal.recoveryReadError")} ` });
+      const retry = frag.createEl("button", { text: t("modal.recoveryRetry"), attr: { type: "button" } });
+      retry.addEventListener("click", () => {
+        if (this.welcomeService.unloading || retry.disabled) return;
+        retry.disabled = true;
+        notice.hide();
+        this.startupRecoveryNotice = null;
+        void this.scanStartupRecovery();
+      });
+    }
+    if (unresolved.length) frag.createSpan({ text: `${t("modal.recoveryFoundNotice", { count: unresolved.length })} ` });
     const btn = frag.createEl("button", { text: t("modal.recoveryViewBtn"), attr: { type: "button" } });
     const notice = new import_obsidian31.Notice(frag, 0);
     this.startupRecoveryNotice = notice;

@@ -3,6 +3,77 @@ import { harness, fixture, waitFor, TextEditorOverlay, context as harnessContext
 
 {
   const h = harness(); await h.view.onLoadFile(h.files.a);
+  const session = h.view.boardSession.currentForFile(h.files.a);
+  const sync = h.view.syncController;
+  const delays = [];
+  sync.scheduleSave = delay => delays.push(delay);
+  h.view.data.camera.x = 31;
+  h.view.markDirty();
+  const read = h.view.app.vault.read;
+  h.view.app.vault.read = async () => { throw new Error("temporary read failure"); };
+  await sync.checkExternalModify(h.files.a, session);
+  assert.equal(h.view.canSave, false);
+  h.view.drawingPointer = 7;
+  h.view.app.vault.read = read;
+  delays.length = 0;
+  await sync.checkExternalModify(h.files.a, session);
+  assert.equal(delays.length, 1, "R08 must reschedule while drawing");
+  assert.equal(await sync.saveNow(), "deferred");
+  assert.equal(delays.at(-1), 600);
+  h.view.drawingPointer = null;
+  await sync.saveNow();
+  assert.equal(JSON.parse(h.contents.get(h.files.a.path)).camera.x, 31);
+  console.log("✓ R08 read recovery reschedules even during input, then defers and saves");
+}
+
+{
+  const { view, files, contents } = harness();
+  const board = JSON.parse(fixture("a"));
+  const line = (id, y, size) => ({
+    id, type: "stroke", tool: "pen", size, color: "#000000",
+    createdAt: board.updatedAt, updatedAt: board.updatedAt,
+    points: [0, 100].map(x => ({ x, y, pressure: 1, time: x }))
+  });
+  // Its indexed edge is 60 world units away, outside the former 48-unit margin.
+  board.elements.push(line("target", 0, 2), line("wide", 360, 600));
+  contents.set(files.a.path, JSON.stringify(board));
+  await view.onLoadFile(files.a);
+  view.canvas = { width: 1000, height: 800, clientWidth: 1000, clientHeight: 800 };
+  view.sceneRenderer.canPatchAt = () => true;
+  let redrawn = [];
+  view.drawStaticElements = (_, elements) => { redrawn = elements.map(e => e.id); };
+  view.sceneRenderer.patchRegion = (_canvas, _camera, _dirty, _paper, paint) => { paint({}); return true; };
+  view.eraseSamplesAt([{ x: 50, y: 0 }], 5);
+  assert.ok(redrawn.includes("wide"), "R05 partial erase must repaint adjacent scaled stroke");
+  console.log("✓ R05 partial erasure includes pressure overhang from a scaled stroke");
+}
+
+{
+  const { view } = harness();
+  const popout = { defaultView: {} };
+  view.plugin.manifest = { id: "infinite-board-dev" };
+  view.canvas = { ownerDocument: popout };
+  view.contentEl = { ownerDocument: popout, contains: el => el.inside };
+  let selectStart;
+  view.uiEvents = { register() {}, registerDomEvent(target, name, handler) {
+    if (target === popout && name === "selectstart") selectStart = handler;
+  } };
+  view.registerInputWindowEvents();
+  const blocked = target => {
+    let prevented = false;
+    selectStart({ target, preventDefault() { prevented = true; } });
+    return prevented;
+  };
+  const inside = { nodeType: 1, inside: true, closest: () => null };
+  assert.equal(blocked({ ...inside, inside: false }), false);
+  assert.equal(blocked({ ...inside, closest: () => inside }), false);
+  assert.equal(blocked({ nodeType: 3, parentElement: inside }), true);
+  assert.equal(blocked(inside), true);
+  console.log("✓ R06 popout selectstart respects host bounds and editor controls across realms");
+}
+
+{
+  const h = harness(); await h.view.onLoadFile(h.files.a);
   h.view.data.camera.x = 23; h.view.markDirty();
   h.view.drawingPointer = 7; h.view.penPointer = 7;
   await h.view.onUnloadFile(h.files.a);

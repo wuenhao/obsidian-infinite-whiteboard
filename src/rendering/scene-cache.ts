@@ -32,6 +32,7 @@ export class SceneCache {
   private cachedSourceHeight = 0;
   private cachedRatio = 1;
   private generation = 0;
+  private noOverscanSize: { width: number; height: number } | null = null;
 
   private computeRatio(source: HTMLCanvasElement, cssWidth?: number): number {
     if (cssWidth && cssWidth > 0) return source.width / Math.max(1, cssWidth);
@@ -55,7 +56,10 @@ export class SceneCache {
     const ratio = this.computeRatio(source, cssWidth);
     if (ratio !== this.cachedRatio) this.valid = false;
     let padPx = 0;
-    if (overscanCss > 0) {
+    if (this.noOverscanSize && (source.width !== this.noOverscanSize.width || source.height !== this.noOverscanSize.height)) {
+      this.noOverscanSize = null;
+    }
+    if (overscanCss > 0 && !this.noOverscanSize) {
       const rawPad = Math.round(overscanCss * ratio);
       if (source.width + rawPad * 2 <= MAX_OVERSCAN_CACHE_WIDTH && source.height + rawPad * 2 <= MAX_OVERSCAN_CACHE_HEIGHT) {
         padPx = rawPad;
@@ -103,6 +107,7 @@ export class SceneCache {
     this.valid = false;
     let context = this.canvas.getContext("2d");
     if (!context && padPx > 0) {
+      this.noOverscanSize = { width: source.width, height: source.height };
       padPx = 0;
       this.canvas.width = source.width;
       this.canvas.height = source.height;
@@ -212,6 +217,7 @@ export class SceneCache {
       this.canvas.height = 1;
     }
     this.canvas = null;
+    this.noOverscanSize = null;
     this.valid = false;
     this.key = "";
     this.cachedCamera = null;

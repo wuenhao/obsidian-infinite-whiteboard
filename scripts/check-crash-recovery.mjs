@@ -220,10 +220,42 @@ function makeBoardJson(docId, markerId, imagePath) {
     writerId: "w2", sessionId: "2", sourcePath: "Boards/r.board", documentId: "doc-r",
     baseRevisionId: "r0", editRevision: 6, sourceSchemaVersion: 6, reason: "checkpoint", raw: baseRaw
   });
-  const unresolved = await coord.scanUnresolvedOnStartup(app);
+  const { unresolved, readFailed } = await coord.scanUnresolvedOnStartup(app);
+  assert.equal(readFailed, false);
   assert.equal(unresolved.length, 0, "CR23: clean restart matching disk must produce zero false notices");
   assert.equal((await coord.listPendingMetadata()).length, 0);
   console.log("✓ CR13/CR14/CR21/CR22/CR23 draft preservation, verified copy ack & clean startup reconciliation");
+}
+
+// R07: a failed list/read is retryable, a concurrently removed record is not an error.
+{
+  const store = new M.MemoryRecoveryStore();
+  const coord = new M.BoardRecoveryCoordinator(new M.UnsavedBoardRecovery());
+  coord.configureForTest(store, "v-r07", "infinite-board-dev");
+  const sourcePath = "Boards/retry.board";
+  const raw = makeBoardJson("doc-retry", "s1");
+  const { app } = makeMockApp(new Map([[sourcePath, raw]]));
+  await coord.captureImmediate({ writerId: "w", sessionId: "1", sourcePath, documentId: "doc-retry",
+    baseRevisionId: "r0", editRevision: 1, sourceSchemaVersion: 6, reason: "checkpoint", raw });
+  const list = store.listPendingMetadata.bind(store);
+  const read = store.readSnapshot.bind(store);
+  store.listPendingMetadata = async () => { throw new Error("list offline"); };
+  assert.equal((await coord.scanUnresolvedOnStartup(app)).readFailed, true);
+  store.listPendingMetadata = list;
+  store.readSnapshot = async () => { throw new Error("read offline"); };
+  const failed = await coord.scanUnresolvedOnStartup(app);
+  assert.equal(failed.readFailed, true);
+  assert.equal(failed.unresolved.length, 1);
+  assert.equal((await coord.listPendingMetadata()).length, 1);
+  store.readSnapshot = async () => null;
+  const missing = await coord.scanUnresolvedOnStartup(app);
+  assert.equal(missing.readFailed, false);
+  assert.equal(missing.unresolved.length, 0);
+  store.readSnapshot = read;
+  assert.equal((await coord.scanUnresolvedOnStartup(app)).readFailed, false);
+  assert.equal((await coord.listPendingMetadata()).length, 0);
+  coord.dispose();
+  console.log("✓ R07 startup list/read errors retain pending records for retry");
 }
 
 // CR17, CR18, CR19: unsupported host storage degrades to memory; quota never evicts sole unresolved snapshot; checksum catches corruption
@@ -3023,7 +3055,7 @@ function makeBoardJson(docId, markerId, imagePath) {
 }
 
 // CR83 (M9-01): modal exact-identity dedup compensates when initial stale alias lookup failed
-{
+for (const action of ["save", "discard"]) {
   const makeEl83 = (tag = "div", spec = {}, parent = null) => {
     const listeners = new Map();
     const children = [];
@@ -3071,22 +3103,24 @@ function makeBoardJson(docId, markerId, imagePath) {
   mem.capture("w:1", "Boards/83.board", raw, { editRevision: 10, mirrorId: "rec-alias-83" });
   mem.capture("other:2", "Boards/83.board", raw, { editRevision: 10, mirrorId: "rec-other-83" });
   // Modal deduplicates Y against X and registers verified duplicate alias; Z stays visible separately
-  const modal = new M.UnsavedRecoveryModal({}, mem, async () => {}, coord, async () => ({ unappliedDraft: null }));
+  const { app } = makeMockApp();
+  const modal = new M.UnsavedRecoveryModal(app, mem, async () => {}, coord,
+    snap => M.saveRecoveredSnapshotCopy(app, coord, snap));
   modal.contentEl = makeEl83("div");
   modal.close = () => {};
   const listEl = makeEl83("div");
   await modal.renderEntries(listEl);
   const rows = listEl.children.filter((c) => c.cls === "infinite-board-recovery-row");
   assert.equal(rows.length, 2, "CR83: canonical X and unrelated session Z visible; Y deduplicated");
-  const discardBtn = rows[0].querySelector(".infinite-board-recovery-discard");
-  discardBtn.dispatch("click");
-  discardBtn.dispatch("click");
+  const button = action === "save" ? rows[0].children[1].children[0] : rows[0].querySelector(".infinite-board-recovery-discard");
+  button.dispatch("click");
+  button.dispatch("click");
   await new Promise((r) => setTimeout(r, 30));
   assert.equal((await coord.listPendingMetadata()).length, 0);
   assert.equal(mem.size, 1, "CR83 (M9-01): alias Y cleared, unrelated session Z preserved");
   assert.equal(mem.list()[0].mirrorId, "rec-other-83");
   coord.dispose();
-  console.log("✓ CR83 (M9-01) modal exact-identity dedup compensates failed stale alias lookup without touching other sessions");
+  console.log(`✓ CR83 ${action} clears only the verified alias and preserves other sessions`);
 }
 
 // CR84 (M9-02): exact ACK failure (false & reject) keeps row open for ACK-only retry without duplicate recovery files
