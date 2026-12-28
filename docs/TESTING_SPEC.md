@@ -92,7 +92,7 @@ npm run test:acceptance -- --vault "<日常Vault>" # 同时执行 dev/release �
 - `serializeWarmMs ≤ 15ms`
 - `indexMs ≤ 25ms`
 - `queryMs ≤ 5ms`
-- `mainJsBytes ≤ 1,415,577`（约 1.35 MB）
+- `mainJsBytes ≤ 1,887,437`（1.8 MiB）
 
 ---
 

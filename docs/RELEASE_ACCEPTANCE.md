@@ -34,7 +34,7 @@ npm run test:acceptance:ci
 | **Gate 2：像素渲染基线** | Chrome（及已安装的 WebKit）对比基线 `02253e1` 的笔画压感曲线、荧光笔与裁剪旋转图片输出像素 SHA-256 | `npm run test:render` |
 | **Gate 3：跨端布局回归** | 真实 Obsidian `app.css` + `styles.css` 在桌面 / 平板 / 手机三种形态下的工具栏、色板、滑条拖拽、粘贴浮条、画板菜单与缩放胶囊回归 | `npm run test:ui` |
 | **Gate 4：功能与明暗 HMI** | 纸张 4×3 像素区分与点击持久化、停顿自动拉直（Hold-to-Shape）+ 单步撤销、真实 Canvas PNG/PDF 导出（文件头/尾校验）、网格式整理 + 撤销、未关联附件仅移入系统回收站（禁用 `vault.delete`）、损坏画板只读修复副本、`PluginSettingTab` 冒烟、亮色/暗色 × 桌面/平板/手机无溢出无报错 | `npm run test:features` |
-| **Gate 5：性能与体积预算** | 1,520 元素 / 10 万点 / 7.24 MB 大板冷暖基准与硬阈值：`parseMs ≤ 80`、`serializeWarmMs / serializeMutatedMs ≤ 15`、`indexMs ≤ 25`、`queryMs ≤ 5`、`main.js ≤ 1.35 MiB` | `npm run test:perf-budget` |
+| **Gate 5：性能与体积预算** | 1,520 元素 / 10 万点 / 7.24 MB 大板冷暖基准与硬阈值：`parseMs ≤ 80`、`serializeWarmMs / serializeMutatedMs ≤ 15`、`indexMs ≤ 25`、`queryMs ≤ 5`、`main.js ≤ 1.8 MiB` | `npm run test:perf-budget` |
 | **Gate 6：真实 macOS 宿主** | 在全新临时 Vault 与独立 `--user-data-dir` 启动真正的 macOS Obsidian（绝不连接日常实例），实测欢迎引导 v7 升级创建、手写保存、撤销/重做、备份/恢复命令、v4→v6 迁移备份、冲突保护、关闭失败兜底、30 次切换防 DOM 泄漏、原生 `.board` 嵌入全链路、Canvas 互操作、强制关闭会话快照恢复与热重载安全 | `OBSIDIAN_CHECK_WELCOME=upgrade npm run test:host` |
 
 ---

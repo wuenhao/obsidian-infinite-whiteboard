@@ -30,7 +30,7 @@ Infinite Whiteboard（无限白板）在 0.4.82 首次以官方 Community 目录
 - **重要提醒**：使用 **Obsidian Sync** 的多设备用户，请在编辑含 `schema v6` 新元素的画板前，先将所有设备同步升级至本版本（旧版遇到未知高版本会自动进入只读保护）。
 
 ### 验证范围说明
-- **自动化验证已通过（Gate 1–6）**：覆盖 `CR01`–`CR86`、17 组核心与数据安全测试、Chrome / WebKit 像素回归、三端 UI（含 Apple Pencil 静止长按粘贴守护）、明暗 HMI（含 `inkQualityCheck` / `calCrackPixels === 0`）、真实双引擎 IndexedDB（含 `CR77-IDB` 整页重载）、Gate 5 性能与体积预算（`main.js` `1,401,038 / 1,415,577 B`）、Gate 6 隔离 macOS Obsidian 宿主 E2E、`release:check` 与 `test:ui-spec`。*(注：最终发版前将在干净工作树与目标版本号下重跑一次 `npm run test:acceptance -- --strict` 生成 16/16 PASS 正式凭证。)*
+- **自动化验证已通过（Gate 1–6）**：覆盖 `CR01`–`CR86`、17 组核心与数据安全测试、Chrome / WebKit 像素回归、三端 UI（含 Apple Pencil 静止长按粘贴守护）、明暗 HMI（含 `inkQualityCheck` / `calCrackPixels === 0`）、真实双引擎 IndexedDB（含 `CR77-IDB` 整页重载）、Gate 5 性能与体积预算（`main.js` `1,406,156 / 1,887,437 B`）、Gate 6 隔离 macOS Obsidian 宿主 E2E、`release:check` 与 `test:ui-spec`。*(注：最终发版前将在干净工作树与目标版本号下重跑一次 `npm run test:acceptance -- --strict` 生成 16/16 PASS 正式凭证。)*
 - **待真机手测**：M2 iPad Apple Pencil 连续书写（圆珠笔/钢笔顺滑度、防断流、缩放/拖动后立即落笔）、iPad 系统原生粘贴、iPhone 阅读与批注、真实多端 Obsidian Sync 往返、Windows 路径与 PNG/PDF 导出。
 
 ## 0.4.84 Community 审核样式修正

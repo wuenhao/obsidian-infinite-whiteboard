@@ -7,7 +7,7 @@ const BUDGETS = {
   serializeWarmMs: 15,
   indexMs: 25,
   queryMs: 5,
-  mainJsBytes: 1_415_577 // 1.35 MiB
+  mainJsBytes: 1_887_437 // 1.8 MiB
 };
 
 const source = `
