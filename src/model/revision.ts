@@ -59,7 +59,9 @@ export function legacyBoardRevision(board: UnknownRecord): BoardRevision {
   const elements = Array.isArray(board.elements) ? board.elements : [];
   const identity = `${typeof board.updatedAt === "string" ? board.updatedAt : ""}|${elements.map((element) => {
     if (!isRecord(element)) return "?";
-    return `${String(element.id ?? "")}:${String(element.createdAt ?? "")}`;
+    const idText = typeof element.id === "string" || typeof element.id === "number" || typeof element.id === "boolean" ? String(element.id) : "";
+    const createdText = typeof element.createdAt === "string" || typeof element.createdAt === "number" || typeof element.createdAt === "boolean" ? String(element.createdAt) : "";
+    return `${idText}:${createdText}`;
   }).join("|")}`;
   let hash = 2166136261;
   for (let index = 0; index < identity.length; index += 1) {

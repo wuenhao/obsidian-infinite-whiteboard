@@ -44,7 +44,7 @@ export class BoardSaveCoordinator<File extends { path: string }> {
     createId(): string;
     onSerialized?(snapshot: SerializedSaveSnapshot): void;
   }): Promise<CoordinatedWriteResult> {
-    if (isProtectedBackupBoardPath(request.file.path, this.storage.hasSiblingManifest)) {
+    if (isProtectedBackupBoardPath(request.file.path, this.storage.hasSiblingManifest?.bind(this.storage))) {
       throw new Error("Cannot overwrite protected backup board");
     }
     const expected = this.state.lastSavedContent;
@@ -67,7 +67,7 @@ export class BoardSaveCoordinator<File extends { path: string }> {
         }
       }
       await ensureMigrationBackup(this.storage.backup, {
-        filePath: request.file.path, raw: expected, rawBytes, fromSchema: sourceSchemaVersion, createId: request.createId
+        filePath: request.file.path, raw: expected, rawBytes, fromSchema: sourceSchemaVersion, createId: () => request.createId()
       });
       if (!request.isCurrent()) return { kind: "stale" };
       if (request.inputActive()) return { kind: "deferred" };
@@ -84,7 +84,7 @@ export class BoardSaveCoordinator<File extends { path: string }> {
     });
     this.state.beginWrite(content);
     const result = await writeBoardIfUnchanged(
-      { process: update => this.storage.process(request.file, update) }, expected, content, request.mayCommit
+      { process: update => this.storage.process(request.file, update) }, expected, content, () => request.mayCommit()
     );
     if (!request.isCurrent()) return { kind: "stale" };
     if (result.kind === "conflict") return result;

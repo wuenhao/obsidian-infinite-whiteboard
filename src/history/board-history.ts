@@ -66,12 +66,12 @@ export class BoardHistory {
       }
       return;
     }
-    const beforeById = new Map(pending.elements.map((element) => [element.id, element]));
-    const afterById = new Map(current.elements.map((element) => [element.id, element]));
-    const before: IndexedElement[] = pending.elements.flatMap((element, index) =>
+    const beforeById = new Map<string, BoardData["elements"][number]>(pending.elements.map((element) => [element.id, element]));
+    const afterById = new Map<string, BoardData["elements"][number]>(current.elements.map((element) => [element.id, element]));
+    const before: IndexedElement[] = pending.elements.flatMap((element, index): IndexedElement[] =>
       afterById.get(element.id) === element ? [] : [{ index, element }]
     );
-    const after: IndexedElement[] = current.elements.flatMap((element, index) =>
+    const after: IndexedElement[] = current.elements.flatMap((element, index): IndexedElement[] =>
       beforeById.get(element.id) === element ? [] : [{ index, element }]
     );
     const cameraChanged = pending.camera.x !== current.camera.x || pending.camera.y !== current.camera.y || pending.camera.zoom !== current.camera.zoom;

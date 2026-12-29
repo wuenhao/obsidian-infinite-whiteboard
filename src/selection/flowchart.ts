@@ -164,10 +164,9 @@ export function planQuickAdd(
   const bounds = visualBounds(source);
   const centerX = (bounds.minX + bounds.maxX) / 2;
   const centerY = (bounds.minY + bounds.maxY) / 2;
-  const cloneSource = source.type === "shape" && source.kind !== "container";
   let node: BoardShape;
-  if (cloneSource) {
-    const clone = deepClone(source as BoardShape);
+  if (source.type === "shape" && source.kind !== "container") {
+    const clone = deepClone(source);
     node = {
       ...clone,
       id: nextId(),

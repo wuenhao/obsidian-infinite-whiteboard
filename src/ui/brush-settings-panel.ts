@@ -126,7 +126,7 @@ export class BrushSettingsPanel {
       attr: { type: "button", "aria-label": t("brush.closeAria"), title: t("brush.closeAria") }
     });
     setIcon(close, "x");
-    close.addEventListener("click", this.actions.close, { signal });
+    close.addEventListener("click", () => this.actions.close(), { signal });
 
     let refreshPreview = (): void => {};
 

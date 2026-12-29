@@ -173,7 +173,9 @@ export class ShapePaletteBar {
         if (this.container.hasPointerCapture?.(pointerId)) {
           this.container.releasePointerCapture(pointerId);
         }
-      } catch {}
+      } catch {
+        // Ignore release errors when the browser already dropped pointer capture.
+      }
     };
 
     const cancelDrag = (syncPos = true): void => {
@@ -282,7 +284,7 @@ export class ShapePaletteBar {
       this.offsetYRatio = targetRatio;
 
       if (dockChanged) {
-        this.container.style.setProperty("--ib-shape-x", "0px");
+        this.container.style.removeProperty("--ib-shape-x");
         this.applyState();
         this.actions.onDockChange?.(this.dock);
       }
@@ -303,7 +305,11 @@ export class ShapePaletteBar {
       if (!drag.moved) {
         drag.moved = true;
         this.container.classList.add("is-dragging");
-        try { this.container.setPointerCapture(event.pointerId); } catch {}
+        try {
+          this.container.setPointerCapture(event.pointerId);
+        } catch {
+          // Ignore capture errors on synthetic or already-released pointers.
+        }
       }
       const now = event.timeStamp || performance.now();
       drag.samples.push({ y: event.clientY, t: now });
@@ -478,14 +484,14 @@ export class ShapePaletteBar {
           this.snapRafId = window.requestAnimationFrame(tick);
         } else {
           this.snapRafId = 0;
-          this.container.style.setProperty("--ib-shape-x", "0px");
+          this.container.style.removeProperty("--ib-shape-x");
         }
       };
       this.snapRafId = window.requestAnimationFrame(tick);
       return;
     }
     this.container.classList.add("is-snapping");
-    this.container.style.setProperty("--ib-shape-x", "0px");
+    this.container.style.removeProperty("--ib-shape-x");
     this.container.style.setProperty("--ib-shape-y", `${toY.toFixed(1)}px`);
     this.snapTimer = window.setTimeout(() => {
       this.snapTimer = 0;
@@ -506,7 +512,7 @@ export class ShapePaletteBar {
     }
     const { minTop, maxTop } = this.computeBounds();
     const y = minTop + (maxTop - minTop) * this.offsetYRatio;
-    this.container.style.setProperty("--ib-shape-x", "0px");
+    this.container.style.removeProperty("--ib-shape-x");
     this.container.style.setProperty("--ib-shape-y", `${y.toFixed(1)}px`);
   }
 

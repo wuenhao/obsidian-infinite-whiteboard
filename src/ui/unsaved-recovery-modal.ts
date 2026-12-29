@@ -50,7 +50,7 @@ export class UnsavedRecoveryModal extends Modal {
   private degradedBannerEl: HTMLElement | null = null;
 
   onOpen(): void {
-    this.setTitle(t("modal.unsavedTitle"));
+    this.titleEl.setText(t("modal.unsavedTitle"));
     this.contentEl.addClass("infinite-board-recovery-modal");
     this.contentEl.createDiv({ cls: "infinite-board-recovery-desc", text: t("modal.unsavedDesc") });
     this.degradedBannerEl = this.contentEl.createDiv({ cls: "infinite-board-recovery-warning" });

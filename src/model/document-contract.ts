@@ -11,12 +11,10 @@ const pointKeys = new Set(["x", "y", "pressure", "time"]);
 const cameraKeys = new Set(["x", "y", "zoom"]);
 const cropKeys = new Set(["x", "y", "width", "height"]);
 const revisionKeys = new Set(["documentId", "revisionId", "parentRevisionId", "ancestors", "generation"]);
-const hasOwn = Object.prototype.hasOwnProperty;
-
 function record(value: unknown): value is RecordValue { return !!value && typeof value === "object" && !Array.isArray(value); }
 function keys(value: RecordValue, allowed: Set<string>, label: string): void {
   for (const key in value) {
-    if (hasOwn.call(value, key) && !allowed.has(key)) throw new Error(`Unknown persistent field ${label}.${key}`);
+    if (Object.prototype.hasOwnProperty.call(value, key) && !allowed.has(key)) throw new Error(`Unknown persistent field ${label}.${key}`);
   }
 }
 function checkFinite(value: unknown, label: string, name: string): void {
@@ -31,7 +29,7 @@ function validatePointFast(point: unknown): void {
   const p = point as RecordValue;
   for (const key in p) {
     if (key !== "x" && key !== "y" && key !== "pressure" && key !== "time") {
-      if (hasOwn.call(p, key) && !pointKeys.has(key)) throw new Error(`Unknown persistent field point.${key}`);
+      if (Object.prototype.hasOwnProperty.call(p, key) && !pointKeys.has(key)) throw new Error(`Unknown persistent field point.${key}`);
     }
   }
   const x = p.x;
@@ -46,9 +44,10 @@ function validatePointFast(point: unknown): void {
 
 function validateElementList(list: unknown, version: unknown): void {
   if (!Array.isArray(list)) return;
+  const items: unknown[] = list;
   const requireId = typeof version === "number" && version >= 3;
-  for (let i = 0; i < list.length; i++) {
-    const element = list[i];
+  for (let i = 0; i < items.length; i++) {
+    const element = items[i];
     if (!record(element)) throw new Error("Invalid persistent element");
     if (element.type !== "stroke" && element.type !== "image" && element.type !== "text" && element.type !== "note" && element.type !== "shape") {
       throw new Error("Unknown persistent element type");
