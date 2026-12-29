@@ -22,7 +22,7 @@ export class InfiniteBoardSettingTab extends PluginSettingTab {
   display(): void {
     const { containerEl } = this;
     containerEl.empty();
-    containerEl.createEl("h2", { text: t("settings.title") });
+    new Setting(containerEl).setName(t("settings.title")).setHeading();
 
     new Setting(containerEl).setName(t("settings.langSection")).setHeading();
     new Setting(containerEl)
@@ -34,7 +34,7 @@ export class InfiniteBoardSettingTab extends PluginSettingTab {
         .addOption("en", t("settings.langEn"))
         .setValue(this.plugin.settings.language ?? "auto")
         .onChange(async value => {
-          const next = (value === "zh" || value === "en" ? value : "auto") as LanguageSetting;
+          const next: LanguageSetting = value === "zh" || value === "en" ? value : "auto";
           if (this.plugin.setLanguage) {
             await this.plugin.setLanguage(next);
           } else {

@@ -1,6 +1,6 @@
 {
   "name": "obsidian-infinite-board",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "private": true,
   "description": "An Apple Pencil-first infinite whiteboard for Obsidian.",
   "main": "main.js",

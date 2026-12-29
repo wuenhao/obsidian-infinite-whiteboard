@@ -88,12 +88,20 @@ export class IndexedDbRecoveryStore implements RecoveryStore {
         const database = req.result;
         if (settled) {
           // M-R5: close late-opened connection after onblocked already rejected.
-          try { database.close(); } catch {}
+          try {
+            database.close();
+          } catch {
+            // Closing an already-closing or rejected connection is best-effort.
+          }
           return;
         }
         settled = true;
         database.onversionchange = () => {
-          try { database.close(); } catch {}
+          try {
+            database.close();
+          } catch {
+            // Closing an already-closing or rejected connection is best-effort.
+          }
         };
         resolve(database);
       };
@@ -138,7 +146,11 @@ export class IndexedDbRecoveryStore implements RecoveryStore {
       await done;
       return result;
     } catch (error) {
-      try { tx.abort(); } catch {}
+      try {
+        tx.abort();
+      } catch {
+        // Transaction may already have finished or aborted.
+      }
       await done.catch(() => {});
       throw error;
     }

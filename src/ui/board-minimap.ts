@@ -120,7 +120,9 @@ export class BoardMinimapView {
           if (typeof canvas.hasPointerCapture === "function" && canvas.hasPointerCapture(pid)) {
             canvas.releasePointerCapture(pid);
           }
-        } catch {}
+        } catch {
+          // Ignore release errors when the browser already dropped pointer capture.
+        }
       }
       this.drawNow();
     };
@@ -129,7 +131,11 @@ export class BoardMinimapView {
       event.preventDefault();
       this.dragging = true;
       this.dragPointerId = event.pointerId;
-      try { canvas.setPointerCapture(event.pointerId); } catch {}
+      try {
+        canvas.setPointerCapture(event.pointerId);
+      } catch {
+        // Ignore capture errors on synthetic or already-released pointers.
+      }
       panFromEvent(event);
     });
     uiEvents.registerDomEvent(canvas, "pointermove", (event) => {

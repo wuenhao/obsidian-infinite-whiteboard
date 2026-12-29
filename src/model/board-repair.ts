@@ -272,9 +272,9 @@ export function repairDamagedBoard(raw: string): BoardRepairResult | null {
     warnings.push(t("repair.futureSchema", { version: String(source.schemaVersion) }));
   }
   const rawList: unknown[] = [];
-  if (Array.isArray(source.elements)) rawList.push(...source.elements);
-  if (Array.isArray(source.images)) rawList.push(...source.images);
-  if (Array.isArray(source.strokes)) rawList.push(...source.strokes);
+  if (Array.isArray(source.elements)) rawList.push(...(source.elements as unknown[]));
+  if (Array.isArray(source.images)) rawList.push(...(source.images as unknown[]));
+  if (Array.isArray(source.strokes)) rawList.push(...(source.strokes as unknown[]));
   if (!rawList.length && !Array.isArray(source.elements) && !Array.isArray(source.strokes) && !Array.isArray(source.images)) {
     return null;
   }

@@ -941,7 +941,7 @@ export function drawCalligraphyStroke(
   stroke: Stroke,
   brush: BrushConfig,
   isComplete: boolean,
-  strokePathCache: Map<string, { pointCount: number; path: Path2D }>,
+  strokePathCache: Map<string, CalligraphyCacheEntry>,
   activeStrokeCache: ActiveStrokeCache | null
 ): number {
   if (stroke.points.length === 0) return 0;
@@ -971,7 +971,7 @@ export function drawCalligraphyStroke(
     return 1;
   }
 
-  const cached = strokePathCache.get(stroke.id) as CalligraphyCacheEntry | undefined;
+  const cached = strokePathCache.get(stroke.id);
   let paths: Path2D[];
   let outlineCount = 0;
   if (isComplete && cached?.pointCount === stroke.points.length) {

@@ -92,7 +92,9 @@ export class PluginDiagnosticsLog {
   }
 
   recordError(event: string, error: unknown): void {
-    const msg = error instanceof Error ? `${error.name}: ${error.message}` : String(error ?? "unknown");
+    const msg = error instanceof Error
+      ? `${error.name}: ${error.message}`
+      : (typeof error === "string" || typeof error === "number" || typeof error === "boolean" ? String(error) : "unknown");
     this.record("error", event, msg);
   }
 

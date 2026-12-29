@@ -53,10 +53,11 @@ export class WelcomeGuideService {
       // B02: existing users upgrading must never trigger silent data.json writes or folder/board creation on startup.
       const fragment = document.createDocumentFragment();
       fragment.append(t("welcome.updatedExisting"));
-      const link = document.createElement("a");
-      link.textContent = t("welcome.openNow");
-      link.href = "#";
-      link.className = "infinite-board-notice-link";
+      const link = fragment.createEl("a", {
+        text: t("welcome.openNow"),
+        href: "#",
+        cls: "infinite-board-notice-link"
+      });
       link.addEventListener("click", (event) => {
         event.preventDefault();
         if (this.unloading) return;
@@ -73,10 +74,11 @@ export class WelcomeGuideService {
       if (this.unloading) return;
       const fragment = document.createDocumentFragment();
       fragment.append(created ? t("welcome.updatedCreated") : t("welcome.updatedExisting"));
-      const link = document.createElement("a");
-      link.textContent = t("welcome.openNow");
-      link.href = "#";
-      link.className = "infinite-board-notice-link";
+      const link = fragment.createEl("a", {
+        text: t("welcome.openNow"),
+        href: "#",
+        cls: "infinite-board-notice-link"
+      });
       link.addEventListener("click", event => {
         event.preventDefault();
         if (this.unloading) return;
@@ -116,7 +118,7 @@ export class WelcomeGuideService {
       if (this.unloading) return;
       const workspace = this.app.workspace;
       const existing = workspace.getLeavesOfType(this.viewType).find(leaf => leaf.view instanceof FileView && leaf.view.file === file);
-      if (existing) await workspace.revealLeaf(existing);
+      if (existing) workspace.setActiveLeaf(existing, { focus: true });
       else await workspace.getLeaf("tab").openFile(file);
       new Notice(t("welcome.freshCreated", { path: file.path }), 5000);
     } catch (error) {
@@ -187,7 +189,7 @@ export class WelcomeGuideService {
     if (this.unloading) return;
     const workspace = this.app.workspace;
     const existing = workspace.getLeavesOfType(this.viewType).find(leaf => leaf.view instanceof FileView && leaf.view.file === file);
-    if (existing) await workspace.revealLeaf(existing);
+    if (existing) workspace.setActiveLeaf(existing, { focus: true });
     else await workspace.getLeaf("tab").openFile(file);
   }
 }

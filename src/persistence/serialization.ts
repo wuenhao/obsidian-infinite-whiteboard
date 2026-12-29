@@ -24,7 +24,7 @@ interface CachedStrokeEntry {
 }
 
 function sameNumber(a: number, b: number): boolean {
-  return a === b || (a !== a && b !== b);
+  return a === b || (Number.isNaN(a) && Number.isNaN(b));
 }
 
 function strokePointsMatchSnapshot(pts: readonly Point[], snap: Float64Array): boolean {

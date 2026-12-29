@@ -256,7 +256,7 @@ export function parseBoardWithSourceVersion(raw: string): ParsedBoardResult {
   const parsed = migrateBoard(source);
   const camera = isRecord(parsed.camera) ? parsed.camera : {};
   if (!Array.isArray(parsed.elements)) throw new Error("Board elements must be an array");
-  const rawElements = parsed.elements;
+  const rawElements: unknown[] = parsed.elements;
   const elements = new Array<BoardElement>(rawElements.length);
   const ids = new Set<string>();
   for (let index = 0; index < rawElements.length; index++) {

@@ -162,6 +162,10 @@ try {
           this.app = app;
           this.modalEl = document.createElement("div");
           this.modalEl.className = "modal";
+          this.titleEl = document.createElement("div");
+          this.titleEl.className = "modal-title";
+          this.titleEl.setText = (text) => { this.title = text; this.titleEl.textContent = text; };
+          this.modalEl.appendChild(this.titleEl);
           this.contentEl = document.createElement("div");
           this.modalEl.appendChild(this.contentEl);
         }

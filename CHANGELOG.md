@@ -2,6 +2,15 @@
 
 Infinite Whiteboard（无限白板）在 0.4.82 首次以官方 Community 目录名称发布。此前版本沿用开发阶段名称 Infinite Board。
 
+## 0.5.1 社区市场合规修复与代码质量加固
+
+- **修复全部 7 项官方 Scorecard `Risks`（清零恢复上架）**：
+  - `src/ui/shape-palette-bar.ts`：将 4 处静态 `--ib-shape-x: 0px` 赋值改为 `removeProperty("--ib-shape-x")`，沿用 CSS 默认值 `0px`；
+  - `src/plugin/welcome-service.ts`：将 2 处 `workspace.revealLeaf(existing)`（`1.7.2+`）替换为 `workspace.setActiveLeaf(existing, { focus: true })`（`0.16.3+`），兼容声明的 `minAppVersion: 1.5.0`；
+  - `src/plugin/settings-tab.ts`：将手写 `<h2>` 标题改为 `new Setting(containerEl).setName(...).setHeading()`。
+- **提前消除本地官方 `eslint-plugin-obsidianmd` 检出的额外兼容风险**：`src/ui/board-modals.ts` 与 `src/ui/unsaved-recovery-modal.ts` 的 `Modal.setTitle`（`1.5.1+`）改为全版本兼容的 `this.titleEl.setText(...)`。
+- **安全清理多项 `Warnings`（零行为变更）**：清理空 `catch` 块、自比较 `NaN` 判断、控制字符正则、冗余类型断言、未绑定方法传递与 `no-base-to-string`；引导通知链接改用 `fragment.createEl("a", ...)`；未触碰 Apple Pencil 冻结输入块、`stroke-geometry.ts`、schema v6 及迁移链。
+
 ## 0.5.0 自由图形流程图、纸感书法笔锋、原生嵌入与本机崩溃恢复
 
 ### 核心新功能

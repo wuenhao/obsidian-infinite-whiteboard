@@ -1549,9 +1549,10 @@ function normalizeBoardRevision(value) {
 function legacyBoardRevision(board) {
   const elements = Array.isArray(board.elements) ? board.elements : [];
   const identity = `${typeof board.updatedAt === "string" ? board.updatedAt : ""}|${elements.map((element) => {
-    var _a, _b;
     if (!isRecord(element)) return "?";
-    return `${String((_a = element.id) != null ? _a : "")}:${String((_b = element.createdAt) != null ? _b : "")}`;
+    const idText = typeof element.id === "string" || typeof element.id === "number" || typeof element.id === "boolean" ? String(element.id) : "";
+    const createdText = typeof element.createdAt === "string" || typeof element.createdAt === "number" || typeof element.createdAt === "boolean" ? String(element.createdAt) : "";
+    return `${idText}:${createdText}`;
   }).join("|")}`;
   let hash = 2166136261;
   for (let index = 0; index < identity.length; index += 1) {
@@ -1625,7 +1626,12 @@ function migrateBoard(source) {
 
 // src/model/vault-path.ts
 function isVaultRelativePath(value) {
-  return value.length > 0 && !/[\\:\u0000-\u001f]/.test(value) && value.split("/").every((part) => part !== "" && part !== "." && part !== "..");
+  if (value.length === 0) return false;
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code <= 31 || value[i] === "\\" || value[i] === ":") return false;
+  }
+  return value.split("/").every((part) => part !== "" && part !== "." && part !== "..");
 }
 
 // src/model/document-contract.ts
@@ -1641,13 +1647,12 @@ var pointKeys = /* @__PURE__ */ new Set(["x", "y", "pressure", "time"]);
 var cameraKeys = /* @__PURE__ */ new Set(["x", "y", "zoom"]);
 var cropKeys = /* @__PURE__ */ new Set(["x", "y", "width", "height"]);
 var revisionKeys = /* @__PURE__ */ new Set(["documentId", "revisionId", "parentRevisionId", "ancestors", "generation"]);
-var hasOwn = Object.prototype.hasOwnProperty;
 function record(value) {
   return !!value && typeof value === "object" && !Array.isArray(value);
 }
 function keys(value, allowed, label) {
   for (const key in value) {
-    if (hasOwn.call(value, key) && !allowed.has(key)) throw new Error(`Unknown persistent field ${label}.${key}`);
+    if (Object.prototype.hasOwnProperty.call(value, key) && !allowed.has(key)) throw new Error(`Unknown persistent field ${label}.${key}`);
   }
 }
 function checkFinite(value, label, name) {
@@ -1661,7 +1666,7 @@ function validatePointFast(point) {
   const p = point;
   for (const key in p) {
     if (key !== "x" && key !== "y" && key !== "pressure" && key !== "time") {
-      if (hasOwn.call(p, key) && !pointKeys.has(key)) throw new Error(`Unknown persistent field point.${key}`);
+      if (Object.prototype.hasOwnProperty.call(p, key) && !pointKeys.has(key)) throw new Error(`Unknown persistent field point.${key}`);
     }
   }
   const x = p.x;
@@ -1675,9 +1680,10 @@ function validatePointFast(point) {
 }
 function validateElementList(list, version) {
   if (!Array.isArray(list)) return;
+  const items = list;
   const requireId = typeof version === "number" && version >= 3;
-  for (let i = 0; i < list.length; i++) {
-    const element = list[i];
+  for (let i = 0; i < items.length; i++) {
+    const element = items[i];
     if (!record(element)) throw new Error("Invalid persistent element");
     if (element.type !== "stroke" && element.type !== "image" && element.type !== "text" && element.type !== "note" && element.type !== "shape") {
       throw new Error("Unknown persistent element type");
@@ -3114,7 +3120,7 @@ var IndexedDbRecoveryStore = class _IndexedDbRecoveryStore {
 
 // src/persistence/serialization.ts
 function sameNumber(a, b) {
-  return a === b || a !== a && b !== b;
+  return a === b || Number.isNaN(a) && Number.isNaN(b);
 }
 function strokePointsMatchSnapshot(pts, snap) {
   const len = pts.length;
@@ -4725,8 +4731,8 @@ var UnsavedBoardRecovery = class {
 };
 
 // src/platform/runtime-integrity.ts
-var RUNTIME_VERSION = "0.5.0";
-var BUILD_FINGERPRINT = "0.5.0-release";
+var RUNTIME_VERSION = "0.5.1";
+var BUILD_FINGERPRINT = "0.5.1-release";
 function runtimeMatchesManifest(manifestVersion) {
   return manifestVersion === RUNTIME_VERSION;
 }
@@ -8885,7 +8891,7 @@ var RenameBoardModal = class extends import_obsidian3.Modal {
     this.rename = rename;
   }
   onOpen() {
-    this.setTitle(t("modal.renameTitle"));
+    this.titleEl.setText(t("modal.renameTitle"));
     const form = this.contentEl.createEl("form", { cls: "infinite-board-rename-form" });
     form.createEl("label", { text: t("modal.renameLabel"), attr: { for: "infinite-board-rename-input" } });
     this.input = form.createEl("input", {
@@ -8935,7 +8941,7 @@ var SaveRecoveryModal = class extends import_obsidian3.Modal {
     this.createRepairCopy = createRepairCopy;
   }
   onOpen() {
-    this.setTitle(this.createRepairCopy ? t("modal.recoveryDamagedTitle") : t("modal.recoveryErrorTitle"));
+    this.titleEl.setText(this.createRepairCopy ? t("modal.recoveryDamagedTitle") : t("modal.recoveryErrorTitle"));
     this.contentEl.createDiv({
       text: this.createRepairCopy ? t("modal.recoveryDamagedDesc") : t("modal.recoveryErrorDesc")
     });
@@ -8980,7 +8986,7 @@ var ConflictRecoveryModal = class extends import_obsidian3.Modal {
     this.openConflictCopy = openConflictCopy;
   }
   onOpen() {
-    this.setTitle(t("modal.conflictTitle"));
+    this.titleEl.setText(t("modal.conflictTitle"));
     this.contentEl.createDiv({ text: t("modal.conflictDesc") });
     this.contentEl.createDiv({ cls: "infinite-board-recovery-path", text: t("modal.conflictPath", { path: this.conflictPath }) });
     const actions = this.contentEl.createDiv({ cls: "infinite-board-crop-actions" });
@@ -9076,7 +9082,7 @@ var RestoreBundleModal = class extends import_obsidian3.Modal {
     this.restore = restore;
   }
   onOpen() {
-    this.setTitle(t("modal.restoreTitle"));
+    this.titleEl.setText(t("modal.restoreTitle"));
     this.contentEl.createDiv({ text: t("modal.restoreDesc") });
     const form = this.contentEl.createEl("form");
     const input = form.createEl("input", { attr: { type: "text", "aria-label": t("modal.restoreAria"), placeholder: "Infinite Board Backups/\u2026", required: "" } });
@@ -9145,7 +9151,7 @@ var ExportBoardModal = class extends import_obsidian3.Modal {
     this.exportScope = initialScope === "selection" && hasSelection ? "selection" : "all";
   }
   onOpen() {
-    this.setTitle(t("modal.exportTitle"));
+    this.titleEl.setText(t("modal.exportTitle"));
     new import_obsidian3.Setting(this.contentEl).setName(t("modal.exportFormat")).setDesc(t("modal.exportFormatDesc")).addDropdown((dropdown) => dropdown.addOption("png", t("modal.exportFormatPng")).addOption("pdf", t("modal.exportFormatPdf")).setValue(this.format).onChange((value) => {
       this.format = value;
     }));
@@ -9216,7 +9222,7 @@ var ClipboardFallbackModal = class extends import_obsidian3.Modal {
     this.onOpenExport = onOpenExport;
   }
   onOpen() {
-    this.setTitle(t("modal.clipboardFallbackTitle"));
+    this.titleEl.setText(t("modal.clipboardFallbackTitle"));
     this.contentEl.createDiv({ text: t("modal.clipboardFallbackDesc") });
     const actions = this.contentEl.createDiv({ cls: "infinite-board-crop-actions" });
     const cancel = actions.createEl("button", { text: t("common.cancel"), attr: { type: "button" } });
@@ -9278,7 +9284,7 @@ var UnsavedRecoveryModal = class extends import_obsidian4.Modal {
     this.degradedBannerEl = null;
   }
   onOpen() {
-    this.setTitle(t("modal.unsavedTitle"));
+    this.titleEl.setText(t("modal.unsavedTitle"));
     this.contentEl.addClass("infinite-board-recovery-modal");
     this.contentEl.createDiv({ cls: "infinite-board-recovery-desc", text: t("modal.unsavedDesc") });
     this.degradedBannerEl = this.contentEl.createDiv({ cls: "infinite-board-recovery-warning" });
@@ -10128,7 +10134,7 @@ var InfiniteBoardSettingTab = class extends import_obsidian7.PluginSettingTab {
   display() {
     const { containerEl } = this;
     containerEl.empty();
-    containerEl.createEl("h2", { text: t("settings.title") });
+    new import_obsidian7.Setting(containerEl).setName(t("settings.title")).setHeading();
     new import_obsidian7.Setting(containerEl).setName(t("settings.langSection")).setHeading();
     new import_obsidian7.Setting(containerEl).setName(t("settings.langName")).setDesc(t("settings.langDesc")).addDropdown((dropdown) => {
       var _a;
@@ -10245,10 +10251,11 @@ var WelcomeGuideService = class {
     if (isExistingUser) {
       const fragment = document.createDocumentFragment();
       fragment.append(t("welcome.updatedExisting"));
-      const link = document.createElement("a");
-      link.textContent = t("welcome.openNow");
-      link.href = "#";
-      link.className = "infinite-board-notice-link";
+      const link = fragment.createEl("a", {
+        text: t("welcome.openNow"),
+        href: "#",
+        cls: "infinite-board-notice-link"
+      });
       link.addEventListener("click", (event) => {
         var _a;
         event.preventDefault();
@@ -10266,10 +10273,11 @@ var WelcomeGuideService = class {
       if (this.unloading) return;
       const fragment = document.createDocumentFragment();
       fragment.append(created ? t("welcome.updatedCreated") : t("welcome.updatedExisting"));
-      const link = document.createElement("a");
-      link.textContent = t("welcome.openNow");
-      link.href = "#";
-      link.className = "infinite-board-notice-link";
+      const link = fragment.createEl("a", {
+        text: t("welcome.openNow"),
+        href: "#",
+        cls: "infinite-board-notice-link"
+      });
       link.addEventListener("click", (event) => {
         var _a;
         event.preventDefault();
@@ -10310,7 +10318,7 @@ var WelcomeGuideService = class {
       if (this.unloading) return;
       const workspace = this.app.workspace;
       const existing = workspace.getLeavesOfType(this.viewType).find((leaf) => leaf.view instanceof import_obsidian8.FileView && leaf.view.file === file);
-      if (existing) await workspace.revealLeaf(existing);
+      if (existing) workspace.setActiveLeaf(existing, { focus: true });
       else await workspace.getLeaf("tab").openFile(file);
       new import_obsidian8.Notice(t("welcome.freshCreated", { path: file.path }), 5e3);
     } catch (error) {
@@ -10378,7 +10386,7 @@ var WelcomeGuideService = class {
     if (this.unloading) return;
     const workspace = this.app.workspace;
     const existing = workspace.getLeavesOfType(this.viewType).find((leaf) => leaf.view instanceof import_obsidian8.FileView && leaf.view.file === file);
-    if (existing) await workspace.revealLeaf(existing);
+    if (existing) workspace.setActiveLeaf(existing, { focus: true });
     else await workspace.getLeaf("tab").openFile(file);
   }
 };
@@ -14149,7 +14157,10 @@ var ImageAssetCache = class {
 var BoardAssetCoordinator = class {
   constructor(options) {
     this.cache = new ImageAssetCache(
-      { resourceUrl: options.resourceUrl, onReady: options.onImageReady },
+      {
+        resourceUrl: (path) => options.resourceUrl(path),
+        onReady: () => options.onImageReady()
+      },
       options.createImage,
       options.scheduler,
       options.cacheLimits
@@ -15945,7 +15956,7 @@ var BrushSettingsPanel = class {
       attr: { type: "button", "aria-label": t("brush.closeAria"), title: t("brush.closeAria") }
     });
     (0, import_obsidian14.setIcon)(close, "x");
-    close.addEventListener("click", this.actions.close, { signal });
+    close.addEventListener("click", () => this.actions.close(), { signal });
     let refreshPreview = () => {
     };
     const addRange = (label, minimum, maximum, step, current, format, apply, parent = this.panel) => {
@@ -18690,8 +18701,8 @@ var BoardSaveCoordinator = class {
     this.sourceSchemaVersion = SCHEMA_VERSION;
   }
   async write(request) {
-    var _a;
-    if (isProtectedBackupBoardPath(request.file.path, this.storage.hasSiblingManifest)) {
+    var _a, _b;
+    if (isProtectedBackupBoardPath(request.file.path, (_a = this.storage.hasSiblingManifest) == null ? void 0 : _a.bind(this.storage))) {
       throw new Error("Cannot overwrite protected backup board");
     }
     const expected = this.state.lastSavedContent;
@@ -18718,7 +18729,7 @@ var BoardSaveCoordinator = class {
         raw: expected,
         rawBytes,
         fromSchema: sourceSchemaVersion,
-        createId: request.createId
+        createId: () => request.createId()
       });
       if (!request.isCurrent()) return { kind: "stale" };
       if (request.inputActive()) return { kind: "deferred" };
@@ -18727,7 +18738,7 @@ var BoardSaveCoordinator = class {
     const savedAt = (/* @__PURE__ */ new Date()).toISOString();
     const revision = advanceBoardRevision(board.revision);
     const content = serializeBoard({ ...board, updatedAt: savedAt, revision });
-    (_a = request.onSerialized) == null ? void 0 : _a.call(request, {
+    (_b = request.onSerialized) == null ? void 0 : _b.call(request, {
       raw: content,
       documentId: board.revision.documentId,
       baseRevisionId: board.revision.revisionId,
@@ -18738,7 +18749,7 @@ var BoardSaveCoordinator = class {
       { process: (update) => this.storage.process(request.file, update) },
       expected,
       content,
-      request.mayCommit
+      () => request.mayCommit()
     );
     if (!request.isCurrent()) return { kind: "stale" };
     if (result.kind === "conflict") return result;
@@ -19551,7 +19562,7 @@ function createCreativeToolbar(parent, actions) {
   });
   const rainbow = more.createSpan({ cls: "infinite-board-swatch-fill", attr: { "aria-hidden": "true" } });
   rainbow.createSpan({ cls: "infinite-board-more-colors-core" });
-  more.addEventListener("click", actions.openMoreColors, { signal });
+  more.addEventListener("click", () => actions.openMoreColors(), { signal });
   let drag = null;
   let suppressClick = false;
   let clickTimer = 0;
@@ -20453,7 +20464,7 @@ var ShapePaletteBar = class {
       const fromY = active.currentY;
       this.offsetYRatio = targetRatio;
       if (dockChanged) {
-        this.container.style.setProperty("--ib-shape-x", "0px");
+        this.container.style.removeProperty("--ib-shape-x");
         this.applyState();
         (_b = (_a = this.actions).onDockChange) == null ? void 0 : _b.call(_a, this.dock);
       }
@@ -20638,14 +20649,14 @@ var ShapePaletteBar = class {
           this.snapRafId = window.requestAnimationFrame(tick);
         } else {
           this.snapRafId = 0;
-          this.container.style.setProperty("--ib-shape-x", "0px");
+          this.container.style.removeProperty("--ib-shape-x");
         }
       };
       this.snapRafId = window.requestAnimationFrame(tick);
       return;
     }
     this.container.classList.add("is-snapping");
-    this.container.style.setProperty("--ib-shape-x", "0px");
+    this.container.style.removeProperty("--ib-shape-x");
     this.container.style.setProperty("--ib-shape-y", `${toY.toFixed(1)}px`);
     this.snapTimer = window.setTimeout(() => {
       this.snapTimer = 0;
@@ -20664,7 +20675,7 @@ var ShapePaletteBar = class {
     }
     const { minTop, maxTop } = this.computeBounds();
     const y = minTop + (maxTop - minTop) * this.offsetYRatio;
-    this.container.style.setProperty("--ib-shape-x", "0px");
+    this.container.style.removeProperty("--ib-shape-x");
     this.container.style.setProperty("--ib-shape-y", `${y.toFixed(1)}px`);
   }
   setDock(dock) {
@@ -21635,7 +21646,7 @@ var PluginDiagnosticsLog = class {
     this.nextIndex = (this.nextIndex + 1) % this.limit;
   }
   recordError(event, error) {
-    const msg = error instanceof Error ? `${error.name}: ${error.message}` : String(error != null ? error : "unknown");
+    const msg = error instanceof Error ? `${error.name}: ${error.message}` : typeof error === "string" || typeof error === "number" || typeof error === "boolean" ? String(error) : "unknown";
     this.record("error", event, msg);
   }
   orderedEntries(maxCount) {
@@ -22245,9 +22256,8 @@ function planQuickAdd(source, direction, now, nextId, existingElements) {
   const bounds = visualBounds(source);
   const centerX = (bounds.minX + bounds.maxX) / 2;
   const centerY = (bounds.minY + bounds.maxY) / 2;
-  const cloneSource = source.type === "shape" && source.kind !== "container";
   let node;
-  if (cloneSource) {
+  if (source.type === "shape" && source.kind !== "container") {
     const clone = deepClone(source);
     node = {
       ...clone,

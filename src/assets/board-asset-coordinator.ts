@@ -23,7 +23,10 @@ export class BoardAssetCoordinator {
 
   constructor(options: BoardAssetCoordinatorOptions) {
     this.cache = new ImageAssetCache(
-      { resourceUrl: options.resourceUrl, onReady: options.onImageReady },
+      {
+        resourceUrl: (path) => options.resourceUrl(path),
+        onReady: () => options.onImageReady()
+      },
       options.createImage,
       options.scheduler,
       options.cacheLimits

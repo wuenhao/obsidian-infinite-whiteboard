@@ -47,7 +47,7 @@ export function createCreativeToolbar(parent: HTMLElement, actions: CreativeTool
   });
   const rainbow = more.createSpan({ cls: "infinite-board-swatch-fill", attr: { "aria-hidden": "true" } });
   rainbow.createSpan({ cls: "infinite-board-more-colors-core" });
-  more.addEventListener("click", actions.openMoreColors, { signal });
+  more.addEventListener("click", () => actions.openMoreColors(), { signal });
 
   let drag: { pointerId: number; startX: number; startScroll: number; moved: boolean } | null = null;
   let suppressClick = false;

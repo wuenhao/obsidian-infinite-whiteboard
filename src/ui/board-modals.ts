@@ -47,7 +47,7 @@ export class RenameBoardModal extends Modal {
   }
 
   onOpen(): void {
-    this.setTitle(t("modal.renameTitle"));
+    this.titleEl.setText(t("modal.renameTitle"));
     const form = this.contentEl.createEl("form", { cls: "infinite-board-rename-form" });
     form.createEl("label", { text: t("modal.renameLabel"), attr: { for: "infinite-board-rename-input" } });
     this.input = form.createEl("input", {
@@ -101,7 +101,7 @@ export class SaveRecoveryModal extends Modal {
   }
 
   onOpen(): void {
-    this.setTitle(this.createRepairCopy ? t("modal.recoveryDamagedTitle") : t("modal.recoveryErrorTitle"));
+    this.titleEl.setText(this.createRepairCopy ? t("modal.recoveryDamagedTitle") : t("modal.recoveryErrorTitle"));
     this.contentEl.createDiv({
       text: this.createRepairCopy ? t("modal.recoveryDamagedDesc") : t("modal.recoveryErrorDesc")
     });
@@ -152,7 +152,7 @@ export class ConflictRecoveryModal extends Modal {
   }
 
   onOpen(): void {
-    this.setTitle(t("modal.conflictTitle"));
+    this.titleEl.setText(t("modal.conflictTitle"));
     this.contentEl.createDiv({ text: t("modal.conflictDesc") });
     this.contentEl.createDiv({ cls: "infinite-board-recovery-path", text: t("modal.conflictPath", { path: this.conflictPath }) });
     const actions = this.contentEl.createDiv({ cls: "infinite-board-crop-actions" });
@@ -252,7 +252,7 @@ export class ImageRecoveryModal extends Modal {
 export class RestoreBundleModal extends Modal {
   constructor(app: App, private readonly restore: (folder: string) => Promise<void>) { super(app); }
   onOpen(): void {
-    this.setTitle(t("modal.restoreTitle"));
+    this.titleEl.setText(t("modal.restoreTitle"));
     this.contentEl.createDiv({ text: t("modal.restoreDesc") });
     const form = this.contentEl.createEl("form");
     const input = form.createEl("input", { attr: { type: "text", "aria-label": t("modal.restoreAria"), placeholder: "Infinite Board Backups/…", required: "" } });
@@ -338,7 +338,7 @@ export class ExportBoardModal extends Modal {
   }
 
   onOpen(): void {
-    this.setTitle(t("modal.exportTitle"));
+    this.titleEl.setText(t("modal.exportTitle"));
     new Setting(this.contentEl)
       .setName(t("modal.exportFormat"))
       .setDesc(t("modal.exportFormatDesc"))
@@ -377,7 +377,7 @@ export class ExportBoardModal extends Modal {
       text.setPlaceholder(DEFAULT_EXPORT_FOLDER)
         .setValue(this.folderPath || "/")
         .onChange(value => { this.folderPath = value; });
-      folderSetting!.addButton(button => button
+      folderSetting.addButton(button => button
         .setButtonText(t("modal.exportFolderBtn"))
         .onClick(() => {
           new ExportFolderPickerModal(this.app, this.currentBoardFolder, (chosen) => {
@@ -446,7 +446,7 @@ export class ClipboardFallbackModal extends Modal {
   }
 
   onOpen(): void {
-    this.setTitle(t("modal.clipboardFallbackTitle"));
+    this.titleEl.setText(t("modal.clipboardFallbackTitle"));
     this.contentEl.createDiv({ text: t("modal.clipboardFallbackDesc") });
     const actions = this.contentEl.createDiv({ cls: "infinite-board-crop-actions" });
     const cancel = actions.createEl("button", { text: t("common.cancel"), attr: { type: "button" } });
