@@ -14,6 +14,7 @@
     "test:scale": "node scripts/check-large-geometry.mjs",
     "test:ui": "node scripts/check-toolbar-browser.cjs",
     "test:ui-spec": "node scripts/check-ui-spec.mjs",
+    "test:obsidian-official": "node scripts/check-obsidian-official.mjs",
     "test:host": "node scripts/check-obsidian-host.mjs",
     "test:render": "node scripts/check-render-compatibility.mjs",
     "guide:build": "node scripts/build-handwritten-guide.mjs",

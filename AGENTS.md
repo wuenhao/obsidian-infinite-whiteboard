@@ -33,6 +33,7 @@
 ## 发布确认门禁
 
 - 完成开发后，先停在开发分支，向用户报告拟发布版本、用户可见变化、测试结果、尚未完成的真机验收、已知风险和计划执行的发布步骤。
+- **每次申请正式发布前以及提升到 `public-release` 前，必须通过 `npm run test:obsidian-official`（Obsidian 官方 `eslint-plugin-obsidianmd` 扫描），硬性要求 `0` `obsidianmd/*` Errors（`Risks: 0`）**。教训记录：`0.5.0` 曾因 7 项 `obsidianmd/*` Risks（含 `no-unsupported-api` 越过 `minAppVersion`、`no-static-styles-assignment`、`settings-tab/no-manual-html-headings`）被社区商店自动扫描器临时下架，任何 `Risks` 都会导致 `community-plugins.json` 直接移除插件。
 - 必须等待用户明确回复类似“确认发布 0.5.0”的指令。回复“继续”“你自己看着办”、沉默、此前的确认或其他任务中的确认，都不算发布授权。
 - 用户确认只对当次报告中的版本号和发布内容有效。版本号、提交范围或用户可见行为发生变化后，之前确认立即失效，必须重新说明并再次等待确认。
 - 未获得确认前，禁止提升正式版本号、创建发布提交、推送 `public-release:main`、创建或推送版本标签、创建或发布 GitHub Release，以及修改 Community 插件资料。
@@ -148,6 +149,7 @@
 - 格式迁移、序列化、选择几何、图层顺序、历史记录和压力算法必须有纯逻辑测试。
 - 合入与安装前必须通过：
   - `npm run test:ui-spec`（UI 令牌、移动端性能规则与审核红线）
+  - `npm run test:obsidian-official`（Obsidian 官方 `eslint-plugin-obsidianmd` 审核扫描，硬要求 `obsidianmd/*` Errors / `Risks = 0`；发版前必跑）
   - `npm run build && npm run test:acceptance`（全量 6 关验收）
 - 涉及 UI 或绘制修改时，必须抓取并目视核查浅色与深色截图。
 - 不得仅因为构建通过就认为功能完成；涉及交互的功能还需列出真机验收步骤。

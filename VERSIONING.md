@@ -5,7 +5,7 @@
 ## 发布规则
 
 1. 每项修改在独立提交中完成，并保留对应测试。
-2. 运行 `npm run check`；涉及性能或输入链路时同时按项目文档完成额外回归。
+2. 运行 `npm run check` 和 `npm run test:obsidian-official`（确保 Obsidian 官方 `eslint-plugin-obsidianmd` 扫描 `0` `obsidianmd/*` Risks，避免上架后被自动下架）；涉及性能或输入链路时同时按项目文档完成额外回归。
 3. 更新版本号、运行时版本、`versions.json` 和 README 变更说明。
 4. 提交源码与发布产物，然后创建注释标签，例如 `0.4.84`。
 5. 打包并安装只使用该标签对应的三份产物：`manifest.json`、`main.js`、`styles.css`。
