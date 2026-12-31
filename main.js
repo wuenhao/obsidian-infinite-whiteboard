@@ -5075,8 +5075,8 @@ function resolveDocument(node) {
 }
 
 // src/platform/runtime-integrity.ts
-var RUNTIME_VERSION = "0.5.1";
-var BUILD_FINGERPRINT = "0.5.1-release";
+var RUNTIME_VERSION = "0.5.2";
+var BUILD_FINGERPRINT = "0.5.2-release";
 function runtimeMatchesManifest(manifestVersion) {
   return manifestVersion === RUNTIME_VERSION;
 }
