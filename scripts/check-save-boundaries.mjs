@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { harness, fixture, waitFor, TextEditorOverlay, context as harnessContext } from "../tests/helpers/view-harness.mjs";
+import { harness, fixture, waitFor, TestFile, TextEditorOverlay, context as harnessContext } from "../tests/helpers/view-harness.mjs";
 
 {
   const h = harness(); await h.view.onLoadFile(h.files.a);
@@ -646,6 +646,28 @@ import { harness, fixture, waitFor, TextEditorOverlay, context as harnessContext
   await h.view.onUnloadFile(h.files.a);
   assert.equal(h.writes.length, 0, "Issue #1: browse-only open+close must perform 0 disk writes");
   assert.equal(h.view.diagnostics.pluginLog.saveSuccessCount, 0, "Issue #1: 0 disk writes must keep saveSuccessCount=0");
+
+  // A real content command can arrive while the same pointer is panning.
+  const pan = harness();
+  pan.view.canvas = h.view.canvas;
+  const listeners = new Map();
+  pan.view.app.vault.on = (name, cb) => { listeners.set(name, cb); return {}; };
+  await pan.view.onOpen();
+  const board = JSON.parse(fixture("b"));
+  board.elements.push({ id: "n", type: "note", path: "Notes/old.md", x: 0, y: 0, width: 200, height: 100,
+    rotation: 0, createdAt: board.updatedAt, updatedAt: board.updatedAt });
+  pan.contents.set(pan.files.b.path, JSON.stringify(board));
+  await pan.view.onLoadFile(pan.files.b);
+  pan.view.tool = "hand";
+  pan.view.onPointerDown(makePtr("pointerdown", 12, 100, 100, 4));
+  pan.view.onPointerMove(makePtr("pointermove", 12, 160, 120, 5));
+  listeners.get("rename")(Object.assign(new TestFile(), { path: "Notes/new.md", basename: "new", extension: "md" }), "Notes/old.md");
+  pan.view.onPointerUp(makePtr("pointerup", 12, 160, 120, 6));
+  assert.equal(pan.view.dirty, true, "pan must not swallow the note rebind");
+  assert.equal(pan.view.hasPersistentContentDirty, true);
+  await pan.view.onUnloadFile(pan.files.b);
+  assert.equal(JSON.parse(pan.contents.get(pan.files.b.path)).elements[0].path, "Notes/new.md");
+  assert.deepEqual(pan.writes, [pan.files.b.path]);
 
   // Reopen and verify desktop coalescing >= 2500ms, iOS >= 3000ms, queueSave routing (m1), and accurate save-ok logging
   await h.view.onLoadFile(h.files.a);

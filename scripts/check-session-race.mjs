@@ -1,6 +1,53 @@
 import assert from "node:assert/strict";
 import { context, deferred, harness, imageFile, waitFor } from "../tests/helpers/view-harness.mjs";
 
+for (const outcome of ["local-save", "external-reload", "intermediate", "stale-error", "divergent", "real-rollback"]) {
+  const { view, files, contents, created } = harness();
+  await view.onLoadFile(files.a);
+  const session = view.boardSession.currentForFile(files.a);
+  const baseline = contents.get(files.a.path);
+  const gate = deferred();
+  const read = view.app.vault.read;
+  view.app.vault.read = async () => {
+    const raw = await gate.promise;
+    if (outcome === "stale-error") throw new Error("late read failure");
+    return raw;
+  };
+  const delayed = view.checkExternalModify(files.a, session);
+  view.app.vault.read = read;
+  let stale = baseline;
+  if (outcome !== "local-save" && outcome !== "real-rollback") {
+    const newer = JSON.parse(baseline);
+    newer.revision = { ...newer.revision, revisionId: "a-child", parentRevisionId: "a-root", ancestors: ["a-root"], generation: 1 };
+    if (outcome === "intermediate" || outcome === "divergent") {
+      stale = JSON.stringify(newer);
+      const parent = outcome === "intermediate" ? "a-child" : "a-sibling";
+      newer.revision = { ...newer.revision, revisionId: "a-latest", parentRevisionId: parent, ancestors: [parent, "a-root"], generation: 2 };
+    }
+    contents.set(files.a.path, JSON.stringify(newer));
+    await view.checkExternalModify(files.a, session);
+  } else {
+    await view.importImages([imageFile("added.png")], { x: 40, y: 60 });
+    assert.equal(await view.saveNow(), "saved");
+  }
+  const latest = contents.get(files.a.path);
+  const rollback = outcome === "real-rollback";
+  if (rollback) contents.set(files.a.path, baseline);
+  gate.resolve(stale);
+  await delayed;
+  const copies = created.filter(path => path.endsWith(".board"));
+  const conflict = rollback || outcome === "divergent";
+  assert.equal(view.conflictDetected, conflict, outcome);
+  assert.equal(view.canSave, !conflict, outcome);
+  assert.equal(copies.length, conflict ? 2 : 0, outcome);
+  assert.equal(contents.get(files.a.path), rollback ? baseline : latest);
+  if (conflict) assert.ok(copies.some(path => contents.get(path) === stale));
+  if (rollback) {
+    assert.ok(copies.some(path => JSON.parse(contents.get(path)).elements.length === 1));
+  }
+  console.log("✓ external read across a revision change:", outcome);
+}
+
 {
   const { view, files, binaryPaths, notices, delayBinaryWrite, activateOtherLeaf } = harness();
   await view.onOpen();

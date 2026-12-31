@@ -4751,11 +4751,47 @@ var UnsavedBoardRecovery = class {
 // src/platform/plugin-diagnostics-log.ts
 var GITHUB_ISSUES_NEW_URL = "https://github.com/wuenhao/obsidian-infinite-whiteboard/issues/new";
 var DIAG_LAST_ERRORS_STORAGE_KEY = "infinite-board.diag.last-errors.v1";
+var ERROR_NAMES = /* @__PURE__ */ new Set([
+  "Error",
+  "TypeError",
+  "RangeError",
+  "SyntaxError",
+  "ReferenceError",
+  "DOMException",
+  "AbortError",
+  "QuotaExceededError",
+  "NotAllowedError",
+  "NetworkError",
+  "SecurityError",
+  "NotFoundError",
+  "InvalidStateError",
+  "TimeoutError",
+  "DataCloneError",
+  "UnknownError"
+]);
+var ERROR_CODES = /* @__PURE__ */ new Set([
+  "EACCES",
+  "EPERM",
+  "ENOENT",
+  "EEXIST",
+  "EIO",
+  "ENOSPC",
+  "EROFS",
+  "EBUSY",
+  "EINVAL",
+  "ENOTDIR",
+  "EISDIR",
+  "EMFILE",
+  "EDQUOT",
+  "ETIMEDOUT",
+  "ECONNRESET",
+  "ENETUNREACH"
+]);
 function classifyDiagnosticError(error) {
   const rawName = error instanceof Error ? error.name : "Error";
-  const name = /^[A-Za-z][A-Za-z0-9_]{0,39}$/.test(rawName) ? rawName : "Error";
+  const name = ERROR_NAMES.has(rawName) ? rawName : "Error";
   const rawCode = error && typeof error === "object" && "code" in error ? error.code : void 0;
-  const code = typeof rawCode === "string" && /^[A-Z0-9_]{2,24}$/.test(rawCode) ? rawCode : "";
+  const code = typeof rawCode === "string" && ERROR_CODES.has(rawCode) ? rawCode : "";
   const msg = error instanceof Error ? error.message : typeof error === "string" ? error : "";
   let category = "unclassified";
   if (/quota|storage full|disk full|enospc/i.test(msg)) category = "quota-exceeded";
@@ -4770,6 +4806,31 @@ function classifyDiagnosticError(error) {
   else if (/clipboard/i.test(msg)) category = "clipboard-failed";
   else if (/abort/i.test(msg)) category = "aborted";
   return code ? `${name}:${code}:${category}` : `${name}:${category}`;
+}
+function sanitizePersistedIssues(raw) {
+  if (!Array.isArray(raw)) return [];
+  const issues = [];
+  for (const item of raw.slice(-10)) {
+    if (!item || typeof item !== "object") continue;
+    const { atIso, category, event, detail } = item;
+    if (typeof atIso !== "string" || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(atIso) || typeof event !== "string" || typeof detail !== "string" || detail.length > 180) continue;
+    const body = detail.replace(/^\[s\d{1,12}\] /, "");
+    if (category === "error" && /^(board-load-fail|save-exception|sync-read-fail|settings-save-fail)$/.test(event) || category === "save" && event === "save-fail") {
+      const parts = body.split(":");
+      if (!ERROR_NAMES.has(parts[0]) || !(parts.length === 2 || parts.length === 3 && ERROR_CODES.has(parts[1])) || !/^(unclassified|quota-exceeded|json-parse|network|permission-denied|not-found|timeout|verify-failed|conflict|backup-failed|clipboard-failed|aborted)$/.test(parts[parts.length - 1])) continue;
+    } else if (category === "sync" && event === "conflict-detected") {
+      if (!/^(conflict|sync-overlap|write-conflict|older|diverged|inconsistent)$/.test(body)) continue;
+    } else if (category === "recovery" && event === "recovery-copy-created") {
+      issues.push({ atIso, category, event, detail: "" });
+      continue;
+    } else if (category === "recovery" && event === "startup-scan") {
+      if (!/^unresolved=\d+ readFailed=[01]$/.test(body)) continue;
+    } else if (category === "recovery" && event === "repair-copy-created") {
+      if (!/^warnings=\d+$/.test(body)) continue;
+    } else continue;
+    issues.push({ atIso, category, event, detail });
+  }
+  return issues;
 }
 function redactPathsAndEmails(text) {
   return text.replace(/[A-Za-z]:\\(?:[^"'`\r\n]*?\.(?:board|md|json|png|jpe?g|webp|pdf|canvas)|[^\s"'`\r\n]+)/gi, "<local-path>").replace(/\/(?:Users|home|Volumes|storage|var|private|mnt|sdcard)\/(?:[^"'`\r\n]*?\.(?:board|md|json|png|jpe?g|webp|pdf|canvas)|[^\s"'`\r\n]+)/gi, "<local-path>").replace(/(^|[|:=("'[])[^\r\n"'`(=:|[\]]*[\\/][^\r\n"'`|]*?\.(?:board|md|json|png|jpe?g|webp|pdf|canvas)/gi, "$1<vault-path>").replace(/[^\s"'`/\\]+\.board(?=$|[\s"'`),:;])/gi, "<board-file>").replace(/\b[^\s@]+@[^\s@]+\.[^\s@]+\b/g, "<email>");
@@ -10767,11 +10828,10 @@ function diagnosticCounterSnapshot(counters) {
 function formatTraceNumber(value, digits) {
   return Number.isFinite(value) ? Number(value).toFixed(digits) : "?";
 }
+var TRACE_TAGS = /* @__PURE__ */ new Set(["CANVAS", "BUTTON", "INPUT", "TEXTAREA", "DIV", "SPAN", "BODY", "HTML", "IFRAME", "svg", "path"]);
 function formatTraceTarget(target) {
-  if (!target || typeof target.tagName !== "string") return "?";
-  const element = target;
-  const classes = Array.from(element.classList).slice(0, 2).join(".");
-  return `${element.tagName.toLowerCase()}${classes ? `.${classes}` : ""}`;
+  const tag = target == null ? void 0 : target.tagName;
+  return tag && TRACE_TAGS.has(tag) ? tag.toLowerCase() : "?";
 }
 function formatTouchDetails(event) {
   const describe = (list) => Array.from(list).slice(0, 5).map((item) => {
@@ -19182,6 +19242,8 @@ var BoardSyncController = class {
     this.saveTimer = 0;
     this.externalCheckTimer = 0;
     this.externalCheckCount = 0;
+    this.externalReadId = 0;
+    this.lastSuccessfulReadId = 0;
     this.savedSessionRevisions = /* @__PURE__ */ new Map();
     this.visibleSaveState = "saved";
     this.boardTitleEl = null;
@@ -19612,21 +19674,39 @@ var BoardSyncController = class {
       void this.checkExternalModify(file, session);
     }, 120);
   }
+  needsRollbackCheck(raw, baseline) {
+    if (baseline === this.lastSavedContent || raw === this.lastSavedContent) return false;
+    if (raw === baseline) return true;
+    try {
+      const external = parseBoardWithSourceVersion(raw).board;
+      return externalBoardUpdateDecision(this.host.getData().revision, external.revision) === "protect-older";
+    } catch (e) {
+      return false;
+    }
+  }
   async checkExternalModify(file, session) {
-    var _a, _b, _c, _d, _e, _f, _g, _h, _i, _j, _k, _l;
+    var _a, _b, _c, _d, _e, _f, _g, _h, _i, _j, _k, _l, _m;
     const current = this.host.getFile();
     if (!this.host.boardSession.isCurrent(session) || !current || file.path !== current.path || this.conflictDetected) return;
     this.externalCheckCount += 1;
+    let readId = ++this.externalReadId;
+    const baseline = this.lastSavedContent;
     let raw = "";
     let readSucceeded = false;
     try {
       raw = await this.host.app.vault.read(file);
+      if (!this.host.boardSession.isCurrent(session) || file.path !== ((_a = this.host.getFile()) == null ? void 0 : _a.path) || this.conflictDetected) return;
+      if (this.needsRollbackCheck(raw, baseline)) {
+        readId = ++this.externalReadId;
+        raw = await this.host.app.vault.read(file);
+      }
       readSucceeded = true;
       const afterRead = this.host.getFile();
       if (!this.host.boardSession.isCurrent(session) || !afterRead || file.path !== afterRead.path || this.conflictDetected) return;
-      const decision = this.state.classifyExternal(raw, Boolean((_b = (_a = this.host).hasPendingTextDraft) == null ? void 0 : _b.call(_a)));
+      this.lastSuccessfulReadId = Math.max(this.lastSuccessfulReadId, readId);
+      const decision = this.state.classifyExternal(raw, Boolean((_c = (_b = this.host).hasPendingTextDraft) == null ? void 0 : _c.call(_b)));
       if (decision === "ignore") {
-        (_d = (_c = this.host).onExternalModifyEvent) == null ? void 0 : _d.call(_c, "ignored");
+        (_e = (_d = this.host).onExternalModifyEvent) == null ? void 0 : _e.call(_d, "ignored");
         if (this.transientReadError && !this.damagedRawContent && !this.conflictDetected) {
           this.transientReadError = false;
           this.loadFailed = false;
@@ -19660,7 +19740,7 @@ var BoardSyncController = class {
         await this.protectConflict(t("save.conflictInconsistent"), session, raw, "inconsistent");
         return;
       }
-      (_f = (_e = this.host).cancelPendingTextDraft) == null ? void 0 : _f.call(_e);
+      (_g = (_f = this.host).cancelPendingTextDraft) == null ? void 0 : _g.call(_f);
       this.host.setData(external);
       this.sourceSchemaVersion = parsedExternal.sourceSchemaVersion;
       this.loadFailed = false;
@@ -19678,13 +19758,14 @@ var BoardSyncController = class {
         this.protectedBackupPath ? "error" : "saved",
         this.protectedBackupPath ? t("save.backupReadOnlyDetail") : t("save.syncLoaded")
       );
-      (_h = (_g = this.host).onExternalModifyEvent) == null ? void 0 : _h.call(_g, "reloaded", `rev=${external.revision.generation}`);
+      (_i = (_h = this.host).onExternalModifyEvent) == null ? void 0 : _i.call(_h, "reloaded", `rev=${external.revision.generation}`);
       this.host.scheduleRender();
     } catch (error) {
-      if (!this.host.boardSession.isCurrent(session)) return;
+      if (!this.host.boardSession.isCurrent(session) || this.conflictDetected) return;
+      if (!readSucceeded && readId < this.lastSuccessfulReadId) return;
       console.error("Infinite Board: external update failed", error);
-      (_j = (_i = this.host).onExternalModifyEvent) == null ? void 0 : _j.call(_i, "error", classifyDiagnosticError(error));
-      (_l = (_k = this.host).capturePendingTextDraft) == null ? void 0 : _l.call(_k);
+      (_k = (_j = this.host).onExternalModifyEvent) == null ? void 0 : _k.call(_j, "error", classifyDiagnosticError(error));
+      (_m = (_l = this.host).capturePendingTextDraft) == null ? void 0 : _m.call(_l);
       window.clearTimeout(this.saveTimer);
       this.saveTimer = 0;
       this.loadFailed = true;
@@ -19693,7 +19774,7 @@ var BoardSyncController = class {
       this.canSave = false;
       this.host.onSetSaveState("error", t("save.syncReadFailed"));
     } finally {
-      this.externalCheckCount = Math.max(0, this.externalCheckCount - 1);
+      if (this.host.boardSession.isCurrent(session)) this.externalCheckCount = Math.max(0, this.externalCheckCount - 1);
     }
   }
   async protectConflict(reason, session, externalContent, reasonCode = "conflict") {
@@ -23937,10 +24018,14 @@ var InfiniteBoardView = class extends import_obsidian29.FileView {
       onConflictDetected: (reasonCode) => {
         this.diagnostics.logEvent("sync", "conflict-detected", reasonCode);
       },
-      copyDiagnostics: this.plugin.copyDiagnosticReport ? () => {
-        var _a, _b;
-        void ((_b = (_a = this.plugin).copyDiagnosticReport) == null ? void 0 : _b.call(_a));
-      } : void 0,
+      copyDiagnostics: () => {
+        const viewReport = this.buildDiagnosticReport();
+        if (this.plugin.copyDiagnosticReport) {
+          void this.plugin.copyDiagnosticReport(viewReport ? { preferredReport: viewReport } : void 0);
+        } else {
+          void this.copyDiagnosticReport(false);
+        }
+      },
       getWriteReason: () => this.lastDirtyReason === "none" ? "edit" : this.lastDirtyReason,
       onExternalModifyEvent: (kind, detail) => {
         if (kind === "ignored") this.diagnostics.recordExternalModifyIgnored();
@@ -24532,11 +24617,11 @@ var InfiniteBoardView = class extends import_obsidian29.FileView {
     try {
       await super.onLoadFile(file);
       if (!this.boardSession.isCurrent(session)) return;
+      this.diagnostics.attachMirror((_a = this.plugin.pluginDiagnostics) != null ? _a : null, `s${session.id}`);
       this.conflictRecovery.clear();
       this.viewport.resizeCameraPersistenceReady = false;
       await this.syncController.loadDataFromFile(file, session);
       if (!this.boardSession.isCurrent(session)) return;
-      this.diagnostics.attachMirror((_a = this.plugin.pluginDiagnostics) != null ? _a : null, `s${session.id}`);
       this.diagnostics.logEvent("lifecycle", "board-open", `schema=v${this.syncController.sourceSchemaVersion} elements=${this.data.elements.length}`);
       this.buildUi();
       if (this.data.revision.generation === 0 && ((_b = this.data.elements[0]) == null ? void 0 : _b.id) === "guide-cover" && ((_c = this.canvas) == null ? void 0 : _c.clientWidth)) {
@@ -24552,6 +24637,7 @@ var InfiniteBoardView = class extends import_obsidian29.FileView {
   resetBoardSessionState() {
     var _a, _b, _c, _d, _e, _f, _g, _h, _i;
     this.uiEvents.unload();
+    this.diagnostics.attachMirror(null, "");
     this.toolControllers.reset();
     this.cancelImageImports();
     this.diagnostics.clearTimer();
@@ -26942,7 +27028,7 @@ var InfiniteBoardView = class extends import_obsidian29.FileView {
     const previous = this.data.elements;
     this.data = next;
     applyIncrementalIndexAndCacheDiff(previous, next.elements, this.spatialIndex, this.strokePathCache);
-    if (persistsToBoard) this.markDirty();
+    if (persistsToBoard) this.markContentDirty();
   }
   undo() {
     this.replayEdit("undo");
@@ -27294,6 +27380,9 @@ var InfiniteBoardView = class extends import_obsidian29.FileView {
       this.markCameraDirty();
       return;
     }
+    this.markContentDirty(invalidateScene);
+  }
+  markContentDirty(invalidateScene = true) {
     if (this.currentStroke || this.activeDiagnosticTool) this.lastDirtyReason = "stroke";
     else if (this.lastDirtyReason === "none") this.lastDirtyReason = "edit";
     this.syncController.markDirty(invalidateScene);
@@ -27338,6 +27427,7 @@ var InfiniteBoardPlugin = class extends import_obsidian31.Plugin {
     this.inFlightAssets = new InFlightAssetRegistry();
     this.pluginDiagnostics = new PluginDiagnosticsLog(200);
     this.previousSessionErrors = [];
+    this.hadStoredPreviousErrors = false;
     this.lastSettingsSaveMs = 0;
     this.saveSettingsTimer = 0;
     this.ribbonIconEl = null;
@@ -27578,7 +27668,8 @@ var InfiniteBoardPlugin = class extends import_obsidian31.Plugin {
   async copyDiagnosticReport(options) {
     var _a;
     const openIssue = Boolean(options == null ? void 0 : options.openIssue);
-    const shareable = formatShareableIssueReport(this.buildDiagnosticReport(), t("diag.sharePrompt"));
+    const rawReport = (options == null ? void 0 : options.preferredReport) || this.buildDiagnosticReport();
+    const shareable = formatShareableIssueReport(rawReport, t("diag.sharePrompt"));
     try {
       if (!((_a = navigator.clipboard) == null ? void 0 : _a.writeText)) throw new Error("clipboard-unavailable");
       await navigator.clipboard.writeText(shareable);
@@ -27597,18 +27688,24 @@ var InfiniteBoardPlugin = class extends import_obsidian31.Plugin {
       const host = this.app;
       if (typeof host.loadLocalStorage !== "function") return;
       const raw = host.loadLocalStorage(DIAG_LAST_ERRORS_STORAGE_KEY);
-      if (!Array.isArray(raw)) return;
-      this.previousSessionErrors = raw.slice(-10).filter((item) => Boolean(item) && typeof item === "object" && typeof item.atIso === "string" && typeof item.category === "string" && typeof item.event === "string").map((item) => `${item.atIso} [${item.category}] ${item.event}${item.detail ? ` | ${item.detail}` : ""}`);
+      this.hadStoredPreviousErrors = Array.isArray(raw) && raw.length > 0;
+      this.previousSessionErrors = sanitizePersistedIssues(raw).map((item) => `${item.atIso} [${item.category}] ${item.event}${item.detail ? ` | ${item.detail}` : ""}`);
     } catch (e) {
+      this.hadStoredPreviousErrors = false;
       this.previousSessionErrors = [];
     }
   }
   persistCurrentSessionErrors() {
-    if (this.pluginDiagnostics.stickySize === 0) return;
+    const hasCurrent = this.pluginDiagnostics.stickySize > 0;
+    if (!hasCurrent && !this.hadStoredPreviousErrors) return;
     try {
       const host = this.app;
       if (typeof host.saveLocalStorage !== "function") return;
-      host.saveLocalStorage(DIAG_LAST_ERRORS_STORAGE_KEY, this.pluginDiagnostics.exportSanitizedIssueTail(10));
+      host.saveLocalStorage(
+        DIAG_LAST_ERRORS_STORAGE_KEY,
+        hasCurrent ? sanitizePersistedIssues(this.pluginDiagnostics.exportSanitizedIssueTail(10)) : []
+      );
+      this.hadStoredPreviousErrors = hasCurrent;
     } catch (e) {
     }
   }

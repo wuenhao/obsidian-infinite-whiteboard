@@ -46,7 +46,7 @@ import { LaserController } from "../src/tools/laser-controller";
 import { planToolTransition, ToolController, ToolControllerRegistry } from "../src/tools/registry";
 import { eraseStrokeAt, eraseWholeStrokeAt, sampleEraserPath } from "../src/tools/stroke-eraser";
 import { InputFlightRecorder } from "../src/platform/input-flight-recorder";
-import { classifyDiagnosticError, formatShareableIssueReport, PluginDiagnosticsLog, redactDiagnosticText } from "../src/platform/plugin-diagnostics-log";
+import { classifyDiagnosticError, formatShareableIssueReport, PluginDiagnosticsLog, redactDiagnosticText, sanitizePersistedIssues } from "../src/platform/plugin-diagnostics-log";
 import { isDomElement, isDomNode, isHtmlButton } from "../src/platform/dom-guards";
 import { SettingsWriteQueue } from "../src/plugin/settings-write-queue";
 import { BUILD_FINGERPRINT, RUNTIME_VERSION, runtimeMatchesManifest } from "../src/platform/runtime-integrity";
@@ -3055,6 +3055,26 @@ test("M2 diagnostics redacts spaces, CJK paths, vault paths, emails, and classif
   assert.ok(shareable.includes("privacy: sanitized-diagnostics (no-board-content, paths-redacted, error-codes-only)"));
   assert.equal(shareable.includes("私人资料"), false);
   assert.equal(shareable.includes("alice"), false);
+});
+
+test("diagnostic storage and mirror retain only known issue fields and error codes", () => {
+  const log = new PluginDiagnosticsLog();
+  const mirror = new PluginDiagnosticsLog();
+  log.setMirror(mirror, "s3");
+  log.recordError("board-load-fail", Object.assign(new Error("private message"), { name: "PrivateProject", code: "SECRET_TOKEN" }));
+  log.recordError("save-exception", Object.assign(new Error("disk full"), { code: "ENOSPC" }));
+  assert.equal(mirror.lastError, "save-exception: [s3] Error:ENOSPC:quota-exceeded");
+  assert.doesNotMatch(JSON.stringify(mirror.orderedStickyIssues()), /private|secret/i);
+  const clean = mirror.exportSanitizedIssueTail();
+  const bad = [
+    { ...clean[0], atIso: "private" }, { ...clean[0], category: "private" },
+    { ...clean[0], event: "private" }, { ...clean[0], detail: "private note\n```" },
+    { ...clean[0], detail: "a".repeat(50000) }, { ...clean[0], detail: { value: "private" } }
+  ];
+  assert.deepEqual(sanitizePersistedIssues(clean), clean);
+  assert.equal(clean.length, 2);
+  assert.doesNotMatch(JSON.stringify(sanitizePersistedIssues(bad)), /private|```|a{200}/);
+  assert.equal(sanitizePersistedIssues(Array(30).fill(clean[0])).length, 10);
 });
 
 test("Diagnostics burst folding, sticky critical ring, cross-board mirror, and dom-guards work cleanly", () => {

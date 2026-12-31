@@ -85,6 +85,8 @@ export class BoardSyncController {
   saveTimer = 0;
   externalCheckTimer = 0;
   private externalCheckCount = 0;
+  private externalReadId = 0;
+  private lastSuccessfulReadId = 0;
   private savedSessionRevisions = new Map<number, number>();
   visibleSaveState: SaveState = "saved";
   statusEl!: HTMLElement;
@@ -505,17 +507,40 @@ export class BoardSyncController {
     }, 120);
   }
 
+  private needsRollbackCheck(raw: string, baseline: string): boolean {
+    if (baseline === this.lastSavedContent || raw === this.lastSavedContent) return false;
+    if (raw === baseline) return true;
+    // A delayed intermediate revision may also have been overtaken by a descendant.
+    // Never discard an observed divergent or malformed branch.
+    try {
+      const external = parseBoardWithSourceVersion(raw).board;
+      return externalBoardUpdateDecision(this.host.getData().revision, external.revision) === "protect-older";
+    } catch {
+      return false;
+    }
+  }
+
   async checkExternalModify(file: TFile, session: BoardSessionToken): Promise<void> {
     const current = this.host.getFile();
     if (!this.host.boardSession.isCurrent(session) || !current || file.path !== current.path || this.conflictDetected) return;
     this.externalCheckCount += 1;
+    let readId = ++this.externalReadId;
+    const baseline = this.lastSavedContent;
     let raw = "";
     let readSucceeded = false;
     try {
       raw = await this.host.app.vault.read(file);
+      // A save or a newer Sync check can finish while this read is pending.
+      // Confirm an apparent rollback to the old baseline before creating copies.
+      if (!this.host.boardSession.isCurrent(session) || file.path !== this.host.getFile()?.path || this.conflictDetected) return;
+      if (this.needsRollbackCheck(raw, baseline)) {
+        readId = ++this.externalReadId;
+        raw = await this.host.app.vault.read(file);
+      }
       readSucceeded = true;
       const afterRead = this.host.getFile();
       if (!this.host.boardSession.isCurrent(session) || !afterRead || file.path !== afterRead.path || this.conflictDetected) return;
+      this.lastSuccessfulReadId = Math.max(this.lastSuccessfulReadId, readId);
       const decision = this.state.classifyExternal(raw, Boolean(this.host.hasPendingTextDraft?.()));
       if (decision === "ignore") {
         this.host.onExternalModifyEvent?.("ignored");
@@ -574,7 +599,8 @@ export class BoardSyncController {
       this.host.onExternalModifyEvent?.("reloaded", `rev=${external.revision.generation}`);
       this.host.scheduleRender();
     } catch (error) {
-      if (!this.host.boardSession.isCurrent(session)) return;
+      if (!this.host.boardSession.isCurrent(session) || this.conflictDetected) return;
+      if (!readSucceeded && readId < this.lastSuccessfulReadId) return;
       console.error("Infinite Board: external update failed", error);
       this.host.onExternalModifyEvent?.("error", classifyDiagnosticError(error));
       this.host.capturePendingTextDraft?.();
@@ -586,7 +612,7 @@ export class BoardSyncController {
       this.canSave = false;
       this.host.onSetSaveState("error", t("save.syncReadFailed"));
     } finally {
-      this.externalCheckCount = Math.max(0, this.externalCheckCount - 1);
+      if (this.host.boardSession.isCurrent(session)) this.externalCheckCount = Math.max(0, this.externalCheckCount - 1);
     }
   }
 

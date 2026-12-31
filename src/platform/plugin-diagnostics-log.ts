@@ -45,13 +45,23 @@ export interface DiagnosticReportSections {
   inputTraceLines: readonly string[];
 }
 
+const ERROR_NAMES = new Set([
+  "Error", "TypeError", "RangeError", "SyntaxError", "ReferenceError", "DOMException",
+  "AbortError", "QuotaExceededError", "NotAllowedError", "NetworkError", "SecurityError",
+  "NotFoundError", "InvalidStateError", "TimeoutError", "DataCloneError", "UnknownError"
+]);
+const ERROR_CODES = new Set([
+  "EACCES", "EPERM", "ENOENT", "EEXIST", "EIO", "ENOSPC", "EROFS", "EBUSY", "EINVAL",
+  "ENOTDIR", "EISDIR", "EMFILE", "EDQUOT", "ETIMEDOUT", "ECONNRESET", "ENETUNREACH"
+]);
+
 export function classifyDiagnosticError(error: unknown): string {
   const rawName = error instanceof Error ? error.name : "Error";
-  const name = /^[A-Za-z][A-Za-z0-9_]{0,39}$/.test(rawName) ? rawName : "Error";
+  const name = ERROR_NAMES.has(rawName) ? rawName : "Error";
   const rawCode = (error && typeof error === "object" && "code" in error)
     ? (error as { code?: unknown }).code
     : undefined;
-  const code = typeof rawCode === "string" && /^[A-Z0-9_]{2,24}$/.test(rawCode) ? rawCode : "";
+  const code = typeof rawCode === "string" && ERROR_CODES.has(rawCode) ? rawCode : "";
   const msg = error instanceof Error
     ? error.message
     : (typeof error === "string" ? error : "");
@@ -68,6 +78,37 @@ export function classifyDiagnosticError(error: unknown): string {
   else if (/clipboard/i.test(msg)) category = "clipboard-failed";
   else if (/abort/i.test(msg)) category = "aborted";
   return code ? `${name}:${code}:${category}` : `${name}:${category}`;
+}
+
+// Local storage may contain stale or foreign data. Never interpolate arbitrary fields into a shared report.
+export function sanitizePersistedIssues(raw: unknown): PersistedDiagnosticIssue[] {
+  if (!Array.isArray(raw)) return [];
+  const issues: PersistedDiagnosticIssue[] = [];
+  for (const item of raw.slice(-10)) {
+    if (!item || typeof item !== "object") continue;
+    const { atIso, category, event, detail } = item as Partial<PersistedDiagnosticIssue>;
+    if (typeof atIso !== "string" || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(atIso)
+      || typeof event !== "string" || typeof detail !== "string" || detail.length > 180) continue;
+    const body = detail.replace(/^\[s\d{1,12}\] /, "");
+    if ((category === "error" && /^(board-load-fail|save-exception|sync-read-fail|settings-save-fail)$/.test(event))
+      || (category === "save" && event === "save-fail")) {
+      const parts = body.split(":");
+      if (!ERROR_NAMES.has(parts[0]) || !(parts.length === 2 || (parts.length === 3 && ERROR_CODES.has(parts[1])))
+        || !/^(unclassified|quota-exceeded|json-parse|network|permission-denied|not-found|timeout|verify-failed|conflict|backup-failed|clipboard-failed|aborted)$/.test(parts[parts.length - 1])) continue;
+    } else if (category === "sync" && event === "conflict-detected") {
+      if (!/^(conflict|sync-overlap|write-conflict|older|diverged|inconsistent)$/.test(body)) continue;
+    } else if (category === "recovery" && event === "recovery-copy-created") {
+      // The label is localized free text. The event alone identifies the outcome.
+      issues.push({ atIso, category, event, detail: "" });
+      continue;
+    } else if (category === "recovery" && event === "startup-scan") {
+      if (!/^unresolved=\d+ readFailed=[01]$/.test(body)) continue;
+    } else if (category === "recovery" && event === "repair-copy-created") {
+      if (!/^warnings=\d+$/.test(body)) continue;
+    } else continue;
+    issues.push({ atIso, category, event, detail });
+  }
+  return issues;
 }
 
 function redactPathsAndEmails(text: string): string {

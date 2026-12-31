@@ -110,7 +110,7 @@ export interface InfiniteBoardPluginHost {
   readonly pluginDiagnostics?: PluginDiagnosticsLog;
   readonly previousSessionErrors?: readonly string[];
   readonly lastSettingsSaveMs?: number;
-  copyDiagnosticReport?(options?: { openIssue?: boolean }): Promise<void>;
+  copyDiagnosticReport?(options?: { openIssue?: boolean; preferredReport?: string }): Promise<void>;
   saveSettings(): Promise<void>;
   refreshOpenViews(): void;
   refreshOpenViewsLanguage?(): void;
@@ -402,9 +402,14 @@ export class InfiniteBoardView extends FileView {
       onConflictDetected: (reasonCode) => {
         this.diagnostics.logEvent("sync", "conflict-detected", reasonCode);
       },
-      copyDiagnostics: this.plugin.copyDiagnosticReport
-        ? () => { void this.plugin.copyDiagnosticReport?.(); }
-        : undefined,
+      copyDiagnostics: () => {
+        const viewReport = this.buildDiagnosticReport();
+        if (this.plugin.copyDiagnosticReport) {
+          void this.plugin.copyDiagnosticReport(viewReport ? { preferredReport: viewReport } : undefined);
+        } else {
+          void this.copyDiagnosticReport(false);
+        }
+      },
       getWriteReason: () => (this.lastDirtyReason === "none" ? "edit" : this.lastDirtyReason),
       onExternalModifyEvent: (kind, detail) => {
         if (kind === "ignored") this.diagnostics.recordExternalModifyIgnored();
@@ -832,11 +837,11 @@ export class InfiniteBoardView extends FileView {
     try {
       await super.onLoadFile(file);
       if (!this.boardSession.isCurrent(session)) return;
+      this.diagnostics.attachMirror(this.plugin.pluginDiagnostics ?? null, `s${session.id}`);
       this.conflictRecovery.clear();
       this.viewport.resizeCameraPersistenceReady = false;
       await this.syncController.loadDataFromFile(file, session);
       if (!this.boardSession.isCurrent(session)) return;
-      this.diagnostics.attachMirror(this.plugin.pluginDiagnostics ?? null, `s${session.id}`);
       this.diagnostics.logEvent("lifecycle", "board-open", `schema=v${this.syncController.sourceSchemaVersion} elements=${this.data.elements.length}`);
       this.buildUi();
       if (this.data.revision.generation === 0 && this.data.elements[0]?.id === "guide-cover" && this.canvas?.clientWidth) {
@@ -852,6 +857,7 @@ export class InfiniteBoardView extends FileView {
 
   private resetBoardSessionState(): void {
     this.uiEvents.unload();
+    this.diagnostics.attachMirror(null, "");
     this.toolControllers.reset();
     this.cancelImageImports();
     this.diagnostics.clearTimer();
@@ -3256,7 +3262,8 @@ export class InfiniteBoardView extends FileView {
     const previous = this.data.elements;
     this.data = next;
     applyIncrementalIndexAndCacheDiff(previous, next.elements, this.spatialIndex, this.strokePathCache);
-    if (persistsToBoard) this.markDirty();
+    // Committed commands (e.g. a linked note rename) are content even during a hand pan.
+    if (persistsToBoard) this.markContentDirty();
   }
 
   private undo(): void { this.replayEdit("undo"); }
@@ -3622,6 +3629,10 @@ export class InfiniteBoardView extends FileView {
       this.markCameraDirty();
       return;
     }
+    this.markContentDirty(invalidateScene);
+  }
+
+  private markContentDirty(invalidateScene = true): void {
     if (this.currentStroke || this.activeDiagnosticTool) this.lastDirtyReason = "stroke";
     else if (this.lastDirtyReason === "none") this.lastDirtyReason = "edit";
     this.syncController.markDirty(invalidateScene);

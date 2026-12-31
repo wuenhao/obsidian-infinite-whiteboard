@@ -13,8 +13,8 @@ import {
   DIAG_LAST_ERRORS_STORAGE_KEY,
   formatShareableIssueReport,
   GITHUB_ISSUES_NEW_URL,
-  PersistedDiagnosticIssue,
-  PluginDiagnosticsLog
+  PluginDiagnosticsLog,
+  sanitizePersistedIssues
 } from "./src/platform/plugin-diagnostics-log";
 import { resolveDocument } from "./src/platform/dom-guards";
 import { BUILD_FINGERPRINT, RUNTIME_VERSION, runtimeMatchesManifest } from "./src/platform/runtime-integrity";
@@ -37,6 +37,7 @@ export default class InfiniteBoardPlugin extends Plugin {
   readonly inFlightAssets = new InFlightAssetRegistry();
   readonly pluginDiagnostics = new PluginDiagnosticsLog(200);
   previousSessionErrors: string[] = [];
+  private hadStoredPreviousErrors = false;
   lastSettingsSaveMs = 0;
   private saveSettingsTimer = 0;
   private ribbonIconEl: HTMLElement | null = null;
@@ -283,9 +284,10 @@ export default class InfiniteBoardPlugin extends Plugin {
     });
   }
 
-  async copyDiagnosticReport(options?: { openIssue?: boolean }): Promise<void> {
+  async copyDiagnosticReport(options?: { openIssue?: boolean; preferredReport?: string }): Promise<void> {
     const openIssue = Boolean(options?.openIssue);
-    const shareable = formatShareableIssueReport(this.buildDiagnosticReport(), t("diag.sharePrompt"));
+    const rawReport = options?.preferredReport || this.buildDiagnosticReport();
+    const shareable = formatShareableIssueReport(rawReport, t("diag.sharePrompt"));
     try {
       if (!navigator.clipboard?.writeText) throw new Error("clipboard-unavailable");
       await navigator.clipboard.writeText(shareable);
@@ -305,27 +307,26 @@ export default class InfiniteBoardPlugin extends Plugin {
       const host = this.app as unknown as { loadLocalStorage?(key: string): unknown };
       if (typeof host.loadLocalStorage !== "function") return;
       const raw = host.loadLocalStorage(DIAG_LAST_ERRORS_STORAGE_KEY);
-      if (!Array.isArray(raw)) return;
-      this.previousSessionErrors = raw
-        .slice(-10)
-        .filter((item): item is PersistedDiagnosticIssue => (
-          Boolean(item) && typeof item === "object"
-          && typeof (item as PersistedDiagnosticIssue).atIso === "string"
-          && typeof (item as PersistedDiagnosticIssue).category === "string"
-          && typeof (item as PersistedDiagnosticIssue).event === "string"
-        ))
+      this.hadStoredPreviousErrors = Array.isArray(raw) && raw.length > 0;
+      this.previousSessionErrors = sanitizePersistedIssues(raw)
         .map((item) => `${item.atIso} [${item.category}] ${item.event}${item.detail ? ` | ${item.detail}` : ""}`);
     } catch {
+      this.hadStoredPreviousErrors = false;
       this.previousSessionErrors = [];
     }
   }
 
   private persistCurrentSessionErrors(): void {
-    if (this.pluginDiagnostics.stickySize === 0) return;
+    const hasCurrent = this.pluginDiagnostics.stickySize > 0;
+    if (!hasCurrent && !this.hadStoredPreviousErrors) return;
     try {
       const host = this.app as unknown as { saveLocalStorage?(key: string, value: unknown): void };
       if (typeof host.saveLocalStorage !== "function") return;
-      host.saveLocalStorage(DIAG_LAST_ERRORS_STORAGE_KEY, this.pluginDiagnostics.exportSanitizedIssueTail(10));
+      host.saveLocalStorage(
+        DIAG_LAST_ERRORS_STORAGE_KEY,
+        hasCurrent ? sanitizePersistedIssues(this.pluginDiagnostics.exportSanitizedIssueTail(10)) : []
+      );
+      this.hadStoredPreviousErrors = hasCurrent;
     } catch {
       // Never block plugin unload for optional local diagnostics persistence.
     }

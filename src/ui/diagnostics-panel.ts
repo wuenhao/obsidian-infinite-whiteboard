@@ -19,11 +19,12 @@ export function formatTraceNumber(value: number | undefined, digits: number): st
   return Number.isFinite(value) ? Number(value).toFixed(digits) : "?";
 }
 
+const TRACE_TAGS = new Set(["CANVAS", "BUTTON", "INPUT", "TEXTAREA", "DIV", "SPAN", "BODY", "HTML", "IFRAME", "svg", "path"]);
+
 export function formatTraceTarget(target: EventTarget | null): string {
-  if (!target || typeof (target as Element).tagName !== "string") return "?";
-  const element = target as Element;
-  const classes = Array.from(element.classList).slice(0, 2).join(".");
-  return `${element.tagName.toLowerCase()}${classes ? `.${classes}` : ""}`;
+  // Document-wide scroll and hit tests may target unrelated notes with user-defined CSS classes.
+  const tag = (target as Element | null)?.tagName;
+  return tag && TRACE_TAGS.has(tag) ? tag.toLowerCase() : "?";
 }
 
 export function formatTouchDetails(event: TouchEvent): string {
