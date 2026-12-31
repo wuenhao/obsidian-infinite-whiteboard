@@ -525,17 +525,25 @@ export class BoardSyncController {
     if (!this.host.boardSession.isCurrent(session) || !current || file.path !== current.path || this.conflictDetected) return;
     this.externalCheckCount += 1;
     let readId = ++this.externalReadId;
-    const baseline = this.lastSavedContent;
+    let baseline = this.lastSavedContent;
     let raw = "";
     let readSucceeded = false;
     try {
       raw = await this.host.app.vault.read(file);
-      // A save or a newer Sync check can finish while this read is pending.
-      // Confirm an apparent rollback to the old baseline before creating copies.
-      if (!this.host.boardSession.isCurrent(session) || file.path !== this.host.getFile()?.path || this.conflictDetected) return;
-      if (this.needsRollbackCheck(raw, baseline)) {
+      // A save or a newer Sync check can finish while any read is pending.
+      // Re-confirm apparent rollbacks in a bounded loop before creating conflict copies.
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        if (!this.host.boardSession.isCurrent(session) || file.path !== this.host.getFile()?.path || this.conflictDetected) return;
+        if (!this.needsRollbackCheck(raw, baseline)) break;
+        baseline = this.lastSavedContent;
         readId = ++this.externalReadId;
         raw = await this.host.app.vault.read(file);
+      }
+      if (!this.host.boardSession.isCurrent(session) || file.path !== this.host.getFile()?.path || this.conflictDetected) return;
+      if (this.needsRollbackCheck(raw, baseline)) {
+        // Still racing against rapid forward advancement: yield and reschedule one bounded check.
+        void this.onExternalModify(file);
+        return;
       }
       readSucceeded = true;
       const afterRead = this.host.getFile();

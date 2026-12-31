@@ -48,6 +48,57 @@ for (const outcome of ["local-save", "external-reload", "intermediate", "stale-e
   console.log("✓ external read across a revision change:", outcome);
 }
 
+// P1-01: 3-way interleaving where the 2nd confirmation read is ALSO superseded by a newer revision
+{
+  const { view, files, contents, created } = harness();
+  await view.onLoadFile(files.a);
+  const session = view.boardSession.currentForFile(files.a);
+  const v0 = contents.get(files.a.path);
+  const makeChild = (base, id, parent, ancestors, gen) => {
+    const obj = JSON.parse(base);
+    obj.revision = { ...obj.revision, revisionId: id, parentRevisionId: parent, ancestors, generation: gen };
+    return JSON.stringify(obj);
+  };
+  const v1 = makeChild(v0, "a-v1", "a-root", ["a-root"], 1);
+  const v2 = makeChild(v1, "a-v2", "a-v1", ["a-v1", "a-root"], 2);
+  const gate1 = deferred();
+  const gate2 = deferred();
+  const gate2Started = deferred();
+  const origRead = view.app.vault.read;
+  view.app.vault.read = () => gate1.promise;
+  const delayedA = view.checkExternalModify(files.a, session);
+  // B advances disk + view to V1 while A's 1st read is pending
+  view.app.vault.read = origRead;
+  contents.set(files.a.path, v1);
+  await view.checkExternalModify(files.a, session);
+  // A's 1st read returns stale V0 -> triggers A's 2nd confirmation read (gate2)
+  view.app.vault.read = () => {
+    gate2Started.resolve();
+    return gate2.promise;
+  };
+  gate1.resolve(v0);
+  await waitFor(gate2Started.promise, "P1-01 A 2nd confirmation read");
+  // C advances disk + view to V2 while A's 2nd read is pending
+  view.app.vault.read = origRead;
+  contents.set(files.a.path, v2);
+  await view.checkExternalModify(files.a, session);
+  // A's 2nd read returns stale V1 -> MUST NOT misclassify as rollback conflict!
+  gate2.resolve(v1);
+  await delayedA;
+  assert.equal(view.conflictDetected, false, "P1-01: superseded 2nd read must NOT trigger conflict");
+  assert.equal(view.canSave, true, "P1-01: board must stay writable");
+  assert.equal(created.filter(p => p.endsWith(".board")).length, 0, "P1-01: no spurious conflict copies");
+  assert.equal(contents.get(files.a.path), v2);
+  // Verify a genuine rollback from V2 back to V1 AFTER advancement settles IS still protected!
+  view.app.vault.read = origRead;
+  contents.set(files.a.path, v1);
+  await view.checkExternalModify(files.a, session);
+  assert.equal(view.conflictDetected, true, "P1-01: genuine rollback after stabilization MUST protect conflict");
+  assert.equal(view.canSave, false);
+  assert.equal(created.filter(p => p.endsWith(".board")).length, 2);
+  console.log("✓ P1-01 3-way superseded confirmation read avoids false conflict while genuine rollback still protects");
+}
+
 {
   const { view, files, binaryPaths, notices, delayBinaryWrite, activateOtherLeaf } = harness();
   await view.onOpen();

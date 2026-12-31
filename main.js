@@ -19685,28 +19685,35 @@ var BoardSyncController = class {
     }
   }
   async checkExternalModify(file, session) {
-    var _a, _b, _c, _d, _e, _f, _g, _h, _i, _j, _k, _l, _m;
+    var _a, _b, _c, _d, _e, _f, _g, _h, _i, _j, _k, _l, _m, _n;
     const current = this.host.getFile();
     if (!this.host.boardSession.isCurrent(session) || !current || file.path !== current.path || this.conflictDetected) return;
     this.externalCheckCount += 1;
     let readId = ++this.externalReadId;
-    const baseline = this.lastSavedContent;
+    let baseline = this.lastSavedContent;
     let raw = "";
     let readSucceeded = false;
     try {
       raw = await this.host.app.vault.read(file);
-      if (!this.host.boardSession.isCurrent(session) || file.path !== ((_a = this.host.getFile()) == null ? void 0 : _a.path) || this.conflictDetected) return;
-      if (this.needsRollbackCheck(raw, baseline)) {
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        if (!this.host.boardSession.isCurrent(session) || file.path !== ((_a = this.host.getFile()) == null ? void 0 : _a.path) || this.conflictDetected) return;
+        if (!this.needsRollbackCheck(raw, baseline)) break;
+        baseline = this.lastSavedContent;
         readId = ++this.externalReadId;
         raw = await this.host.app.vault.read(file);
+      }
+      if (!this.host.boardSession.isCurrent(session) || file.path !== ((_b = this.host.getFile()) == null ? void 0 : _b.path) || this.conflictDetected) return;
+      if (this.needsRollbackCheck(raw, baseline)) {
+        void this.onExternalModify(file);
+        return;
       }
       readSucceeded = true;
       const afterRead = this.host.getFile();
       if (!this.host.boardSession.isCurrent(session) || !afterRead || file.path !== afterRead.path || this.conflictDetected) return;
       this.lastSuccessfulReadId = Math.max(this.lastSuccessfulReadId, readId);
-      const decision = this.state.classifyExternal(raw, Boolean((_c = (_b = this.host).hasPendingTextDraft) == null ? void 0 : _c.call(_b)));
+      const decision = this.state.classifyExternal(raw, Boolean((_d = (_c = this.host).hasPendingTextDraft) == null ? void 0 : _d.call(_c)));
       if (decision === "ignore") {
-        (_e = (_d = this.host).onExternalModifyEvent) == null ? void 0 : _e.call(_d, "ignored");
+        (_f = (_e = this.host).onExternalModifyEvent) == null ? void 0 : _f.call(_e, "ignored");
         if (this.transientReadError && !this.damagedRawContent && !this.conflictDetected) {
           this.transientReadError = false;
           this.loadFailed = false;
@@ -19740,7 +19747,7 @@ var BoardSyncController = class {
         await this.protectConflict(t("save.conflictInconsistent"), session, raw, "inconsistent");
         return;
       }
-      (_g = (_f = this.host).cancelPendingTextDraft) == null ? void 0 : _g.call(_f);
+      (_h = (_g = this.host).cancelPendingTextDraft) == null ? void 0 : _h.call(_g);
       this.host.setData(external);
       this.sourceSchemaVersion = parsedExternal.sourceSchemaVersion;
       this.loadFailed = false;
@@ -19758,14 +19765,14 @@ var BoardSyncController = class {
         this.protectedBackupPath ? "error" : "saved",
         this.protectedBackupPath ? t("save.backupReadOnlyDetail") : t("save.syncLoaded")
       );
-      (_i = (_h = this.host).onExternalModifyEvent) == null ? void 0 : _i.call(_h, "reloaded", `rev=${external.revision.generation}`);
+      (_j = (_i = this.host).onExternalModifyEvent) == null ? void 0 : _j.call(_i, "reloaded", `rev=${external.revision.generation}`);
       this.host.scheduleRender();
     } catch (error) {
       if (!this.host.boardSession.isCurrent(session) || this.conflictDetected) return;
       if (!readSucceeded && readId < this.lastSuccessfulReadId) return;
       console.error("Infinite Board: external update failed", error);
-      (_k = (_j = this.host).onExternalModifyEvent) == null ? void 0 : _k.call(_j, "error", classifyDiagnosticError(error));
-      (_m = (_l = this.host).capturePendingTextDraft) == null ? void 0 : _m.call(_l);
+      (_l = (_k = this.host).onExternalModifyEvent) == null ? void 0 : _l.call(_k, "error", classifyDiagnosticError(error));
+      (_n = (_m = this.host).capturePendingTextDraft) == null ? void 0 : _n.call(_m);
       window.clearTimeout(this.saveTimer);
       this.saveTimer = 0;
       this.loadFailed = true;
