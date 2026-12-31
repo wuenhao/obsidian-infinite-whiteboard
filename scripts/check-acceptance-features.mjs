@@ -143,7 +143,8 @@ try {
         cb(ctrl); return this;
       }
       addButton(cb) {
-        const ctrl = { setButtonText(t) { this.el?.createSpan({ text: t }); return ctrl; }, setCta() { return ctrl; }, onClick() { return ctrl; } };
+        const el = this.el;
+        const ctrl = { setButtonText(t) { el?.createSpan({ text: t }); return ctrl; }, setCta() { return ctrl; }, onClick() { return ctrl; } };
         cb(ctrl); return this;
       }
     }
@@ -695,6 +696,7 @@ try {
     tab.containerEl = document.createElement("div");
     tab.display();
     const tabText = tab.containerEl.textContent || "";
+    const settingTabHasDiagButtons = tabText.includes("一键复制诊断日志") && tabText.includes("复制并去 GitHub 反馈");
 
     // 7. Phase 2A E2E checks (batch recolor/resize, group/ungroup, brush favorites, copy-as-image fallback, minimap + bookmark, embed preview)
     await view.onLoadFile(boardFile);
@@ -1208,6 +1210,13 @@ try {
     const diagPanelOpen = Boolean(view.diagnosticsEl && !view.diagnosticsEl.hidden);
     const diagTitle = view.diagnosticsEl.querySelector(".infinite-board-diagnostics-title")?.textContent ?? "";
     const diagEventsLogged = view.diagnostics.pluginLog.size > 0;
+    const diagIssueBtnPresent = Boolean(view.diagnosticsEl.querySelector(".infinite-board-diagnostics-issue"));
+    const diagNoOverflow = view.diagnosticsEl.scrollWidth <= view.diagnosticsEl.clientWidth + 2;
+    const diagReportText = view.buildDiagnosticReport();
+    const diagReportV3Ok = diagReportText.includes("Infinite Whiteboard Diagnostic Report (v3)")
+      && diagReportText.includes("privacy: sanitized-diagnostics (no-board-content, paths-redacted, error-codes-only)")
+      && diagReportText.includes("[Sync & Write Telemetry]")
+      && diagReportText.includes("cameraOnlySavesEnabled: false");
     view.diagnostics.hide(view.diagnosticsEl);
     // #7 Windows / compact UI scale keeps bottom dock compact & aligned
     view.toggleBoardMenu();
@@ -1299,6 +1308,7 @@ try {
       settingTabHasEmail: tabText.includes("wuxiansiqi@gmail.com"),
       settingTabHasPaper: tabText.includes("纸张"),
       settingTabHasShape: tabText.includes("停顿"),
+      settingTabHasDiagButtons,
       styleOk,
       groupedOk,
       groupExpandedSize,
@@ -1362,6 +1372,9 @@ try {
       diagPanelOpen,
       diagTitle,
       diagEventsLogged,
+      diagIssueBtnPresent,
+      diagNoOverflow,
+      diagReportV3Ok,
       compactScaleClass,
       compactDockScale,
       dotVisibility,
@@ -1530,6 +1543,10 @@ try {
   assert.equal(featureResult.diagPanelOpen, true, "BoardMenuPanel 诊断与日志 must open diagnostics panel");
   assert.equal(featureResult.diagTitle, "插件诊断与日志", "Diagnostics panel must use plugin-wide title");
   assert.equal(featureResult.diagEventsLogged, true, "Plugin-wide diagnostics log must capture non-pen events");
+  assert.equal(featureResult.diagIssueBtnPresent, true, "Diagnostics panel must expose GitHub feedback button");
+  assert.equal(featureResult.diagNoOverflow, true, "Diagnostics panel buttons must not overflow horizontally");
+  assert.equal(featureResult.diagReportV3Ok, true, "Diagnostics report must use v3 format with privacy note and sync telemetry");
+  assert.equal(featureResult.settingTabHasDiagButtons, true, "Settings tab must expose one-click diagnostics copy and GitHub feedback buttons");
   assert.equal(featureResult.compactScaleClass, true, "Selecting compact UI scale must apply is-ui-compact class");
   assert.equal(featureResult.compactDockScale, "0.84", "Compact UI scale must set --ib-dock-scale to 0.84");
   for (const dv of featureResult.dotVisibility) {

@@ -48,6 +48,11 @@ export interface InputDiagnosticsHost {
   getHistory(): BoardHistory;
   getBoardAssets(): BoardAssetCoordinator;
   getBoardHealth(): BoardHealthSnapshot | null;
+  getPluginTelemetry?(): {
+    settingsDiskWrites: number;
+    settingsWritesSkippedUnchanged: number;
+    lastSettingsSaveMs: number;
+  };
   toggleIosInputMode(): void;
 }
 
@@ -177,7 +182,8 @@ export class InputDiagnosticsTracker {
           health: this.host.getBoardHealth(),
           inputTrace: this.inputTrace,
           inputToolMetrics: this.inputToolMetrics,
-          pluginLog: this.pluginLog
+          pluginLog: this.pluginLog,
+          pluginTelemetry: this.host.getPluginTelemetry?.()
         };
       }
     });
@@ -225,7 +231,10 @@ export class InputDiagnosticsTracker {
       if (document.visibilityState === "visible") {
         const delay = Math.max(0, now - expectedHeartbeat);
         this.maxEventLoopDelay = Math.max(this.maxEventLoopDelay, delay);
-        if (delay >= 120) this.traceInput("event-loop-delay", `${Math.round(delay)}ms`);
+        if (delay >= 120) {
+          this.traceInput("event-loop-delay", `${Math.round(delay)}ms`);
+          this.logEvent("perf", "event-loop-stall", `${Math.round(delay)}ms`);
+        }
         this.scheduleUpdate();
       }
       expectedHeartbeat = now + 250;
@@ -240,6 +249,26 @@ export class InputDiagnosticsTracker {
   logError(event: string, error: unknown): void {
     this.pluginLog.recordError(event, error);
     this.scheduleUpdate();
+  }
+
+  recordCameraChangeWithoutWrite(): void {
+    this.pluginLog.recordCameraChangeWithoutWrite();
+    this.scheduleUpdate();
+  }
+
+  recordExternalModifyIgnored(): void {
+    this.pluginLog.recordExternalModifyIgnored();
+    this.scheduleUpdate();
+  }
+
+  buildReport(): string {
+    if (!this.panel) return "";
+    return this.panel.buildReport();
+  }
+
+  async copyReport(openIssue = false): Promise<void> {
+    if (!this.panel) return;
+    await this.panel.copyReport(openIssue);
   }
 
   traceInput(event: string, details: string): void {

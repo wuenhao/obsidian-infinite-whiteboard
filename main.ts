@@ -9,14 +9,22 @@ import { BoardRecoveryCoordinator } from "./src/persistence/recovery-coordinator
 import { RecoverySnapshotV1 } from "./src/persistence/recovery-types";
 import { serializeBoard } from "./src/persistence/serialization";
 import { UnsavedBoardRecovery, UnsavedBoardSnapshot } from "./src/persistence/unsaved-recovery";
-import { RUNTIME_VERSION, runtimeMatchesManifest } from "./src/platform/runtime-integrity";
+import {
+  formatShareableIssueReport,
+  GITHUB_ISSUES_NEW_URL,
+  PluginDiagnosticsLog
+} from "./src/platform/plugin-diagnostics-log";
+import { BUILD_FINGERPRINT, RUNTIME_VERSION, runtimeMatchesManifest } from "./src/platform/runtime-integrity";
 import { registerBoardEmbedProcessor } from "./src/plugin/board-embed";
 import { registerPluginCommands } from "./src/plugin/commands";
 import { saveEmergencyUnsavedSnapshot, SaveRecoveredSnapshotResult, saveRecoveredSnapshotCopy } from "./src/plugin/recovery-copy-service";
 import { mergeSettings } from "./src/plugin/settings";
 import { InfiniteBoardSettingTab } from "./src/plugin/settings-tab";
+import { SettingsWriteQueue } from "./src/plugin/settings-write-queue";
 import { WelcomeGuideService } from "./src/plugin/welcome-service";
+import { DiagnosticReportModal } from "./src/ui/board-modals";
 import { UnsavedRecoveryModal } from "./src/ui/unsaved-recovery-modal";
+import { diagnosticPlatformSummary } from "./src/ui/diagnostics-panel";
 import { BOARD_EXTENSION, InfiniteBoardView, VIEW_TYPE } from "./src/view/infinite-board-view";
 
 export default class InfiniteBoardPlugin extends Plugin {
@@ -24,6 +32,8 @@ export default class InfiniteBoardPlugin extends Plugin {
   readonly unsavedRecovery = new UnsavedBoardRecovery();
   readonly recoveryCoordinator = new BoardRecoveryCoordinator(this.unsavedRecovery);
   readonly inFlightAssets = new InFlightAssetRegistry();
+  readonly pluginDiagnostics = new PluginDiagnosticsLog(200);
+  lastSettingsSaveMs = 0;
   private saveSettingsTimer = 0;
   private ribbonIconEl: HTMLElement | null = null;
   private hadPersistedSettings = false;
@@ -32,7 +42,7 @@ export default class InfiniteBoardPlugin extends Plugin {
   private pendingSettingsSave: Promise<void> | null = null;
   private resolvePendingSettingsSave: (() => void) | null = null;
   private rejectPendingSettingsSave: ((error: unknown) => void) | null = null;
-  private settingsWriteChain: Promise<void> = Promise.resolve();
+  private readonly settingsQueue = new SettingsWriteQueue<PluginSettings>();
   private readonly welcomeService = new WelcomeGuideService(
     this.app,
     VIEW_TYPE,
@@ -174,10 +184,22 @@ export default class InfiniteBoardPlugin extends Plugin {
   }
 
   private enqueueSettingsWrite(): Promise<void> {
-    const snapshot = deepClone(this.settings);
-    const next = this.settingsWriteChain.catch(() => undefined).then(() => this.saveData(snapshot));
-    this.settingsWriteChain = next;
-    return next;
+    return this.settingsQueue.enqueue(
+      deepClone(this.settings),
+      (snapshot) => this.saveData(snapshot),
+      {
+        onSkipped: () => {
+          this.pluginDiagnostics.recordSettingsSaveSkipped();
+        },
+        onSaved: (dur) => {
+          this.lastSettingsSaveMs = dur;
+          this.pluginDiagnostics.record("save", "settings-save-ok", `${Math.round(dur)}ms`);
+        },
+        onError: (error) => {
+          this.pluginDiagnostics.recordError("settings-save-fail", error);
+        }
+      }
+    );
   }
 
   saveSettings(): Promise<void> {
@@ -196,14 +218,84 @@ export default class InfiniteBoardPlugin extends Plugin {
       this.rejectPendingSettingsSave = null;
       this.pendingSettingsSave = null;
       void this.enqueueSettingsWrite().then(() => resolve?.(), (error) => reject?.(error));
-    }, 350);
+    }, 1000);
     return this.pendingSettingsSave;
+  }
+
+  buildDiagnosticReport(): string {
+    const active = this.app.workspace.getActiveViewOfType(InfiniteBoardView);
+    if (active) {
+      const report = active.buildDiagnosticReport();
+      if (report) return report;
+    }
+    for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE)) {
+      if (leaf.view instanceof InfiniteBoardView) {
+        const report = leaf.view.buildDiagnosticReport();
+        if (report) return report;
+      }
+    }
+    const paper = this.settings.paper;
+    const doc = this.app.workspace.containerEl?.ownerDocument;
+    return this.pluginDiagnostics.formatReport({
+      startedAt: this.pluginDiagnostics.startedAt,
+      environment: {
+        channelId: this.manifest.id,
+        manifestVersion: this.manifest.version,
+        runtimeVersion: RUNTIME_VERSION,
+        buildFingerprint: BUILD_FINGERPRINT,
+        runtimeMatchesManifest: runtimeMatchesManifest(this.manifest.version),
+        platform: diagnosticPlatformSummary(),
+        visibility: doc ? doc.visibilityState : "unknown",
+        obsidianTheme: doc?.body?.classList.contains("theme-dark") ? "dark" : "light",
+        paper: `${paper.pattern}/${paper.tone}/${paper.density ?? "standard"}/follow=${paper.followObsidianTheme !== false}`,
+        holdToShape: this.settings.holdToShape,
+        uiScale: this.settings.uiScale ?? "auto",
+        openBoardViews: this.app.workspace.getLeavesOfType(VIEW_TYPE).length
+      },
+      boardAndStorage: {
+        activeBoard: "none",
+        unsavedMemorySnapshots: this.unsavedRecovery.size
+      },
+      syncAndWrites: {
+        autoSaveDebounceMs: Platform.isIosApp ? 3000 : 2500,
+        settingsSaveDebounceMs: 1000,
+        cameraOnlySavesEnabled: false,
+        settingsDiskWrites: this.pluginDiagnostics.settingsSaveCount,
+        settingsWritesSkippedUnchanged: this.pluginDiagnostics.settingsSaveSkippedCount,
+        lastSettingsSaveMs: Math.round(this.lastSettingsSaveMs)
+      },
+      performance: {
+        note: "no-active-board-view"
+      },
+      input: {
+        iosApp: Boolean(Platform.isIosApp)
+      },
+      inputTraceLines: []
+    });
+  }
+
+  async copyDiagnosticReport(options?: { openIssue?: boolean }): Promise<void> {
+    const openIssue = Boolean(options?.openIssue);
+    const shareable = formatShareableIssueReport(this.buildDiagnosticReport(), t("diag.sharePrompt"));
+    try {
+      if (!navigator.clipboard?.writeText) throw new Error("clipboard-unavailable");
+      await navigator.clipboard.writeText(shareable);
+      new Notice(openIssue ? t("diag.copiedIssueNotice") : t("diag.copiedNotice"), 3800);
+      if (openIssue) {
+        window.open(GITHUB_ISSUES_NEW_URL, "_blank", "noopener");
+      }
+    } catch (error) {
+      console.error("Infinite Board: diagnostic copy failed", error);
+      new DiagnosticReportModal(this.app, shareable).open();
+      new Notice(t("diag.copyFailedNotice"), 4500);
+    }
   }
 
   private async loadSettings(): Promise<void> {
     const loaded = (await this.loadData()) as Partial<PluginSettings> | null;
     this.hadPersistedSettings = loaded !== null && typeof loaded === "object";
     this.settings = mergeSettings(loaded);
+    this.settingsQueue.initialize(this.hadPersistedSettings ? JSON.stringify(this.settings) : null);
     setActiveLanguage(this.settings.language);
   }
 

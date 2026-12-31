@@ -8,6 +8,7 @@ import { BoardSession, BoardSessionToken } from "../persistence/board-session";
 import { preserveConflictCopies } from "../persistence/conflict-copies";
 import { ConflictRecoveryState } from "../persistence/conflict-recovery";
 import { externalBoardUpdateDecision } from "../persistence/external-update";
+import { classifyDiagnosticError } from "../platform/plugin-diagnostics-log";
 import { isProtectedBackupBoardPath, restoreCopyParentFolder } from "../persistence/migration-backup";
 import { BoardSaveCoordinator } from "../persistence/save-coordinator";
 import { SaveRetryPolicy } from "../persistence/save-retry";
@@ -36,7 +37,11 @@ export interface BoardSyncHost {
   isInputActive(): boolean;
   isInputOrPreviewActive?(): boolean;
   onDeferRecoveryCaptureAfterInput?(): void;
-  onSaveCompleted?(savedRevision: number): void;
+  onSaveCompleted?(savedRevision: number, meta?: { bytes: number; durationMs: number; generation: number; reason: string }): void;
+  onSaveError?(error: unknown): void;
+  onConflictDetected?(reasonCode: string): void;
+  getWriteReason?(): string;
+  onExternalModifyEvent?(kind: "ignored" | "reloaded" | "error", detail?: string): void;
   hasPendingTextDraft?(): boolean;
   getPendingDraftForRecovery?(): RecoveryTextDraftV1 | undefined;
   getCommittedDraftRevision?(): number;
@@ -298,10 +303,10 @@ export class BoardSyncController {
     if (!this.host.isEditingAllowed()) return;
     this.host.commitHistory();
     this.markDirty();
-    this.scheduleSave();
+    this.host.onScheduleSave();
   }
 
-  scheduleSave(delay = 1200): void {
+  scheduleSave(delay = 2500): void {
     window.clearTimeout(this.saveTimer);
     this.saveTimer = window.setTimeout(() => void this.saveNow(), delay);
   }
@@ -331,6 +336,7 @@ export class BoardSyncController {
     this.host.traceInput("save-start", `revision=${this.revision} elements=${this.host.getData().elements.length}`);
     this.host.onSetSaveState("saving");
     const revisionAtStart = this.revision;
+    const writeReasonAtStart = this.host.getWriteReason?.() || "edit";
     const committedDraftRevAtStart = this.host.getCommittedDraftRevision?.() ?? 0;
     let serializedSnapshot: { raw: string; editRevision: number; documentId: string; baseRevisionId: string } | null = null;
     const operation = (async (): Promise<SaveResult> => {
@@ -354,7 +360,7 @@ export class BoardSyncController {
         if (result.kind === "stale") return "stale";
         if (result.kind !== "saved") {
           this.state.failWrite();
-          if (result.kind === "conflict") await this.protectConflict(t("save.conflictDetectedWrite"), session, result.externalContent);
+          if (result.kind === "conflict") await this.protectConflict(t("save.conflictDetectedWrite"), session, result.externalContent, "write-conflict");
           else this.host.onSetSaveState("unsaved");
           return result.kind === "conflict" ? "conflict" : "deferred";
         }
@@ -372,7 +378,14 @@ export class BoardSyncController {
           if (oldest !== undefined) this.savedSessionRevisions.delete(oldest);
         }
         this.saveRetry.reset();
-        this.host.onSaveCompleted?.(revisionAtStart);
+        const completedDurationMs = performance.now() - saveStartedAt;
+        const utf8Bytes = new TextEncoder().encode(result.content).byteLength;
+        this.host.onSaveCompleted?.(revisionAtStart, {
+          bytes: utf8Bytes,
+          durationMs: completedDurationMs,
+          generation: data.revision.generation,
+          reason: writeReasonAtStart
+        });
         const recovery = this.host.recoveryCoordinator;
         if (recovery) {
           const scopeKey = recovery.scopeKeyFor(data.revision.documentId, this.host.recoveryOwnerId, String(session.id));
@@ -390,6 +403,7 @@ export class BoardSyncController {
       } catch (error) {
         if (!this.host.boardSession.isCurrent(session)) return "stale";
         console.error("Infinite Board: save failed", error);
+        this.host.onSaveError?.(error);
         const recovery = this.host.recoveryCoordinator;
         if (recovery) {
           const data = this.host.getData();
@@ -491,6 +505,7 @@ export class BoardSyncController {
       if (!this.host.boardSession.isCurrent(session) || !afterRead || file.path !== afterRead.path || this.conflictDetected) return;
       const decision = this.state.classifyExternal(raw, Boolean(this.host.hasPendingTextDraft?.()));
       if (decision === "ignore") {
+        this.host.onExternalModifyEvent?.("ignored");
         if (this.transientReadError && !this.damagedRawContent && !this.conflictDetected) {
           this.transientReadError = false;
           this.loadFailed = false;
@@ -506,22 +521,22 @@ export class BoardSyncController {
         return;
       }
       if (decision === "conflict") {
-        await this.protectConflict(t("save.conflictSyncOverlap"), session, raw);
+        await this.protectConflict(t("save.conflictSyncOverlap"), session, raw, "sync-overlap");
         return;
       }
       const parsedExternal = parseBoardWithSourceVersion(raw);
       const external = parsedExternal.board;
       const updateDecision = externalBoardUpdateDecision(this.host.getData().revision, external.revision);
       if (updateDecision === "protect-older") {
-        await this.protectConflict(t("save.conflictOlder"), session, raw);
+        await this.protectConflict(t("save.conflictOlder"), session, raw, "older");
         return;
       }
       if (updateDecision === "protect-diverged") {
-        await this.protectConflict(t("save.conflictDiverged"), session, raw);
+        await this.protectConflict(t("save.conflictDiverged"), session, raw, "diverged");
         return;
       }
       if (updateDecision === "protect-inconsistent") {
-        await this.protectConflict(t("save.conflictInconsistent"), session, raw);
+        await this.protectConflict(t("save.conflictInconsistent"), session, raw, "inconsistent");
         return;
       }
 
@@ -543,10 +558,12 @@ export class BoardSyncController {
         this.protectedBackupPath ? "error" : "saved",
         this.protectedBackupPath ? t("save.backupReadOnlyDetail") : t("save.syncLoaded")
       );
+      this.host.onExternalModifyEvent?.("reloaded", `rev=${external.revision.generation}`);
       this.host.scheduleRender();
     } catch (error) {
       if (!this.host.boardSession.isCurrent(session)) return;
       console.error("Infinite Board: external update failed", error);
+      this.host.onExternalModifyEvent?.("error", classifyDiagnosticError(error));
       this.host.capturePendingTextDraft?.();
       window.clearTimeout(this.saveTimer);
       this.saveTimer = 0;
@@ -560,7 +577,7 @@ export class BoardSyncController {
     }
   }
 
-  async protectConflict(reason: string, session: BoardSessionToken, externalContent?: string): Promise<void> {
+  async protectConflict(reason: string, session: BoardSessionToken, externalContent?: string, reasonCode = "conflict"): Promise<void> {
     const file = this.host.getFile();
     if (!this.host.boardSession.isCurrent(session) || !file || this.conflictDetected) return;
     this.host.flushPendingTextDraft?.();
@@ -568,6 +585,7 @@ export class BoardSyncController {
     this.host.finishActiveInput(false);
     this.host.cancelImageImports(session);
     this.state.detectConflict();
+    this.host.onConflictDetected?.(reasonCode);
     this.canSave = false;
     window.clearTimeout(this.saveTimer);
     const parent = file.parent?.path ?? "";

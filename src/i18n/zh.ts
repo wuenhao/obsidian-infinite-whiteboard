@@ -372,7 +372,7 @@ export const ZH = {
   "diag.kTool": "当前工具/引擎",
   "diag.kElements": "画板元素",
   "diag.kState": "编辑/保存状态",
-  "diag.kSaves": "保存计数/耗时",
+  "diag.kSaves": "写盘/设置/耗时",
   "diag.kErrors": "错误计数",
   "diag.kFrames": "渲染帧/慢帧",
   "diag.kCache": "场景缓存",
@@ -387,6 +387,7 @@ export const ZH = {
   "diag.eventsSection": "最近插件事件",
   "diag.eventsEmpty": "尚无事件记录",
   "diag.copyBtn": "复制完整诊断日志",
+  "diag.issueBtn": "复制并去 GitHub 反馈",
   "diag.resetBtn": "清空记录",
   "diag.toggleNativeTouch": "切换旧原生 Touch",
   "diag.togglePointerCapture": "切换 Pointer Capture",
@@ -402,8 +403,10 @@ export const ZH = {
   "diag.toolShortBallpoint": "圆",
   "diag.toolShortHighlighter": "荧",
   "diag.toolShortLaser": "激",
-  "diag.copiedNotice": "完整诊断日志已复制，请直接粘贴发给我。",
+  "diag.copiedNotice": "完整诊断日志已复制（不含画板正文与路径，异常已脱敏），请直接粘贴发给我。",
+  "diag.copiedIssueNotice": "诊断日志已复制，正在打开 GitHub Issues，直接粘贴即可。",
   "diag.copyFailedNotice": "自动复制失败，已打开可手动复制的日志。",
+  "diag.sharePrompt": "Infinite Whiteboard 诊断日志（不含画板正文与路径，异常仅含脱敏错误码，可直接粘贴到 Issue 或邮件）：",
   "diag.inputSwitched": "iPad 输入已切换为 {mode}。",
 
   // Paste controller
@@ -418,10 +421,11 @@ export const ZH = {
 
   // Modals
   "modal.diagTitle": "输入诊断日志",
-  "modal.diagDesc": "长按或全选复制下面的日志，发送到 {email} 即可帮助我快速定位问题。",
+  "modal.diagDesc": "以下日志不含画板正文与路径，异常仅含脱敏错误码。点击复制或全选后，直接粘贴到 GitHub Issue 或发送到 {email}。",
   "modal.diagAria": "输入诊断日志",
   "modal.diagCopy": "复制日志",
   "modal.diagSelectAll": "全选日志",
+  "modal.diagOpenIssue": "打开 GitHub 反馈",
   "modal.diagCopied": "诊断日志已复制。",
   "modal.diagCopyManual": "请手动全选复制上方日志。",
 
@@ -596,6 +600,7 @@ export const ZH = {
   "command.insertSticky": "插入便利贴",
   "command.insertNote": "插入 Obsidian 笔记卡片",
   "command.insertShape": "插入箭头",
+  "command.copyDiagnostics": "复制诊断日志（用于反馈问题）",
 
   // Settings tab
   "settings.title": "无限白板 · Infinite Whiteboard",
@@ -625,8 +630,12 @@ export const ZH = {
   "settings.holdName": "手写停顿自动拉直（Hold-to-Shape）",
   "settings.holdDesc": "画直线、箭头、矩形或圆时，收笔前原地停顿约 0.5 秒自动规整图形；生成普通笔迹，完全兼容旧版本。",
   "settings.feedbackSection": "反馈与联系作者",
+  "settings.diagName": "诊断日志与问题反馈",
+  "settings.diagDesc": "不含画板正文与路径，异常仅记录脱敏错误码。你也可以在画板右上角菜单「诊断与日志」或命令面板中一键复制。",
+  "settings.diagCopyBtn": "一键复制诊断日志",
+  "settings.diagIssueBtn": "复制并去 GitHub 反馈",
   "settings.feedbackName": "联系邮箱：{email}",
-  "settings.feedbackDesc": "使用中有任何建议、Bug 或功能想法，欢迎直接发邮件给贤思齐。反馈问题时可在画板右上角“已保存”连续点击 5 下导出诊断日志。",
+  "settings.feedbackDesc": "使用中有任何建议、Bug 或功能想法，欢迎直接发邮件给贤思齐或提交 GitHub Issue。",
   "settings.copyEmailBtn": "复制邮箱",
   "settings.sendEmailBtn": "发送邮件",
   "settings.emailSubject": "Infinite Whiteboard 意见反馈",

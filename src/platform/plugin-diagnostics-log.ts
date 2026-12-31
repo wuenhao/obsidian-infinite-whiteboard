@@ -1,3 +1,5 @@
+export const GITHUB_ISSUES_NEW_URL = "https://github.com/wuenhao/obsidian-infinite-whiteboard/issues/new";
+
 export type DiagnosticCategory =
   | "lifecycle"
   | "tool"
@@ -6,9 +8,11 @@ export type DiagnosticCategory =
   | "crop"
   | "shape"
   | "save"
+  | "sync"
   | "asset"
   | "export"
   | "ui"
+  | "perf"
   | "error";
 
 export interface PluginDiagnosticEntry {
@@ -24,14 +28,63 @@ export interface DiagnosticReportSections {
   startedAt: string;
   environment: Readonly<Record<string, string | number | boolean>>;
   boardAndStorage: Readonly<Record<string, string | number | boolean>>;
+  syncAndWrites?: Readonly<Record<string, string | number | boolean>>;
   performance: Readonly<Record<string, string | number | boolean>>;
   input: Readonly<Record<string, string | number | boolean>>;
   inputTraceLines: readonly string[];
 }
 
+export function classifyDiagnosticError(error: unknown): string {
+  const rawName = error instanceof Error ? error.name : "Error";
+  const name = /^[A-Za-z][A-Za-z0-9_]{0,39}$/.test(rawName) ? rawName : "Error";
+  const rawCode = (error && typeof error === "object" && "code" in error)
+    ? (error as { code?: unknown }).code
+    : undefined;
+  const code = typeof rawCode === "string" && /^[A-Z0-9_]{2,24}$/.test(rawCode) ? rawCode : "";
+  const msg = error instanceof Error
+    ? error.message
+    : (typeof error === "string" ? error : "");
+  let category = "unclassified";
+  if (/quota|storage full|disk full|enospc/i.test(msg)) category = "quota-exceeded";
+  else if (/json|unexpected token|unexpected end|parse/i.test(msg)) category = "json-parse";
+  else if (/network|fetch|offline|econn|enet/i.test(msg)) category = "network";
+  else if (/permission|denied|notallowed|eacces|eperm/i.test(msg)) category = "permission-denied";
+  else if (/not found|enoent|missing/i.test(msg)) category = "not-found";
+  else if (/timeout|timed out|etimedout/i.test(msg)) category = "timeout";
+  else if (/readback|verification|verify/i.test(msg)) category = "verify-failed";
+  else if (/conflict/i.test(msg)) category = "conflict";
+  else if (/backup/i.test(msg)) category = "backup-failed";
+  else if (/clipboard/i.test(msg)) category = "clipboard-failed";
+  else if (/abort/i.test(msg)) category = "aborted";
+  return code ? `${name}:${code}:${category}` : `${name}:${category}`;
+}
+
+function redactPathsAndEmails(text: string): string {
+  return text
+    .replace(/[A-Za-z]:\\(?:[^"'`\r\n]*?\.(?:board|md|json|png|jpe?g|webp|pdf|canvas)|[^\s"'`\r\n]+)/gi, "<local-path>")
+    .replace(/\/(?:Users|home|Volumes|storage|var|private|mnt|sdcard)\/(?:[^"'`\r\n]*?\.(?:board|md|json|png|jpe?g|webp|pdf|canvas)|[^\s"'`\r\n]+)/gi, "<local-path>")
+    .replace(/(^|[|:=("'[])[^\r\n"'`(=:|[\]]*[\\/][^\r\n"'`|]*?\.(?:board|md|json|png|jpe?g|webp|pdf|canvas)/gi, "$1<vault-path>")
+    .replace(/[^\s"'`/\\]+\.board(?=$|[\s"'`),:;])/gi, "<board-file>")
+    .replace(/\b[^\s@]+@[^\s@]+\.[^\s@]+\b/g, "<email>");
+}
+
+export function redactDiagnosticText(raw: string): string {
+  // Collapse whitespace, redact local/vault paths (including spaces and CJK names) & emails, and bound length.
+  return redactPathsAndEmails(raw.replace(/\s+/g, " ")).trim().slice(0, 180);
+}
+
 function sanitizeDetail(raw: string): string {
-  // Strip any accidental multi-line dumps and clamp length to keep memory & clipboard bounded.
-  return raw.replace(/\s+/g, " ").trim().slice(0, 180);
+  return redactDiagnosticText(raw);
+}
+
+export function formatShareableIssueReport(rawReport: string, promptLine?: string): string {
+  const safeBody = rawReport
+    .split(/\r?\n/)
+    .map((line) => redactPathsAndEmails(line))
+    .join("\n")
+    .trim();
+  const header = promptLine ? `${promptLine.trim()}\n\n` : "";
+  return `${header}\`\`\`text\n${safeBody}\n\`\`\``;
 }
 
 /**
@@ -51,6 +104,14 @@ export class PluginDiagnosticsLog {
   saveSuccessCount = 0;
   saveErrorCount = 0;
   lastSaveError = "none";
+  settingsSaveCount = 0;
+  settingsSaveSkippedCount = 0;
+  externalModifyCount = 0;
+  externalModifyIgnoredCount = 0;
+  externalReloadCount = 0;
+  conflictCount = 0;
+  cameraChangesSuppressed = 0;
+  lastWriteReason = "none";
 
   constructor(private readonly limit = 300) {}
 
@@ -78,9 +139,19 @@ export class PluginDiagnosticsLog {
       this.lastError = entry.detail ? `${entry.event}: ${entry.detail}` : entry.event;
     } else if (category === "save") {
       if (event === "save-ok") this.saveSuccessCount += 1;
+      else if (event === "settings-save-ok") this.settingsSaveCount += 1;
+      else if (event === "conflict-detected") this.conflictCount += 1;
       else if (event === "save-fail") {
         this.saveErrorCount += 1;
         this.lastSaveError = entry.detail || "save-fail";
+      }
+    } else if (category === "sync") {
+      if (event === "external-reload") {
+        this.externalModifyCount += 1;
+        this.externalReloadCount += 1;
+      } else if (event === "conflict-detected") {
+        this.externalModifyCount += 1;
+        this.conflictCount += 1;
       }
     }
     if (this.entries.length < this.limit) {
@@ -91,11 +162,21 @@ export class PluginDiagnosticsLog {
     this.nextIndex = (this.nextIndex + 1) % this.limit;
   }
 
+  recordSettingsSaveSkipped(): void {
+    this.settingsSaveSkippedCount += 1;
+  }
+
+  recordExternalModifyIgnored(): void {
+    this.externalModifyCount += 1;
+    this.externalModifyIgnoredCount += 1;
+  }
+
+  recordCameraChangeWithoutWrite(): void {
+    this.cameraChangesSuppressed += 1;
+  }
+
   recordError(event: string, error: unknown): void {
-    const msg = error instanceof Error
-      ? `${error.name}: ${error.message}`
-      : (typeof error === "string" || typeof error === "number" || typeof error === "boolean" ? String(error) : "unknown");
-    this.record("error", event, msg);
+    this.record("error", event, classifyDiagnosticError(error));
   }
 
   orderedEntries(maxCount?: number): PluginDiagnosticEntry[] {
@@ -128,6 +209,14 @@ export class PluginDiagnosticsLog {
     this.saveSuccessCount = 0;
     this.saveErrorCount = 0;
     this.lastSaveError = "none";
+    this.settingsSaveCount = 0;
+    this.settingsSaveSkippedCount = 0;
+    this.externalModifyCount = 0;
+    this.externalModifyIgnoredCount = 0;
+    this.externalReloadCount = 0;
+    this.conflictCount = 0;
+    this.cameraChangesSuppressed = 0;
+    this.lastWriteReason = "none";
   }
 
   formatReport(sections: DiagnosticReportSections): string {
@@ -138,18 +227,24 @@ export class PluginDiagnosticsLog {
       return `${String(e.seq).padStart(4, "0")} +${(e.relMs / 1000).toFixed(2)}s [${e.category}] ${e.event}${suffix}`;
     });
     const trace = sections.inputTraceLines.slice(-80);
-    return [
-      "Infinite Whiteboard Diagnostic Report (v2)",
+    const lines = [
+      "Infinite Whiteboard Diagnostic Report (v3)",
       `generatedAt: ${new Date().toISOString()}`,
       `sessionStartedAt: ${sections.startedAt}`,
       `eventSummary: ${this.categorySummary()}`,
       `errors: ${this.errorCount} (last=${this.lastError})`,
+      "privacy: sanitized-diagnostics (no-board-content, paths-redacted, error-codes-only)",
       "",
       "[Environment & Config]",
       ...fmt(sections.environment),
       "",
       "[Board & Storage]",
-      ...fmt(sections.boardAndStorage),
+      ...fmt(sections.boardAndStorage)
+    ];
+    if (sections.syncAndWrites) {
+      lines.push("", "[Sync & Write Telemetry]", ...fmt(sections.syncAndWrites));
+    }
+    lines.push(
       "",
       "[Render & Performance]",
       ...fmt(sections.performance),
@@ -162,6 +257,7 @@ export class PluginDiagnosticsLog {
       "",
       "[Input Flight Trace (tail)]",
       ...(trace.length ? trace : ["(no input trace)"])
-    ].join("\n");
+    );
+    return lines.join("\n");
   }
 }
