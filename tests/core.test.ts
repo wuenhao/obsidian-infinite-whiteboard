@@ -47,6 +47,7 @@ import { planToolTransition, ToolController, ToolControllerRegistry } from "../s
 import { eraseStrokeAt, eraseWholeStrokeAt, sampleEraserPath } from "../src/tools/stroke-eraser";
 import { InputFlightRecorder } from "../src/platform/input-flight-recorder";
 import { classifyDiagnosticError, formatShareableIssueReport, PluginDiagnosticsLog, redactDiagnosticText } from "../src/platform/plugin-diagnostics-log";
+import { isDomElement, isDomNode, isHtmlButton } from "../src/platform/dom-guards";
 import { SettingsWriteQueue } from "../src/plugin/settings-write-queue";
 import { BUILD_FINGERPRINT, RUNTIME_VERSION, runtimeMatchesManifest } from "../src/platform/runtime-integrity";
 import { InputToolMetrics } from "../src/platform/input-tool-metrics";
@@ -3054,6 +3055,49 @@ test("M2 diagnostics redacts spaces, CJK paths, vault paths, emails, and classif
   assert.ok(shareable.includes("privacy: sanitized-diagnostics (no-board-content, paths-redacted, error-codes-only)"));
   assert.equal(shareable.includes("私人资料"), false);
   assert.equal(shareable.includes("alice"), false);
+});
+
+test("Diagnostics burst folding, sticky critical ring, cross-board mirror, and dom-guards work cleanly", () => {
+  const pluginLog = new PluginDiagnosticsLog(20);
+  const viewLog = new PluginDiagnosticsLog(4, 3);
+  viewLog.setMirror(pluginLog, "s9");
+  // Burst folding: 3 identical consecutive events inside 2s occupy 1 ring slot while counting accurately
+  viewLog.record("save", "save-fail", "Error:quota-exceeded");
+  viewLog.record("save", "save-fail", "Error:quota-exceeded");
+  viewLog.record("save", "save-fail", "Error:quota-exceeded");
+  assert.equal(viewLog.size, 1);
+  assert.equal(viewLog.saveErrorCount, 3);
+  assert.equal(viewLog.orderedEntries()[0].repeats, 3);
+  // Sticky ring survives > limit routine events
+  viewLog.recordError("sync-err", new Error("network down"));
+  for (let i = 0; i < 6; i += 1) {
+    viewLog.record("tool", "tool-switch", `t${i}`);
+  }
+  assert.equal(viewLog.size, 4);
+  assert.equal(viewLog.stickySize, 2);
+  const formatted = viewLog.formatReport({
+    startedAt: viewLog.startedAt,
+    environment: {},
+    boardAndStorage: {},
+    performance: {},
+    input: {},
+    previousSessionErrors: ["2026-12-30T00:00:00.000Z [error] old-err | Error:timeout"],
+    inputTraceLines: []
+  });
+  assert.ok(formatted.includes("[Previous Session Critical Issues]"));
+  assert.ok(formatted.includes("[Recent Critical Issues (Sticky)]"));
+  assert.ok(formatted.includes("(×3)"));
+  assert.ok(formatted.includes("old-err"));
+  // Mirror forwarded opaque tag s9 to pluginLog
+  assert.ok(pluginLog.orderedEntries().some((e) => e.detail.includes("[s9]")));
+  assert.ok(viewLog.exportSanitizedIssueTail(10).length <= 10);
+  // Cross-realm dom-guards accept plain node-shaped objects
+  assert.equal(isDomNode({ nodeType: 3 }), true);
+  assert.equal(isDomNode(null), false);
+  assert.equal(isDomElement({ nodeType: 1, tagName: "DIV" }), true);
+  assert.equal(isDomElement({ nodeType: 3 }), false);
+  assert.equal(isHtmlButton({ nodeType: 1, tagName: "BUTTON" }), true);
+  assert.equal(isHtmlButton({ nodeType: 1, tagName: "DIV" }), false);
 });
 
 test("mergeSettings validates shapeBarOffsetY and uiScale safely", () => {

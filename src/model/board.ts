@@ -230,8 +230,8 @@ let idCounter = 0;
 
 export function makeId(prefix: string, usedIds?: Pick<ReadonlySet<string>, "has">): string {
   for (let attempt = 0; attempt < 8; attempt += 1) {
-    const uuid = typeof globalThis.crypto?.randomUUID === "function"
-      ? globalThis.crypto.randomUUID()
+    const uuid = typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+      ? crypto.randomUUID()
       : `${Date.now().toString(36)}-${(idCounter++).toString(36)}-${Math.random().toString(36).slice(2, 9)}`;
     const candidate = `${prefix}-${uuid}`;
     if (!usedIds?.has(candidate)) return candidate;

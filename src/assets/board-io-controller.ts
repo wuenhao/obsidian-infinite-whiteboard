@@ -1,4 +1,6 @@
 import { deepClone } from "../model/clone";
+import { resolveDocument } from "../platform/dom-guards";
+import { DiagnosticCategory } from "../platform/plugin-diagnostics-log";
 import { App, Notice, Platform, TFile, TFolder, normalizePath } from "obsidian";
 import { t } from "../i18n";
 import { BoardData, BoardElement, PluginSettings, ScreenPoint } from "../model/types";
@@ -86,6 +88,8 @@ export interface BoardIoHost {
   scheduleSave(): void;
   saveNow(): Promise<string>;
   scheduleRender(): void;
+  logDiagnosticEvent?(category: DiagnosticCategory, event: string, detail?: string): void;
+  logDiagnosticError?(event: string, error: unknown): void;
 }
 
 export class BoardIoController {
@@ -183,9 +187,11 @@ export class BoardIoController {
         this.host.setToolSelect();
         this.host.scheduleSave();
         this.host.scheduleRender();
+        this.host.logDiagnosticEvent?.("asset", "image-import-ok", `count=${result.images.length} failed=${result.failures.length}`);
         const failed = result.failures.length ? t("io.importedFailedSuffix", { count: result.failures.length }) : "";
         new Notice(t("io.imported", { count: result.images.length, failed }), 4000);
       } else {
+        this.host.logDiagnosticEvent?.("asset", "image-import-fail", `failed=${result.failures.length}`);
         new Notice(t("io.importFailed"), 5000);
       }
     } finally {
@@ -539,6 +545,9 @@ export class BoardIoController {
         failed += 1;
       }
     }
+    if (trashed > 0 || failed > 0) {
+      this.host.logDiagnosticEvent?.("asset", "image-trash", `trashed=${trashed} failed=${failed} skipped=${skipped}`);
+    }
     if (failed > 0) {
       new Notice(t("io.trashedPartial", { trashed, failed, skipped }), 7000);
     } else if (trashed === 0 && skipped > 0) {
@@ -735,7 +744,9 @@ export class BoardIoController {
       throw new Error(t("io.exportIncompleteResources", { images: missingImages.length, notes: missingNotes.length }));
     }
 
-    const exportCanvas = document.createElement("canvas");
+    const hostDoc = resolveDocument(this.host.app.workspace.containerEl);
+    if (!hostDoc) throw new Error(t("io.canvasError"));
+    const exportCanvas = hostDoc.createElement("canvas");
     exportCanvas.width = plan.pixelWidth;
     exportCanvas.height = plan.pixelHeight;
     const ctx = exportCanvas.getContext("2d");
@@ -744,13 +755,13 @@ export class BoardIoController {
     }
 
     try {
-      const obsidianDark = isObsidianDarkTheme();
+      const obsidianDark = isObsidianDarkTheme(hostDoc);
       const darkCanvas = drawBackground && (Platform.isPhone ? obsidianDark : isDarkPaper(settingsSnapshot.paper, obsidianDark));
       ctx.save();
       if (drawBackground) {
         if (Platform.isPhone) {
-          const cssBg = typeof document !== "undefined"
-            ? getComputedStyle(document.body).getPropertyValue("--background-primary").trim()
+          const cssBg = hostDoc.body
+            ? getComputedStyle(hostDoc.body).getPropertyValue("--background-primary").trim()
             : "";
           ctx.fillStyle = cssBg || (obsidianDark ? "#1e1e1e" : "#ffffff");
           ctx.fillRect(0, 0, plan.pixelWidth, plan.pixelHeight);
@@ -914,7 +925,8 @@ export class BoardIoController {
     if (destination === "system") {
       const mime = options.format === "pdf" ? "application/pdf" : "image/png";
       const exportBlob = options.format === "png" ? rendered.blob : new Blob([bytes], { type: mime });
-      const outcome = await saveBlobToSystem(exportBlob, fileName, options.format);
+      const outcome = await saveBlobToSystem(exportBlob, fileName, options.format, resolveDocument(this.host.app.workspace.containerEl));
+      this.host.logDiagnosticEvent?.("export", "export-ok", `fmt=${options.format} scope=${options.scope} scale=${options.scale}x dest=system outcome=${outcome}`);
       if (outcome === "cancelled") {
         new Notice(t("io.exportCancelled"), 2400);
       } else if (outcome === "saved") {
@@ -934,6 +946,7 @@ export class BoardIoController {
       targetPath = normalizePath(buildExportTargetPath(normalizedFolder, uniqueName));
     }
     await this.host.app.vault.createBinary(targetPath, bytes);
+    this.host.logDiagnosticEvent?.("export", "export-ok", `fmt=${options.format} scope=${options.scope} scale=${options.scale}x dest=vault`);
     new Notice(t("io.exportSavedVault", { path: targetPath, width: rendered.pixelWidth, height: rendered.pixelHeight }), 6000);
   }
 
@@ -957,6 +970,7 @@ export class BoardIoController {
     const created = await this.host.app.vault.create(path, raw);
     if (await this.host.app.vault.read(created) !== raw) throw new Error(t("io.repairVerifyFailed"));
     const warnings = repaired.warnings.length ? t("io.repairWarnings", { count: repaired.warnings.length }) : "";
+    this.host.logDiagnosticEvent?.("recovery", "repair-copy-created", `warnings=${repaired.warnings.length}`);
     new Notice(t("io.repairDone", { warnings, path }), 9000);
     await this.host.app.workspace.getLeaf("tab").openFile(created);
   }
@@ -1008,7 +1022,8 @@ interface SaveFilePickerWindow extends Window {
 async function saveBlobToSystem(
   blob: Blob,
   fileName: string,
-  format: "png" | "pdf"
+  format: "png" | "pdf",
+  doc?: Document | null
 ): Promise<"saved" | "shared" | "downloaded" | "cancelled"> {
   const mime = format === "pdf" ? "application/pdf" : "image/png";
   if (Platform.isMobileApp && typeof navigator.share === "function" && typeof File !== "undefined") {
@@ -1049,11 +1064,13 @@ async function saveBlobToSystem(
 
   const url = URL.createObjectURL(blob);
   try {
-    const link = document.createElement("a");
+    const targetDoc = doc ?? resolveDocument();
+    if (!targetDoc?.body) return "cancelled";
+    const link = targetDoc.createElement("a");
     link.href = url;
     link.download = fileName;
     link.rel = "noopener";
-    document.body.appendChild(link);
+    targetDoc.body.appendChild(link);
     link.click();
     link.remove();
     return "downloaded";

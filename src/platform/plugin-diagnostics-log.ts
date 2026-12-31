@@ -1,4 +1,5 @@
 export const GITHUB_ISSUES_NEW_URL = "https://github.com/wuenhao/obsidian-infinite-whiteboard/issues/new";
+export const DIAG_LAST_ERRORS_STORAGE_KEY = "infinite-board.diag.last-errors.v1";
 
 export type DiagnosticCategory =
   | "lifecycle"
@@ -9,6 +10,7 @@ export type DiagnosticCategory =
   | "shape"
   | "save"
   | "sync"
+  | "recovery"
   | "asset"
   | "export"
   | "ui"
@@ -22,6 +24,14 @@ export interface PluginDiagnosticEntry {
   category: DiagnosticCategory;
   event: string;
   detail: string;
+  repeats?: number;
+}
+
+export interface PersistedDiagnosticIssue {
+  atIso: string;
+  category: string;
+  event: string;
+  detail: string;
 }
 
 export interface DiagnosticReportSections {
@@ -31,6 +41,7 @@ export interface DiagnosticReportSections {
   syncAndWrites?: Readonly<Record<string, string | number | boolean>>;
   performance: Readonly<Record<string, string | number | boolean>>;
   input: Readonly<Record<string, string | number | boolean>>;
+  previousSessionErrors?: readonly string[];
   inputTraceLines: readonly string[];
 }
 
@@ -99,6 +110,8 @@ export class PluginDiagnosticsLog {
   private startedAtIso = new Date().toISOString();
   private startedAtMs = typeof performance !== "undefined" ? performance.now() : Date.now();
   private categoryCounts = new Map<DiagnosticCategory, number>();
+  private stickyIssues: PluginDiagnosticEntry[] = [];
+  private mirrorTarget: { log: PluginDiagnosticsLog; tag: string } | null = null;
   errorCount = 0;
   lastError = "none";
   saveSuccessCount = 0;
@@ -113,53 +126,106 @@ export class PluginDiagnosticsLog {
   cameraChangesSuppressed = 0;
   lastWriteReason = "none";
 
-  constructor(private readonly limit = 300) {}
+  constructor(private readonly limit = 300, private readonly stickyLimit = 20) {}
 
   get size(): number {
     return this.entries.length;
+  }
+
+  get stickySize(): number {
+    return this.stickyIssues.length;
   }
 
   get startedAt(): string {
     return this.startedAtIso;
   }
 
+  setMirror(target: PluginDiagnosticsLog | null, tag = ""): void {
+    this.mirrorTarget = target && target !== this ? { log: target, tag: sanitizeDetail(tag).slice(0, 16) } : null;
+  }
+
   record(category: DiagnosticCategory, event: string, detail = ""): void {
     const nowMs = typeof performance !== "undefined" ? performance.now() : Date.now();
-    const entry: PluginDiagnosticEntry = {
-      seq: ++this.sequence,
-      atIso: new Date().toISOString(),
-      relMs: Math.max(0, nowMs - this.startedAtMs),
-      category,
-      event: sanitizeDetail(event),
-      detail: sanitizeDetail(detail)
-    };
+    const relMs = Math.max(0, nowMs - this.startedAtMs);
+    const cleanEvent = sanitizeDetail(event);
+    const cleanDetail = sanitizeDetail(detail);
     this.categoryCounts.set(category, (this.categoryCounts.get(category) ?? 0) + 1);
     if (category === "error") {
       this.errorCount += 1;
-      this.lastError = entry.detail ? `${entry.event}: ${entry.detail}` : entry.event;
+      this.lastError = cleanDetail ? `${cleanEvent}: ${cleanDetail}` : cleanEvent;
     } else if (category === "save") {
-      if (event === "save-ok") this.saveSuccessCount += 1;
-      else if (event === "settings-save-ok") this.settingsSaveCount += 1;
-      else if (event === "conflict-detected") this.conflictCount += 1;
-      else if (event === "save-fail") {
+      if (cleanEvent === "save-ok") this.saveSuccessCount += 1;
+      else if (cleanEvent === "settings-save-ok") this.settingsSaveCount += 1;
+      else if (cleanEvent === "conflict-detected") this.conflictCount += 1;
+      else if (cleanEvent === "save-fail") {
         this.saveErrorCount += 1;
-        this.lastSaveError = entry.detail || "save-fail";
+        this.lastSaveError = cleanDetail || "save-fail";
       }
     } else if (category === "sync") {
-      if (event === "external-reload") {
+      if (cleanEvent === "external-reload") {
         this.externalModifyCount += 1;
         this.externalReloadCount += 1;
-      } else if (event === "conflict-detected") {
+      } else if (cleanEvent === "conflict-detected") {
         this.externalModifyCount += 1;
         this.conflictCount += 1;
       }
     }
-    if (this.entries.length < this.limit) {
-      this.entries.push(entry);
-      return;
+
+    const isCritical =
+      category === "error"
+      || cleanEvent === "save-fail"
+      || cleanEvent === "conflict-detected"
+      || category === "recovery";
+
+    // Consecutive burst folding (2s window): update in place to avoid evicting history.
+    const latest = this.entries.length > 0
+      ? this.entries[this.entries.length < this.limit ? this.entries.length - 1 : (this.nextIndex + this.limit - 1) % this.limit]
+      : undefined;
+    if (
+      latest
+      && latest.category === category
+      && latest.event === cleanEvent
+      && latest.detail === cleanDetail
+      && relMs - latest.relMs <= 2000
+    ) {
+      latest.repeats = (latest.repeats ?? 1) + 1;
+      latest.relMs = relMs;
+      latest.atIso = new Date().toISOString();
+    } else {
+      const entry: PluginDiagnosticEntry = {
+        seq: ++this.sequence,
+        atIso: new Date().toISOString(),
+        relMs,
+        category,
+        event: cleanEvent,
+        detail: cleanDetail
+      };
+      if (this.entries.length < this.limit) {
+        this.entries.push(entry);
+      } else {
+        this.entries[this.nextIndex] = entry;
+        this.nextIndex = (this.nextIndex + 1) % this.limit;
+      }
+      if (isCritical) {
+        this.stickyIssues.push(entry);
+        if (this.stickyIssues.length > this.stickyLimit) this.stickyIssues.shift();
+      }
     }
-    this.entries[this.nextIndex] = entry;
-    this.nextIndex = (this.nextIndex + 1) % this.limit;
+
+    if (this.mirrorTarget) {
+      const tagPrefix = this.mirrorTarget.tag ? `[${this.mirrorTarget.tag}] ` : "";
+      this.mirrorTarget.log.record(category, cleanEvent, `${tagPrefix}${cleanDetail}`.trim());
+    }
+  }
+
+  exportSanitizedIssueTail(maxCount = 10): PersistedDiagnosticIssue[] {
+    const slice = this.stickyIssues.slice(-Math.max(1, Math.min(20, maxCount)));
+    return slice.map((entry) => ({
+      atIso: entry.atIso,
+      category: entry.category,
+      event: entry.event,
+      detail: entry.detail
+    }));
   }
 
   recordSettingsSaveSkipped(): void {
@@ -189,6 +255,10 @@ export class PluginDiagnosticsLog {
     return ordered;
   }
 
+  orderedStickyIssues(): PluginDiagnosticEntry[] {
+    return [...this.stickyIssues];
+  }
+
   categorySummary(): string {
     if (this.categoryCounts.size === 0) return "none";
     return [...this.categoryCounts.entries()]
@@ -199,6 +269,7 @@ export class PluginDiagnosticsLog {
 
   reset(): void {
     this.entries = [];
+    this.stickyIssues = [];
     this.nextIndex = 0;
     this.sequence = 0;
     this.startedAtIso = new Date().toISOString();
@@ -219,13 +290,17 @@ export class PluginDiagnosticsLog {
     this.lastWriteReason = "none";
   }
 
+  private formatTimelineEntry(e: PluginDiagnosticEntry): string {
+    const suffix = e.detail ? ` | ${e.detail}` : "";
+    const repeatTag = e.repeats && e.repeats > 1 ? ` (×${e.repeats})` : "";
+    return `${String(e.seq).padStart(4, "0")} +${(e.relMs / 1000).toFixed(2)}s [${e.category}] ${e.event}${suffix}${repeatTag}`;
+  }
+
   formatReport(sections: DiagnosticReportSections): string {
     const fmt = (obj: Readonly<Record<string, string | number | boolean>>): string[] =>
       Object.entries(obj).map(([k, v]) => `${k}: ${v}`);
-    const timeline = this.orderedEntries(120).map((e) => {
-      const suffix = e.detail ? ` | ${e.detail}` : "";
-      return `${String(e.seq).padStart(4, "0")} +${(e.relMs / 1000).toFixed(2)}s [${e.category}] ${e.event}${suffix}`;
-    });
+    const timeline = this.orderedEntries(120).map((e) => this.formatTimelineEntry(e));
+    const sticky = this.stickyIssues.map((e) => this.formatTimelineEntry(e));
     const trace = sections.inputTraceLines.slice(-80);
     const lines = [
       "Infinite Whiteboard Diagnostic Report (v3)",
@@ -250,7 +325,15 @@ export class PluginDiagnosticsLog {
       ...fmt(sections.performance),
       "",
       "[Input & Apple Pencil]",
-      ...fmt(sections.input),
+      ...fmt(sections.input)
+    );
+    if (sections.previousSessionErrors && sections.previousSessionErrors.length > 0) {
+      lines.push("", "[Previous Session Critical Issues]", ...sections.previousSessionErrors);
+    }
+    if (sticky.length > 0) {
+      lines.push("", "[Recent Critical Issues (Sticky)]", ...sticky);
+    }
+    lines.push(
       "",
       "[Plugin Event Timeline]",
       ...(timeline.length ? timeline : ["(no plugin events)"]),

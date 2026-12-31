@@ -1,5 +1,6 @@
 import { versionStrokeId } from "../rendering/ink-version";
-import { classifyDiagnosticError } from "../platform/plugin-diagnostics-log";
+import { classifyDiagnosticError, PluginDiagnosticsLog } from "../platform/plugin-diagnostics-log";
+import { resolveDocument } from "../platform/dom-guards";
 import { deepClone } from "../model/clone";
 import * as obsidian from "obsidian";
 import {
@@ -106,11 +107,10 @@ export interface InfiniteBoardPluginHost {
   readonly unsavedRecovery: UnsavedBoardRecovery;
   readonly recoveryCoordinator?: BoardRecoveryCoordinator;
   readonly inFlightAssets?: InFlightAssetRegistry;
-  readonly pluginDiagnostics?: {
-    readonly settingsSaveCount: number;
-    readonly settingsSaveSkippedCount: number;
-  };
+  readonly pluginDiagnostics?: PluginDiagnosticsLog;
+  readonly previousSessionErrors?: readonly string[];
   readonly lastSettingsSaveMs?: number;
+  copyDiagnosticReport?(options?: { openIssue?: boolean }): Promise<void>;
   saveSettings(): Promise<void>;
   refreshOpenViews(): void;
   refreshOpenViewsLanguage?(): void;
@@ -337,7 +337,7 @@ export class InfiniteBoardView extends FileView {
           canSave: this.canSave,
           editingAllowed: this.editingAllowed,
           conflictDetected: this.conflictDetected,
-          obsidianTheme: document.body.classList.contains("theme-dark") ? "dark" : "light",
+          obsidianTheme: resolveDocument(this.contentEl)?.body?.classList.contains("theme-dark") ? "dark" : "light",
           canvasTheme: this.effectiveDarkCanvas() ? "dark" : "light",
           paperSummary: `${paper.pattern}/${paper.tone}/${paper.density ?? "standard"}/follow=${paper.followObsidianTheme !== false}`,
           brushEngine: brush,
@@ -353,7 +353,8 @@ export class InfiniteBoardView extends FileView {
       getPluginTelemetry: () => ({
         settingsDiskWrites: this.plugin.pluginDiagnostics?.settingsSaveCount ?? 0,
         settingsWritesSkippedUnchanged: this.plugin.pluginDiagnostics?.settingsSaveSkippedCount ?? 0,
-        lastSettingsSaveMs: this.plugin.lastSettingsSaveMs ?? 0
+        lastSettingsSaveMs: this.plugin.lastSettingsSaveMs ?? 0,
+        previousSessionErrors: this.plugin.previousSessionErrors
       }),
       toggleIosInputMode: () => this.toggleIosInputMode()
     });
@@ -392,9 +393,18 @@ export class InfiniteBoardView extends FileView {
         this.diagnostics.logEvent("save", "save-fail", code);
         this.diagnostics.logError("save-exception", error);
       },
+      onLoadError: (error) => {
+        this.diagnostics.logError("board-load-fail", error);
+      },
+      onRecoveryCopyCreated: (kind) => {
+        this.diagnostics.logEvent("recovery", "recovery-copy-created", kind);
+      },
       onConflictDetected: (reasonCode) => {
         this.diagnostics.logEvent("sync", "conflict-detected", reasonCode);
       },
+      copyDiagnostics: this.plugin.copyDiagnosticReport
+        ? () => { void this.plugin.copyDiagnosticReport?.(); }
+        : undefined,
       getWriteReason: () => (this.lastDirtyReason === "none" ? "edit" : this.lastDirtyReason),
       onExternalModifyEvent: (kind, detail) => {
         if (kind === "ignored") this.diagnostics.recordExternalModifyIgnored();
@@ -678,22 +688,28 @@ export class InfiniteBoardView extends FileView {
       submitEdit: (cmd) => this.submitEdit(cmd),
       scheduleSave: () => this.scheduleSave(),
       saveNow: () => this.saveNow(),
-      scheduleRender: () => this.scheduleRender()
+      scheduleRender: () => this.scheduleRender(),
+      logDiagnosticEvent: (category, event, detail) => this.diagnostics.logEvent(category, event, detail),
+      logDiagnosticError: (event, error) => this.diagnostics.logError(event, error)
     });
   }
 
   async onOpen(): Promise<void> {
     await super.onOpen();
     this.diagnostics.startHeartbeat((id) => this.registerInterval(id));
-    this.registerDomEvent(document, "visibilitychange", () => {
-      this.traceInput("visibility", document.visibilityState);
-      if (document.visibilityState === "hidden") {
-        this.capturePendingTextDraft();
-        this.finishInputForBackground();
-        this.captureBackgroundRecovery("background");
-        void this.saveNow();
-      }
-    });
+    const hostDoc = resolveDocument(this.contentEl);
+    if (hostDoc) {
+      this.registerDomEvent(hostDoc, "visibilitychange", () => {
+        this.traceInput("visibility", hostDoc.visibilityState);
+        if (hostDoc.visibilityState === "hidden") {
+          this.diagnostics.logEvent("lifecycle", "visibility-hidden", `dirty=${this.dirty ? 1 : 0}`);
+          this.capturePendingTextDraft();
+          this.finishInputForBackground();
+          this.captureBackgroundRecovery("background");
+          void this.saveNow();
+        }
+      });
+    }
     this.registerDomEvent(window, "pagehide", () => {
       this.traceInput("pagehide", "window");
       this.capturePendingTextDraft();
@@ -820,6 +836,7 @@ export class InfiniteBoardView extends FileView {
       this.viewport.resizeCameraPersistenceReady = false;
       await this.syncController.loadDataFromFile(file, session);
       if (!this.boardSession.isCurrent(session)) return;
+      this.diagnostics.attachMirror(this.plugin.pluginDiagnostics ?? null, `s${session.id}`);
       this.diagnostics.logEvent("lifecycle", "board-open", `schema=v${this.syncController.sourceSchemaVersion} elements=${this.data.elements.length}`);
       this.buildUi();
       if (this.data.revision.generation === 0 && this.data.elements[0]?.id === "guide-cover" && this.canvas?.clientWidth) {
@@ -1738,7 +1755,7 @@ export class InfiniteBoardView extends FileView {
 
   private effectiveCanvasBackground(): string {
     if (!Platform.isPhone) return paperBackgroundColor(this.plugin.settings.paper);
-    const target = this.contentEl ?? document.body;
+    const target = this.contentEl ?? resolveDocument()?.body ?? null;
     const cssBg = target ? getComputedStyle(target).getPropertyValue("--background-primary").trim() : "";
     if (cssBg) return cssBg;
     return isObsidianDarkTheme() ? "#1e1e1e" : "#ffffff";

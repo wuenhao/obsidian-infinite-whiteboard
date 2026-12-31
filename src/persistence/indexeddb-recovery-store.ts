@@ -43,7 +43,7 @@ export class IndexedDbRecoveryStore implements RecoveryStore {
 
   private constructor(private readonly db: IDBDatabase) {}
 
-  static async open(factory: IDBFactory = globalThis.indexedDB): Promise<IndexedDbRecoveryStore> {
+  static async open(factory: IDBFactory | undefined = typeof indexedDB !== "undefined" ? indexedDB : undefined): Promise<IndexedDbRecoveryStore> {
     if (!factory || typeof factory.open !== "function") {
       throw new Error("IndexedDB unavailable");
     }

@@ -428,6 +428,7 @@ export const EN: Record<MessageKey, string> = {
   "modal.diagCopy": "Copy Log",
   "modal.diagSelectAll": "Select All",
   "modal.diagOpenIssue": "Open GitHub Issues",
+  "modal.copyDiagBtn": "Copy Diagnostics",
   "modal.diagCopied": "Diagnostics log copied.",
   "modal.diagCopyManual": "Please select all and copy the log manually.",
 

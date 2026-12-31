@@ -426,6 +426,7 @@ export const ZH = {
   "modal.diagCopy": "复制日志",
   "modal.diagSelectAll": "全选日志",
   "modal.diagOpenIssue": "打开 GitHub 反馈",
+  "modal.copyDiagBtn": "复制诊断日志",
   "modal.diagCopied": "诊断日志已复制。",
   "modal.diagCopyManual": "请手动全选复制上方日志。",
 

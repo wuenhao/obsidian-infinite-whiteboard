@@ -10,6 +10,7 @@ import { ConflictRecoveryState } from "../persistence/conflict-recovery";
 import { externalBoardUpdateDecision } from "../persistence/external-update";
 import { classifyDiagnosticError } from "../platform/plugin-diagnostics-log";
 import { isProtectedBackupBoardPath, restoreCopyParentFolder } from "../persistence/migration-backup";
+import { utf8ByteLength } from "../persistence/recovery-validation";
 import { BoardSaveCoordinator } from "../persistence/save-coordinator";
 import { SaveRetryPolicy } from "../persistence/save-retry";
 import { BoardRecoveryCoordinator } from "../persistence/recovery-coordinator";
@@ -39,7 +40,10 @@ export interface BoardSyncHost {
   onDeferRecoveryCaptureAfterInput?(): void;
   onSaveCompleted?(savedRevision: number, meta?: { bytes: number; durationMs: number; generation: number; reason: string }): void;
   onSaveError?(error: unknown): void;
+  onLoadError?(error: unknown): void;
+  onRecoveryCopyCreated?(kind: string): void;
   onConflictDetected?(reasonCode: string): void;
+  copyDiagnostics?(): void;
   getWriteReason?(): string;
   onExternalModifyEvent?(kind: "ignored" | "reloaded" | "error", detail?: string): void;
   hasPendingTextDraft?(): boolean;
@@ -161,6 +165,7 @@ export class BoardSyncController {
     } catch (error) {
       if (!this.host.boardSession.isCurrent(session)) return;
       console.error("Infinite Board: failed to read board", error);
+      this.host.onLoadError?.(error);
       this.host.setData(emptyBoard());
       this.loadFailed = true;
       this.damagedRawContent = raw || null;
@@ -198,16 +203,20 @@ export class BoardSyncController {
         return;
       }
       const path = this.conflictRecovery.currentPath;
-      new ConflictRecoveryModal(this.host.app, path, () => this.openConflictCopy(path)).open();
+      const copyDiag = this.host.copyDiagnostics ? () => this.host.copyDiagnostics?.() : undefined;
+      new ConflictRecoveryModal(this.host.app, path, () => this.openConflictCopy(path), copyDiag).open();
       return;
     }
     if (this.visibleSaveState !== "error") return;
+    const copyDiag = this.host.copyDiagnostics ? () => this.host.copyDiagnostics?.() : undefined;
     if (this.protectedBackupPath && !this.loadFailed && !this.damagedRawContent) {
       new SaveRecoveryModal(
         this.host.app,
         false,
         () => {},
-        async () => { await this.createRecoveryCopy(t("sync.backupRestoreCopy")); }
+        async () => { await this.createRecoveryCopy(t("sync.backupRestoreCopy")); },
+        undefined,
+        copyDiag
       ).open();
       return;
     }
@@ -217,7 +226,8 @@ export class BoardSyncController {
       this.canSave && !this.conflictDetected && !isDamaged,
       () => void this.saveNow(),
       isDamaged ? undefined : async () => { await this.createRecoveryCopy(t("sync.saveFailureRecovery")); },
-      this.damagedRawContent ? () => this.host.createRepairCopyFromDamaged() : undefined
+      this.damagedRawContent ? () => this.host.createRepairCopyFromDamaged() : undefined,
+      copyDiag
     ).open();
   }
 
@@ -379,13 +389,16 @@ export class BoardSyncController {
         }
         this.saveRetry.reset();
         const completedDurationMs = performance.now() - saveStartedAt;
-        const utf8Bytes = new TextEncoder().encode(result.content).byteLength;
-        this.host.onSaveCompleted?.(revisionAtStart, {
-          bytes: utf8Bytes,
-          durationMs: completedDurationMs,
-          generation: data.revision.generation,
-          reason: writeReasonAtStart
-        });
+        try {
+          this.host.onSaveCompleted?.(revisionAtStart, {
+            bytes: utf8ByteLength(result.content),
+            durationMs: completedDurationMs,
+            generation: data.revision.generation,
+            reason: writeReasonAtStart
+          });
+        } catch (telemetryError) {
+          console.warn("Infinite Board: save telemetry callback failed", telemetryError);
+        }
         const recovery = this.host.recoveryCoordinator;
         if (recovery) {
           const scopeKey = recovery.scopeKeyFor(data.revision.documentId, this.host.recoveryOwnerId, String(session.id));
@@ -694,6 +707,7 @@ export class BoardSyncController {
     const raw = serializeBoard(snapshot);
     const created = await this.host.app.vault.create(path, raw);
     if (await this.host.app.vault.read(created) !== raw) throw new Error("Recovery copy verification failed");
+    this.host.onRecoveryCopyCreated?.(label);
     if (frozenRetained) {
       if (frozenHasPendingDraft) {
         // MIN5-01 + B6-01: promote matching orphan draft even if active slot was replaced mid-copy.

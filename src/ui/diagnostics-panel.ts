@@ -1,5 +1,6 @@
 import { App, Component, Notice, Platform, setIcon } from "obsidian";
 import { MessageKey, t } from "../i18n";
+import { resolveDocument } from "../platform/dom-guards";
 import { DiagnosticReportModal } from "./board-modals";
 import { BUILD_FINGERPRINT, RUNTIME_VERSION, runtimeMatchesManifest } from "../platform/runtime-integrity";
 import { diagnosticCounterSnapshot } from "../platform/diagnostic-snapshot";
@@ -120,6 +121,7 @@ export interface DiagnosticsSnapshotInput {
     settingsDiskWrites: number;
     settingsWritesSkippedUnchanged: number;
     lastSettingsSaveMs: number;
+    previousSessionErrors?: readonly string[];
   };
 }
 
@@ -253,7 +255,7 @@ export class BoardDiagnosticsPanel {
         platform: diagnosticPlatformSummary(),
         viewport: s.clientSize,
         pixelRatio: Number(Math.min(window.devicePixelRatio || 1, 3).toFixed(2)),
-        visibility: document.visibilityState,
+        visibility: resolveDocument(this.el)?.visibilityState ?? "unknown",
         orientation: screen.orientation?.type ?? "unknown",
         obsidianTheme: s.obsidianTheme,
         canvasTheme: s.canvasTheme,
@@ -343,6 +345,7 @@ export class BoardDiagnosticsPanel {
         toolInputMetrics: s.inputToolMetrics.reportSummary(),
         lastHitTarget: s.lastHitTarget
       },
+      previousSessionErrors: s.pluginTelemetry?.previousSessionErrors,
       inputTraceLines: s.inputTrace.tailLines(80)
     });
   }

@@ -1,4 +1,5 @@
 import { setIcon } from "obsidian";
+import { isDomElement, resolveDocument } from "../platform/dom-guards";
 import { t } from "../i18n";
 import { ShapeBarDock, ShapeKind } from "../model/types";
 
@@ -30,8 +31,10 @@ const SHAPE_ITEMS: readonly ShapeItem[] = [
   { kind: "arrow", group: "connector" }
 ];
 
-function createIconShell(): SVGSVGElement {
-  const svg = document.createElementNS(SVG_NS, "svg");
+function createIconShell(doc?: Document | null): SVGSVGElement {
+  const targetDoc = doc ?? resolveDocument();
+  if (!targetDoc) throw new Error("Document unavailable for SVG icon");
+  const svg = targetDoc.createElementNS(SVG_NS, "svg");
   svg.setAttribute("viewBox", "0 0 24 24");
   svg.setAttribute("width", "18");
   svg.setAttribute("height", "18");
@@ -44,13 +47,13 @@ function createIconShell(): SVGSVGElement {
 }
 
 function appendShape(svg: SVGSVGElement, tag: string, attributes: Record<string, string>): void {
-  const node = document.createElementNS(SVG_NS, tag);
+  const node = svg.ownerDocument.createElementNS(SVG_NS, tag);
   for (const [name, value] of Object.entries(attributes)) node.setAttribute(name, value);
   svg.appendChild(node);
 }
 
-export function createShapeIcon(kind: ShapeKind): SVGSVGElement {
-  const svg = createIconShell();
+export function createShapeIcon(kind: ShapeKind, doc?: Document | null): SVGSVGElement {
+  const svg = createIconShell(doc);
   if (kind === "rectangle") {
     appendShape(svg, "rect", { x: "4", y: "5.5", width: "16", height: "13", rx: "3", fill: "currentColor", "fill-opacity": "0.05" });
   } else if (kind === "diamond") {
@@ -195,7 +198,7 @@ export class ShapePaletteBar {
 
     this.container.addEventListener("pointerdown", (event) => {
       if (this.dock === "top" || this.collapsed || event.button !== 0) return;
-      const target = event.target instanceof Element ? event.target : null;
+      const target = isDomElement(event.target) ? event.target : null;
       if (target?.closest("button.infinite-board-shape-bar-control")) return;
       const parentW = this.container.parentElement?.clientWidth || window.innerWidth || 1024;
       if (parentW <= 720) return;

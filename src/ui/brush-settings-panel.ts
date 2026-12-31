@@ -247,11 +247,12 @@ export class BrushSettingsPanel {
       refreshPreview = () => drawLiveBrushPreview(previewCanvas, brush, darkCanvas);
       refreshPreview();
     } else {
-      const previewSvg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+      const doc = this.panel.ownerDocument;
+      const previewSvg = doc.createElementNS("http://www.w3.org/2000/svg", "svg");
       previewSvg.setAttribute("class", "infinite-board-brush-preview-svg");
       previewSvg.setAttribute("viewBox", "0 0 320 64");
       previewSvg.setAttribute("aria-hidden", "true");
-      const previewStroke = document.createElementNS("http://www.w3.org/2000/svg", "path");
+      const previewStroke = doc.createElementNS("http://www.w3.org/2000/svg", "path");
       previewStroke.setAttribute("class", `infinite-board-brush-preview-stroke is-${tool}`);
       previewStroke.setAttribute("d", "M 18 42 C 76 12, 126 14, 166 34 S 246 54, 302 20");
       previewStroke.style.stroke = colorConfig.color;

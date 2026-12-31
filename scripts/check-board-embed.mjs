@@ -196,6 +196,8 @@ const ctx = {
   HTMLCanvasElement: class {},
   console
 };
+ctx.activeDocument = ctx.document;
+ctx.window.document = ctx.document;
 vm.runInNewContext(bundled.outputFiles[0].text, ctx);
 const M = ctx.module.exports;
 

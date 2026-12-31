@@ -1,4 +1,5 @@
 import { App, Component } from "obsidian";
+import { resolveDocument } from "../platform/dom-guards";
 import { t } from "../i18n";
 import { IosInputMode } from "../platform/stylus";
 import { InputFlightRecorder } from "../platform/input-flight-recorder";
@@ -52,6 +53,7 @@ export interface InputDiagnosticsHost {
     settingsDiskWrites: number;
     settingsWritesSkippedUnchanged: number;
     lastSettingsSaveMs: number;
+    previousSessionErrors?: readonly string[];
   };
   toggleIosInputMode(): void;
 }
@@ -91,6 +93,7 @@ export class InputDiagnosticsTracker {
   readonly inputToolMetrics = new InputToolMetrics();
   activeDiagnosticTool: TrackedInputTool | null = null;
   lastTracedMoveAt = 0;
+  private lastStallLogAt = 0;
 
   constructor(private readonly host: InputDiagnosticsHost) {}
 
@@ -115,7 +118,7 @@ export class InputDiagnosticsTracker {
           canSave: true,
           editingAllowed: true,
           conflictDetected: false,
-          obsidianTheme: document.body.classList.contains("theme-dark") ? "dark" : "light",
+          obsidianTheme: resolveDocument(canvas)?.body?.classList.contains("theme-dark") ? "dark" : "light",
           canvasTheme: "unknown",
           paperSummary: "unknown",
           brushEngine: "unknown",
@@ -228,10 +231,12 @@ export class InputDiagnosticsTracker {
     let expectedHeartbeat = performance.now() + 250;
     registerInterval(window.setInterval(() => {
       const now = performance.now();
-      if (document.visibilityState === "visible") {
+      const doc = resolveDocument(this.host.getCanvas());
+      if (!doc || doc.visibilityState === "visible") {
         const delay = Math.max(0, now - expectedHeartbeat);
         this.maxEventLoopDelay = Math.max(this.maxEventLoopDelay, delay);
-        if (delay >= 120) {
+        if (delay >= 120 && now - this.lastStallLogAt >= 2000) {
+          this.lastStallLogAt = now;
           this.traceInput("event-loop-delay", `${Math.round(delay)}ms`);
           this.logEvent("perf", "event-loop-stall", `${Math.round(delay)}ms`);
         }
@@ -239,6 +244,10 @@ export class InputDiagnosticsTracker {
       }
       expectedHeartbeat = now + 250;
     }, 250));
+  }
+
+  attachMirror(target: PluginDiagnosticsLog | null, sessionTag: string): void {
+    this.pluginLog.setMirror(target, sessionTag);
   }
 
   logEvent(category: DiagnosticCategory, event: string, detail = ""): void {

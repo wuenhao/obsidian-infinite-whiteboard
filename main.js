@@ -495,6 +495,7 @@ var EN = {
   "modal.diagCopy": "Copy Log",
   "modal.diagSelectAll": "Select All",
   "modal.diagOpenIssue": "Open GitHub Issues",
+  "modal.copyDiagBtn": "Copy Diagnostics",
   "modal.diagCopied": "Diagnostics log copied.",
   "modal.diagCopyManual": "Please select all and copy the log manually.",
   "modal.renameTitle": "Rename Board",
@@ -1170,6 +1171,7 @@ var ZH = {
   "modal.diagCopy": "\u590D\u5236\u65E5\u5FD7",
   "modal.diagSelectAll": "\u5168\u9009\u65E5\u5FD7",
   "modal.diagOpenIssue": "\u6253\u5F00 GitHub \u53CD\u9988",
+  "modal.copyDiagBtn": "\u590D\u5236\u8BCA\u65AD\u65E5\u5FD7",
   "modal.diagCopied": "\u8BCA\u65AD\u65E5\u5FD7\u5DF2\u590D\u5236\u3002",
   "modal.diagCopyManual": "\u8BF7\u624B\u52A8\u5168\u9009\u590D\u5236\u4E0A\u65B9\u65E5\u5FD7\u3002",
   "modal.renameTitle": "\u91CD\u547D\u540D\u753B\u677F",
@@ -2016,9 +2018,8 @@ function cloneBoard(data) {
 }
 var idCounter = 0;
 function makeId(prefix, usedIds) {
-  var _a;
   for (let attempt = 0; attempt < 8; attempt += 1) {
-    const uuid = typeof ((_a = globalThis.crypto) == null ? void 0 : _a.randomUUID) === "function" ? globalThis.crypto.randomUUID() : `${Date.now().toString(36)}-${(idCounter++).toString(36)}-${Math.random().toString(36).slice(2, 9)}`;
+    const uuid = typeof crypto !== "undefined" && typeof crypto.randomUUID === "function" ? crypto.randomUUID() : `${Date.now().toString(36)}-${(idCounter++).toString(36)}-${Math.random().toString(36).slice(2, 9)}`;
     const candidate = `${prefix}-${uuid}`;
     if (!(usedIds == null ? void 0 : usedIds.has(candidate))) return candidate;
   }
@@ -2071,7 +2072,7 @@ function parseBoard(raw) {
 
 // src/model/clone.ts
 function deepClone(value) {
-  return typeof globalThis.structuredClone === "function" ? globalThis.structuredClone(value) : JSON.parse(JSON.stringify(value));
+  return typeof structuredClone === "function" ? structuredClone(value) : JSON.parse(JSON.stringify(value));
 }
 
 // src/persistence/recovery-coordinator.ts
@@ -2110,10 +2111,9 @@ function referencedAssetPaths(element) {
 // src/platform/recovery-scope.ts
 var VAULT_SCOPE_STORAGE_KEY = "infinite-board.recovery.vault-scope.v1";
 function generateOpaqueScopeId() {
-  var _a;
   try {
-    if (typeof ((_a = globalThis.crypto) == null ? void 0 : _a.randomUUID) === "function") {
-      return globalThis.crypto.randomUUID();
+    if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+      return crypto.randomUUID();
     }
   } catch (e) {
   }
@@ -2142,7 +2142,7 @@ function resolveVaultRecoveryScope(app) {
 }
 function hasIndexedDbSupport() {
   try {
-    return typeof globalThis.indexedDB !== "undefined" && typeof globalThis.indexedDB.open === "function";
+    return typeof indexedDB !== "undefined" && typeof indexedDB.open === "function";
   } catch (e) {
     return false;
   }
@@ -2737,7 +2737,7 @@ var IndexedDbRecoveryStore = class _IndexedDbRecoveryStore {
     this.db = db;
     this.mode = "indexeddb";
   }
-  static async open(factory = globalThis.indexedDB) {
+  static async open(factory = typeof indexedDB !== "undefined" ? indexedDB : void 0) {
     if (!factory || typeof factory.open !== "function") {
       throw new Error("IndexedDB unavailable");
     }
@@ -4750,6 +4750,7 @@ var UnsavedBoardRecovery = class {
 
 // src/platform/plugin-diagnostics-log.ts
 var GITHUB_ISSUES_NEW_URL = "https://github.com/wuenhao/obsidian-infinite-whiteboard/issues/new";
+var DIAG_LAST_ERRORS_STORAGE_KEY = "infinite-board.diag.last-errors.v1";
 function classifyDiagnosticError(error) {
   const rawName = error instanceof Error ? error.name : "Error";
   const name = /^[A-Za-z][A-Za-z0-9_]{0,39}$/.test(rawName) ? rawName : "Error";
@@ -4789,14 +4790,17 @@ ${safeBody}
 \`\`\``;
 }
 var PluginDiagnosticsLog = class {
-  constructor(limit = 300) {
+  constructor(limit = 300, stickyLimit = 20) {
     this.limit = limit;
+    this.stickyLimit = stickyLimit;
     this.entries = [];
     this.nextIndex = 0;
     this.sequence = 0;
     this.startedAtIso = (/* @__PURE__ */ new Date()).toISOString();
     this.startedAtMs = typeof performance !== "undefined" ? performance.now() : Date.now();
     this.categoryCounts = /* @__PURE__ */ new Map();
+    this.stickyIssues = [];
+    this.mirrorTarget = null;
     this.errorCount = 0;
     this.lastError = "none";
     this.saveSuccessCount = 0;
@@ -4814,47 +4818,81 @@ var PluginDiagnosticsLog = class {
   get size() {
     return this.entries.length;
   }
+  get stickySize() {
+    return this.stickyIssues.length;
+  }
   get startedAt() {
     return this.startedAtIso;
   }
+  setMirror(target, tag = "") {
+    this.mirrorTarget = target && target !== this ? { log: target, tag: sanitizeDetail(tag).slice(0, 16) } : null;
+  }
   record(category, event, detail = "") {
-    var _a;
+    var _a, _b;
     const nowMs = typeof performance !== "undefined" ? performance.now() : Date.now();
-    const entry = {
-      seq: ++this.sequence,
-      atIso: (/* @__PURE__ */ new Date()).toISOString(),
-      relMs: Math.max(0, nowMs - this.startedAtMs),
-      category,
-      event: sanitizeDetail(event),
-      detail: sanitizeDetail(detail)
-    };
+    const relMs = Math.max(0, nowMs - this.startedAtMs);
+    const cleanEvent = sanitizeDetail(event);
+    const cleanDetail = sanitizeDetail(detail);
     this.categoryCounts.set(category, ((_a = this.categoryCounts.get(category)) != null ? _a : 0) + 1);
     if (category === "error") {
       this.errorCount += 1;
-      this.lastError = entry.detail ? `${entry.event}: ${entry.detail}` : entry.event;
+      this.lastError = cleanDetail ? `${cleanEvent}: ${cleanDetail}` : cleanEvent;
     } else if (category === "save") {
-      if (event === "save-ok") this.saveSuccessCount += 1;
-      else if (event === "settings-save-ok") this.settingsSaveCount += 1;
-      else if (event === "conflict-detected") this.conflictCount += 1;
-      else if (event === "save-fail") {
+      if (cleanEvent === "save-ok") this.saveSuccessCount += 1;
+      else if (cleanEvent === "settings-save-ok") this.settingsSaveCount += 1;
+      else if (cleanEvent === "conflict-detected") this.conflictCount += 1;
+      else if (cleanEvent === "save-fail") {
         this.saveErrorCount += 1;
-        this.lastSaveError = entry.detail || "save-fail";
+        this.lastSaveError = cleanDetail || "save-fail";
       }
     } else if (category === "sync") {
-      if (event === "external-reload") {
+      if (cleanEvent === "external-reload") {
         this.externalModifyCount += 1;
         this.externalReloadCount += 1;
-      } else if (event === "conflict-detected") {
+      } else if (cleanEvent === "conflict-detected") {
         this.externalModifyCount += 1;
         this.conflictCount += 1;
       }
     }
-    if (this.entries.length < this.limit) {
-      this.entries.push(entry);
-      return;
+    const isCritical = category === "error" || cleanEvent === "save-fail" || cleanEvent === "conflict-detected" || category === "recovery";
+    const latest = this.entries.length > 0 ? this.entries[this.entries.length < this.limit ? this.entries.length - 1 : (this.nextIndex + this.limit - 1) % this.limit] : void 0;
+    if (latest && latest.category === category && latest.event === cleanEvent && latest.detail === cleanDetail && relMs - latest.relMs <= 2e3) {
+      latest.repeats = ((_b = latest.repeats) != null ? _b : 1) + 1;
+      latest.relMs = relMs;
+      latest.atIso = (/* @__PURE__ */ new Date()).toISOString();
+    } else {
+      const entry = {
+        seq: ++this.sequence,
+        atIso: (/* @__PURE__ */ new Date()).toISOString(),
+        relMs,
+        category,
+        event: cleanEvent,
+        detail: cleanDetail
+      };
+      if (this.entries.length < this.limit) {
+        this.entries.push(entry);
+      } else {
+        this.entries[this.nextIndex] = entry;
+        this.nextIndex = (this.nextIndex + 1) % this.limit;
+      }
+      if (isCritical) {
+        this.stickyIssues.push(entry);
+        if (this.stickyIssues.length > this.stickyLimit) this.stickyIssues.shift();
+      }
     }
-    this.entries[this.nextIndex] = entry;
-    this.nextIndex = (this.nextIndex + 1) % this.limit;
+    if (this.mirrorTarget) {
+      const tagPrefix = this.mirrorTarget.tag ? `[${this.mirrorTarget.tag}] ` : "";
+      this.mirrorTarget.log.record(category, cleanEvent, `${tagPrefix}${cleanDetail}`.trim());
+    }
+  }
+  exportSanitizedIssueTail(maxCount = 10) {
+    const slice = this.stickyIssues.slice(-Math.max(1, Math.min(20, maxCount)));
+    return slice.map((entry) => ({
+      atIso: entry.atIso,
+      category: entry.category,
+      event: entry.event,
+      detail: entry.detail
+    }));
   }
   recordSettingsSaveSkipped() {
     this.settingsSaveSkippedCount += 1;
@@ -4876,12 +4914,16 @@ var PluginDiagnosticsLog = class {
     }
     return ordered;
   }
+  orderedStickyIssues() {
+    return [...this.stickyIssues];
+  }
   categorySummary() {
     if (this.categoryCounts.size === 0) return "none";
     return [...this.categoryCounts.entries()].sort((a, b) => b[1] - a[1]).map(([cat, count]) => `${cat}=${count}`).join(", ");
   }
   reset() {
     this.entries = [];
+    this.stickyIssues = [];
     this.nextIndex = 0;
     this.sequence = 0;
     this.startedAtIso = (/* @__PURE__ */ new Date()).toISOString();
@@ -4901,12 +4943,15 @@ var PluginDiagnosticsLog = class {
     this.cameraChangesSuppressed = 0;
     this.lastWriteReason = "none";
   }
+  formatTimelineEntry(e) {
+    const suffix = e.detail ? ` | ${e.detail}` : "";
+    const repeatTag = e.repeats && e.repeats > 1 ? ` (\xD7${e.repeats})` : "";
+    return `${String(e.seq).padStart(4, "0")} +${(e.relMs / 1e3).toFixed(2)}s [${e.category}] ${e.event}${suffix}${repeatTag}`;
+  }
   formatReport(sections) {
     const fmt = (obj) => Object.entries(obj).map(([k, v]) => `${k}: ${v}`);
-    const timeline = this.orderedEntries(120).map((e) => {
-      const suffix = e.detail ? ` | ${e.detail}` : "";
-      return `${String(e.seq).padStart(4, "0")} +${(e.relMs / 1e3).toFixed(2)}s [${e.category}] ${e.event}${suffix}`;
-    });
+    const timeline = this.orderedEntries(120).map((e) => this.formatTimelineEntry(e));
+    const sticky = this.stickyIssues.map((e) => this.formatTimelineEntry(e));
     const trace = sections.inputTraceLines.slice(-80);
     const lines = [
       "Infinite Whiteboard Diagnostic Report (v3)",
@@ -4931,7 +4976,15 @@ var PluginDiagnosticsLog = class {
       ...fmt(sections.performance),
       "",
       "[Input & Apple Pencil]",
-      ...fmt(sections.input),
+      ...fmt(sections.input)
+    );
+    if (sections.previousSessionErrors && sections.previousSessionErrors.length > 0) {
+      lines.push("", "[Previous Session Critical Issues]", ...sections.previousSessionErrors);
+    }
+    if (sticky.length > 0) {
+      lines.push("", "[Recent Critical Issues (Sticky)]", ...sticky);
+    }
+    lines.push(
       "",
       "[Plugin Event Timeline]",
       ...timeline.length ? timeline : ["(no plugin events)"],
@@ -4942,6 +4995,23 @@ var PluginDiagnosticsLog = class {
     return lines.join("\n");
   }
 };
+
+// src/platform/dom-guards.ts
+function isDomNode(value) {
+  return Boolean(value && typeof value === "object" && typeof value.nodeType === "number");
+}
+function isDomElement(value) {
+  return Boolean(value && typeof value === "object" && value.nodeType === 1);
+}
+function isHtmlButton(value) {
+  return isDomElement(value) && value.tagName === "BUTTON";
+}
+function resolveDocument(node) {
+  if (node == null ? void 0 : node.ownerDocument) return node.ownerDocument;
+  if (typeof activeDocument !== "undefined") return activeDocument;
+  if (typeof window !== "undefined" && window.document) return window.document;
+  return null;
+}
 
 // src/platform/runtime-integrity.ts
 var RUNTIME_VERSION = "0.5.1";
@@ -5713,7 +5783,7 @@ function strokeCompositeOperation(_kind) {
 }
 
 // src/rendering/folded-capsules.ts
-var packCapsules = "chrome" in globalThis && !("WebKitPoint" in globalThis);
+var packCapsules = typeof window !== "undefined" && "chrome" in window && !("WebKitPoint" in window);
 var emitters = [appendDisks, appendBridges];
 function appendFoldedCapsules(target, samples, radii, indices, allowPacking = packCapsules) {
   const pack = allowPacking && indices.length >= 16 && typeof target.addPath === "function";
@@ -8029,7 +8099,7 @@ function nextPaperPattern(current) {
 }
 function isObsidianDarkTheme(doc) {
   var _a, _b, _c;
-  const target = doc != null ? doc : typeof document !== "undefined" ? document : null;
+  const target = doc != null ? doc : resolveDocument();
   return (_c = (_b = (_a = target == null ? void 0 : target.body) == null ? void 0 : _a.classList) == null ? void 0 : _b.contains("theme-dark")) != null ? _c : false;
 }
 function resolvePaperTone(paper, obsidianDark = isObsidianDarkTheme()) {
@@ -8111,7 +8181,6 @@ function getDotTileCanvas(doc, color2, radiusPx) {
   return tile;
 }
 function drawPaperBackground(ctx, width, height, camera, paper, obsidianDark = isObsidianDarkTheme()) {
-  var _a, _b;
   const tone = PAPER_TONES[resolvePaperTone(paper, obsidianDark)];
   ctx.fillStyle = tone.bg;
   ctx.fillRect(0, 0, width, height);
@@ -8158,7 +8227,7 @@ function drawPaperBackground(ctx, width, height, camera, paper, obsidianDark = i
     const dotRadius = Math.max(1.1, Math.min(2.6, camera.zoom * 1.45));
     const estimatedDots = width / dotStep * (height / dotStep);
     if (estimatedDots > DOT_PATTERN_THRESHOLD && typeof DOMMatrix === "function" && typeof ctx.createPattern === "function") {
-      const doc = (_b = (_a = ctx.canvas) == null ? void 0 : _a.ownerDocument) != null ? _b : typeof document !== "undefined" ? document : null;
+      const doc = resolveDocument(ctx.canvas);
       if (doc) {
         const rTile = Math.min(
           DOT_TILE_SIZE * 0.45,
@@ -8254,13 +8323,12 @@ function releaseEmbedImage(img) {
   img.src = "";
 }
 function downscaleEmbedImage(img, maxDim) {
-  var _a;
   const nw = img.naturalWidth;
   const nh = img.naturalHeight;
   const maxNatural = Math.max(nw, nh);
   if (nw <= 0 || nh <= 0) return null;
   if (maxNatural <= maxDim) return img;
-  const doc = (_a = img.ownerDocument) != null ? _a : typeof document !== "undefined" ? document : null;
+  const doc = resolveDocument(img);
   if (!doc) return null;
   const scale = maxDim / maxNatural;
   const canvas = doc.createElement("canvas");
@@ -9156,12 +9224,13 @@ var RenameBoardModal = class extends import_obsidian3.Modal {
   }
 };
 var SaveRecoveryModal = class extends import_obsidian3.Modal {
-  constructor(app, canRetry, retry, saveRecoveryCopy, createRepairCopy) {
+  constructor(app, canRetry, retry, saveRecoveryCopy, createRepairCopy, copyDiagnostics) {
     super(app);
     this.canRetry = canRetry;
     this.retry = retry;
     this.saveRecoveryCopy = saveRecoveryCopy;
     this.createRepairCopy = createRepairCopy;
+    this.copyDiagnostics = copyDiagnostics;
   }
   onOpen() {
     this.titleEl.setText(this.createRepairCopy ? t("modal.recoveryDamagedTitle") : t("modal.recoveryErrorTitle"));
@@ -9171,6 +9240,10 @@ var SaveRecoveryModal = class extends import_obsidian3.Modal {
     const actions = this.contentEl.createDiv({ cls: "infinite-board-crop-actions" });
     const close = actions.createEl("button", { text: t("modal.recoveryLater"), attr: { type: "button" } });
     close.addEventListener("click", () => this.close());
+    if (this.copyDiagnostics) {
+      const diag = actions.createEl("button", { text: t("modal.copyDiagBtn"), attr: { type: "button" } });
+      diag.addEventListener("click", () => this.copyDiagnostics());
+    }
     if (this.createRepairCopy) {
       const repair = actions.createEl("button", { cls: "mod-cta", text: t("modal.recoveryRepair"), attr: { type: "button" } });
       repair.addEventListener("click", () => void this.runAction(repair, this.createRepairCopy));
@@ -9203,10 +9276,11 @@ var SaveRecoveryModal = class extends import_obsidian3.Modal {
   }
 };
 var ConflictRecoveryModal = class extends import_obsidian3.Modal {
-  constructor(app, conflictPath, openConflictCopy) {
+  constructor(app, conflictPath, openConflictCopy, copyDiagnostics) {
     super(app);
     this.conflictPath = conflictPath;
     this.openConflictCopy = openConflictCopy;
+    this.copyDiagnostics = copyDiagnostics;
   }
   onOpen() {
     this.titleEl.setText(t("modal.conflictTitle"));
@@ -9215,6 +9289,10 @@ var ConflictRecoveryModal = class extends import_obsidian3.Modal {
     const actions = this.contentEl.createDiv({ cls: "infinite-board-crop-actions" });
     const close = actions.createEl("button", { text: t("common.close"), attr: { type: "button" } });
     close.addEventListener("click", () => this.close());
+    if (this.copyDiagnostics) {
+      const diag = actions.createEl("button", { text: t("modal.copyDiagBtn"), attr: { type: "button" } });
+      diag.addEventListener("click", () => this.copyDiagnostics());
+    }
     const open = actions.createEl("button", { cls: "mod-cta", text: t("modal.conflictOpen"), attr: { type: "button" } });
     open.addEventListener("click", () => void this.openCopy(open));
   }
@@ -10521,7 +10599,8 @@ var WelcomeGuideService = class {
   async provision(isExistingUser = false) {
     if (this.unloading || this.getSettings().onboarding.welcomeGuideVersion >= WELCOME_GUIDE_VERSION) return;
     if (isExistingUser) {
-      const fragment = document.createDocumentFragment();
+      const doc = resolveDocument(this.app.workspace.containerEl);
+      const fragment = doc ? doc.createDocumentFragment() : createFragment();
       fragment.append(t("welcome.updatedExisting"));
       const link = fragment.createEl("a", {
         text: t("welcome.openNow"),
@@ -10543,7 +10622,8 @@ var WelcomeGuideService = class {
     try {
       const { created } = await this.ensureWelcomeGuide();
       if (this.unloading) return;
-      const fragment = document.createDocumentFragment();
+      const doc = resolveDocument(this.app.workspace.containerEl);
+      const fragment = doc ? doc.createDocumentFragment() : createFragment();
       fragment.append(created ? t("welcome.updatedCreated") : t("welcome.updatedExisting"));
       const link = fragment.createEl("a", {
         text: t("welcome.openNow"),
@@ -10799,7 +10879,7 @@ var BoardDiagnosticsPanel = class {
     this.inputModeButton.setText(s.iosInputMode === "pointer-capture" ? t("diag.toggleNativeTouch") : t("diag.togglePointerCapture"));
   }
   buildReport() {
-    var _a, _b, _c, _d, _e, _f, _g, _h, _i, _j, _k, _l, _m, _n, _o, _p;
+    var _a, _b, _c, _d, _e, _f, _g, _h, _i, _j, _k, _l, _m, _n, _o, _p, _q, _r, _s;
     const s = this.callbacks.getSnapshot();
     const counters = diagnosticCounterSnapshot({
       orphanRecoveries: s.orphanedStylusRecoveries,
@@ -10826,8 +10906,8 @@ var BoardDiagnosticsPanel = class {
         platform: diagnosticPlatformSummary(),
         viewport: s.clientSize,
         pixelRatio: Number(Math.min(window.devicePixelRatio || 1, 3).toFixed(2)),
-        visibility: document.visibilityState,
-        orientation: (_b = (_a = screen.orientation) == null ? void 0 : _a.type) != null ? _b : "unknown",
+        visibility: (_b = (_a = resolveDocument(this.el)) == null ? void 0 : _a.visibilityState) != null ? _b : "unknown",
+        orientation: (_d = (_c = screen.orientation) == null ? void 0 : _c.type) != null ? _d : "unknown",
         obsidianTheme: s.obsidianTheme,
         canvasTheme: s.canvasTheme,
         paper: s.paperSummary,
@@ -10859,14 +10939,14 @@ var BoardDiagnosticsPanel = class {
         undoCount: s.historyUsage.undoCount,
         redoCount: s.historyUsage.redoCount,
         historyEstimatedBytes: s.historyUsage.estimatedBytes,
-        boardBytes: (_d = (_c = s.health) == null ? void 0 : _c.boardBytes) != null ? _d : 0,
+        boardBytes: (_f = (_e = s.health) == null ? void 0 : _e.boardBytes) != null ? _f : 0,
         imageCacheEntries: s.imageCache.entries,
         imageCacheEstimatedBytes: s.imageCache.estimatedBytes,
         imageCacheVisibleEntries: s.imageCache.visibleEntries,
         imagePendingRetries: s.imageCache.pendingRetries,
-        referencedImages: (_f = (_e = s.health) == null ? void 0 : _e.referencedImages) != null ? _f : 0,
-        missingImages: (_h = (_g = s.health) == null ? void 0 : _g.missingImages) != null ? _h : 0,
-        unlinkedImages: (_j = (_i = s.health) == null ? void 0 : _i.unlinkedPaths.length) != null ? _j : 0
+        referencedImages: (_h = (_g = s.health) == null ? void 0 : _g.referencedImages) != null ? _h : 0,
+        missingImages: (_j = (_i = s.health) == null ? void 0 : _i.missingImages) != null ? _j : 0,
+        unlinkedImages: (_l = (_k = s.health) == null ? void 0 : _k.unlinkedPaths.length) != null ? _l : 0
       },
       syncAndWrites: {
         autoSaveDebounceMs: s.useIosTouchEvents ? 3e3 : 2500,
@@ -10876,9 +10956,9 @@ var BoardDiagnosticsPanel = class {
         boardWriteErrors: s.pluginLog.saveErrorCount,
         lastWriteReason: s.pluginLog.lastWriteReason,
         cameraMovesWithoutDiskWrite: s.pluginLog.cameraChangesSuppressed,
-        settingsDiskWrites: (_l = (_k = s.pluginTelemetry) == null ? void 0 : _k.settingsDiskWrites) != null ? _l : 0,
-        settingsWritesSkippedUnchanged: (_n = (_m = s.pluginTelemetry) == null ? void 0 : _m.settingsWritesSkippedUnchanged) != null ? _n : 0,
-        lastSettingsSaveMs: Math.round((_p = (_o = s.pluginTelemetry) == null ? void 0 : _o.lastSettingsSaveMs) != null ? _p : 0),
+        settingsDiskWrites: (_n = (_m = s.pluginTelemetry) == null ? void 0 : _m.settingsDiskWrites) != null ? _n : 0,
+        settingsWritesSkippedUnchanged: (_p = (_o = s.pluginTelemetry) == null ? void 0 : _o.settingsWritesSkippedUnchanged) != null ? _p : 0,
+        lastSettingsSaveMs: Math.round((_r = (_q = s.pluginTelemetry) == null ? void 0 : _q.lastSettingsSaveMs) != null ? _r : 0),
         externalModifyEvents: s.pluginLog.externalModifyCount,
         externalModifyIgnoredSelf: s.pluginLog.externalModifyIgnoredCount,
         externalReloads: s.pluginLog.externalReloadCount,
@@ -10916,6 +10996,7 @@ var BoardDiagnosticsPanel = class {
         toolInputMetrics: s.inputToolMetrics.reportSummary(),
         lastHitTarget: s.lastHitTarget
       },
+      previousSessionErrors: (_s = s.pluginTelemetry) == null ? void 0 : _s.previousSessionErrors,
       inputTraceLines: s.inputTrace.tailLines(80)
     });
   }
@@ -12163,13 +12244,14 @@ function registerInputWindowEvents(host) {
     host.traceInput("input-scroll", `target=${formatTraceTarget(event.target)}`);
     if (host.useIosTouchEvents && !host.isTextEditing()) host.onViewportGeometryChanged();
   }, { capture: true, passive: true });
-  if (inputDocument !== document) {
-    host.uiEvents.registerDomEvent(document, "pointerdown", (event) => {
+  const hostDocument = host.contentEl.ownerDocument;
+  if (inputDocument !== hostDocument) {
+    host.uiEvents.registerDomEvent(hostDocument, "pointerdown", (event) => {
       if (event.pointerType !== "pen" || !host.pointInsideView(event.clientX, event.clientY)) return;
       host.recordHostDocumentPenStart();
       host.traceInput("host-pointerdown", host.pointerDetails(event));
     }, { capture: true, passive: true });
-    host.uiEvents.registerDomEvent(document, "scroll", (event) => {
+    host.uiEvents.registerDomEvent(hostDocument, "scroll", (event) => {
       host.recordHostDocumentScroll();
       host.traceInput("host-scroll", `target=${formatTraceTarget(event.target)}`);
       if (host.useIosTouchEvents && !host.isTextEditing()) host.onViewportGeometryChanged();
@@ -12227,7 +12309,7 @@ function registerHostScribbleAndPenButtons(host) {
   const closestButton = (target) => {
     if (!target || typeof target.closest !== "function") return null;
     const button = target.closest("button");
-    return button instanceof HTMLButtonElement && contentEl.contains(button) ? button : null;
+    return isHtmlButton(button) && contentEl.contains(button) ? button : null;
   };
   host.uiEvents.registerDomEvent(contentEl, "pointerdown", (event) => {
     if (event.pointerType !== "pen") return;
@@ -15145,7 +15227,7 @@ var BoardIoController = class {
     return boardHealthSnapshot(file.stat.size, health);
   }
   async importImages(files, placement, expectedSession) {
-    var _a, _b, _c, _d;
+    var _a, _b, _c, _d, _e, _f, _g, _h;
     if (!this.host.isEditingAllowed()) return;
     const file = this.host.getFile();
     if (!file || files.length === 0) return;
@@ -15221,14 +15303,16 @@ var BoardIoController = class {
         this.host.setToolSelect();
         this.host.scheduleSave();
         this.host.scheduleRender();
+        (_e = (_d = this.host).logDiagnosticEvent) == null ? void 0 : _e.call(_d, "asset", "image-import-ok", `count=${result.images.length} failed=${result.failures.length}`);
         const failed = result.failures.length ? t("io.importedFailedSuffix", { count: result.failures.length }) : "";
         new import_obsidian12.Notice(t("io.imported", { count: result.images.length, failed }), 4e3);
       } else {
+        (_g = (_f = this.host).logDiagnosticEvent) == null ? void 0 : _g.call(_f, "asset", "image-import-fail", `failed=${result.failures.length}`);
         new import_obsidian12.Notice(t("io.importFailed"), 5e3);
       }
     } finally {
       for (const release of pathDisposers) release();
-      if (importToken !== void 0) (_d = this.host.inFlightAssets) == null ? void 0 : _d.endImport(importToken);
+      if (importToken !== void 0) (_h = this.host.inFlightAssets) == null ? void 0 : _h.endImport(importToken);
     }
   }
   cancelImports(session) {
@@ -15305,7 +15389,7 @@ var BoardIoController = class {
     }
   }
   async trashUnlinkedAttachmentsInner(paths, session, confirmedByPath) {
-    var _a, _b, _c, _d, _e, _f, _g, _h, _i, _j, _k, _l, _m, _n;
+    var _a, _b, _c, _d, _e, _f, _g, _h, _i, _j, _k, _l, _m, _n, _o, _p;
     const file = this.host.getFile();
     let startDiskRaw;
     try {
@@ -15525,6 +15609,9 @@ var BoardIoController = class {
         failed += 1;
       }
     }
+    if (trashed > 0 || failed > 0) {
+      (_p = (_o = this.host).logDiagnosticEvent) == null ? void 0 : _p.call(_o, "asset", "image-trash", `trashed=${trashed} failed=${failed} skipped=${skipped}`);
+    }
     if (failed > 0) {
       new import_obsidian12.Notice(t("io.trashedPartial", { trashed, failed, skipped }), 7e3);
     } else if (trashed === 0 && skipped > 0) {
@@ -15701,7 +15788,9 @@ var BoardIoController = class {
     if (missingImages.length > 0 || missingNotes.length > 0) {
       throw new Error(t("io.exportIncompleteResources", { images: missingImages.length, notes: missingNotes.length }));
     }
-    const exportCanvas = document.createElement("canvas");
+    const hostDoc = resolveDocument(this.host.app.workspace.containerEl);
+    if (!hostDoc) throw new Error(t("io.canvasError"));
+    const exportCanvas = hostDoc.createElement("canvas");
     exportCanvas.width = plan.pixelWidth;
     exportCanvas.height = plan.pixelHeight;
     const ctx = exportCanvas.getContext("2d");
@@ -15709,12 +15798,12 @@ var BoardIoController = class {
       throw new Error(t("io.canvasError"));
     }
     try {
-      const obsidianDark = isObsidianDarkTheme();
+      const obsidianDark = isObsidianDarkTheme(hostDoc);
       const darkCanvas = drawBackground && (import_obsidian12.Platform.isPhone ? obsidianDark : isDarkPaper(settingsSnapshot.paper, obsidianDark));
       ctx.save();
       if (drawBackground) {
         if (import_obsidian12.Platform.isPhone) {
-          const cssBg = typeof document !== "undefined" ? getComputedStyle(document.body).getPropertyValue("--background-primary").trim() : "";
+          const cssBg = hostDoc.body ? getComputedStyle(hostDoc.body).getPropertyValue("--background-primary").trim() : "";
           ctx.fillStyle = cssBg || (obsidianDark ? "#1e1e1e" : "#ffffff");
           ctx.fillRect(0, 0, plan.pixelWidth, plan.pixelHeight);
         } else {
@@ -15820,7 +15909,7 @@ var BoardIoController = class {
     new ClipboardFallbackModal(this.host.app, () => this.openExportModal(scope)).open();
   }
   async exportBoard(options) {
-    var _a, _b, _c, _d;
+    var _a, _b, _c, _d, _e, _f, _g, _h;
     const file = this.host.getFile();
     if (!file) return;
     const fileBasename = file.basename;
@@ -15873,7 +15962,8 @@ var BoardIoController = class {
     if (destination === "system") {
       const mime = options.format === "pdf" ? "application/pdf" : "image/png";
       const exportBlob = options.format === "png" ? rendered.blob : new Blob([bytes], { type: mime });
-      const outcome = await saveBlobToSystem(exportBlob, fileName, options.format);
+      const outcome = await saveBlobToSystem(exportBlob, fileName, options.format, resolveDocument(this.host.app.workspace.containerEl));
+      (_f = (_e = this.host).logDiagnosticEvent) == null ? void 0 : _f.call(_e, "export", "export-ok", `fmt=${options.format} scope=${options.scope} scale=${options.scale}x dest=system outcome=${outcome}`);
       if (outcome === "cancelled") {
         new import_obsidian12.Notice(t("io.exportCancelled"), 2400);
       } else if (outcome === "saved") {
@@ -15892,10 +15982,11 @@ var BoardIoController = class {
       targetPath = (0, import_obsidian12.normalizePath)(buildExportTargetPath(normalizedFolder, uniqueName));
     }
     await this.host.app.vault.createBinary(targetPath, bytes);
+    (_h = (_g = this.host).logDiagnosticEvent) == null ? void 0 : _h.call(_g, "export", "export-ok", `fmt=${options.format} scope=${options.scope} scale=${options.scale}x dest=vault`);
     new import_obsidian12.Notice(t("io.exportSavedVault", { path: targetPath, width: rendered.pixelWidth, height: rendered.pixelHeight }), 6e3);
   }
   async createRepairCopyFromDamaged() {
-    var _a, _b;
+    var _a, _b, _c, _d;
     const file = this.host.getFile();
     const rawDamaged = this.host.getDamagedRawContent();
     if (!file || !rawDamaged) throw new Error(t("io.repairNoRaw"));
@@ -15915,6 +16006,7 @@ var BoardIoController = class {
     const created = await this.host.app.vault.create(path, raw);
     if (await this.host.app.vault.read(created) !== raw) throw new Error(t("io.repairVerifyFailed"));
     const warnings = repaired.warnings.length ? t("io.repairWarnings", { count: repaired.warnings.length }) : "";
+    (_d = (_c = this.host).logDiagnosticEvent) == null ? void 0 : _d.call(_c, "recovery", "repair-copy-created", `warnings=${repaired.warnings.length}`);
     new import_obsidian12.Notice(t("io.repairDone", { warnings, path }), 9e3);
     await this.host.app.workspace.getLeaf("tab").openFile(created);
   }
@@ -15948,7 +16040,7 @@ var BoardIoController = class {
     }
   }
 };
-async function saveBlobToSystem(blob, fileName, format) {
+async function saveBlobToSystem(blob, fileName, format, doc) {
   const mime = format === "pdf" ? "application/pdf" : "image/png";
   if (import_obsidian12.Platform.isMobileApp && typeof navigator.share === "function" && typeof File !== "undefined") {
     try {
@@ -15986,11 +16078,13 @@ async function saveBlobToSystem(blob, fileName, format) {
   }
   const url = URL.createObjectURL(blob);
   try {
-    const link = document.createElement("a");
+    const targetDoc = doc != null ? doc : resolveDocument();
+    if (!(targetDoc == null ? void 0 : targetDoc.body)) return "cancelled";
+    const link = targetDoc.createElement("a");
     link.href = url;
     link.download = fileName;
     link.rel = "noopener";
-    document.body.appendChild(link);
+    targetDoc.body.appendChild(link);
     link.click();
     link.remove();
     return "downloaded";
@@ -16360,11 +16454,12 @@ var BrushSettingsPanel = class {
       refreshPreview = () => drawLiveBrushPreview(previewCanvas, brush3, darkCanvas);
       refreshPreview();
     } else {
-      const previewSvg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+      const doc = this.panel.ownerDocument;
+      const previewSvg = doc.createElementNS("http://www.w3.org/2000/svg", "svg");
       previewSvg.setAttribute("class", "infinite-board-brush-preview-svg");
       previewSvg.setAttribute("viewBox", "0 0 320 64");
       previewSvg.setAttribute("aria-hidden", "true");
-      const previewStroke = document.createElementNS("http://www.w3.org/2000/svg", "path");
+      const previewStroke = doc.createElementNS("http://www.w3.org/2000/svg", "path");
       previewStroke.setAttribute("class", `infinite-board-brush-preview-stroke is-${tool}`);
       previewStroke.setAttribute("d", "M 18 42 C 76 12, 126 14, 166 34 S 246 54, 302 20");
       previewStroke.style.stroke = colorConfig.color;
@@ -16755,7 +16850,8 @@ var TextEditorOverlay = class {
     textarea.focus({ preventScroll: true });
     textarea.setSelectionRange(textarea.value.length, textarea.value.length);
     window.setTimeout(() => {
-      if (!this.closed && this.textarea === textarea && document.activeElement !== textarea) {
+      var _a2;
+      if (!this.closed && this.textarea === textarea && ((_a2 = resolveDocument(textarea)) == null ? void 0 : _a2.activeElement) !== textarea) {
         textarea.focus({ preventScroll: true });
         textarea.setSelectionRange(textarea.value.length, textarea.value.length);
       }
@@ -16850,7 +16946,7 @@ var TextEditorOverlay = class {
     }
   }
   commitAndClose(force = false) {
-    var _a, _b, _c, _d, _e, _f;
+    var _a, _b, _c, _d, _e, _f, _g, _h;
     if (this.closed || this.committing || !this.activeElement || !this.textarea) return false;
     if (!force && this.composing) {
       this.pendingCommitAfterComposition = true;
@@ -16875,33 +16971,33 @@ var TextEditorOverlay = class {
       }
       if (!force) return false;
       this.closed = true;
-      if (document.activeElement === textarea) {
+      if (((_c = resolveDocument(textarea)) == null ? void 0 : _c.activeElement) === textarea) {
         textarea.blur();
       }
       this.teardown(true);
-      (_d = (_c = this.callbacks).onChange) == null ? void 0 : _d.call(_c);
+      (_e = (_d = this.callbacks).onChange) == null ? void 0 : _e.call(_d);
       return false;
     }
     this.closed = true;
-    if (document.activeElement === textarea) {
+    if (((_f = resolveDocument(textarea)) == null ? void 0 : _f.activeElement) === textarea) {
       textarea.blur();
     }
     this.teardown(true);
-    (_f = (_e = this.callbacks).onChange) == null ? void 0 : _f.call(_e);
+    (_h = (_g = this.callbacks).onChange) == null ? void 0 : _h.call(_g);
     return true;
   }
   cancel() {
-    var _a, _b;
+    var _a, _b, _c;
     if (this.closed || !this.activeElement) return;
     const id = this.activeElement.id;
     const textarea = this.textarea;
     this.closed = true;
-    if (textarea && document.activeElement === textarea) {
+    if (textarea && ((_a = resolveDocument(textarea)) == null ? void 0 : _a.activeElement) === textarea) {
       textarea.blur();
     }
     this.teardown(true);
     this.callbacks.onCancel(id);
-    (_b = (_a = this.callbacks).onChange) == null ? void 0 : _b.call(_a);
+    (_c = (_b = this.callbacks).onChange) == null ? void 0 : _c.call(_b);
   }
   dispose() {
     this.teardown(false);
@@ -17511,7 +17607,7 @@ var CanvasPasteController = class {
     });
     uiEvents.registerDomEvent(cancel, "click", () => this.hide());
     uiEvents.registerDomEvent(contentEl, "pointerdown", (event) => {
-      if (!this.menu.hidden && event.target instanceof Node && !this.menu.contains(event.target)) this.hide();
+      if (!this.menu.hidden && isDomNode(event.target) && !this.menu.contains(event.target)) this.hide();
     });
   }
   beginLongPress(event) {
@@ -18617,8 +18713,8 @@ var DIRECTIONS = [
   { dir: "bottom", labelKey: "quickAdd.bottom" },
   { dir: "left", labelKey: "quickAdd.left" }
 ];
-function createPlusIcon() {
-  const svg = document.createElementNS(SVG_NS, "svg");
+function createPlusIcon(doc) {
+  const svg = doc.createElementNS(SVG_NS, "svg");
   svg.setAttribute("viewBox", "0 0 24 24");
   svg.setAttribute("width", "14");
   svg.setAttribute("height", "14");
@@ -18627,7 +18723,7 @@ function createPlusIcon() {
   svg.setAttribute("stroke-width", "2.4");
   svg.setAttribute("stroke-linecap", "round");
   for (const [x1, y1, x2, y2] of [["12", "5", "12", "19"], ["5", "12", "19", "12"]]) {
-    const line = document.createElementNS(SVG_NS, "line");
+    const line = doc.createElementNS(SVG_NS, "line");
     line.setAttribute("x1", x1);
     line.setAttribute("y1", y1);
     line.setAttribute("x2", x2);
@@ -18658,7 +18754,7 @@ var QuickAddHandlesView = class {
         cls: "infinite-board-quick-add",
         attr: { type: "button", "aria-label": label, title: label, "data-quick-dir": dir }
       });
-      button.appendChild(createPlusIcon());
+      button.appendChild(createPlusIcon(this.parent.ownerDocument));
       button.addEventListener("pointerdown", (event) => event.stopPropagation(), { signal });
       button.addEventListener("touchstart", (event) => event.stopPropagation(), { signal, passive: true });
       button.addEventListener("click", (event) => {
@@ -19150,6 +19246,7 @@ var BoardSyncController = class {
     return this.externalCheckTimer !== 0 || this.externalCheckCount > 0;
   }
   async loadDataFromFile(file, session) {
+    var _a, _b;
     const isBackup = isProtectedBackupBoardPath(
       file.path,
       (manifestPath) => this.host.app.vault.getAbstractFileByPath(manifestPath) instanceof import_obsidian20.TFile
@@ -19179,6 +19276,7 @@ var BoardSyncController = class {
     } catch (error) {
       if (!this.host.boardSession.isCurrent(session)) return;
       console.error("Infinite Board: failed to read board", error);
+      (_b = (_a = this.host).onLoadError) == null ? void 0 : _b.call(_a, error);
       this.host.setData(emptyBoard());
       this.loadFailed = true;
       this.damagedRawContent = raw || null;
@@ -19214,10 +19312,18 @@ var BoardSyncController = class {
         return;
       }
       const path = this.conflictRecovery.currentPath;
-      new ConflictRecoveryModal(this.host.app, path, () => this.openConflictCopy(path)).open();
+      const copyDiag2 = this.host.copyDiagnostics ? () => {
+        var _a, _b;
+        return (_b = (_a = this.host).copyDiagnostics) == null ? void 0 : _b.call(_a);
+      } : void 0;
+      new ConflictRecoveryModal(this.host.app, path, () => this.openConflictCopy(path), copyDiag2).open();
       return;
     }
     if (this.visibleSaveState !== "error") return;
+    const copyDiag = this.host.copyDiagnostics ? () => {
+      var _a, _b;
+      return (_b = (_a = this.host).copyDiagnostics) == null ? void 0 : _b.call(_a);
+    } : void 0;
     if (this.protectedBackupPath && !this.loadFailed && !this.damagedRawContent) {
       new SaveRecoveryModal(
         this.host.app,
@@ -19226,7 +19332,9 @@ var BoardSyncController = class {
         },
         async () => {
           await this.createRecoveryCopy(t("sync.backupRestoreCopy"));
-        }
+        },
+        void 0,
+        copyDiag
       ).open();
       return;
     }
@@ -19238,7 +19346,8 @@ var BoardSyncController = class {
       isDamaged ? void 0 : async () => {
         await this.createRecoveryCopy(t("sync.saveFailureRecovery"));
       },
-      this.damagedRawContent ? () => this.host.createRepairCopyFromDamaged() : void 0
+      this.damagedRawContent ? () => this.host.createRepairCopyFromDamaged() : void 0,
+      copyDiag
     ).open();
   }
   async openConflictCopy(path) {
@@ -19394,13 +19503,16 @@ var BoardSyncController = class {
         }
         this.saveRetry.reset();
         const completedDurationMs = performance.now() - saveStartedAt;
-        const utf8Bytes = new TextEncoder().encode(result.content).byteLength;
-        (_c2 = (_b2 = this.host).onSaveCompleted) == null ? void 0 : _c2.call(_b2, revisionAtStart, {
-          bytes: utf8Bytes,
-          durationMs: completedDurationMs,
-          generation: data.revision.generation,
-          reason: writeReasonAtStart
-        });
+        try {
+          (_c2 = (_b2 = this.host).onSaveCompleted) == null ? void 0 : _c2.call(_b2, revisionAtStart, {
+            bytes: utf8ByteLength(result.content),
+            durationMs: completedDurationMs,
+            generation: data.revision.generation,
+            reason: writeReasonAtStart
+          });
+        } catch (telemetryError) {
+          console.warn("Infinite Board: save telemetry callback failed", telemetryError);
+        }
         const recovery = this.host.recoveryCoordinator;
         if (recovery) {
           const scopeKey = recovery.scopeKeyFor(data.revision.documentId, this.host.recoveryOwnerId, String(session.id));
@@ -19655,7 +19767,7 @@ var BoardSyncController = class {
     }
   }
   async createRecoveryCopy(label, captured) {
-    var _a, _b, _c, _d, _e, _f, _g, _h, _i, _j, _k, _l, _m, _n;
+    var _a, _b, _c, _d, _e, _f, _g, _h, _i, _j, _k, _l, _m, _n, _o, _p;
     const file = (_a = captured == null ? void 0 : captured.file) != null ? _a : this.host.getFile();
     if (!file) throw new Error(t("save.recoveryClosedError"));
     const isBackup = isProtectedBackupBoardPath(
@@ -19683,6 +19795,7 @@ var BoardSyncController = class {
     const raw = serializeBoard(snapshot);
     const created = await this.host.app.vault.create(path, raw);
     if (await this.host.app.vault.read(created) !== raw) throw new Error("Recovery copy verification failed");
+    (_p = (_o = this.host).onRecoveryCopyCreated) == null ? void 0 : _p.call(_o, label);
     if (frozenRetained) {
       if (frozenHasPendingDraft) {
         const promoted = this.host.unsavedRecovery.promoteOrphanDraft(frozenRetained, frozenExpectedDraft);
@@ -19799,8 +19912,30 @@ function bindPhoneToolbarSwipe(toolbar, rail, signal) {
   let suppressClick = false;
   let suppressTimer;
   const contacts = (event) => Array.from(event.touches);
+  const timerView = () => {
+    var _a, _b;
+    return (_b = (_a = toolbar.ownerDocument) == null ? void 0 : _a.defaultView) != null ? _b : typeof window !== "undefined" ? window : null;
+  };
+  const clearSuppressTimer = () => {
+    if (suppressTimer === void 0) return;
+    const view = timerView();
+    if (view) view.clearTimeout(suppressTimer);
+    else clearTimeout(suppressTimer);
+    suppressTimer = void 0;
+  };
+  const armSuppressTimer = () => {
+    clearSuppressTimer();
+    const view = timerView();
+    suppressTimer = view ? view.setTimeout(() => {
+      suppressClick = false;
+      suppressTimer = void 0;
+    }, 250) : setTimeout(() => {
+      suppressClick = false;
+      suppressTimer = void 0;
+    }, 250);
+  };
   toolbar.addEventListener("touchstart", (event) => {
-    globalThis.clearTimeout(suppressTimer);
+    clearSuppressTimer();
     suppressClick = false;
     gesture.start(contacts(event), rail.scrollLeft, rail.getBoundingClientRect().width / Math.max(1, rail.clientWidth));
     event.stopPropagation();
@@ -19816,19 +19951,14 @@ function bindPhoneToolbarSwipe(toolbar, rail, signal) {
   }, { passive: false, signal });
   const finish = (event) => {
     suppressClick = gesture.end();
-    if (suppressClick) {
-      globalThis.clearTimeout(suppressTimer);
-      suppressTimer = globalThis.setTimeout(() => {
-        suppressClick = false;
-      }, 250);
-    }
+    if (suppressClick) armSuppressTimer();
     rail.classList.remove("is-dragging");
     event.stopPropagation();
   };
   toolbar.addEventListener("touchend", finish, { passive: true, signal });
   toolbar.addEventListener("touchcancel", finish, { passive: true, signal });
   signal.addEventListener("abort", () => {
-    globalThis.clearTimeout(suppressTimer);
+    clearSuppressTimer();
     rail.classList.remove("is-dragging");
   }, { once: true });
   toolbar.addEventListener("click", (event) => {
@@ -20562,8 +20692,10 @@ var SHAPE_ITEMS = [
   { kind: "line", group: "connector" },
   { kind: "arrow", group: "connector" }
 ];
-function createIconShell() {
-  const svg = document.createElementNS(SVG_NS2, "svg");
+function createIconShell(doc) {
+  const targetDoc = doc != null ? doc : resolveDocument();
+  if (!targetDoc) throw new Error("Document unavailable for SVG icon");
+  const svg = targetDoc.createElementNS(SVG_NS2, "svg");
   svg.setAttribute("viewBox", "0 0 24 24");
   svg.setAttribute("width", "18");
   svg.setAttribute("height", "18");
@@ -20575,12 +20707,12 @@ function createIconShell() {
   return svg;
 }
 function appendShape(svg, tag, attributes) {
-  const node = document.createElementNS(SVG_NS2, tag);
+  const node = svg.ownerDocument.createElementNS(SVG_NS2, tag);
   for (const [name, value] of Object.entries(attributes)) node.setAttribute(name, value);
   svg.appendChild(node);
 }
-function createShapeIcon(kind) {
-  const svg = createIconShell();
+function createShapeIcon(kind, doc) {
+  const svg = createIconShell(doc);
   if (kind === "rectangle") {
     appendShape(svg, "rect", { x: "4", y: "5.5", width: "16", height: "13", rx: "3", fill: "currentColor", "fill-opacity": "0.05" });
   } else if (kind === "diamond") {
@@ -20692,7 +20824,7 @@ var ShapePaletteBar = class {
     this.container.addEventListener("pointerdown", (event) => {
       var _a;
       if (this.dock === "top" || this.collapsed || event.button !== 0) return;
-      const target = event.target instanceof Element ? event.target : null;
+      const target = isDomElement(event.target) ? event.target : null;
       if (target == null ? void 0 : target.closest("button.infinite-board-shape-bar-control")) return;
       const parentW = ((_a = this.container.parentElement) == null ? void 0 : _a.clientWidth) || window.innerWidth || 1024;
       if (parentW <= 720) return;
@@ -21330,21 +21462,21 @@ function buildBoardUi(host) {
   });
   shapeBarView.render();
   host.uiEvents.registerDomEvent(host.contentEl, "pointerdown", (event) => {
-    if (!host.isTextEditing() || !(event.target instanceof Node)) return;
-    const insideEditor = event.target instanceof Element && Boolean(event.target.closest(".infinite-board-text-editor"));
+    if (!host.isTextEditing() || !isDomNode(event.target)) return;
+    const insideEditor = isDomElement(event.target) && Boolean(event.target.closest(".infinite-board-text-editor"));
     if (!insideEditor) host.commitTextEditor(false);
   }, { capture: true });
   host.uiEvents.registerDomEvent(host.contentEl, "pointerdown", (event) => {
-    if (!insertMenuEl.hidden && event.target instanceof Node && !insertMenuEl.contains(event.target)) {
-      const target = event.target instanceof Element ? event.target.closest(".infinite-board-header-action, .view-action") : null;
+    if (!insertMenuEl.hidden && isDomNode(event.target) && !insertMenuEl.contains(event.target)) {
+      const target = isDomElement(event.target) ? event.target.closest(".infinite-board-header-action, .view-action") : null;
       if (!target) host.hideInsertMenu();
     }
-    if (!boardMenuEl.hidden && event.target instanceof Node && !boardMenuEl.contains(event.target)) {
-      const target = event.target instanceof Element ? event.target.closest(".infinite-board-header-action, .view-action") : null;
+    if (!boardMenuEl.hidden && isDomNode(event.target) && !boardMenuEl.contains(event.target)) {
+      const target = isDomElement(event.target) ? event.target.closest(".infinite-board-header-action, .view-action") : null;
       if (!target) host.hideBoardMenu();
     }
-    if (!paperMenuEl.hidden && event.target instanceof Node && !paperMenuEl.contains(event.target)) {
-      const target = event.target instanceof Element ? event.target.closest(".infinite-board-header-action, .view-action") : null;
+    if (!paperMenuEl.hidden && isDomNode(event.target) && !paperMenuEl.contains(event.target)) {
+      const target = isDomElement(event.target) ? event.target.closest(".infinite-board-header-action, .view-action") : null;
       if (!target) host.hidePaperMenu();
     }
   });
@@ -22014,6 +22146,7 @@ var InputDiagnosticsTracker = class {
     this.inputToolMetrics = new InputToolMetrics();
     this.activeDiagnosticTool = null;
     this.lastTracedMoveAt = 0;
+    this.lastStallLogAt = 0;
   }
   buildPanel(containerEl, uiEvents) {
     this.panel = new BoardDiagnosticsPanel(containerEl, this.host.app, {
@@ -22021,7 +22154,7 @@ var InputDiagnosticsTracker = class {
       reset: () => this.reset(),
       toggleInputMode: () => this.host.toggleIosInputMode(),
       getSnapshot: () => {
-        var _a, _b, _c, _d, _e, _f, _g, _h, _i, _j, _k, _l;
+        var _a, _b, _c, _d, _e, _f, _g, _h, _i, _j, _k, _l, _m, _n;
         const canvas = this.host.getCanvas();
         const rect = canvas == null ? void 0 : canvas.getBoundingClientRect();
         const data = this.host.getData();
@@ -22032,12 +22165,12 @@ var InputDiagnosticsTracker = class {
           elementCounts[element.type] += 1;
           if (element.type === "stroke") totalPoints += element.points.length;
         }
-        const meta = (_c = (_b = (_a = this.host).getRuntimeMeta) == null ? void 0 : _b.call(_a)) != null ? _c : {
+        const meta = (_e = (_b = (_a = this.host).getRuntimeMeta) == null ? void 0 : _b.call(_a)) != null ? _e : {
           saveState: this.host.isSaving() ? "saving" : this.host.isDirty() ? "unsaved" : "saved",
           canSave: true,
           editingAllowed: true,
           conflictDetected: false,
-          obsidianTheme: document.body.classList.contains("theme-dark") ? "dark" : "light",
+          obsidianTheme: ((_d = (_c = resolveDocument(canvas)) == null ? void 0 : _c.body) == null ? void 0 : _d.classList.contains("theme-dark")) ? "dark" : "light",
           canvasTheme: "unknown",
           paperSummary: "unknown",
           brushEngine: "unknown",
@@ -22047,7 +22180,7 @@ var InputDiagnosticsTracker = class {
         };
         return {
           manifestVersion: this.host.getManifestVersion(),
-          channelId: (_f = (_e = (_d = this.host).getChannelId) == null ? void 0 : _e.call(_d)) != null ? _f : "infinite-board-dev",
+          channelId: (_h = (_g = (_f = this.host).getChannelId) == null ? void 0 : _g.call(_f)) != null ? _h : "infinite-board-dev",
           useIosTouchEvents: this.host.getUseIosTouchEvents(),
           iosInputMode: this.host.getIosInputMode(),
           iosStylusTouchConfirmed: this.host.getIosStylusTouchConfirmed(),
@@ -22057,7 +22190,7 @@ var InputDiagnosticsTracker = class {
           lastPressure: this.lastPressure,
           sampleRate: this.sampleRate,
           coalescedSamples: this.coalescedSamples,
-          currentStrokePoints: (_h = (_g = this.host.getCurrentStroke()) == null ? void 0 : _g.points.length) != null ? _h : 0,
+          currentStrokePoints: (_j = (_i = this.host.getCurrentStroke()) == null ? void 0 : _i.points.length) != null ? _j : 0,
           lastOutlinePointCount: this.lastOutlinePointCount,
           touchPointerCount: this.host.getTouchPointerCount(),
           penPointerStarts: this.penPointerStarts,
@@ -22079,7 +22212,7 @@ var InputDiagnosticsTracker = class {
           presentationRecoveryFrames: this.presentationRecoveryFrames,
           lastHitTarget: this.lastHitTarget,
           viewport: rect ? `${Math.round(rect.width)} \xD7 ${Math.round(rect.height)}` : "--",
-          clientSize: `${(_i = canvas == null ? void 0 : canvas.clientWidth) != null ? _i : 0}x${(_j = canvas == null ? void 0 : canvas.clientHeight) != null ? _j : 0}`,
+          clientSize: `${(_k = canvas == null ? void 0 : canvas.clientWidth) != null ? _k : 0}x${(_l = canvas == null ? void 0 : canvas.clientHeight) != null ? _l : 0}`,
           schemaVersion: data.schemaVersion,
           revisionGeneration: data.revision.generation,
           totalElements: elements.length,
@@ -22105,7 +22238,7 @@ var InputDiagnosticsTracker = class {
           inputTrace: this.inputTrace,
           inputToolMetrics: this.inputToolMetrics,
           pluginLog: this.pluginLog,
-          pluginTelemetry: (_l = (_k = this.host).getPluginTelemetry) == null ? void 0 : _l.call(_k)
+          pluginTelemetry: (_n = (_m = this.host).getPluginTelemetry) == null ? void 0 : _n.call(_m)
         };
       }
     });
@@ -22144,10 +22277,12 @@ var InputDiagnosticsTracker = class {
     let expectedHeartbeat = performance.now() + 250;
     registerInterval(window.setInterval(() => {
       const now = performance.now();
-      if (document.visibilityState === "visible") {
+      const doc = resolveDocument(this.host.getCanvas());
+      if (!doc || doc.visibilityState === "visible") {
         const delay = Math.max(0, now - expectedHeartbeat);
         this.maxEventLoopDelay = Math.max(this.maxEventLoopDelay, delay);
-        if (delay >= 120) {
+        if (delay >= 120 && now - this.lastStallLogAt >= 2e3) {
+          this.lastStallLogAt = now;
           this.traceInput("event-loop-delay", `${Math.round(delay)}ms`);
           this.logEvent("perf", "event-loop-stall", `${Math.round(delay)}ms`);
         }
@@ -22155,6 +22290,9 @@ var InputDiagnosticsTracker = class {
       }
       expectedHeartbeat = now + 250;
     }, 250));
+  }
+  attachMirror(target, sessionTag) {
+    this.pluginLog.setMirror(target, sessionTag);
   }
   logEvent(category, event, detail = "") {
     this.pluginLog.record(category, event, detail);
@@ -23718,7 +23856,7 @@ var InfiniteBoardView = class extends import_obsidian29.FileView {
       isDirty: () => this.dirty,
       isSaving: () => this.syncController.isSaving,
       getRuntimeMeta: () => {
-        var _a, _b, _c;
+        var _a, _b, _c, _d, _e;
         const paper = this.plugin.settings.paper;
         const brush2 = this.tool === "ballpoint" || this.tool === "pen" || this.tool === "highlighter" ? (_a = this.plugin.settings.brushes[this.tool].inkEngine) != null ? _a : "calligraphy" : "n/a";
         return {
@@ -23726,12 +23864,12 @@ var InfiniteBoardView = class extends import_obsidian29.FileView {
           canSave: this.canSave,
           editingAllowed: this.editingAllowed,
           conflictDetected: this.conflictDetected,
-          obsidianTheme: document.body.classList.contains("theme-dark") ? "dark" : "light",
+          obsidianTheme: ((_c = (_b = resolveDocument(this.contentEl)) == null ? void 0 : _b.body) == null ? void 0 : _c.classList.contains("theme-dark")) ? "dark" : "light",
           canvasTheme: this.effectiveDarkCanvas() ? "dark" : "light",
-          paperSummary: `${paper.pattern}/${paper.tone}/${(_b = paper.density) != null ? _b : "standard"}/follow=${paper.followObsidianTheme !== false}`,
+          paperSummary: `${paper.pattern}/${paper.tone}/${(_d = paper.density) != null ? _d : "standard"}/follow=${paper.followObsidianTheme !== false}`,
           brushEngine: brush2,
           holdToShape: this.plugin.settings.holdToShape,
-          uiScale: (_c = this.plugin.settings.uiScale) != null ? _c : "auto",
+          uiScale: (_e = this.plugin.settings.uiScale) != null ? _e : "auto",
           shapeBarDock: this.plugin.settings.shapeBarDock
         };
       },
@@ -23744,7 +23882,8 @@ var InfiniteBoardView = class extends import_obsidian29.FileView {
         return {
           settingsDiskWrites: (_b = (_a = this.plugin.pluginDiagnostics) == null ? void 0 : _a.settingsSaveCount) != null ? _b : 0,
           settingsWritesSkippedUnchanged: (_d = (_c = this.plugin.pluginDiagnostics) == null ? void 0 : _c.settingsSaveSkippedCount) != null ? _d : 0,
-          lastSettingsSaveMs: (_e = this.plugin.lastSettingsSaveMs) != null ? _e : 0
+          lastSettingsSaveMs: (_e = this.plugin.lastSettingsSaveMs) != null ? _e : 0,
+          previousSessionErrors: this.plugin.previousSessionErrors
         };
       },
       toggleIosInputMode: () => this.toggleIosInputMode()
@@ -23789,9 +23928,19 @@ var InfiniteBoardView = class extends import_obsidian29.FileView {
         this.diagnostics.logEvent("save", "save-fail", code);
         this.diagnostics.logError("save-exception", error);
       },
+      onLoadError: (error) => {
+        this.diagnostics.logError("board-load-fail", error);
+      },
+      onRecoveryCopyCreated: (kind) => {
+        this.diagnostics.logEvent("recovery", "recovery-copy-created", kind);
+      },
       onConflictDetected: (reasonCode) => {
         this.diagnostics.logEvent("sync", "conflict-detected", reasonCode);
       },
+      copyDiagnostics: this.plugin.copyDiagnosticReport ? () => {
+        var _a, _b;
+        void ((_b = (_a = this.plugin).copyDiagnosticReport) == null ? void 0 : _b.call(_a));
+      } : void 0,
       getWriteReason: () => this.lastDirtyReason === "none" ? "edit" : this.lastDirtyReason,
       onExternalModifyEvent: (kind, detail) => {
         if (kind === "ignored") this.diagnostics.recordExternalModifyIgnored();
@@ -24112,7 +24261,9 @@ var InfiniteBoardView = class extends import_obsidian29.FileView {
       submitEdit: (cmd) => this.submitEdit(cmd),
       scheduleSave: () => this.scheduleSave(),
       saveNow: () => this.saveNow(),
-      scheduleRender: () => this.scheduleRender()
+      scheduleRender: () => this.scheduleRender(),
+      logDiagnosticEvent: (category, event, detail) => this.diagnostics.logEvent(category, event, detail),
+      logDiagnosticError: (event, error) => this.diagnostics.logError(event, error)
     });
   }
   // Compatibility accessors used by the frozen Pencil block and automated test harnesses.
@@ -24251,15 +24402,19 @@ var InfiniteBoardView = class extends import_obsidian29.FileView {
   async onOpen() {
     await super.onOpen();
     this.diagnostics.startHeartbeat((id) => this.registerInterval(id));
-    this.registerDomEvent(document, "visibilitychange", () => {
-      this.traceInput("visibility", document.visibilityState);
-      if (document.visibilityState === "hidden") {
-        this.capturePendingTextDraft();
-        this.finishInputForBackground();
-        this.captureBackgroundRecovery("background");
-        void this.saveNow();
-      }
-    });
+    const hostDoc = resolveDocument(this.contentEl);
+    if (hostDoc) {
+      this.registerDomEvent(hostDoc, "visibilitychange", () => {
+        this.traceInput("visibility", hostDoc.visibilityState);
+        if (hostDoc.visibilityState === "hidden") {
+          this.diagnostics.logEvent("lifecycle", "visibility-hidden", `dirty=${this.dirty ? 1 : 0}`);
+          this.capturePendingTextDraft();
+          this.finishInputForBackground();
+          this.captureBackgroundRecovery("background");
+          void this.saveNow();
+        }
+      });
+    }
     this.registerDomEvent(window, "pagehide", () => {
       this.traceInput("pagehide", "window");
       this.capturePendingTextDraft();
@@ -24371,7 +24526,7 @@ var InfiniteBoardView = class extends import_obsidian29.FileView {
     this.syncController.registerBoardTitleRename(this.containerEl, this.uiEvents);
   }
   async onLoadFile(file) {
-    var _a, _b;
+    var _a, _b, _c;
     this.resetBoardSessionState();
     const session = this.boardSession.begin(file);
     try {
@@ -24381,9 +24536,10 @@ var InfiniteBoardView = class extends import_obsidian29.FileView {
       this.viewport.resizeCameraPersistenceReady = false;
       await this.syncController.loadDataFromFile(file, session);
       if (!this.boardSession.isCurrent(session)) return;
+      this.diagnostics.attachMirror((_a = this.plugin.pluginDiagnostics) != null ? _a : null, `s${session.id}`);
       this.diagnostics.logEvent("lifecycle", "board-open", `schema=v${this.syncController.sourceSchemaVersion} elements=${this.data.elements.length}`);
       this.buildUi();
-      if (this.data.revision.generation === 0 && ((_a = this.data.elements[0]) == null ? void 0 : _a.id) === "guide-cover" && ((_b = this.canvas) == null ? void 0 : _b.clientWidth)) {
+      if (this.data.revision.generation === 0 && ((_b = this.data.elements[0]) == null ? void 0 : _b.id) === "guide-cover" && ((_c = this.canvas) == null ? void 0 : _c.clientWidth)) {
         this.data.camera = welcomeCoverCamera(this.canvas.clientWidth);
         this.scheduleRender();
       }
@@ -25360,9 +25516,9 @@ var InfiniteBoardView = class extends import_obsidian29.FileView {
     return import_obsidian29.Platform.isPhone ? isObsidianDarkTheme() : isDarkPaper(this.plugin.settings.paper);
   }
   effectiveCanvasBackground() {
-    var _a;
+    var _a, _b, _c;
     if (!import_obsidian29.Platform.isPhone) return paperBackgroundColor(this.plugin.settings.paper);
-    const target = (_a = this.contentEl) != null ? _a : document.body;
+    const target = (_c = (_b = this.contentEl) != null ? _b : (_a = resolveDocument()) == null ? void 0 : _a.body) != null ? _c : null;
     const cssBg = target ? getComputedStyle(target).getPropertyValue("--background-primary").trim() : "";
     if (cssBg) return cssBg;
     return isObsidianDarkTheme() ? "#1e1e1e" : "#ffffff";
@@ -27181,6 +27337,7 @@ var InfiniteBoardPlugin = class extends import_obsidian31.Plugin {
     this.recoveryCoordinator = new BoardRecoveryCoordinator(this.unsavedRecovery);
     this.inFlightAssets = new InFlightAssetRegistry();
     this.pluginDiagnostics = new PluginDiagnosticsLog(200);
+    this.previousSessionErrors = [];
     this.lastSettingsSaveMs = 0;
     this.saveSettingsTimer = 0;
     this.ribbonIconEl = null;
@@ -27203,6 +27360,7 @@ var InfiniteBoardPlugin = class extends import_obsidian31.Plugin {
       var _a;
       return (_a = obsidian2.getLanguage) == null ? void 0 : _a();
     });
+    this.loadPreviousSessionErrors();
     await this.loadSettings();
     if (!runtimeMatchesManifest(this.manifest.version)) {
       new import_obsidian31.Notice(t("app.syncIncomplete", { runtime: RUNTIME_VERSION, manifest: this.manifest.version }), 12e3);
@@ -27258,8 +27416,10 @@ var InfiniteBoardPlugin = class extends import_obsidian31.Plugin {
     var _a;
     const { unresolved, readFailed } = await this.recoveryCoordinator.scanUnresolvedOnStartup(this.app);
     if (!unresolved.length && !readFailed || this.welcomeService.unloading) return;
+    this.pluginDiagnostics.record("recovery", "startup-scan", `unresolved=${unresolved.length} readFailed=${readFailed ? 1 : 0}`);
     (_a = this.startupRecoveryNotice) == null ? void 0 : _a.hide();
-    const frag = document.createDocumentFragment();
+    const doc = resolveDocument(this.app.workspace.containerEl);
+    const frag = doc ? doc.createDocumentFragment() : createFragment();
     if (readFailed) {
       frag.createSpan({ text: `${t("modal.recoveryReadError")} ` });
       const retry = frag.createEl("button", { text: t("modal.recoveryRetry"), attr: { type: "button" } });
@@ -27292,6 +27452,7 @@ var InfiniteBoardPlugin = class extends import_obsidian31.Plugin {
       modal.close();
     }
     this.recoveryCoordinator.dispose();
+    this.persistCurrentSessionErrors();
     if (this.saveSettingsTimer) {
       window.clearTimeout(this.saveSettingsTimer);
       this.saveSettingsTimer = 0;
@@ -27410,6 +27571,7 @@ var InfiniteBoardPlugin = class extends import_obsidian31.Plugin {
       input: {
         iosApp: Boolean(import_obsidian31.Platform.isIosApp)
       },
+      previousSessionErrors: this.previousSessionErrors,
       inputTraceLines: []
     });
   }
@@ -27428,6 +27590,26 @@ var InfiniteBoardPlugin = class extends import_obsidian31.Plugin {
       console.error("Infinite Board: diagnostic copy failed", error);
       new DiagnosticReportModal(this.app, shareable).open();
       new import_obsidian31.Notice(t("diag.copyFailedNotice"), 4500);
+    }
+  }
+  loadPreviousSessionErrors() {
+    try {
+      const host = this.app;
+      if (typeof host.loadLocalStorage !== "function") return;
+      const raw = host.loadLocalStorage(DIAG_LAST_ERRORS_STORAGE_KEY);
+      if (!Array.isArray(raw)) return;
+      this.previousSessionErrors = raw.slice(-10).filter((item) => Boolean(item) && typeof item === "object" && typeof item.atIso === "string" && typeof item.category === "string" && typeof item.event === "string").map((item) => `${item.atIso} [${item.category}] ${item.event}${item.detail ? ` | ${item.detail}` : ""}`);
+    } catch (e) {
+      this.previousSessionErrors = [];
+    }
+  }
+  persistCurrentSessionErrors() {
+    if (this.pluginDiagnostics.stickySize === 0) return;
+    try {
+      const host = this.app;
+      if (typeof host.saveLocalStorage !== "function") return;
+      host.saveLocalStorage(DIAG_LAST_ERRORS_STORAGE_KEY, this.pluginDiagnostics.exportSanitizedIssueTail(10));
+    } catch (e) {
     }
   }
   async loadSettings() {

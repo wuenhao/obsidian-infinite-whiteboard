@@ -61,11 +61,26 @@ export class PhoneRailSwipe {
 export function bindPhoneToolbarSwipe(toolbar: HTMLElement, rail: HTMLElement, signal: AbortSignal): void {
   const gesture = new PhoneRailSwipe();
   let suppressClick = false;
-  let suppressTimer: ReturnType<typeof setTimeout> | undefined;
+  let suppressTimer: number | undefined;
   const contacts = (event: TouchEvent): TouchContact[] => Array.from(event.touches);
+  const timerView = (): Window | null => toolbar.ownerDocument?.defaultView ?? (typeof window !== "undefined" ? window : null);
+  const clearSuppressTimer = (): void => {
+    if (suppressTimer === undefined) return;
+    const view = timerView();
+    if (view) view.clearTimeout(suppressTimer);
+    else clearTimeout(suppressTimer);
+    suppressTimer = undefined;
+  };
+  const armSuppressTimer = (): void => {
+    clearSuppressTimer();
+    const view = timerView();
+    suppressTimer = view
+      ? view.setTimeout(() => { suppressClick = false; suppressTimer = undefined; }, 250)
+      : (setTimeout(() => { suppressClick = false; suppressTimer = undefined; }, 250) as unknown as number);
+  };
 
   toolbar.addEventListener("touchstart", (event) => {
-    globalThis.clearTimeout(suppressTimer);
+    clearSuppressTimer();
     suppressClick = false;
     gesture.start(contacts(event), rail.scrollLeft, rail.getBoundingClientRect().width / Math.max(1, rail.clientWidth));
     event.stopPropagation();
@@ -81,17 +96,14 @@ export function bindPhoneToolbarSwipe(toolbar: HTMLElement, rail: HTMLElement, s
   }, { passive: false, signal });
   const finish = (event: TouchEvent): void => {
     suppressClick = gesture.end();
-    if (suppressClick) {
-      globalThis.clearTimeout(suppressTimer);
-      suppressTimer = globalThis.setTimeout(() => { suppressClick = false; }, 250);
-    }
+    if (suppressClick) armSuppressTimer();
     rail.classList.remove("is-dragging");
     event.stopPropagation();
   };
   toolbar.addEventListener("touchend", finish, { passive: true, signal });
   toolbar.addEventListener("touchcancel", finish, { passive: true, signal });
   signal.addEventListener("abort", () => {
-    globalThis.clearTimeout(suppressTimer);
+    clearSuppressTimer();
     rail.classList.remove("is-dragging");
   }, { once: true });
   toolbar.addEventListener("click", (event) => {

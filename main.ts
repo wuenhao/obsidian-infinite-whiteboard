@@ -10,10 +10,13 @@ import { RecoverySnapshotV1 } from "./src/persistence/recovery-types";
 import { serializeBoard } from "./src/persistence/serialization";
 import { UnsavedBoardRecovery, UnsavedBoardSnapshot } from "./src/persistence/unsaved-recovery";
 import {
+  DIAG_LAST_ERRORS_STORAGE_KEY,
   formatShareableIssueReport,
   GITHUB_ISSUES_NEW_URL,
+  PersistedDiagnosticIssue,
   PluginDiagnosticsLog
 } from "./src/platform/plugin-diagnostics-log";
+import { resolveDocument } from "./src/platform/dom-guards";
 import { BUILD_FINGERPRINT, RUNTIME_VERSION, runtimeMatchesManifest } from "./src/platform/runtime-integrity";
 import { registerBoardEmbedProcessor } from "./src/plugin/board-embed";
 import { registerPluginCommands } from "./src/plugin/commands";
@@ -33,6 +36,7 @@ export default class InfiniteBoardPlugin extends Plugin {
   readonly recoveryCoordinator = new BoardRecoveryCoordinator(this.unsavedRecovery);
   readonly inFlightAssets = new InFlightAssetRegistry();
   readonly pluginDiagnostics = new PluginDiagnosticsLog(200);
+  previousSessionErrors: string[] = [];
   lastSettingsSaveMs = 0;
   private saveSettingsTimer = 0;
   private ribbonIconEl: HTMLElement | null = null;
@@ -52,6 +56,7 @@ export default class InfiniteBoardPlugin extends Plugin {
 
   async onload(): Promise<void> {
     setHostLocaleReader(() => (obsidian as { getLanguage?: () => string }).getLanguage?.());
+    this.loadPreviousSessionErrors();
     await this.loadSettings();
     if (!runtimeMatchesManifest(this.manifest.version)) {
       new Notice(t("app.syncIncomplete", { runtime: RUNTIME_VERSION, manifest: this.manifest.version }), 12000);
@@ -112,8 +117,10 @@ export default class InfiniteBoardPlugin extends Plugin {
   private async scanStartupRecovery(): Promise<void> {
     const { unresolved, readFailed } = await this.recoveryCoordinator.scanUnresolvedOnStartup(this.app);
     if ((!unresolved.length && !readFailed) || this.welcomeService.unloading) return;
+    this.pluginDiagnostics.record("recovery", "startup-scan", `unresolved=${unresolved.length} readFailed=${readFailed ? 1 : 0}`);
     this.startupRecoveryNotice?.hide();
-    const frag = document.createDocumentFragment();
+    const doc = resolveDocument(this.app.workspace.containerEl);
+    const frag = doc ? doc.createDocumentFragment() : createFragment();
     if (readFailed) {
       frag.createSpan({ text: `${t("modal.recoveryReadError")} ` });
       const retry = frag.createEl("button", { text: t("modal.recoveryRetry"), attr: { type: "button" } });
@@ -146,6 +153,7 @@ export default class InfiniteBoardPlugin extends Plugin {
       modal.close();
     }
     this.recoveryCoordinator.dispose();
+    this.persistCurrentSessionErrors();
     if (this.saveSettingsTimer) {
       window.clearTimeout(this.saveSettingsTimer);
       this.saveSettingsTimer = 0;
@@ -270,6 +278,7 @@ export default class InfiniteBoardPlugin extends Plugin {
       input: {
         iosApp: Boolean(Platform.isIosApp)
       },
+      previousSessionErrors: this.previousSessionErrors,
       inputTraceLines: []
     });
   }
@@ -288,6 +297,37 @@ export default class InfiniteBoardPlugin extends Plugin {
       console.error("Infinite Board: diagnostic copy failed", error);
       new DiagnosticReportModal(this.app, shareable).open();
       new Notice(t("diag.copyFailedNotice"), 4500);
+    }
+  }
+
+  private loadPreviousSessionErrors(): void {
+    try {
+      const host = this.app as unknown as { loadLocalStorage?(key: string): unknown };
+      if (typeof host.loadLocalStorage !== "function") return;
+      const raw = host.loadLocalStorage(DIAG_LAST_ERRORS_STORAGE_KEY);
+      if (!Array.isArray(raw)) return;
+      this.previousSessionErrors = raw
+        .slice(-10)
+        .filter((item): item is PersistedDiagnosticIssue => (
+          Boolean(item) && typeof item === "object"
+          && typeof (item as PersistedDiagnosticIssue).atIso === "string"
+          && typeof (item as PersistedDiagnosticIssue).category === "string"
+          && typeof (item as PersistedDiagnosticIssue).event === "string"
+        ))
+        .map((item) => `${item.atIso} [${item.category}] ${item.event}${item.detail ? ` | ${item.detail}` : ""}`);
+    } catch {
+      this.previousSessionErrors = [];
+    }
+  }
+
+  private persistCurrentSessionErrors(): void {
+    if (this.pluginDiagnostics.stickySize === 0) return;
+    try {
+      const host = this.app as unknown as { saveLocalStorage?(key: string, value: unknown): void };
+      if (typeof host.saveLocalStorage !== "function") return;
+      host.saveLocalStorage(DIAG_LAST_ERRORS_STORAGE_KEY, this.pluginDiagnostics.exportSanitizedIssueTail(10));
+    } catch {
+      // Never block plugin unload for optional local diagnostics persistence.
     }
   }
 

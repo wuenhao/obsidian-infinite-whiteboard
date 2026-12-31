@@ -1,4 +1,5 @@
 import { App, Component, normalizePath } from "obsidian";
+import { isHtmlButton } from "./dom-guards";
 import { t } from "../i18n";
 import { Tool } from "../model/types";
 import { isStylusOnlyTouchList, shouldStartStylusTouchFallback } from "./stylus";
@@ -250,13 +251,14 @@ export function registerInputWindowEvents(host: InputHostSetupCallbacks): void {
     host.traceInput("input-scroll", `target=${formatTraceTarget(event.target)}`);
     if (host.useIosTouchEvents && !host.isTextEditing()) host.onViewportGeometryChanged();
   }, { capture: true, passive: true });
-  if (inputDocument !== document) {
-    host.uiEvents.registerDomEvent(document, "pointerdown", (event) => {
+  const hostDocument = host.contentEl.ownerDocument;
+  if (inputDocument !== hostDocument) {
+    host.uiEvents.registerDomEvent(hostDocument, "pointerdown", (event) => {
       if (event.pointerType !== "pen" || !host.pointInsideView(event.clientX, event.clientY)) return;
       host.recordHostDocumentPenStart();
       host.traceInput("host-pointerdown", host.pointerDetails(event));
     }, { capture: true, passive: true });
-    host.uiEvents.registerDomEvent(document, "scroll", (event) => {
+    host.uiEvents.registerDomEvent(hostDocument, "scroll", (event) => {
       host.recordHostDocumentScroll();
       host.traceInput("host-scroll", `target=${formatTraceTarget(event.target)}`);
       if (host.useIosTouchEvents && !host.isTextEditing()) host.onViewportGeometryChanged();
@@ -311,7 +313,7 @@ export function registerHostScribbleAndPenButtons(host: InputHostSetupCallbacks)
   const closestButton = (target: EventTarget | null): HTMLButtonElement | null => {
     if (!target || typeof (target as Element).closest !== "function") return null;
     const button = (target as Element).closest("button");
-    return button instanceof HTMLButtonElement && contentEl.contains(button) ? button : null;
+    return isHtmlButton(button) && contentEl.contains(button) ? button : null;
   };
   host.uiEvents.registerDomEvent(contentEl, "pointerdown", (event) => {
     if (event.pointerType !== "pen") return;

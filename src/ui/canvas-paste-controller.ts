@@ -4,6 +4,7 @@ import { ScreenPoint } from "../model/types";
 import { extensionForImageMime } from "../assets/image-assets";
 import { BoardSessionToken } from "../persistence/board-session";
 import { isStylusPointer } from "../platform/stylus";
+import { isDomNode } from "../platform/dom-guards";
 import { pasteMenuPointFromClient, pasteMenuPosition, useSystemPasteTarget } from "./canvas-paste-position";
 
 export interface CanvasPasteHost {
@@ -76,7 +77,7 @@ export class CanvasPasteController {
     });
     uiEvents.registerDomEvent(cancel, "click", () => this.hide());
     uiEvents.registerDomEvent(contentEl, "pointerdown", (event) => {
-      if (!this.menu.hidden && event.target instanceof Node && !this.menu.contains(event.target)) this.hide();
+      if (!this.menu.hidden && isDomNode(event.target) && !this.menu.contains(event.target)) this.hide();
     });
   }
 
