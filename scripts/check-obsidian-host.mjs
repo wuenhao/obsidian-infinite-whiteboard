@@ -137,6 +137,58 @@ try {
   const canvas = page.locator(".infinite-board-canvas");
   await canvas.waitFor({ state: "visible" });
   assert.equal(await page.evaluate(() => window.foundationView.canSave), true);
+  // Issue #1 host regression (m5): listen BEFORE openFile, cover full 2500ms desktop debounce window AND close/unload
+  const browseWriteCheck = await page.evaluate(async () => {
+    const v6Path = "Issue1V6BrowseCheck.board";
+    const v6Raw = JSON.stringify({
+      schemaVersion: 6,
+      updatedAt: new Date().toISOString(),
+      revision: { documentId: "issue1-v6-check", revisionId: "r0", parentRevisionId: null, ancestors: [], generation: 0 },
+      camera: { x: 0, y: 0, zoom: 1 },
+      elements: []
+    });
+    const prevFile = window.foundationView.file;
+    const prevLeaf = window.foundationView.leaf;
+    const v6File = await app.vault.create(v6Path, v6Raw);
+    let modifyEvents = 0;
+    const ref = app.vault.on("modify", (f) => {
+      if (f && f.path === v6Path) modifyEvents += 1;
+    });
+    let result = { sourceSchema: 0, modifyEvents: -1, dirty: true, saveSuccessCount: -1, cameraSuppressed: 0 };
+    try {
+      await prevLeaf.openFile(v6File);
+      const v6View = prevLeaf.view;
+      v6View.viewport.fitContent();
+      v6View.viewport.zoomByStep(1);
+      for (let i = 0; i < 4; i += 1) {
+        v6View.viewport.onWheel({ preventDefault() {}, clientX: 400, clientY: 300, ctrlKey: i % 2 === 0, metaKey: false, deltaX: 30, deltaY: -35 });
+      }
+      // Wait past the full 2500ms desktop autosave debounce window
+      await new Promise((r) => setTimeout(r, 2800));
+      result = {
+        sourceSchema: v6View.syncController.sourceSchemaVersion,
+        modifyEvents,
+        dirty: v6View.dirty,
+        saveSuccessCount: v6View.diagnostics.pluginLog.saveSuccessCount,
+        cameraSuppressed: v6View.diagnostics.pluginLog.cameraChangesSuppressed
+      };
+      // Exercise onUnloadFile by switching back to prevFile and verify still 0 modify events
+      await prevLeaf.openFile(prevFile);
+      window.foundationView = prevLeaf.view;
+      await new Promise((r) => setTimeout(r, 200));
+      result.modifyEvents = modifyEvents;
+      return result;
+    } finally {
+      app.vault.offref(ref);
+      await app.vault.delete(v6File);
+    }
+  });
+  assert.equal(browseWriteCheck.sourceSchema, 6, "Issue #1 host check must run on a schema v6 board");
+  assert.equal(browseWriteCheck.modifyEvents, 0, `Issue #1 host check: open+browse+2.8s+close must emit 0 modify events (got ${JSON.stringify(browseWriteCheck)})`);
+  assert.equal(browseWriteCheck.dirty, false, "Issue #1 host check: browsing/zooming must keep board clean");
+  assert.equal(browseWriteCheck.saveSuccessCount, 0, "Issue #1 host check: open+browse must record 0 real save-ok writes");
+  assert.ok(browseWriteCheck.cameraSuppressed >= 5, `Issue #1 host check: camera moves must be counted in diagnostics (got ${JSON.stringify(browseWriteCheck)})`);
+  console.log("✓ Issue #1 actual Obsidian host (v6): open + fit + zoom + wheel + 2.8s + close produces 0 vault modify events & 0 save-ok logs");
   const box = await canvas.boundingBox();
   assert.ok(box.width > 100 && box.height > 100);
   await page.mouse.move(box.x + 300, box.y + 220);

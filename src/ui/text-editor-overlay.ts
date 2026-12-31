@@ -1,4 +1,5 @@
 import { Platform } from "obsidian";
+import { resolveDocument } from "../platform/dom-guards";
 import { t } from "../i18n";
 import { BoardShape, BoardText, Camera, ScreenPoint } from "../model/types";
 import { adaptInkColorForCanvas, isLightColor } from "../rendering/dark-theme-colors";
@@ -217,7 +218,7 @@ export class TextEditorOverlay {
     textarea.focus({ preventScroll: true });
     textarea.setSelectionRange(textarea.value.length, textarea.value.length);
     window.setTimeout(() => {
-      if (!this.closed && this.textarea === textarea && document.activeElement !== textarea) {
+      if (!this.closed && this.textarea === textarea && resolveDocument(textarea)?.activeElement !== textarea) {
         textarea.focus({ preventScroll: true });
         textarea.setSelectionRange(textarea.value.length, textarea.value.length);
       }
@@ -357,7 +358,7 @@ export class TextEditorOverlay {
       }
       if (!force) return false;
       this.closed = true;
-      if (document.activeElement === textarea) {
+      if (resolveDocument(textarea)?.activeElement === textarea) {
         textarea.blur();
       }
       this.teardown(true);
@@ -365,7 +366,7 @@ export class TextEditorOverlay {
       return false;
     }
     this.closed = true;
-    if (document.activeElement === textarea) {
+    if (resolveDocument(textarea)?.activeElement === textarea) {
       textarea.blur();
     }
     this.teardown(true);
@@ -378,7 +379,7 @@ export class TextEditorOverlay {
     const id = this.activeElement.id;
     const textarea = this.textarea;
     this.closed = true;
-    if (textarea && document.activeElement === textarea) {
+    if (textarea && resolveDocument(textarea)?.activeElement === textarea) {
       textarea.blur();
     }
     this.teardown(true);

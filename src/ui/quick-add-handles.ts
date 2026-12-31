@@ -21,8 +21,8 @@ const DIRECTIONS: ReadonlyArray<{ dir: QuickAddDirection; labelKey: "quickAdd.to
   { dir: "left", labelKey: "quickAdd.left" }
 ];
 
-function createPlusIcon(): SVGSVGElement {
-  const svg = document.createElementNS(SVG_NS, "svg");
+function createPlusIcon(doc: Document): SVGSVGElement {
+  const svg = doc.createElementNS(SVG_NS, "svg");
   svg.setAttribute("viewBox", "0 0 24 24");
   svg.setAttribute("width", "14");
   svg.setAttribute("height", "14");
@@ -31,7 +31,7 @@ function createPlusIcon(): SVGSVGElement {
   svg.setAttribute("stroke-width", "2.4");
   svg.setAttribute("stroke-linecap", "round");
   for (const [x1, y1, x2, y2] of [["12", "5", "12", "19"], ["5", "12", "19", "12"]]) {
-    const line = document.createElementNS(SVG_NS, "line");
+    const line = doc.createElementNS(SVG_NS, "line");
     line.setAttribute("x1", x1);
     line.setAttribute("y1", y1);
     line.setAttribute("x2", x2);
@@ -70,7 +70,7 @@ export class QuickAddHandlesView {
         cls: "infinite-board-quick-add",
         attr: { type: "button", "aria-label": label, title: label, "data-quick-dir": dir }
       });
-      button.appendChild(createPlusIcon());
+      button.appendChild(createPlusIcon(this.parent.ownerDocument));
       button.addEventListener("pointerdown", (event) => event.stopPropagation(), { signal });
       button.addEventListener("touchstart", (event) => event.stopPropagation(), { signal, passive: true });
       button.addEventListener("click", (event) => {

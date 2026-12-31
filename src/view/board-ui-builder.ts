@@ -1,4 +1,5 @@
 import { Component, FileView, Notice, Platform, setIcon } from "obsidian";
+import { isDomElement, isDomNode } from "../platform/dom-guards";
 import { t } from "../i18n";
 import { BrushKind, BrushPreset, LanguageSetting, PaperDensity, PaperPattern, PaperTone, PluginSettings, ScreenPoint, ShapeBarDock, ShapeKind, TextVariant, Tool, UiScale } from "../model/types";
 import { FEEDBACK_EMAIL } from "../onboarding/guide-board";
@@ -462,21 +463,21 @@ export function buildBoardUi(host: BoardUiHost): BoardUiRefs {
   });
   shapeBarView.render();
   host.uiEvents.registerDomEvent(host.contentEl, "pointerdown", (event) => {
-    if (!host.isTextEditing() || !(event.target instanceof Node)) return;
-    const insideEditor = event.target instanceof Element && Boolean(event.target.closest(".infinite-board-text-editor"));
+    if (!host.isTextEditing() || !isDomNode(event.target)) return;
+    const insideEditor = isDomElement(event.target) && Boolean(event.target.closest(".infinite-board-text-editor"));
     if (!insideEditor) host.commitTextEditor(false);
   }, { capture: true });
   host.uiEvents.registerDomEvent(host.contentEl, "pointerdown", (event) => {
-    if (!insertMenuEl.hidden && event.target instanceof Node && !insertMenuEl.contains(event.target)) {
-      const target = event.target instanceof Element ? event.target.closest(".infinite-board-header-action, .view-action") : null;
+    if (!insertMenuEl.hidden && isDomNode(event.target) && !insertMenuEl.contains(event.target)) {
+      const target = isDomElement(event.target) ? event.target.closest(".infinite-board-header-action, .view-action") : null;
       if (!target) host.hideInsertMenu();
     }
-    if (!boardMenuEl.hidden && event.target instanceof Node && !boardMenuEl.contains(event.target)) {
-      const target = event.target instanceof Element ? event.target.closest(".infinite-board-header-action, .view-action") : null;
+    if (!boardMenuEl.hidden && isDomNode(event.target) && !boardMenuEl.contains(event.target)) {
+      const target = isDomElement(event.target) ? event.target.closest(".infinite-board-header-action, .view-action") : null;
       if (!target) host.hideBoardMenu();
     }
-    if (!paperMenuEl.hidden && event.target instanceof Node && !paperMenuEl.contains(event.target)) {
-      const target = event.target instanceof Element ? event.target.closest(".infinite-board-header-action, .view-action") : null;
+    if (!paperMenuEl.hidden && isDomNode(event.target) && !paperMenuEl.contains(event.target)) {
+      const target = isDomElement(event.target) ? event.target.closest(".infinite-board-header-action, .view-action") : null;
       if (!target) host.hidePaperMenu();
     }
   });

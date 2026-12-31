@@ -1,4 +1,5 @@
 import { t } from "../i18n";
+import { resolveDocument } from "../platform/dom-guards";
 import { Camera, DarkPaperTone, LightPaperTone, PaperDensity, PaperPattern, PaperSettings, PaperTone } from "../model/types";
 
 export interface PaperToneMeta {
@@ -61,7 +62,7 @@ export function nextPaperPattern(current: PaperPattern): PaperPattern {
 }
 
 export function isObsidianDarkTheme(doc?: Document | null): boolean {
-  const target = doc ?? (typeof document !== "undefined" ? document : null);
+  const target = doc ?? resolveDocument();
   return target?.body?.classList?.contains("theme-dark") ?? false;
 }
 
@@ -209,7 +210,7 @@ export function drawPaperBackground(
     const dotRadius = Math.max(1.1, Math.min(2.6, camera.zoom * 1.45));
     const estimatedDots = (width / dotStep) * (height / dotStep);
     if (estimatedDots > DOT_PATTERN_THRESHOLD && typeof DOMMatrix === "function" && typeof ctx.createPattern === "function") {
-      const doc = ctx.canvas?.ownerDocument ?? (typeof document !== "undefined" ? document : null);
+      const doc = resolveDocument(ctx.canvas);
       if (doc) {
         const rTile = Math.min(
           DOT_TILE_SIZE * 0.45,

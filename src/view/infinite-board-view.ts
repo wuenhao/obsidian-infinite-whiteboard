@@ -1,4 +1,6 @@
 import { versionStrokeId } from "../rendering/ink-version";
+import { classifyDiagnosticError, PluginDiagnosticsLog } from "../platform/plugin-diagnostics-log";
+import { resolveDocument } from "../platform/dom-guards";
 import { deepClone } from "../model/clone";
 import * as obsidian from "obsidian";
 import {
@@ -105,6 +107,10 @@ export interface InfiniteBoardPluginHost {
   readonly unsavedRecovery: UnsavedBoardRecovery;
   readonly recoveryCoordinator?: BoardRecoveryCoordinator;
   readonly inFlightAssets?: InFlightAssetRegistry;
+  readonly pluginDiagnostics?: PluginDiagnosticsLog;
+  readonly previousSessionErrors?: readonly string[];
+  readonly lastSettingsSaveMs?: number;
+  copyDiagnosticReport?(options?: { openIssue?: boolean; preferredReport?: string }): Promise<void>;
   saveSettings(): Promise<void>;
   refreshOpenViews(): void;
   refreshOpenViewsLanguage?(): void;
@@ -194,6 +200,7 @@ export class InfiniteBoardView extends FileView {
   private preservedUncommittedDraft: RejectedTextDraft | null = null;
   private hasPersistentContentDirty = false;
   private persistentContentRevision = 0;
+  private lastDirtyReason = "none";
   private pendingPostInputRecovery = false;
   private draftRevisionCounter = 0;
   private committedDraftRevision = 0;
@@ -330,7 +337,7 @@ export class InfiniteBoardView extends FileView {
           canSave: this.canSave,
           editingAllowed: this.editingAllowed,
           conflictDetected: this.conflictDetected,
-          obsidianTheme: document.body.classList.contains("theme-dark") ? "dark" : "light",
+          obsidianTheme: resolveDocument(this.contentEl)?.body?.classList.contains("theme-dark") ? "dark" : "light",
           canvasTheme: this.effectiveDarkCanvas() ? "dark" : "light",
           paperSummary: `${paper.pattern}/${paper.tone}/${paper.density ?? "standard"}/follow=${paper.followObsidianTheme !== false}`,
           brushEngine: brush,
@@ -343,6 +350,12 @@ export class InfiniteBoardView extends FileView {
       getHistory: () => this.history,
       getBoardAssets: () => this.boardAssets,
       getBoardHealth: () => this.ioController.currentBoardHealth(),
+      getPluginTelemetry: () => ({
+        settingsDiskWrites: this.plugin.pluginDiagnostics?.settingsSaveCount ?? 0,
+        settingsWritesSkippedUnchanged: this.plugin.pluginDiagnostics?.settingsSaveSkippedCount ?? 0,
+        lastSettingsSaveMs: this.plugin.lastSettingsSaveMs ?? 0,
+        previousSessionErrors: this.plugin.previousSessionErrors
+      }),
       toggleIosInputMode: () => this.toggleIosInputMode()
     });
 
@@ -363,10 +376,45 @@ export class InfiniteBoardView extends FileView {
         this.pendingPostInputRecovery = true;
         this.scheduleRecoveryCheckpoint();
       },
-      onSaveCompleted: (savedRevision) => {
+      onSaveCompleted: (savedRevision, meta) => {
         if (savedRevision >= this.persistentContentRevision && !this.dirty) {
           this.hasPersistentContentDirty = false;
         }
+        const reason = meta?.reason || "edit";
+        this.diagnostics.pluginLog.lastWriteReason = reason;
+        const gen = meta?.generation ?? this.data.revision.generation;
+        const bytes = meta?.bytes ?? 0;
+        const dur = Math.round(meta?.durationMs ?? 0);
+        this.diagnostics.logEvent("save", "save-ok", `reason=${reason} rev=${gen} bytes=${bytes} dur=${dur}ms`);
+        if (!this.dirty) this.lastDirtyReason = "none";
+      },
+      onSaveError: (error) => {
+        const code = classifyDiagnosticError(error);
+        this.diagnostics.logEvent("save", "save-fail", code);
+        this.diagnostics.logError("save-exception", error);
+      },
+      onLoadError: (error) => {
+        this.diagnostics.logError("board-load-fail", error);
+      },
+      onRecoveryCopyCreated: (kind) => {
+        this.diagnostics.logEvent("recovery", "recovery-copy-created", kind);
+      },
+      onConflictDetected: (reasonCode) => {
+        this.diagnostics.logEvent("sync", "conflict-detected", reasonCode);
+      },
+      copyDiagnostics: () => {
+        const viewReport = this.buildDiagnosticReport();
+        if (this.plugin.copyDiagnosticReport) {
+          void this.plugin.copyDiagnosticReport(viewReport ? { preferredReport: viewReport } : undefined);
+        } else {
+          void this.copyDiagnosticReport(false);
+        }
+      },
+      getWriteReason: () => (this.lastDirtyReason === "none" ? "edit" : this.lastDirtyReason),
+      onExternalModifyEvent: (kind, detail) => {
+        if (kind === "ignored") this.diagnostics.recordExternalModifyIgnored();
+        else if (kind === "reloaded") this.diagnostics.logEvent("sync", "external-reload", detail ?? "");
+        else this.diagnostics.logEvent("error", "sync-read-fail", detail ?? "");
       },
       hasPendingTextDraft: () => Boolean(this.textEditorOverlay?.hasUnsavedDraft() || this.preservedUncommittedDraft),
       getPendingDraftForRecovery: () => this.buildRecoveryDraft(),
@@ -645,22 +693,28 @@ export class InfiniteBoardView extends FileView {
       submitEdit: (cmd) => this.submitEdit(cmd),
       scheduleSave: () => this.scheduleSave(),
       saveNow: () => this.saveNow(),
-      scheduleRender: () => this.scheduleRender()
+      scheduleRender: () => this.scheduleRender(),
+      logDiagnosticEvent: (category, event, detail) => this.diagnostics.logEvent(category, event, detail),
+      logDiagnosticError: (event, error) => this.diagnostics.logError(event, error)
     });
   }
 
   async onOpen(): Promise<void> {
     await super.onOpen();
     this.diagnostics.startHeartbeat((id) => this.registerInterval(id));
-    this.registerDomEvent(document, "visibilitychange", () => {
-      this.traceInput("visibility", document.visibilityState);
-      if (document.visibilityState === "hidden") {
-        this.capturePendingTextDraft();
-        this.finishInputForBackground();
-        this.captureBackgroundRecovery("background");
-        void this.saveNow();
-      }
-    });
+    const hostDoc = resolveDocument(this.contentEl);
+    if (hostDoc) {
+      this.registerDomEvent(hostDoc, "visibilitychange", () => {
+        this.traceInput("visibility", hostDoc.visibilityState);
+        if (hostDoc.visibilityState === "hidden") {
+          this.diagnostics.logEvent("lifecycle", "visibility-hidden", `dirty=${this.dirty ? 1 : 0}`);
+          this.capturePendingTextDraft();
+          this.finishInputForBackground();
+          this.captureBackgroundRecovery("background");
+          void this.saveNow();
+        }
+      });
+    }
     this.registerDomEvent(window, "pagehide", () => {
       this.traceInput("pagehide", "window");
       this.capturePendingTextDraft();
@@ -783,10 +837,12 @@ export class InfiniteBoardView extends FileView {
     try {
       await super.onLoadFile(file);
       if (!this.boardSession.isCurrent(session)) return;
+      this.diagnostics.attachMirror(this.plugin.pluginDiagnostics ?? null, `s${session.id}`);
       this.conflictRecovery.clear();
       this.viewport.resizeCameraPersistenceReady = false;
       await this.syncController.loadDataFromFile(file, session);
       if (!this.boardSession.isCurrent(session)) return;
+      this.diagnostics.logEvent("lifecycle", "board-open", `schema=v${this.syncController.sourceSchemaVersion} elements=${this.data.elements.length}`);
       this.buildUi();
       if (this.data.revision.generation === 0 && this.data.elements[0]?.id === "guide-cover" && this.canvas?.clientWidth) {
         this.data.camera = welcomeCoverCamera(this.canvas.clientWidth);
@@ -801,6 +857,7 @@ export class InfiniteBoardView extends FileView {
 
   private resetBoardSessionState(): void {
     this.uiEvents.unload();
+    this.diagnostics.attachMirror(null, "");
     this.toolControllers.reset();
     this.cancelImageImports();
     this.diagnostics.clearTimer();
@@ -810,6 +867,7 @@ export class InfiniteBoardView extends FileView {
     this.preservedUncommittedDraft = null;
     this.hasPersistentContentDirty = false;
     this.persistentContentRevision = 0;
+    this.lastDirtyReason = "none";
     this.pendingPostInputRecovery = false;
     this.draftRevisionCounter = 0;
     this.committedDraftRevision = 0;
@@ -918,6 +976,7 @@ export class InfiniteBoardView extends FileView {
       const committedDraftRevAtUnload = this.committedDraftRevision;
       const unloadRecoveryDraft = this.buildRecoveryDraft();
       const unloadDirty = this.dirty || hasUncommittedDraft;
+      this.diagnostics.logEvent("lifecycle", "board-close", `dirty=${unloadDirty ? 1 : 0}`);
       const editRevisionAtUnload = this.syncController.revision;
       const { snapshot: detachedSnapshot, draftApplied: detachedDraftApplied } = this.applyDraftToBoardSnapshotWithStatus(this.data, draftAtUnload);
       const detachedRaw = serializeBoard(detachedSnapshot);
@@ -1060,6 +1119,7 @@ export class InfiniteBoardView extends FileView {
     this.preservedUncommittedDraft = null;
     this.hasPersistentContentDirty = false;
     this.persistentContentRevision = 0;
+    this.lastDirtyReason = "none";
     this.pendingPostInputRecovery = false;
     this.draftRevisionCounter = 0;
     this.committedDraftRevision = 0;
@@ -1274,7 +1334,6 @@ export class InfiniteBoardView extends FileView {
         this.scheduleRender();
         if (this.canPersistCameraChange()) {
           this.markCameraDirty();
-          this.syncController.scheduleSave(2500);
         }
       },
       panCameraCenterTo: (worldX, worldY) => {
@@ -1285,7 +1344,6 @@ export class InfiniteBoardView extends FileView {
         this.scheduleRender();
         if (this.canPersistCameraChange()) {
           this.markCameraDirty();
-          this.syncController.scheduleSave(2500);
         }
       }
     });
@@ -1597,10 +1655,9 @@ export class InfiniteBoardView extends FileView {
 
   private setSaveState(state: SaveState, detail?: string): void {
     this.syncController.setSaveState(state, detail);
-    if (state === "saved") this.diagnostics.logEvent("save", "save-ok", detail ?? "");
-    else if (state === "error") this.diagnostics.logEvent("save", "save-fail", detail ?? "error");
-    else if (state === "conflict") this.diagnostics.logEvent("save", "conflict-detected", detail ?? "conflict");
   }
+  buildDiagnosticReport(): string { return this.diagnostics.buildReport(); }
+  copyDiagnosticReport(openIssue = false): Promise<void> { return this.diagnostics.copyReport(openIssue); }
   private toggleDiagnostics(): void { this.diagnostics.toggle(this.diagnosticsEl); }
   private openDiagnostics(): void {
     if (!this.diagnosticsEl) return;
@@ -1704,7 +1761,7 @@ export class InfiniteBoardView extends FileView {
 
   private effectiveCanvasBackground(): string {
     if (!Platform.isPhone) return paperBackgroundColor(this.plugin.settings.paper);
-    const target = this.contentEl ?? document.body;
+    const target = this.contentEl ?? resolveDocument()?.body ?? null;
     const cssBg = target ? getComputedStyle(target).getPropertyValue("--background-primary").trim() : "";
     if (cssBg) return cssBg;
     return isObsidianDarkTheme() ? "#1e1e1e" : "#ffffff";
@@ -3205,7 +3262,8 @@ export class InfiniteBoardView extends FileView {
     const previous = this.data.elements;
     this.data = next;
     applyIncrementalIndexAndCacheDiff(previous, next.elements, this.spatialIndex, this.strokePathCache);
-    if (persistsToBoard) this.markDirty();
+    // Committed commands (e.g. a linked note rename) are content even during a hand pan.
+    if (persistsToBoard) this.markContentDirty();
   }
 
   private undo(): void { this.replayEdit("undo"); }
@@ -3349,7 +3407,10 @@ export class InfiniteBoardView extends FileView {
     return this.tool === "hand" && !this.currentStroke && (this.drawingPointer !== null || this.stylusTouchId !== null);
   }
 
-  private queueSave(): void { this.syncController.queueSave(); }
+  private queueSave(): void {
+    if (this.lastDirtyReason === "none") this.lastDirtyReason = "edit";
+    this.syncController.queueSave();
+  }
   private buildRecoveryDraft(): RecoveryTextDraftV1 | undefined {
     const active = this.textEditorOverlay?.hasUnsavedDraft() ? this.textEditorOverlay.peekTypedDraft?.() : null;
     const draft = active ?? this.preservedUncommittedDraft;
@@ -3482,7 +3543,7 @@ export class InfiniteBoardView extends FileView {
     if (!recovery || !file || !session || !this.canSave || this.conflictDetected) return;
     if (this.syncController.protectedBackupPath || this.syncController.loadFailed || this.syncController.damagedRawContent) return;
     // Stagger ordinary recovery checkpoint past saveNow so both never serialize/hash large boards in the same frame.
-    const delay = overrideDelayMs ?? (Platform.isTablet ? 4500 : Platform.isPhone ? 2200 : 1600);
+    const delay = overrideDelayMs ?? (Platform.isTablet ? 4500 : Platform.isPhone ? 3500 : 4000);
     const expectedSession = session;
     const expectedFile = file;
     const scopeKey = recovery.scopeKeyFor(this.data.revision.documentId, this.recoveryOwnerId, String(expectedSession.id));
@@ -3544,8 +3605,10 @@ export class InfiniteBoardView extends FileView {
     }
   }
 
-  private scheduleSave(delay = 1200): void {
-    const effectiveDelay = this.useIosTouchEvents ? Math.max(delay, 3000) : delay;
+  private scheduleSave(delay = 2500): void {
+    if (!this.dirty) return;
+    const minDelay = this.useIosTouchEvents ? 3000 : 2500;
+    const effectiveDelay = Math.max(delay, minDelay);
     this.syncController.scheduleSave(effectiveDelay);
     if (this.pendingPostInputRecovery && !this.isInputOrPreviewActive()) {
       this.pendingPostInputRecovery = false;
@@ -3557,7 +3620,7 @@ export class InfiniteBoardView extends FileView {
 
   private markCameraDirty(): void {
     if (!this.canPersistCameraChange()) return;
-    this.syncController.markDirty(false);
+    this.diagnostics.recordCameraChangeWithoutWrite();
   }
 
   private markDirty(invalidateScene = true): void {
@@ -3566,6 +3629,12 @@ export class InfiniteBoardView extends FileView {
       this.markCameraDirty();
       return;
     }
+    this.markContentDirty(invalidateScene);
+  }
+
+  private markContentDirty(invalidateScene = true): void {
+    if (this.currentStroke || this.activeDiagnosticTool) this.lastDirtyReason = "stroke";
+    else if (this.lastDirtyReason === "none") this.lastDirtyReason = "edit";
     this.syncController.markDirty(invalidateScene);
     if (this.canSave && !this.conflictDetected) {
       this.hasPersistentContentDirty = true;

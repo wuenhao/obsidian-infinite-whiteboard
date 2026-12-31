@@ -1,4 +1,5 @@
 import { App, FileView, Notice, TFile, TFolder, normalizePath } from "obsidian";
+import { resolveDocument } from "../platform/dom-guards";
 import { getLocale, t } from "../i18n";
 import { makeId } from "../model/board";
 import { PluginSettings } from "../model/types";
@@ -51,7 +52,8 @@ export class WelcomeGuideService {
     if (this.unloading || this.getSettings().onboarding.welcomeGuideVersion >= WELCOME_GUIDE_VERSION) return;
     if (isExistingUser) {
       // B02: existing users upgrading must never trigger silent data.json writes or folder/board creation on startup.
-      const fragment = document.createDocumentFragment();
+      const doc = resolveDocument(this.app.workspace.containerEl);
+      const fragment = doc ? doc.createDocumentFragment() : createFragment();
       fragment.append(t("welcome.updatedExisting"));
       const link = fragment.createEl("a", {
         text: t("welcome.openNow"),
@@ -72,7 +74,8 @@ export class WelcomeGuideService {
     try {
       const { created } = await this.ensureWelcomeGuide();
       if (this.unloading) return;
-      const fragment = document.createDocumentFragment();
+      const doc = resolveDocument(this.app.workspace.containerEl);
+      const fragment = doc ? doc.createDocumentFragment() : createFragment();
       fragment.append(created ? t("welcome.updatedCreated") : t("welcome.updatedExisting"));
       const link = fragment.createEl("a", {
         text: t("welcome.openNow"),

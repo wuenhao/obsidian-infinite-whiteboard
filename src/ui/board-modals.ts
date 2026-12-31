@@ -4,6 +4,7 @@ import { BoardHealthSnapshot } from "../assets/board-health";
 import { DEFAULT_EXPORT_FOLDER, ExportDestination, ExportFormat, ExportOptions, ExportScope, normalizeExportFolderPath } from "../export/board-exporter";
 import { BundleStorage } from "../persistence/board-bundle";
 import { FEEDBACK_EMAIL } from "../onboarding/guide-board";
+import { GITHUB_ISSUES_NEW_URL } from "../platform/plugin-diagnostics-log";
 
 export class DiagnosticReportModal extends Modal {
   constructor(app: App, private readonly report: string) {
@@ -11,8 +12,8 @@ export class DiagnosticReportModal extends Modal {
   }
 
   onOpen(): void {
+    this.titleEl.setText(t("modal.diagTitle"));
     this.contentEl.empty();
-    this.contentEl.createEl("h2", { text: t("modal.diagTitle") });
     this.contentEl.createDiv({ text: t("modal.diagDesc", { email: FEEDBACK_EMAIL }) });
     const text = this.contentEl.createEl("textarea", {
       cls: "infinite-board-diagnostic-report",
@@ -20,9 +21,15 @@ export class DiagnosticReportModal extends Modal {
     });
     text.value = this.report;
     const actions = this.contentEl.createDiv({ cls: "infinite-board-crop-actions" });
-    const copy = actions.createEl("button", { text: t("modal.diagCopy"), attr: { type: "button" } });
+    const copy = actions.createEl("button", { cls: "mod-cta", text: t("modal.diagCopy"), attr: { type: "button" } });
     copy.addEventListener("click", () => {
-      void navigator.clipboard?.writeText(this.report).then(
+      if (!navigator.clipboard?.writeText) {
+        text.focus();
+        text.select();
+        new Notice(t("modal.diagCopyManual"), 2800);
+        return;
+      }
+      void navigator.clipboard.writeText(this.report).then(
         () => new Notice(t("modal.diagCopied"), 2400),
         () => {
           text.focus();
@@ -31,10 +38,14 @@ export class DiagnosticReportModal extends Modal {
         }
       );
     });
-    const select = actions.createEl("button", { cls: "mod-cta", text: t("modal.diagSelectAll"), attr: { type: "button" } });
+    const select = actions.createEl("button", { text: t("modal.diagSelectAll"), attr: { type: "button" } });
     select.addEventListener("click", () => {
       text.focus();
       text.select();
+    });
+    const issue = actions.createEl("button", { text: t("modal.diagOpenIssue"), attr: { type: "button" } });
+    issue.addEventListener("click", () => {
+      window.open(GITHUB_ISSUES_NEW_URL, "_blank", "noopener");
     });
   }
 }
@@ -95,7 +106,8 @@ export class SaveRecoveryModal extends Modal {
     private readonly canRetry: boolean,
     private readonly retry: () => void,
     private readonly saveRecoveryCopy?: () => Promise<void>,
-    private readonly createRepairCopy?: () => Promise<void>
+    private readonly createRepairCopy?: () => Promise<void>,
+    private readonly copyDiagnostics?: () => void
   ) {
     super(app);
   }
@@ -108,6 +120,10 @@ export class SaveRecoveryModal extends Modal {
     const actions = this.contentEl.createDiv({ cls: "infinite-board-crop-actions" });
     const close = actions.createEl("button", { text: t("modal.recoveryLater"), attr: { type: "button" } });
     close.addEventListener("click", () => this.close());
+    if (this.copyDiagnostics) {
+      const diag = actions.createEl("button", { text: t("modal.copyDiagBtn"), attr: { type: "button" } });
+      diag.addEventListener("click", () => this.copyDiagnostics!());
+    }
     if (this.createRepairCopy) {
       const repair = actions.createEl("button", { cls: "mod-cta", text: t("modal.recoveryRepair"), attr: { type: "button" } });
       repair.addEventListener("click", () => void this.runAction(repair, this.createRepairCopy!));
@@ -146,7 +162,8 @@ export class ConflictRecoveryModal extends Modal {
   constructor(
     app: App,
     private readonly conflictPath: string,
-    private readonly openConflictCopy: () => Promise<void>
+    private readonly openConflictCopy: () => Promise<void>,
+    private readonly copyDiagnostics?: () => void
   ) {
     super(app);
   }
@@ -158,6 +175,10 @@ export class ConflictRecoveryModal extends Modal {
     const actions = this.contentEl.createDiv({ cls: "infinite-board-crop-actions" });
     const close = actions.createEl("button", { text: t("common.close"), attr: { type: "button" } });
     close.addEventListener("click", () => this.close());
+    if (this.copyDiagnostics) {
+      const diag = actions.createEl("button", { text: t("modal.copyDiagBtn"), attr: { type: "button" } });
+      diag.addEventListener("click", () => this.copyDiagnostics!());
+    }
     const open = actions.createEl("button", { cls: "mod-cta", text: t("modal.conflictOpen"), attr: { type: "button" } });
     open.addEventListener("click", () => void this.openCopy(open));
   }

@@ -102,7 +102,6 @@ export class BoardViewportController {
     this.markCameraInteracting();
     if (this.canPersistCamera()) {
       this.host.markDirty(false);
-      this.host.scheduleSave(2500);
     }
     this.updateZoomPill(true);
     this.host.scheduleRender();
@@ -129,7 +128,7 @@ export class BoardViewportController {
     this.cameraSettleDeferred = false;
     this.cameraInteracting = false;
     this.host.invalidateSceneCache();
-    if (this.canPersistCamera()) this.host.queueSave();
+    if (this.canPersistCamera()) this.host.markDirty(false);
     this.updateZoomPill(true);
     this.host.scheduleRender();
   }
@@ -222,7 +221,6 @@ export class BoardViewportController {
     this.markCameraInteracting();
     if (this.canPersistCamera()) {
       this.host.markDirty(false);
-      this.host.scheduleSave(2500);
     }
     this.updateZoomPill(true);
     this.host.scheduleRender();

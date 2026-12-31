@@ -1,6 +1,104 @@
 import assert from "node:assert/strict";
 import { context, deferred, harness, imageFile, waitFor } from "../tests/helpers/view-harness.mjs";
 
+for (const outcome of ["local-save", "external-reload", "intermediate", "stale-error", "divergent", "real-rollback"]) {
+  const { view, files, contents, created } = harness();
+  await view.onLoadFile(files.a);
+  const session = view.boardSession.currentForFile(files.a);
+  const baseline = contents.get(files.a.path);
+  const gate = deferred();
+  const read = view.app.vault.read;
+  view.app.vault.read = async () => {
+    const raw = await gate.promise;
+    if (outcome === "stale-error") throw new Error("late read failure");
+    return raw;
+  };
+  const delayed = view.checkExternalModify(files.a, session);
+  view.app.vault.read = read;
+  let stale = baseline;
+  if (outcome !== "local-save" && outcome !== "real-rollback") {
+    const newer = JSON.parse(baseline);
+    newer.revision = { ...newer.revision, revisionId: "a-child", parentRevisionId: "a-root", ancestors: ["a-root"], generation: 1 };
+    if (outcome === "intermediate" || outcome === "divergent") {
+      stale = JSON.stringify(newer);
+      const parent = outcome === "intermediate" ? "a-child" : "a-sibling";
+      newer.revision = { ...newer.revision, revisionId: "a-latest", parentRevisionId: parent, ancestors: [parent, "a-root"], generation: 2 };
+    }
+    contents.set(files.a.path, JSON.stringify(newer));
+    await view.checkExternalModify(files.a, session);
+  } else {
+    await view.importImages([imageFile("added.png")], { x: 40, y: 60 });
+    assert.equal(await view.saveNow(), "saved");
+  }
+  const latest = contents.get(files.a.path);
+  const rollback = outcome === "real-rollback";
+  if (rollback) contents.set(files.a.path, baseline);
+  gate.resolve(stale);
+  await delayed;
+  const copies = created.filter(path => path.endsWith(".board"));
+  const conflict = rollback || outcome === "divergent";
+  assert.equal(view.conflictDetected, conflict, outcome);
+  assert.equal(view.canSave, !conflict, outcome);
+  assert.equal(copies.length, conflict ? 2 : 0, outcome);
+  assert.equal(contents.get(files.a.path), rollback ? baseline : latest);
+  if (conflict) assert.ok(copies.some(path => contents.get(path) === stale));
+  if (rollback) {
+    assert.ok(copies.some(path => JSON.parse(contents.get(path)).elements.length === 1));
+  }
+  console.log("✓ external read across a revision change:", outcome);
+}
+
+// P1-01: 3-way interleaving where the 2nd confirmation read is ALSO superseded by a newer revision
+{
+  const { view, files, contents, created } = harness();
+  await view.onLoadFile(files.a);
+  const session = view.boardSession.currentForFile(files.a);
+  const v0 = contents.get(files.a.path);
+  const makeChild = (base, id, parent, ancestors, gen) => {
+    const obj = JSON.parse(base);
+    obj.revision = { ...obj.revision, revisionId: id, parentRevisionId: parent, ancestors, generation: gen };
+    return JSON.stringify(obj);
+  };
+  const v1 = makeChild(v0, "a-v1", "a-root", ["a-root"], 1);
+  const v2 = makeChild(v1, "a-v2", "a-v1", ["a-v1", "a-root"], 2);
+  const gate1 = deferred();
+  const gate2 = deferred();
+  const gate2Started = deferred();
+  const origRead = view.app.vault.read;
+  view.app.vault.read = () => gate1.promise;
+  const delayedA = view.checkExternalModify(files.a, session);
+  // B advances disk + view to V1 while A's 1st read is pending
+  view.app.vault.read = origRead;
+  contents.set(files.a.path, v1);
+  await view.checkExternalModify(files.a, session);
+  // A's 1st read returns stale V0 -> triggers A's 2nd confirmation read (gate2)
+  view.app.vault.read = () => {
+    gate2Started.resolve();
+    return gate2.promise;
+  };
+  gate1.resolve(v0);
+  await waitFor(gate2Started.promise, "P1-01 A 2nd confirmation read");
+  // C advances disk + view to V2 while A's 2nd read is pending
+  view.app.vault.read = origRead;
+  contents.set(files.a.path, v2);
+  await view.checkExternalModify(files.a, session);
+  // A's 2nd read returns stale V1 -> MUST NOT misclassify as rollback conflict!
+  gate2.resolve(v1);
+  await delayedA;
+  assert.equal(view.conflictDetected, false, "P1-01: superseded 2nd read must NOT trigger conflict");
+  assert.equal(view.canSave, true, "P1-01: board must stay writable");
+  assert.equal(created.filter(p => p.endsWith(".board")).length, 0, "P1-01: no spurious conflict copies");
+  assert.equal(contents.get(files.a.path), v2);
+  // Verify a genuine rollback from V2 back to V1 AFTER advancement settles IS still protected!
+  view.app.vault.read = origRead;
+  contents.set(files.a.path, v1);
+  await view.checkExternalModify(files.a, session);
+  assert.equal(view.conflictDetected, true, "P1-01: genuine rollback after stabilization MUST protect conflict");
+  assert.equal(view.canSave, false);
+  assert.equal(created.filter(p => p.endsWith(".board")).length, 2);
+  console.log("✓ P1-01 3-way superseded confirmation read avoids false conflict while genuine rollback still protects");
+}
+
 {
   const { view, files, binaryPaths, notices, delayBinaryWrite, activateOtherLeaf } = harness();
   await view.onOpen();

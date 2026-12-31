@@ -76,11 +76,11 @@ npm run isolation:check -- \
 
 ## 准备正式发布
 
-1. 在 `dev` 分支完成开发和测试，不提前提升正式版本号。
+1. 在 `dev` 分支完成开发和测试，不提前提升正式版本号，并先跑通 `npm run test:obsidian-official`（确认官方 `eslint-plugin-obsidianmd` 扫描 `0` `obsidianmd/*` Risks）。
 2. 向用户提交发布申请，列出拟发布版本、改动、测试结果、真机验收缺口和风险。
 3. 等待用户明确回复“确认发布 X.Y.Z”。没有得到确认时必须停在开发阶段。
 4. 用户确认后，再同步 `manifest.json`、`package.json`、`package-lock.json`、`versions.json`、运行时版本和 `CHANGELOG.md`。
-5. 运行 `npm run check`。
+5. 运行 `npm run check` 和 `npm run test:obsidian-official`（确保 `0` `obsidianmd/*` Risks，避免触发社区商店自动下架）。
 6. 只把本次确认范围提交到 `dev`，再按提交白名单提升到 `public-release`。
 7. 推送 `public-release:main`，使用与 Manifest 完全一致的版本号创建标签，例如 `0.4.85`。
 8. 推送标签，等待 GitHub Release。

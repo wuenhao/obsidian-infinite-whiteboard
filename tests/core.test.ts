@@ -46,7 +46,9 @@ import { LaserController } from "../src/tools/laser-controller";
 import { planToolTransition, ToolController, ToolControllerRegistry } from "../src/tools/registry";
 import { eraseStrokeAt, eraseWholeStrokeAt, sampleEraserPath } from "../src/tools/stroke-eraser";
 import { InputFlightRecorder } from "../src/platform/input-flight-recorder";
-import { PluginDiagnosticsLog } from "../src/platform/plugin-diagnostics-log";
+import { classifyDiagnosticError, formatShareableIssueReport, PluginDiagnosticsLog, redactDiagnosticText, sanitizePersistedIssues } from "../src/platform/plugin-diagnostics-log";
+import { isDomElement, isDomNode, isHtmlButton } from "../src/platform/dom-guards";
+import { SettingsWriteQueue } from "../src/plugin/settings-write-queue";
 import { BUILD_FINGERPRINT, RUNTIME_VERSION, runtimeMatchesManifest } from "../src/platform/runtime-integrity";
 import { InputToolMetrics } from "../src/platform/input-tool-metrics";
 import { canReuseSceneCache, sceneCacheKey } from "../src/rendering/scene-cache";
@@ -2919,7 +2921,7 @@ test("PluginDiagnosticsLog records bounded multi-category events and formats str
   assert.equal(log.saveErrorCount, 1);
   assert.equal(log.lastSaveError, "disk-full");
   assert.equal(log.errorCount, 1);
-  assert.ok(log.lastError.includes("quota exceeded"));
+  assert.ok(log.lastError.includes("quota-exceeded"));
   const report = log.formatReport({
     startedAt: log.startedAt,
     environment: { platform: "desktop/win/screen" },
@@ -2935,6 +2937,187 @@ test("PluginDiagnosticsLog records bounded multi-category events and formats str
   assert.ok(report.includes("[Plugin Event Timeline]"));
   assert.ok(report.includes("hold-snap"));
   assert.ok(!report.includes("view-load"));
+});
+
+test("PluginDiagnosticsLog v3 tracks sync/write telemetry, redacts local paths, and formats shareable issue report", () => {
+  const log = new PluginDiagnosticsLog(10);
+  log.record("save", "settings-save-ok", "4ms");
+  log.recordSettingsSaveSkipped();
+  log.recordSettingsSaveSkipped();
+  log.recordCameraChangeWithoutWrite();
+  log.recordCameraChangeWithoutWrite();
+  log.recordCameraChangeWithoutWrite();
+  log.recordExternalModifyIgnored();
+  log.record("sync", "external-reload", "rev=3");
+  log.record("sync", "conflict-detected", "diverged");
+  log.record("error", "io-err", "Failed opening /Users/alice/Vault/secret.board and C:\\Users\\bob\\notes.md");
+  assert.equal(log.settingsSaveCount, 1);
+  assert.equal(log.settingsSaveSkippedCount, 2);
+  assert.equal(log.cameraChangesSuppressed, 3);
+  assert.equal(log.externalModifyCount, 3);
+  assert.equal(log.externalModifyIgnoredCount, 1);
+  assert.equal(log.externalReloadCount, 1);
+  assert.equal(log.conflictCount, 1);
+  assert.equal(redactDiagnosticText("open /Users/alice/my.board").includes("alice"), false);
+  assert.equal(redactDiagnosticText("open C:\\Users\\bob\\doc.md").includes("bob"), false);
+  assert.equal(log.lastError.includes("alice"), false);
+  assert.equal(log.lastError.includes("bob"), false);
+  const report = log.formatReport({
+    startedAt: log.startedAt,
+    environment: { platform: "desktop-app/macos/screen" },
+    boardAndStorage: { totalElements: 2 },
+    syncAndWrites: { cameraOnlySavesEnabled: false, boardDiskWrites: 0 },
+    performance: { renderFrames: 10 },
+    input: { pencilDetected: false },
+    inputTraceLines: []
+  });
+  assert.ok(report.includes("Infinite Whiteboard Diagnostic Report (v3)"));
+  assert.ok(report.includes("privacy: sanitized-diagnostics (no-board-content, paths-redacted, error-codes-only)"));
+  assert.ok(report.includes("[Sync & Write Telemetry]"));
+  assert.ok(report.includes("cameraOnlySavesEnabled: false"));
+  const shareable = formatShareableIssueReport(report + "\n/Users/charlie/extra.board", "Please paste:");
+  assert.ok(shareable.startsWith("Please paste:\n\n```text\n"));
+  assert.ok(shareable.endsWith("\n```"));
+  assert.equal(shareable.includes("charlie"), false);
+});
+
+test("M1 SettingsWriteQueue serializes A->B->A without skipping final write and invalidates on error", async () => {
+  const queue = new SettingsWriteQueue<{ v: string }>();
+  const written: string[] = [];
+  let skipped = 0;
+  let releaseB!: () => void;
+  const bStarted = new Promise<void>((resolve) => {
+    queue.initialize(JSON.stringify({ v: "A" }));
+    // Unchanged A -> A skips disk write
+    void queue.enqueue({ v: "A" }, async (s) => { written.push(s.v); }, { onSkipped: () => { skipped += 1; } });
+    // Enqueue B (blocks inside async write) then immediately revert to A before B finishes
+    const pB = queue.enqueue({ v: "B" }, async (s) => {
+      written.push(s.v);
+      resolve();
+      await new Promise<void>((r) => { releaseB = r; });
+    });
+    const pA = queue.enqueue({ v: "A" }, async (s) => { written.push(s.v); }, { onSkipped: () => { skipped += 1; } });
+    void Promise.all([pB, pA]);
+  });
+  await bStarted;
+  releaseB();
+  // Drain queue by awaiting one trailing unchanged A -> A (must skip since final saved state is A)
+  await queue.enqueue({ v: "A" }, async (s) => { written.push(s.v); }, { onSkipped: () => { skipped += 1; } });
+  assert.deepEqual(written, ["B", "A"], "A->B->A must write B then revert back to A on disk");
+  assert.equal(skipped, 2, "only the initial and trailing unchanged A writes may be skipped");
+
+  // Failure invalidates cache so a following write with same snapshot still writes
+  let failOnce = true;
+  let errorCalls = 0;
+  const q2 = new SettingsWriteQueue<{ v: string }>();
+  q2.initialize(JSON.stringify({ v: "A" }));
+  await assert.rejects(() => q2.enqueue({ v: "B" }, async () => {
+    if (failOnce) { failOnce = false; throw new Error("disk full"); }
+  }, { onError: () => { errorCalls += 1; } }));
+  assert.equal(errorCalls, 1);
+  let savedAfterError = false;
+  await q2.enqueue({ v: "A" }, async () => { savedAfterError = true; });
+  assert.equal(savedAfterError, true, "cache must be invalidated after write failure");
+});
+
+test("M2 diagnostics redacts spaces, CJK paths, vault paths, emails, and classifies errors without leaking messages", () => {
+  const samples = [
+    "/Users/alice/My Vault/私人资料.board",
+    "/Volumes/Work Drive/secret.board",
+    "/storage/emulated/0/Obsidian/隐私.board",
+    "C:\\Users\\bob\\My Notes\\机密.md",
+    "Private Folder/机密.board",
+    "contact alice@example.com"
+  ];
+  for (const sample of samples) {
+    const redacted = redactDiagnosticText(`err ${sample}`);
+    for (const leaked of ["alice", "Vault", "私人", "Work", "emulated", "隐私", "bob", "机密", "Private", "example.com"]) {
+      assert.equal(redacted.includes(leaked), false, `expected '${leaked}' to be redacted from '${redacted}'`);
+    }
+  }
+  const parseErr = new SyntaxError('Unexpected token "绝密正文" in JSON at position 12');
+  const classifiedParse = classifyDiagnosticError(parseErr);
+  assert.equal(classifiedParse, "SyntaxError:json-parse");
+  const rawErr = new Error("Failed reading /Users/alice/My Vault/私人.board");
+  const classifiedRaw = classifyDiagnosticError(rawErr);
+  assert.equal(classifiedRaw, "Error:unclassified");
+  const log = new PluginDiagnosticsLog(10);
+  log.recordError("parse-fail", parseErr);
+  assert.equal(log.lastError.includes("绝密"), false);
+  const shareable = formatShareableIssueReport(log.formatReport({
+    startedAt: log.startedAt,
+    environment: {},
+    boardAndStorage: {},
+    performance: {},
+    input: {},
+    inputTraceLines: []
+  }) + "\n/Users/alice/My Vault/私人资料.board");
+  assert.ok(shareable.includes("privacy: sanitized-diagnostics (no-board-content, paths-redacted, error-codes-only)"));
+  assert.equal(shareable.includes("私人资料"), false);
+  assert.equal(shareable.includes("alice"), false);
+});
+
+test("diagnostic storage and mirror retain only known issue fields and error codes", () => {
+  const log = new PluginDiagnosticsLog();
+  const mirror = new PluginDiagnosticsLog();
+  log.setMirror(mirror, "s3");
+  log.recordError("board-load-fail", Object.assign(new Error("private message"), { name: "PrivateProject", code: "SECRET_TOKEN" }));
+  log.recordError("save-exception", Object.assign(new Error("disk full"), { code: "ENOSPC" }));
+  assert.equal(mirror.lastError, "save-exception: [s3] Error:ENOSPC:quota-exceeded");
+  assert.doesNotMatch(JSON.stringify(mirror.orderedStickyIssues()), /private|secret/i);
+  const clean = mirror.exportSanitizedIssueTail();
+  const bad = [
+    { ...clean[0], atIso: "private" }, { ...clean[0], category: "private" },
+    { ...clean[0], event: "private" }, { ...clean[0], detail: "private note\n```" },
+    { ...clean[0], detail: "a".repeat(50000) }, { ...clean[0], detail: { value: "private" } }
+  ];
+  assert.deepEqual(sanitizePersistedIssues(clean), clean);
+  assert.equal(clean.length, 2);
+  assert.doesNotMatch(JSON.stringify(sanitizePersistedIssues(bad)), /private|```|a{200}/);
+  assert.equal(sanitizePersistedIssues(Array(30).fill(clean[0])).length, 10);
+});
+
+test("Diagnostics burst folding, sticky critical ring, cross-board mirror, and dom-guards work cleanly", () => {
+  const pluginLog = new PluginDiagnosticsLog(20);
+  const viewLog = new PluginDiagnosticsLog(4, 3);
+  viewLog.setMirror(pluginLog, "s9");
+  // Burst folding: 3 identical consecutive events inside 2s occupy 1 ring slot while counting accurately
+  viewLog.record("save", "save-fail", "Error:quota-exceeded");
+  viewLog.record("save", "save-fail", "Error:quota-exceeded");
+  viewLog.record("save", "save-fail", "Error:quota-exceeded");
+  assert.equal(viewLog.size, 1);
+  assert.equal(viewLog.saveErrorCount, 3);
+  assert.equal(viewLog.orderedEntries()[0].repeats, 3);
+  // Sticky ring survives > limit routine events
+  viewLog.recordError("sync-err", new Error("network down"));
+  for (let i = 0; i < 6; i += 1) {
+    viewLog.record("tool", "tool-switch", `t${i}`);
+  }
+  assert.equal(viewLog.size, 4);
+  assert.equal(viewLog.stickySize, 2);
+  const formatted = viewLog.formatReport({
+    startedAt: viewLog.startedAt,
+    environment: {},
+    boardAndStorage: {},
+    performance: {},
+    input: {},
+    previousSessionErrors: ["2026-12-30T00:00:00.000Z [error] old-err | Error:timeout"],
+    inputTraceLines: []
+  });
+  assert.ok(formatted.includes("[Previous Session Critical Issues]"));
+  assert.ok(formatted.includes("[Recent Critical Issues (Sticky)]"));
+  assert.ok(formatted.includes("(×3)"));
+  assert.ok(formatted.includes("old-err"));
+  // Mirror forwarded opaque tag s9 to pluginLog
+  assert.ok(pluginLog.orderedEntries().some((e) => e.detail.includes("[s9]")));
+  assert.ok(viewLog.exportSanitizedIssueTail(10).length <= 10);
+  // Cross-realm dom-guards accept plain node-shaped objects
+  assert.equal(isDomNode({ nodeType: 3 }), true);
+  assert.equal(isDomNode(null), false);
+  assert.equal(isDomElement({ nodeType: 1, tagName: "DIV" }), true);
+  assert.equal(isDomElement({ nodeType: 3 }), false);
+  assert.equal(isHtmlButton({ nodeType: 1, tagName: "BUTTON" }), true);
+  assert.equal(isHtmlButton({ nodeType: 1, tagName: "DIV" }), false);
 });
 
 test("mergeSettings validates shapeBarOffsetY and uiScale safely", () => {

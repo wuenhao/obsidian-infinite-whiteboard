@@ -3,7 +3,7 @@ import type { Point } from "../model/types";
 // Blink repeatedly materializes long mutable paths after arc/line transitions.
 // Only use this grouping on tested Chromium hosts. WebKit changes the raster
 // of historical arcs when addPath boundaries change, so retain its exact layout.
-const packCapsules = "chrome" in globalThis && !("WebKitPoint" in globalThis);
+const packCapsules = typeof window !== "undefined" && "chrome" in window && !("WebKitPoint" in window);
 
 const emitters = [appendDisks, appendBridges];
 

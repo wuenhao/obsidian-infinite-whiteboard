@@ -1,5 +1,6 @@
 import { App, Component, Notice, Platform, setIcon } from "obsidian";
 import { MessageKey, t } from "../i18n";
+import { resolveDocument } from "../platform/dom-guards";
 import { DiagnosticReportModal } from "./board-modals";
 import { BUILD_FINGERPRINT, RUNTIME_VERSION, runtimeMatchesManifest } from "../platform/runtime-integrity";
 import { diagnosticCounterSnapshot } from "../platform/diagnostic-snapshot";
@@ -8,17 +9,22 @@ import { InputToolMetrics } from "../platform/input-tool-metrics";
 import { RenderMetricsSnapshot } from "../rendering/render-metrics";
 import { BoardHealthSnapshot } from "../assets/board-health";
 import { ImageCacheStats } from "../assets/image-assets";
-import { PluginDiagnosticsLog } from "../platform/plugin-diagnostics-log";
+import {
+  formatShareableIssueReport,
+  GITHUB_ISSUES_NEW_URL,
+  PluginDiagnosticsLog
+} from "../platform/plugin-diagnostics-log";
 
 export function formatTraceNumber(value: number | undefined, digits: number): string {
   return Number.isFinite(value) ? Number(value).toFixed(digits) : "?";
 }
 
+const TRACE_TAGS = new Set(["CANVAS", "BUTTON", "INPUT", "TEXTAREA", "DIV", "SPAN", "BODY", "HTML", "IFRAME", "svg", "path"]);
+
 export function formatTraceTarget(target: EventTarget | null): string {
-  if (!target || typeof (target as Element).tagName !== "string") return "?";
-  const element = target as Element;
-  const classes = Array.from(element.classList).slice(0, 2).join(".");
-  return `${element.tagName.toLowerCase()}${classes ? `.${classes}` : ""}`;
+  // Document-wide scroll and hit tests may target unrelated notes with user-defined CSS classes.
+  const tag = (target as Element | null)?.tagName;
+  return tag && TRACE_TAGS.has(tag) ? tag.toLowerCase() : "?";
 }
 
 export function formatTouchDetails(event: TouchEvent): string {
@@ -112,6 +118,12 @@ export interface DiagnosticsSnapshotInput {
   inputTrace: InputFlightRecorder;
   inputToolMetrics: InputToolMetrics;
   pluginLog: PluginDiagnosticsLog;
+  pluginTelemetry?: {
+    settingsDiskWrites: number;
+    settingsWritesSkippedUnchanged: number;
+    lastSettingsSaveMs: number;
+    previousSessionErrors?: readonly string[];
+  };
 }
 
 const DIAGNOSTIC_GROUPS: ReadonlyArray<{ titleKey: MessageKey; labelKeys: readonly MessageKey[] }> = [
@@ -173,9 +185,11 @@ export class BoardDiagnosticsPanel {
     this.eventsEl = eventCard.createDiv({ cls: "infinite-board-diagnostics-events" });
     const actions = this.el.createDiv({ cls: "infinite-board-diagnostics-actions" });
     const copy = actions.createEl("button", { cls: "infinite-board-diagnostics-copy", text: t("diag.copyBtn"), attr: { type: "button" } });
+    const issue = actions.createEl("button", { cls: "infinite-board-diagnostics-issue", text: t("diag.issueBtn"), attr: { type: "button" } });
     const reset = actions.createEl("button", { cls: "infinite-board-diagnostics-btn", text: t("diag.resetBtn"), attr: { type: "button" } });
     this.inputModeButton = actions.createEl("button", { cls: "infinite-board-diagnostics-btn", attr: { type: "button" } });
-    copy.addEventListener("click", () => void this.copyReport());
+    copy.addEventListener("click", () => void this.copyReport(false));
+    issue.addEventListener("click", () => void this.copyReport(true));
     reset.addEventListener("click", () => this.callbacks.reset());
     this.inputModeButton.addEventListener("click", () => this.callbacks.toggleInputMode());
   }
@@ -193,7 +207,7 @@ export class BoardDiagnosticsPanel {
       ["diag.kTool", `${s.activeTool} · ${s.brushEngine}`],
       ["diag.kElements", t("diag.elementsSummary", { total: s.totalElements, stroke: ec.stroke, image: ec.image, text: ec.text, note: ec.note, shape: ec.shape })],
       ["diag.kState", `${s.saveState}${s.conflictDetected ? t("diag.conflictTag") : ""}`],
-      ["diag.kSaves", `ok ${s.pluginLog.saveSuccessCount} / err ${s.pluginLog.saveErrorCount} · ${Math.round(s.lastSaveDuration)}/${Math.round(s.maxSaveDuration)}ms`],
+      ["diag.kSaves", `B:${s.pluginLog.saveSuccessCount}/${s.pluginLog.saveErrorCount} · S:${s.pluginTelemetry?.settingsDiskWrites ?? 0} · ${Math.round(s.lastSaveDuration)}/${Math.round(s.maxSaveDuration)}ms`],
       ["diag.kErrors", s.pluginLog.errorCount > 0 ? `${s.pluginLog.errorCount} (${s.pluginLog.lastError.slice(0, 22)})` : "0"],
       ["diag.kFrames", `${s.renderMetrics.renderFrames} · max ${s.renderMetrics.maxRenderDurationMs.toFixed(1)}ms (>50:${s.renderMetrics.slowFrames50})`],
       ["diag.kCache", t("diag.cacheSummary", { rate: hitRate, builds: s.renderMetrics.sceneCacheBuilds, hits: s.renderMetrics.sceneCacheHits })],
@@ -215,7 +229,7 @@ export class BoardDiagnosticsPanel {
     this.inputModeButton.setText(s.iosInputMode === "pointer-capture" ? t("diag.toggleNativeTouch") : t("diag.togglePointerCapture"));
   }
 
-  private async copyReport(): Promise<void> {
+  buildReport(): string {
     const s = this.callbacks.getSnapshot();
     const counters = diagnosticCounterSnapshot({
       orphanRecoveries: s.orphanedStylusRecoveries,
@@ -231,7 +245,7 @@ export class BoardDiagnosticsPanel {
       maxSaveMs: s.maxSaveDuration
     });
     const hitTotal = s.renderMetrics.sceneCacheBuilds + s.renderMetrics.sceneCacheHits;
-    const report = s.pluginLog.formatReport({
+    return s.pluginLog.formatReport({
       startedAt: s.pluginLog.startedAt,
       environment: {
         channelId: s.channelId,
@@ -242,7 +256,7 @@ export class BoardDiagnosticsPanel {
         platform: diagnosticPlatformSummary(),
         viewport: s.clientSize,
         pixelRatio: Number(Math.min(window.devicePixelRatio || 1, 3).toFixed(2)),
-        visibility: document.visibilityState,
+        visibility: resolveDocument(this.el)?.visibilityState ?? "unknown",
         orientation: screen.orientation?.type ?? "unknown",
         obsidianTheme: s.obsidianTheme,
         canvasTheme: s.canvasTheme,
@@ -284,6 +298,22 @@ export class BoardDiagnosticsPanel {
         missingImages: s.health?.missingImages ?? 0,
         unlinkedImages: s.health?.unlinkedPaths.length ?? 0
       },
+      syncAndWrites: {
+        autoSaveDebounceMs: s.useIosTouchEvents ? 3000 : 2500,
+        settingsSaveDebounceMs: 1000,
+        cameraOnlySavesEnabled: false,
+        boardDiskWrites: s.pluginLog.saveSuccessCount,
+        boardWriteErrors: s.pluginLog.saveErrorCount,
+        lastWriteReason: s.pluginLog.lastWriteReason,
+        cameraMovesWithoutDiskWrite: s.pluginLog.cameraChangesSuppressed,
+        settingsDiskWrites: s.pluginTelemetry?.settingsDiskWrites ?? 0,
+        settingsWritesSkippedUnchanged: s.pluginTelemetry?.settingsWritesSkippedUnchanged ?? 0,
+        lastSettingsSaveMs: Math.round(s.pluginTelemetry?.lastSettingsSaveMs ?? 0),
+        externalModifyEvents: s.pluginLog.externalModifyCount,
+        externalModifyIgnoredSelf: s.pluginLog.externalModifyIgnoredCount,
+        externalReloads: s.pluginLog.externalReloadCount,
+        conflictsDetected: s.pluginLog.conflictCount
+      },
       performance: {
         renderFrames: s.renderMetrics.renderFrames,
         maxRenderDurationMs: Number(s.renderMetrics.maxRenderDurationMs.toFixed(1)),
@@ -316,14 +346,23 @@ export class BoardDiagnosticsPanel {
         toolInputMetrics: s.inputToolMetrics.reportSummary(),
         lastHitTarget: s.lastHitTarget
       },
+      previousSessionErrors: s.pluginTelemetry?.previousSessionErrors,
       inputTraceLines: s.inputTrace.tailLines(80)
     });
+  }
+
+  async copyReport(openIssue = false): Promise<void> {
+    const shareable = formatShareableIssueReport(this.buildReport(), t("diag.sharePrompt"));
     try {
-      await navigator.clipboard.writeText(report);
-      new Notice(t("diag.copiedNotice"), 3500);
+      if (!navigator.clipboard?.writeText) throw new Error("clipboard-unavailable");
+      await navigator.clipboard.writeText(shareable);
+      new Notice(openIssue ? t("diag.copiedIssueNotice") : t("diag.copiedNotice"), 3800);
+      if (openIssue) {
+        window.open(GITHUB_ISSUES_NEW_URL, "_blank", "noopener");
+      }
     } catch (error) {
       console.error("Infinite Board: diagnostic copy failed", error);
-      new DiagnosticReportModal(this.app, report).open();
+      new DiagnosticReportModal(this.app, shareable).open();
       new Notice(t("diag.copyFailedNotice"), 4500);
     }
   }

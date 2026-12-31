@@ -16,8 +16,8 @@ interface ObsidianLocalStorageApp {
 
 function generateOpaqueScopeId(): string {
   try {
-    if (typeof globalThis.crypto?.randomUUID === "function") {
-      return globalThis.crypto.randomUUID();
+    if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+      return crypto.randomUUID();
     }
   } catch {
     // Fall back to makeId below.
@@ -54,7 +54,7 @@ export function resolveVaultRecoveryScope(app: App): VaultScopeResult {
 
 export function hasIndexedDbSupport(): boolean {
   try {
-    return typeof globalThis.indexedDB !== "undefined" && typeof globalThis.indexedDB.open === "function";
+    return typeof indexedDB !== "undefined" && typeof indexedDB.open === "function";
   } catch {
     return false;
   }

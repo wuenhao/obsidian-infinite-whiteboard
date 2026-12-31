@@ -26,11 +26,12 @@
 ## 二、7 层发布测试门禁（Gate 1 → Gate 7）
 
 ### Gate 1：静态契约、红线与 17 组核心数据安全回归（自动化，~30s）
-- **命令**：`npm run check`、`npm run test:ui-spec`、`npm run isolation:check -- "<Vault路径>"`（严格对齐 `scripts/run-acceptance.mjs` 的 Gate 1）
+- **命令**：`npm run check`、`npm run test:ui-spec`、`npm run test:obsidian-official`、`npm run isolation:check -- "<Vault路径>"`（严格对齐 `scripts/run-acceptance.mjs` 的 Gate 1，并叠加官方商店审核扫描）
 - **必过标准**：
   - `tsc --noEmit` 零报错、`esbuild` 生产构建通过、`src/` 对 `main.ts` 零循环依赖。
   - `release:check`：`manifest.json` / `package.json` 版本一致、`isDesktopOnly: false`、**Apple Pencil 冻结块 SHA-256 零变动**。
   - `test:ui-spec`：源码零 `innerHTML` / `outerHTML` / `insertAdjacentHTML` / `cssText` / 内联 `<style>` / `eval` / `navigator.userAgent`；`styles.css` 零 `--interactive-accent`；20 个明暗主题 token 与移动端性能规则完整。
+  - `test:obsidian-official`：`eslint-plugin-obsidianmd` 官方审核规则扫描 `obsidianmd/*` Errors / `Risks = 0`（隔离临时目录执行，不污染仓库 `package-lock.json`）。重点防范 `no-unsupported-api`（超出 `minAppVersion`）、`no-static-styles-assignment`、`settings-tab/no-manual-html-headings` 等触发社区商店自动下架的红线（`0.5.0` 曾因此类 7 项 `Risks` 被自动下架）。
   - `isolation:check`：开发版 `infinite-board-dev` 与正式版 `infinite-board` 严格隔离；`--strict` 模式下工作树必须完全干净。
   - **17 组核心数据安全与状态机脚本（`scripts/check-foundation.mjs`）**：
     - **格式迁移与备份**：`v1`–`v6` 无损迁移、升级前原字节备份校验、损坏画板只读修复副本（`check-format-migrations.mjs`、`check-migration-backup.mjs`）。
@@ -96,9 +97,9 @@
 
 | 版本类型 | 必过门禁 | 预计耗时 |
 |---|---|---|
-| **Patch 补丁版（`0.4.x`）** | `npm run test:acceptance -- --strict --vault "<Vault>"`（Gate 1–6 全绿）+ 变更范围 Codex 复审 + 受影响单端验证 | ~10 min |
-| **Minor 功能版（`0.x.0`）** | Gate 1–6 全绿 + Codex 完整只读复审 `GO` + iPad Pencil 与 Sync 真机验证 + 新功能真实用户走查 | ~30 min |
-| **Major 大版本（`x.0.0` 或涉及 Schema / 架构变更）** | **Gate 1–7 全部必过** + 四端真机完整矩阵 + 真实旧库升级浸泡测试 + 包体积与性能预算审计 | ~1 hr |
+| **Patch 补丁版（`0.4.x`）** | `npm run test:obsidian-official`（`0` Risks）+ `npm run test:acceptance -- --strict --vault "<Vault>"`（Gate 1–6 全绿）+ 变更范围 Codex 复审 + 受影响单端验证 | ~10 min |
+| **Minor 功能版（`0.x.0`）** | `npm run test:obsidian-official`（`0` Risks）+ Gate 1–6 全绿 + Codex 完整只读复审 `GO` + iPad Pencil 与 Sync 真机验证 + 新功能真实用户走查 | ~30 min |
+| **Major 大版本（`x.0.0` 或涉及 Schema / 架构变更）** | `npm run test:obsidian-official`（`0` Risks）+ **Gate 1–7 全部必过** + 四端真机完整矩阵 + 真实旧库升级浸泡测试 + 包体积与性能预算审计 | ~1 hr |
 
 ---
 
@@ -106,7 +107,7 @@
 
 - **一键总验收命令**：
   ```bash
-  npm run test:acceptance -- --strict --vault "/path/to/YourVault"
+  npm run test:obsidian-official && npm run test:acceptance -- --strict --vault "/path/to/YourVault"
   ```
 - **发布证据留存**：每次正式发版前保留对应的 `acceptance-reports/acceptance-YYYYMMDD-HHMMSS.md`（必须显示 `PASS` 且 `0 failed, 0 skipped`）及 Codex 终审报告。
 - **权限红线**：未收到用户明确指令（如 `确认发布 X.Y.Z`）前，严禁修改正式版版本号、打 tag、推送远程或改动 `public-release` / 正式版插件目录。

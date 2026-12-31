@@ -374,7 +374,7 @@ export const EN: Record<MessageKey, string> = {
   "diag.kTool": "Tool/Engine",
   "diag.kElements": "Elements",
   "diag.kState": "Save State",
-  "diag.kSaves": "Saves / Latency",
+  "diag.kSaves": "Writes/Cfg/Time",
   "diag.kErrors": "Errors",
   "diag.kFrames": "Frames / Slow",
   "diag.kCache": "Scene Cache",
@@ -389,6 +389,7 @@ export const EN: Record<MessageKey, string> = {
   "diag.eventsSection": "Recent Events",
   "diag.eventsEmpty": "No events recorded yet",
   "diag.copyBtn": "Copy Full Log",
+  "diag.issueBtn": "Copy & Open GitHub Issue",
   "diag.resetBtn": "Clear",
   "diag.toggleNativeTouch": "Use Legacy Touch",
   "diag.togglePointerCapture": "Use Pointer Capture",
@@ -404,8 +405,10 @@ export const EN: Record<MessageKey, string> = {
   "diag.toolShortBallpoint": "Ball",
   "diag.toolShortHighlighter": "Hi",
   "diag.toolShortLaser": "Las",
-  "diag.copiedNotice": "Diagnostics copied. Paste and send it to me.",
+  "diag.copiedNotice": "Diagnostics copied (no board content or paths; errors sanitized). Paste and send it to us.",
+  "diag.copiedIssueNotice": "Diagnostics copied. Opening GitHub Issues—just paste it in.",
   "diag.copyFailedNotice": "Auto-copy failed; opened manual copy dialog.",
+  "diag.sharePrompt": "Infinite Whiteboard diagnostics (no board content or paths; sanitized error codes only—paste directly into GitHub Issues or email):",
   "diag.inputSwitched": "iPad input switched to {mode}.",
 
   // Paste controller
@@ -420,10 +423,12 @@ export const EN: Record<MessageKey, string> = {
 
   // Modals
   "modal.diagTitle": "Input Diagnostics Log",
-  "modal.diagDesc": "Select all and copy the log below, then send it to {email} so I can troubleshoot quickly.",
+  "modal.diagDesc": "This report excludes board content and paths; errors record sanitized codes only. Copy or select all, then paste into a GitHub Issue or email {email}.",
   "modal.diagAria": "Input diagnostics log",
   "modal.diagCopy": "Copy Log",
   "modal.diagSelectAll": "Select All",
+  "modal.diagOpenIssue": "Open GitHub Issues",
+  "modal.copyDiagBtn": "Copy Diagnostics",
   "modal.diagCopied": "Diagnostics log copied.",
   "modal.diagCopyManual": "Please select all and copy the log manually.",
 
@@ -598,6 +603,7 @@ export const EN: Record<MessageKey, string> = {
   "command.insertSticky": "Insert sticky note",
   "command.insertNote": "Insert Obsidian note card",
   "command.insertShape": "Insert arrow",
+  "command.copyDiagnostics": "Copy diagnostic report (for bug reports)",
 
   // Settings tab
   "settings.title": "Infinite Whiteboard",
@@ -627,8 +633,12 @@ export const EN: Record<MessageKey, string> = {
   "settings.holdName": "Hold to Straighten (Hold-to-Shape)",
   "settings.holdDesc": "Pause ~0.5s at the end of a line, arrow, box, or circle to snap cleanly into native strokes.",
   "settings.feedbackSection": "Feedback & Contact",
+  "settings.diagName": "Diagnostics & Bug Reports",
+  "settings.diagDesc": "Excludes board content and paths; errors record sanitized codes only. Also available from a board's menu (Diagnostics & Logs) or the Command Palette.",
+  "settings.diagCopyBtn": "Copy Diagnostics",
+  "settings.diagIssueBtn": "Copy & Open GitHub",
   "settings.feedbackName": "Email: {email}",
-  "settings.feedbackDesc": "Questions, bugs, or feature ideas? Email Xiansiqi anytime. Tap \"Saved\" 5 times in a board to copy diagnostics.",
+  "settings.feedbackDesc": "Questions, bugs, or feature ideas? Email Xiansiqi anytime or open a GitHub Issue.",
   "settings.copyEmailBtn": "Copy Email",
   "settings.sendEmailBtn": "Send Email",
   "settings.emailSubject": "Infinite Whiteboard Feedback",

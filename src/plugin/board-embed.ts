@@ -1,4 +1,5 @@
 import { App, MarkdownRenderChild, Plugin, TFile } from "obsidian";
+import { resolveDocument } from "../platform/dom-guards";
 import { t } from "../i18n";
 import { buildNoteExcerpt, noteBaseTitle } from "../assets/note-excerpt";
 import { NotePreview } from "../assets/note-preview-cache";
@@ -88,7 +89,7 @@ function downscaleEmbedImage(img: HTMLImageElement, maxDim: number): HTMLImageEl
   const maxNatural = Math.max(nw, nh);
   if (nw <= 0 || nh <= 0) return null;
   if (maxNatural <= maxDim) return img;
-  const doc = img.ownerDocument ?? (typeof document !== "undefined" ? document : null);
+  const doc = resolveDocument(img);
   if (!doc) return null;
   const scale = maxDim / maxNatural;
   const canvas = doc.createElement("canvas");

@@ -30,7 +30,7 @@ npm run test:acceptance:ci
 
 | 门禁 | 覆盖内容 | 对应命令 |
 | --- | --- | --- |
-| **Gate 1：核心与契约** | 17 组基础测试（Schema v1–v6 迁移、备份/恢复、冲突保护、崩溃恢复 `CR01`–`CR86`、嵌入契约 `CR76`、会话竞态、百万点边界等）、`tsc --noEmit`、生产构建 `esbuild`、`release:check`（Apple Pencil SHA-256 冻结校验）以及 `src/` 零循环引用检查 | `npm run check` |
+| **Gate 1：核心与契约** | 17 组基础测试（Schema v1–v6 迁移、备份/恢复、冲突保护、崩溃恢复 `CR01`–`CR86`、嵌入契约 `CR76`、会话竞态、百万点边界等）、`tsc --noEmit`、生产构建 `esbuild`、`release:check`（Apple Pencil SHA-256 冻结校验）、`src/` 零循环引用检查；**正式发版前叠加 Obsidian 官方 `eslint-plugin-obsidianmd` 扫描（`0` `obsidianmd/*` Risks 门禁）** | `npm run check`（发版必加 `npm run test:obsidian-official`） |
 | **Gate 2：像素渲染基线** | Chrome（及已安装的 WebKit）对比基线 `02253e1` 的笔画压感曲线、荧光笔与裁剪旋转图片输出像素 SHA-256 | `npm run test:render` |
 | **Gate 3：跨端布局回归** | 真实 Obsidian `app.css` + `styles.css` 在桌面 / 平板 / 手机三种形态下的工具栏、色板、滑条拖拽、粘贴浮条、画板菜单与缩放胶囊回归 | `npm run test:ui` |
 | **Gate 4：功能与明暗 HMI** | 纸张 4×3 像素区分与点击持久化、停顿自动拉直（Hold-to-Shape）+ 单步撤销、真实 Canvas PNG/PDF 导出（文件头/尾校验）、网格式整理 + 撤销、未关联附件仅移入系统回收站（禁用 `vault.delete`）、损坏画板只读修复副本、`PluginSettingTab` 冒烟、亮色/暗色 × 桌面/平板/手机无溢出无报错 | `npm run test:features` |
@@ -59,5 +59,6 @@ npm run test:acceptance:ci
 
 ## 五、正式发布门禁
 
+- 正式发版前必须额外通过 `npm run test:obsidian-official`（Obsidian 官方 `eslint-plugin-obsidianmd` 扫描，`0` `obsidianmd/*` Risks 门禁），避免上架后被社区商店自动下架。
 - 未收到用户明确指令 **`确认发布 X.Y.Z`** 前，严禁修改正式版版本号、提交 tag、推送或改动 `public-release` / 正式版插件目录。
 - 每次正式发布前，保留一份本次 `acceptance-reports/acceptance-*.md` 作为发布依据。

@@ -121,6 +121,7 @@ try {
         button.className = "clickable-icon";
         return button;
       }
+      async onOpen() {}
       async onLoadFile(file) { this.file = file; }
       async onUnloadFile(file) { if (this.file === file) this.file = null; }
       registerInterval() {}
@@ -143,7 +144,8 @@ try {
         cb(ctrl); return this;
       }
       addButton(cb) {
-        const ctrl = { setButtonText(t) { this.el?.createSpan({ text: t }); return ctrl; }, setCta() { return ctrl; }, onClick() { return ctrl; } };
+        const el = this.el;
+        const ctrl = { setButtonText(t) { el?.createSpan({ text: t }); return ctrl; }, setCta() { return ctrl; }, onClick() { return ctrl; } };
         cb(ctrl); return this;
       }
     }
@@ -317,7 +319,7 @@ try {
     const plugin = {
       manifest: { id: "infinite-board-dev", version: manifestVersion },
       settings,
-      unsavedRecovery: { list: () => [], complete: () => {}, capture: () => {}, size: 0 },
+      unsavedRecovery: { list: () => [], complete: () => {}, completeIfResolved: () => {}, capture: () => {}, size: 0 },
       saveSettings: async () => { savedSettingsCount += 1; },
       refreshOpenViews: () => { view.refreshPaperAppearance(); },
       openWelcomeGuide: () => {},
@@ -695,6 +697,7 @@ try {
     tab.containerEl = document.createElement("div");
     tab.display();
     const tabText = tab.containerEl.textContent || "";
+    const settingTabHasDiagButtons = tabText.includes("一键复制诊断日志") && tabText.includes("复制并去 GitHub 反馈");
 
     // 7. Phase 2A E2E checks (batch recolor/resize, group/ungroup, brush favorites, copy-as-image fallback, minimap + bookmark, embed preview)
     await view.onLoadFile(boardFile);
@@ -1208,6 +1211,47 @@ try {
     const diagPanelOpen = Boolean(view.diagnosticsEl && !view.diagnosticsEl.hidden);
     const diagTitle = view.diagnosticsEl.querySelector(".infinite-board-diagnostics-title")?.textContent ?? "";
     const diagEventsLogged = view.diagnostics.pluginLog.size > 0;
+    const diagIssueBtnPresent = Boolean(view.diagnosticsEl.querySelector(".infinite-board-diagnostics-issue"));
+    const diagNoOverflow = view.diagnosticsEl.scrollWidth <= view.diagnosticsEl.clientWidth + 2;
+    const hostNote = document.body.createDiv({ cls: "private-client-omega" });
+    hostNote.dispatchEvent(new Event("scroll"));
+    hostNote.remove();
+    const atIso = new Date().toISOString();
+    const previous = new window.module.exports.default({
+      loadLocalStorage: () => [
+        { atIso, category: "error", event: "board-load-fail", detail: "[s1] SyntaxError:json-parse" },
+        { atIso, category: "error", event: "board-load-fail", detail: "private-client-omega\n```" }
+      ]
+    });
+    previous.loadPreviousSessionErrors();
+    plugin.previousSessionErrors = previous.previousSessionErrors;
+    const copyBtn = view.diagnosticsEl.querySelector(".infinite-board-diagnostics-copy");
+    const clipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+    let copied = "";
+    let fallback = "";
+    try {
+      Object.defineProperty(navigator, "clipboard", { configurable: true, value: {
+        writeText: async text => { copied = text; }
+      } });
+      copyBtn.click();
+      await Promise.resolve();
+      navigator.clipboard.writeText = async () => { throw new Error("denied"); };
+      copyBtn.click();
+      await Promise.resolve();
+      const manual = document.querySelector(".modal .infinite-board-diagnostic-report");
+      fallback = manual?.value ?? "";
+      manual?.closest(".modal")?.remove();
+    } finally {
+      if (clipboard) Object.defineProperty(navigator, "clipboard", clipboard);
+      else delete navigator.clipboard;
+    }
+    const diagPrivacyOk = [copied, fallback].every(text => text.includes("input-scroll")
+      && text.includes("[s1] SyntaxError:json-parse") && !text.includes("private-client-omega"));
+    const diagReportText = view.buildDiagnosticReport();
+    const diagReportV3Ok = diagReportText.includes("Infinite Whiteboard Diagnostic Report (v3)")
+      && diagReportText.includes("privacy: sanitized-diagnostics (no-board-content, paths-redacted, error-codes-only)")
+      && diagReportText.includes("[Sync & Write Telemetry]")
+      && diagReportText.includes("cameraOnlySavesEnabled: false");
     view.diagnostics.hide(view.diagnosticsEl);
     // #7 Windows / compact UI scale keeps bottom dock compact & aligned
     view.toggleBoardMenu();
@@ -1262,7 +1306,34 @@ try {
     const autoFollowZh = view.headerActionEls.find((el) => el.dataset.actionKey === "paper")?.title === "纸张与背景";
     view.hideBoardMenu();
 
+    // Rebind a linked note mid-pan, then deliver a pre-save Vault read out of order.
+    const events = new Map();
+    vault.on = (name, cb) => { events.set(name, cb); return {}; };
+    await view.onOpen();
+    const linked = new window.TestFile("Boards/Linked.board");
+    const oldRaw = JSON.stringify({ ...initialBoard, elements: [{ ...noteCard, path: "Notes/old.md" }] });
+    files.set(linked.path, oldRaw);
+    await view.onLoadFile(linked);
+    const read = vault.read;
+    let releaseRead;
+    vault.read = () => new Promise(resolve => { releaseRead = resolve; });
+    const pending = view.checkExternalModify(linked, view.boardSession.currentForFile(linked));
+    vault.read = read;
+    view.setTool("hand", false);
+    firePtr("pointerdown", 180, 200, 821);
+    firePtr("pointermove", 240, 230, 821);
+    view.render();
+    const panActive = view.drawingPointer === 821 && !view.dirty;
+    events.get("rename")(Object.assign(new window.TestFile("Notes/new.md"), { extension: "md" }), "Notes/old.md");
+    firePtr("pointerup", 240, 230, 821);
+    const saved = await view.saveNow();
+    releaseRead(oldRaw);
+    await pending;
+    const rebindOk = panActive && saved === "saved" && view.canSave && !view.conflictDetected
+      && JSON.parse(files.get(linked.path)).elements[0].path === "Notes/new.md";
+
     return {
+      rebindOk,
       paperAfterClick,
       newBoardCheck: { createdBoardFolder, moreHidden, thirdPartyVisible, oursVisible },
       darkInkCheck: { darkActive, rawStrokeColor, dkBg, brightPixels, exportIsDark },
@@ -1299,6 +1370,7 @@ try {
       settingTabHasEmail: tabText.includes("wuxiansiqi@gmail.com"),
       settingTabHasPaper: tabText.includes("纸张"),
       settingTabHasShape: tabText.includes("停顿"),
+      settingTabHasDiagButtons,
       styleOk,
       groupedOk,
       groupExpandedSize,
@@ -1362,6 +1434,10 @@ try {
       diagPanelOpen,
       diagTitle,
       diagEventsLogged,
+      diagIssueBtnPresent,
+      diagNoOverflow,
+      diagReportV3Ok,
+      diagPrivacyOk,
       compactScaleClass,
       compactDockScale,
       dotVisibility,
@@ -1530,6 +1606,12 @@ try {
   assert.equal(featureResult.diagPanelOpen, true, "BoardMenuPanel 诊断与日志 must open diagnostics panel");
   assert.equal(featureResult.diagTitle, "插件诊断与日志", "Diagnostics panel must use plugin-wide title");
   assert.equal(featureResult.diagEventsLogged, true, "Plugin-wide diagnostics log must capture non-pen events");
+  assert.equal(featureResult.diagIssueBtnPresent, true, "Diagnostics panel must expose GitHub feedback button");
+  assert.equal(featureResult.diagNoOverflow, true, "Diagnostics panel buttons must not overflow horizontally");
+  assert.equal(featureResult.diagReportV3Ok, true, "Diagnostics report must use v3 format with privacy note and sync telemetry");
+  assert.equal(featureResult.diagPrivacyOk, true, "Copy and manual fallback must exclude private DOM classes and raw storage strings");
+  assert.equal(featureResult.rebindOk, true, "A note rename during hand pan must persist and a delayed old read must not lock the board");
+  assert.equal(featureResult.settingTabHasDiagButtons, true, "Settings tab must expose one-click diagnostics copy and GitHub feedback buttons");
   assert.equal(featureResult.compactScaleClass, true, "Selecting compact UI scale must apply is-ui-compact class");
   assert.equal(featureResult.compactDockScale, "0.84", "Compact UI scale must set --ib-dock-scale to 0.84");
   for (const dv of featureResult.dotVisibility) {

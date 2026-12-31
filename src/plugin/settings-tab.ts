@@ -12,6 +12,7 @@ export interface SettingsTabHost extends Plugin {
   refreshOpenViews(): void;
   refreshOpenViewsLanguage?(): void;
   setLanguage?(language: LanguageSetting): Promise<void>;
+  copyDiagnosticReport?(options?: { openIssue?: boolean }): Promise<void>;
 }
 
 export class InfiniteBoardSettingTab extends PluginSettingTab {
@@ -126,6 +127,17 @@ export class InfiniteBoardSettingTab extends PluginSettingTab {
         }));
 
     new Setting(containerEl).setName(t("settings.feedbackSection")).setHeading();
+    new Setting(containerEl)
+      .setName(t("settings.diagName"))
+      .setDesc(t("settings.diagDesc"))
+      .addButton(button => button
+        .setButtonText(t("settings.diagCopyBtn"))
+        .setCta()
+        .onClick(() => { void this.plugin.copyDiagnosticReport?.(); }))
+      .addButton(button => button
+        .setButtonText(t("settings.diagIssueBtn"))
+        .onClick(() => { void this.plugin.copyDiagnosticReport?.({ openIssue: true }); }));
+
     new Setting(containerEl)
       .setName(t("settings.feedbackName", { email: FEEDBACK_EMAIL }))
       .setDesc(t("settings.feedbackDesc"))

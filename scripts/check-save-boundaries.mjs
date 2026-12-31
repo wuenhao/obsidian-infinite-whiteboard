@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { harness, fixture, waitFor, TextEditorOverlay, context as harnessContext } from "../tests/helpers/view-harness.mjs";
+import { harness, fixture, waitFor, TestFile, TextEditorOverlay, context as harnessContext } from "../tests/helpers/view-harness.mjs";
 
 {
   const h = harness(); await h.view.onLoadFile(h.files.a);
@@ -602,4 +602,132 @@ import { harness, fixture, waitFor, TextEditorOverlay, context as harnessContext
     harnessContext.document = origDoc;
     harnessContext.window = origWin;
   }
+}
+
+// Issue #1 regression: opening/browsing/panning/zooming/fitting a v6 board produces 0 disk writes,
+// rapid desktop edits coalesce to >= 2500ms, save-ok tracks ONLY real disk writes,
+// content edit + camera move persist together in 1 write, and self external modify is counted.
+{
+  const h = harness();
+  await h.view.onLoadFile(h.files.a);
+  assert.equal(h.view.diagnostics.pluginLog.saveSuccessCount, 0, "Issue #1: initial load must NOT record fake save-ok");
+  let w = 1000;
+  let ht = 800;
+  h.view.canvas = {
+    isConnected: true,
+    width: w,
+    height: ht,
+    get clientWidth() { return w; },
+    get clientHeight() { return ht; },
+    getBoundingClientRect: () => ({ left: 0, top: 0, width: w, height: ht }),
+    setPointerCapture() {},
+    releasePointerCapture() {},
+    hasPointerCapture: () => false,
+    focus() {},
+    ownerDocument: { elementFromPoint: () => null }
+  };
+  h.view.viewport.zoomByStep(1);
+  for (let i = 0; i < 5; i += 1) {
+    h.view.viewport.onWheel({ preventDefault() {}, clientX: 400, clientY: 300, ctrlKey: i % 2 === 0, metaKey: false, deltaX: 25, deltaY: -40 });
+  }
+  h.view.viewport.fitContent();
+  const makePtr = (type, id, x, y, t) => ({
+    type, pointerId: id, pointerType: "mouse", button: 0, buttons: 1, clientX: x, clientY: y, pressure: 0.5, timeStamp: t,
+    shiftKey: false, ctrlKey: false, metaKey: false,
+    preventDefault() {}, stopPropagation() {}, getCoalescedEvents: () => []
+  });
+  h.view.tool = "hand";
+  h.view.onPointerDown(makePtr("pointerdown", 11, 100, 100, 1));
+  h.view.onPointerMove(makePtr("pointermove", 11, 180, 160, 2));
+  h.view.onPointerUp(makePtr("pointerup", 11, 180, 160, 3));
+  assert.equal(h.view.dirty, false, "Issue #1: camera browse/zoom/fit/hand-pan must keep v6 board clean");
+  assert.equal(h.view.syncController.saveTimer, 0, "Issue #1: camera-only actions must NOT arm saveTimer");
+  assert.ok(h.view.diagnostics.pluginLog.cameraChangesSuppressed >= 4, "Issue #1: camera moves must increment suppressed counter");
+  await h.view.onUnloadFile(h.files.a);
+  assert.equal(h.writes.length, 0, "Issue #1: browse-only open+close must perform 0 disk writes");
+  assert.equal(h.view.diagnostics.pluginLog.saveSuccessCount, 0, "Issue #1: 0 disk writes must keep saveSuccessCount=0");
+
+  // A real content command can arrive while the same pointer is panning.
+  const pan = harness();
+  pan.view.canvas = h.view.canvas;
+  const listeners = new Map();
+  pan.view.app.vault.on = (name, cb) => { listeners.set(name, cb); return {}; };
+  await pan.view.onOpen();
+  const board = JSON.parse(fixture("b"));
+  board.elements.push({ id: "n", type: "note", path: "Notes/old.md", x: 0, y: 0, width: 200, height: 100,
+    rotation: 0, createdAt: board.updatedAt, updatedAt: board.updatedAt });
+  pan.contents.set(pan.files.b.path, JSON.stringify(board));
+  await pan.view.onLoadFile(pan.files.b);
+  pan.view.tool = "hand";
+  pan.view.onPointerDown(makePtr("pointerdown", 12, 100, 100, 4));
+  pan.view.onPointerMove(makePtr("pointermove", 12, 160, 120, 5));
+  listeners.get("rename")(Object.assign(new TestFile(), { path: "Notes/new.md", basename: "new", extension: "md" }), "Notes/old.md");
+  pan.view.onPointerUp(makePtr("pointerup", 12, 160, 120, 6));
+  assert.equal(pan.view.dirty, true, "pan must not swallow the note rebind");
+  assert.equal(pan.view.hasPersistentContentDirty, true);
+  await pan.view.onUnloadFile(pan.files.b);
+  assert.equal(JSON.parse(pan.contents.get(pan.files.b.path)).elements[0].path, "Notes/new.md");
+  assert.deepEqual(pan.writes, [pan.files.b.path]);
+
+  // Reopen and verify desktop coalescing >= 2500ms, iOS >= 3000ms, queueSave routing (m1), and accurate save-ok logging
+  await h.view.onLoadFile(h.files.a);
+  const delays = [];
+  const origSched = h.view.syncController.scheduleSave.bind(h.view.syncController);
+  h.view.syncController.scheduleSave = (d) => { delays.push(d); };
+  h.view.markDirty();
+  h.view.scheduleSave(900);
+  assert.equal(delays.at(-1), 2500, "Issue #1: desktop scheduleSave(900) must coalesce to >= 2500ms");
+  h.view.syncController.queueSave();
+  assert.equal(delays.at(-1), 2500, "m1: syncController.queueSave() must route through unified >=2500ms debounce");
+  h.view.useIosTouchEvents = true;
+  h.view.scheduleSave(900);
+  assert.equal(delays.at(-1), 3000, "Issue #1: iOS scheduleSave(900) must coalesce to >= 3000ms");
+  h.view.syncController.queueSave();
+  assert.equal(delays.at(-1), 3000, "m1: iOS syncController.queueSave() must route through unified >=3000ms debounce");
+  h.view.useIosTouchEvents = false;
+  h.view.syncController.scheduleSave = origSched;
+
+  // Content edit (with CJK text for UTF-8 byte verification) + camera pan + mid-save reason mutation (m3)
+  h.view.data.camera.x = 77;
+  h.view.data.elements.push({
+    id: "txt-utf8", type: "text", variant: "text", text: "中文测试内容",
+    x: 0, y: 0, width: 200, height: 60, fontSize: 18, color: "#111", rotation: 0,
+    createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z"
+  });
+  h.view.lastDirtyReason = "stroke";
+  h.view.markCameraDirty();
+  const { gate: writeGate, started: writeStarted } = h.delayWrite();
+  const savingPromise = h.view.saveNow();
+  await waitFor(writeStarted.promise, "m3 write start");
+  h.view.lastDirtyReason = "edit";
+  writeGate.resolve();
+  assert.equal(await savingPromise, "saved");
+  assert.equal(h.writes.length, 1, "Issue #1: content edit + camera move must persist in 1 write");
+  assert.equal(JSON.parse(h.contents.get(h.files.a.path)).camera.x, 77);
+  assert.equal(h.view.diagnostics.pluginLog.saveSuccessCount, 1, "Issue #1: real write increments saveSuccessCount to 1");
+  const lastSaveEvent = h.view.diagnostics.pluginLog.orderedEntries().filter((e) => e.category === "save" && e.event === "save-ok").at(-1);
+  assert.ok(lastSaveEvent?.detail.includes("reason=stroke"), `m3: save-ok must keep reason captured at save start (got ${lastSaveEvent?.detail})`);
+  const loggedBytesMatch = lastSaveEvent?.detail.match(/bytes=(\d+)/);
+  const actualSavedContent = h.contents.get(h.files.a.path);
+  const expectedUtf8Bytes = new TextEncoder().encode(actualSavedContent).byteLength;
+  assert.equal(Number(loggedBytesMatch?.[1]), expectedUtf8Bytes, "m3: save-ok bytes must equal exact UTF-8 byte length");
+  assert.ok(expectedUtf8Bytes > actualSavedContent.length, "m3: CJK board UTF-8 bytes must exceed JS string length");
+
+  // External modify with identical bytes increments ignored counter cleanly
+  const session = h.view.boardSession.currentForFile(h.files.a);
+  await h.view.syncController.checkExternalModify(h.files.a, session);
+  assert.equal(h.view.diagnostics.pluginLog.externalModifyCount, 1);
+  assert.equal(h.view.diagnostics.pluginLog.externalModifyIgnoredCount, 1);
+  assert.equal(h.writes.length, 1);
+
+  // m2: single-point conflict counting (exactly +1, never double-counted) & read error does not bump saveErrorCount
+  const external = JSON.parse(h.contents.get(h.files.a.path));
+  external.revision.revisionId = "diverged-m2";
+  external.revision.ancestors = [];
+  external.camera.x = 555;
+  h.contents.set(h.files.a.path, JSON.stringify(external));
+  await h.view.syncController.checkExternalModify(h.files.a, session);
+  assert.equal(h.view.diagnostics.pluginLog.conflictCount, 1, "m2: conflict must be counted exactly once");
+  assert.equal(h.view.diagnostics.pluginLog.saveErrorCount, 0, "m2: conflict must not bump saveErrorCount");
+  console.log("✓ Issue #1 + m1/m2/m3 regression: 0 writes on browse, unified debounce, exact UTF-8 bytes/reason, single-point conflict count");
 }

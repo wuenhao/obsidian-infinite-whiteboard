@@ -30,6 +30,7 @@ export interface CommandPluginHost extends Plugin {
   createBoard(): Promise<void>;
   openWelcomeGuide(): void;
   openRecoveryModal?(): void;
+  copyDiagnosticReport?(options?: { openIssue?: boolean }): Promise<void>;
   saveUnsavedSnapshot(snapshot: UnsavedBoardSnapshot): Promise<{ unappliedDraft: { text: string } | null } | void>;
   savePersistedRecoverySnapshot?(snapshot: RecoverySnapshotV1): Promise<SaveRecoveredSnapshotResult>;
 }
@@ -149,6 +150,11 @@ export function registerPluginCommands(
       if (!checking) view.openNotePicker();
       return true;
     }
+  });
+  plugin.addCommand({
+    id: "copy-diagnostic-report",
+    name: t("command.copyDiagnostics"),
+    callback: () => { void plugin.copyDiagnosticReport?.(); }
   });
   plugin.addCommand({
     id: "insert-arrow-shape",
